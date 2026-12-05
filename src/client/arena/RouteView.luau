@@ -1,14 +1,14 @@
 --!nonstrict
--- Shows the planned road route of squads after the server accepts an order: a row of
--- chevrons that run towards the target, then fade. Uses the same Shared road graph as
--- the server, so the preview matches the real path.
+-- Shows the planned route of squads after the server accepts an order: a row of
+-- chevrons that run towards the target, then fade.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
-local MapConfig = require(Shared:WaitForChild("MapConfig"))
-local Graph = require(Shared:WaitForChild("Sim"):WaitForChild("Graph"))
+local Grid = require(Shared:WaitForChild("Sim"):WaitForChild("Grid"))
+
+local MatchStore = require(script.Parent.MatchStore)
 
 local RouteView = {}
 
@@ -83,43 +83,22 @@ local function draw(points: { Vector3 }, color: Color3)
 	table.insert(routes, { points = points, lengths = lengths, total = total, arms = arms, born = os.clock() })
 end
 
--- Route from a squad position to a destination node (+ its parking slot).
-function RouteView.showToNode(seat: number, slot: number, x: number, z: number, destId: string, color: Color3)
-	local startId = Graph.nearestNode(x, z, seat)
-	local path = Graph.path(startId, destId, seat)
-	if not path then
+-- Route from a unit position to a point: the same grid path search as the server
+-- (on the client's copy of the world), so the preview follows forests and walls.
+function RouteView.showPath(x: number, z: number, tx: number, tz: number, color: Color3)
+	local world = MatchStore.world
+	if not world then
+		RouteView.showLine(x, z, tx, tz, color)
 		return
 	end
+	local path = Grid.findPath(world, x, z, tx, tz, 2500)
 	local points = { Vector3.new(x, Y, z) }
-	for i, id in path do
-		local node = MapConfig.node(id)
-		local p = Vector3.new(node.x, Y, node.z)
-		-- Skip the first node if we are already next to it.
-		if i > 1 or #path == 1 or (p - points[1]).Magnitude > 2 then
-			table.insert(points, p)
-		end
+	for _, p in path do
+		table.insert(points, Vector3.new(p.x, Y, p.z))
 	end
-	local ox, oz = MapConfig.slotOffset(destId, seat, slot)
-	local dest = MapConfig.node(destId)
-	table.insert(points, Vector3.new(dest.x + ox, Y, dest.z + oz))
-	draw(points, color)
-end
-
--- Route to a point on the road network (the cargo marker).
-function RouteView.showToPoint(seat: number, x: number, z: number, px: number, pz: number, color: Color3)
-	local a, b, qx, qz = Graph.nearestEdgePoint(px, pz, seat)
-	local startId = Graph.nearestNode(x, z, seat)
-	local na, nb = MapConfig.node(a), MapConfig.node(b)
-	local viaA = Graph.distance(startId, a, seat) + math.sqrt((na.x - qx) ^ 2 + (na.z - qz) ^ 2)
-	local viaB = Graph.distance(startId, b, seat) + math.sqrt((nb.x - qx) ^ 2 + (nb.z - qz) ^ 2)
-	local endId = if viaA <= viaB then a else b
-	local path = Graph.path(startId, endId, seat) or { startId }
-	local points = { Vector3.new(x, Y, z) }
-	for _, id in path do
-		local node = MapConfig.node(id)
-		table.insert(points, Vector3.new(node.x, Y, node.z))
+	if #points < 2 then
+		table.insert(points, Vector3.new(tx, Y, tz))
 	end
-	table.insert(points, Vector3.new(qx, Y, qz))
 	draw(points, color)
 end
 

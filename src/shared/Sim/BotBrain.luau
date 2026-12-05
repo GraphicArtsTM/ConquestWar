@@ -1,443 +1,550 @@
 --!strict
--- Bot commander. Uses exactly the same commands as a human (MatchSim.issueOrder /
--- MatchSim.recruit), sees the same public state and changes at most one thing per
--- evaluation. Evaluations happen every 1.2-2.0 s with a seeded jitter, and a target is
--- kept for at least 4 s unless the squad has to retreat.
+-- Bot commander. Uses exactly the commands a human has (MatchSim.build / train /
+-- research / setGoldWorkers / issueOrder); it only reads the simulation to decide.
+-- Three styles change the build order and the timing of the first wave:
+--   Rush    - early barracks, guards and riders, hits the weakest neighbour around 3:00;
+--   Boom    - more workers, a storehouse at the corner mine, upgrades, a big late army;
+--   Control - towers and rangers, holds beacons, attacks when clearly stronger.
+-- Every bot: keeps houses ahead of population, balances gold/wood workers by need,
+-- counters what it sees, defends its camp, retreats from lost fights, brings cargo home.
 
 local Types = require("../Types")
 local RulesConfig = require("../RulesConfig")
 local MapConfig = require("../MapConfig")
-local Rng = require("./Rng")
-local Graph = require("./Graph")
 local MatchSim = require("./MatchSim")
+local Placement = require("./Placement")
+local Rng = require("./Rng")
 
 type Sim = MatchSim.Sim
-type Squad = Types.Squad
+type Unit = Types.Unit
+type Building = Types.Building
+type BuildingType = Types.BuildingType
 
 export type Brain = {
-	seat: number,
-	personality: Types.BotPersonality,
+	seatId: number,
+	style: Types.BotStyle,
 	rng: Rng.Rng,
-	nextTick: number,
-	holdUntil: { [number]: number },
-	typeCursor: number,
-	requestCounter: number,
-	reviewCursor: number,
-	escortFor: number, -- cargo index an escort was already sent for
-}
-
-type BeaconInfo = {
-	id: string,
-	isCenter: boolean,
-	owner: number?,
-	enemyHp: number,
-	myHp: number,
-	enemyTypes: { [Types.UnitType]: number },
-	myTargeting: { [number]: boolean }, -- my squad ids heading to / holding this beacon
+	nextThink: number,
+	plan: { BuildingType },
+	planIndex: number,
+	counter: number,
+	workerTarget: number,
+	waveTarget: number?,
+	waveStartStrength: number,
+	waveSince: number,
+	defending: boolean,
+	lastOrderTick: number,
+	lastGoalX: number,
+	lastGoalZ: number,
+	towerSide: number,
 }
 
 local BotBrain = {}
 
-local NEAR = 12 -- extra radius around a ring for "forces near this point"
+local PLANS: { [Types.BotStyle]: { BuildingType } } = {
+	Rush = { "Barracks", "House", "Barracks", "House", "Stable", "House", "Forge", "Tower", "House" },
+	Boom = { "House", "Storehouse", "Barracks", "House", "Tower", "Forge", "House", "Stable", "Tower", "House" },
+	Control = { "Barracks", "Tower", "House", "Tower", "Forge", "House", "Stable", "Storehouse", "Tower", "House" },
+}
 
-local function dist(ax: number, az: number, bx: number, bz: number): number
-	local dx, dz = ax - bx, az - bz
-	return math.sqrt(dx * dx + dz * dz)
-end
+local WORKERS: { [Types.BotStyle]: number } = { Rush = 11, Boom = 20, Control = 15 }
+local WAVE_SIZE: { [Types.BotStyle]: number } = { Rush = 3, Boom = 8, Control = 6 }
+local WAVE_TICK: { [Types.BotStyle]: number } = { Rush = 1700, Boom = 4000, Control = 3000 }
 
-function BotBrain.new(seat: number, personality: Types.BotPersonality, seed: number, startTick: number): Brain
-	local rng = Rng.new(seed * 7919 + seat * 104729)
+function BotBrain.new(seatId: number, style: Types.BotStyle, seed: number, tick: number): Brain
 	return {
-		seat = seat,
-		personality = personality,
-		rng = rng,
-		nextTick = startTick + rng:int(RulesConfig.botDecisionMinTicks, RulesConfig.botDecisionMaxTicks),
-		holdUntil = {},
-		typeCursor = rng:int(1, 3),
-		requestCounter = 0,
-		reviewCursor = 0,
-		escortFor = 0,
+		seatId = seatId,
+		style = style,
+		rng = Rng.new(seed + seatId * 1013),
+		nextThink = tick + seatId * 3,
+		plan = PLANS[style],
+		planIndex = 1,
+		counter = 0,
+		workerTarget = WORKERS[style],
+		waveTarget = nil,
+		waveStartStrength = 0,
+		waveSince = 0,
+		defending = false,
+		lastOrderTick = -1000,
+		lastGoalX = 0,
+		lastGoalZ = 0,
+		towerSide = 1,
 	}
 end
 
-local function gather(sim: Sim, seatId: number): { [string]: BeaconInfo }
-	local infos: { [string]: BeaconInfo } = {}
-	for _, beacon in sim.beaconList do
-		local node = MapConfig.node(beacon.id)
-		local info: BeaconInfo = {
-			id = beacon.id,
-			isCenter = beacon.isCenter,
-			owner = beacon.owner,
-			enemyHp = 0,
-			myHp = 0,
-			enemyTypes = {},
-			myTargeting = {},
-		}
-		for _, squad in sim.squads do
-			local near = dist(squad.x, squad.z, node.x, node.z) <= beacon.radius + NEAR
-			if squad.seat == seatId then
-				if near then
-					info.myHp += squad.hp
-				end
-				if squad.mode == "MoveTo" and squad.targetNode == beacon.id then
-					info.myTargeting[squad.id] = true
-				end
-			elseif near then
-				info.enemyHp += squad.hp
-				info.enemyTypes[squad.unitType] = (info.enemyTypes[squad.unitType] or 0) + 1
-			end
-		end
-		infos[beacon.id] = info
-	end
-	return infos
+local function dist(ax: number, az: number, bx: number, bz: number): number
+	return math.sqrt((ax - bx) ^ 2 + (az - bz) ^ 2)
 end
 
-local function leaderSeat(sim: Sim): number?
-	local best: number? = nil
-	local bestScore = -1
-	for _, seat in sim.seats do
-		if seat.score > bestScore then
-			bestScore = seat.score
-			best = seat.seatId
-		elseif seat.score == bestScore then
-			best = nil -- no single leader
+local function requestId(brain: Brain): string
+	brain.counter += 1
+	return "bot" .. brain.seatId .. "-" .. brain.counter
+end
+
+local function strengthOf(units: { Unit }): number
+	local s = 0
+	for _, u in units do
+		local value = if u.unitType == "Ram" then 0.4 else 1
+		s += value * (0.4 + 0.6 * u.hp / u.maxHp)
+	end
+	return s
+end
+
+local function myUnits(sim: Sim, seatId: number): { Unit }
+	local list = {}
+	for _, u in sim.units do
+		if u.seat == seatId then
+			table.insert(list, u)
 		end
 	end
-	if bestScore <= 0 then
-		return nil
+	return list
+end
+
+local function ids(units: { Unit }): { number }
+	local list = {}
+	for _, u in units do
+		table.insert(list, u.id)
+	end
+	return list
+end
+
+local function countBuildings(sim: Sim, seatId: number, btype: BuildingType): (number, number)
+	local all, built = 0, 0
+	for _, b in sim.buildings do
+		if b.seat == seatId and b.btype == btype then
+			all += 1
+			if b.built then
+				built += 1
+			end
+		end
+	end
+	return all, built
+end
+
+-- Economy ---------------------------------------------------------------------------------
+
+local function manageWorkers(brain: Brain, sim: Sim, hall: Building)
+	local seat = sim.seats[brain.seatId]
+	local workers = 0
+	for _, w in sim.workers do
+		if w.seat == brain.seatId then
+			workers += 1
+		end
+	end
+	local queued = 0
+	for _, item in hall.queue do
+		if item.kind == "Worker" then
+			queued += 1
+		end
+	end
+	if workers + queued < brain.workerTarget and #hall.queue < 2 and seat.pop + 1 <= seat.popCap then
+		if seat.gold >= RulesConfig.workerGold then
+			MatchSim.train(sim, brain.seatId, hall.id, "Worker", requestId(brain))
+		end
+	end
+	-- Balance gold and wood by what is short. Military needs more gold, buildings wood.
+	local ratio = 0.45
+	if seat.gold < seat.wood * 0.6 then
+		ratio = 0.6
+	elseif seat.wood < seat.gold * 0.6 then
+		ratio = 0.3
+	end
+	local want = math.floor(workers * ratio + 0.5)
+	if want ~= seat.goldWorkers then
+		MatchSim.setGoldWorkers(sim, brain.seatId, want)
+	end
+end
+
+local function anchorFor(brain: Brain, sim: Sim, hall: Building, btype: BuildingType): (number, number)
+	local fx, fz = MapConfig.forwardOfSeat(brain.seatId)
+	local sx, sz = -fz, fx -- sideways
+	local r = brain.rng
+	if btype == "House" then
+		local side = (r:nextFloat() * 2 - 1) * 26
+		return hall.x - fx * 14 + sx * side, hall.z - fz * 14 + sz * side
+	elseif btype == "Tower" then
+		brain.towerSide = -brain.towerSide
+		return hall.x + fx * 34 + sx * 18 * brain.towerSide, hall.z + fz * 34 + sz * 18 * brain.towerSide
+	elseif btype == "Storehouse" then
+		-- Next to the nearest corner mine that still has gold.
+		local best, bestD = nil, math.huge
+		for _, mine in sim.world.mines do
+			if mine.expansion and mine.gold > 0 then
+				local d = dist(hall.x, hall.z, mine.x, mine.z)
+				if d < bestD then
+					best, bestD = mine, d
+				end
+			end
+		end
+		if best then
+			local d = math.max(1, bestD)
+			return best.x + (hall.x - best.x) / d * 12, best.z + (hall.z - best.z) / d * 12
+		end
+		return hall.x + fx * 30, hall.z + fz * 30
+	end
+	local side = (r:nextFloat() * 2 - 1) * 22
+	return hall.x + fx * 26 + sx * side, hall.z + fz * 26 + sz * side
+end
+
+local function tryBuild(brain: Brain, sim: Sim, hall: Building, btype: BuildingType): boolean
+	local seat = sim.seats[brain.seatId]
+	local stats = RulesConfig.buildings[btype]
+	if seat.gold < stats.gold or seat.wood < stats.wood then
+		return false
+	end
+	local x, z = anchorFor(brain, sim, hall, btype)
+	local cx, cz = Placement.findSpot(sim.world, sim.buildings :: any, brain.seatId, btype, x, z, 12)
+	if not cx or not cz then
+		return false
+	end
+	local ok = MatchSim.build(sim, brain.seatId, btype, cx, cz, requestId(brain))
+	return ok
+end
+
+local function manageBuildings(brain: Brain, sim: Sim, hall: Building)
+	local seat = sim.seats[brain.seatId]
+	-- Houses ahead of population.
+	local houses, housesBuilt = countBuildings(sim, brain.seatId, "House")
+	local housesPending = houses - housesBuilt
+	if seat.popCap < RulesConfig.maxPop and seat.popCap - seat.pop <= 4 and housesPending == 0 then
+		if tryBuild(brain, sim, hall, "House") then
+			return
+		end
+	end
+	local nextType = brain.plan[brain.planIndex]
+	if nextType then
+		local stats = RulesConfig.buildings[nextType]
+		if stats.requires then
+			local _, built = countBuildings(sim, brain.seatId, stats.requires)
+			if built == 0 then
+				return
+			end
+		end
+		-- Built, or rich but still not possible (no room): move on in the plan.
+		if tryBuild(brain, sim, hall, nextType) or (seat.wood > 400 and seat.gold > 300) then
+			brain.planIndex += 1
+		end
+		return
+	end
+	-- Plan finished: extra production and towers when rich.
+	if seat.wood > 300 and seat.gold > 200 then
+		local towers = countBuildings(sim, brain.seatId, "Tower")
+		if brain.style == "Control" and towers < 5 then
+			tryBuild(brain, sim, hall, "Tower")
+		else
+			local barracks = countBuildings(sim, brain.seatId, "Barracks")
+			if barracks < 3 then
+				tryBuild(brain, sim, hall, "Barracks")
+			end
+		end
+	end
+end
+
+local RESEARCH_ORDER: { Types.ResearchId } = { "Weapons1", "Armor1", "Masonry", "Weapons2", "Armor2" }
+
+local function manageResearch(brain: Brain, sim: Sim, hall: Building)
+	local seat = sim.seats[brain.seatId]
+	local reserve = if brain.style == "Boom" then 120 else 220
+	if not hall.research and seat.gold > reserve and seat.wood > reserve then
+		for _, rid in { "Axes", "Picks" } :: { Types.ResearchId } do
+			if not seat.upgrades[rid] then
+				MatchSim.research(sim, brain.seatId, hall.id, rid, requestId(brain))
+				break
+			end
+		end
+	end
+	if seat.gold < 260 or seat.wood < 200 then
+		return
+	end
+	for _, b in sim.buildings do
+		if b.seat == brain.seatId and b.btype == "Forge" and b.built and not b.research then
+			for _, rid in RESEARCH_ORDER do
+				local stats = RulesConfig.researches[rid]
+				if not seat.upgrades[rid] and (not stats.requires or seat.upgrades[stats.requires]) then
+					if MatchSim.research(sim, brain.seatId, b.id, rid, requestId(brain)) then
+						return
+					end
+				end
+			end
+		end
+	end
+end
+
+-- What to train: counter the most common enemy type nearby, else the style's taste.
+local function pickUnit(brain: Brain, sim: Sim, choices: { Types.TrainType }): Types.TrainType?
+	local hall = MatchSim.townHallOf(sim, brain.seatId)
+	local counts: { [string]: number } = {}
+	local best, bestN = nil, 0
+	for _, u in sim.units do
+		if u.seat ~= brain.seatId and hall and dist(u.x, u.z, hall.x, hall.z) < 260 then
+			counts[u.unitType] = (counts[u.unitType] or 0) + 1
+			if counts[u.unitType] > bestN then
+				best, bestN = u.unitType, counts[u.unitType]
+			end
+		end
+	end
+	if best then
+		local counter = RulesConfig.counteredBy[best :: Types.UnitType]
+		if table.find(choices, counter) and brain.rng:nextFloat() < 0.7 then
+			return counter
+		end
+	end
+	local taste: { [Types.BotStyle]: { Types.TrainType } } = {
+		Rush = { "Guard", "Rider", "Guard", "Ranger" },
+		Boom = { "Guard", "Ranger", "Rider", "Ranger" },
+		Control = { "Ranger", "Guard", "Ranger", "Rider" },
+	}
+	local list = taste[brain.style]
+	for _ = 1, 4 do
+		local kind = list[brain.rng:int(1, #list)]
+		if table.find(choices, kind) then
+			return kind
+		end
+	end
+	return choices[1]
+end
+
+local function manageArmy(brain: Brain, sim: Sim)
+	local seat = sim.seats[brain.seatId]
+	-- Keep some wood for the build plan in the early game.
+	local woodReserve = if brain.planIndex <= #brain.plan then 60 else 0
+	local rams = 0
+	for _, u in sim.units do
+		if u.seat == brain.seatId and u.unitType == "Ram" then
+			rams += 1
+		end
+	end
+	for _, b in sim.buildings do
+		if b.seat == brain.seatId and b.built and #b.queue < 2 then
+			local trains = RulesConfig.buildings[b.btype].trains
+			if #trains > 0 and trains[1] ~= "Worker" then
+				local kind: Types.TrainType?
+				if b.btype == "Forge" then
+					kind = if rams < 2 and brain.waveTarget ~= nil then "Ram" else nil
+				else
+					kind = pickUnit(brain, sim, trains)
+				end
+				if kind then
+					local gold, wood, pop = RulesConfig.trainCost(kind)
+					if seat.gold >= gold and seat.wood >= wood + woodReserve and seat.pop + pop <= seat.popCap then
+						MatchSim.train(sim, brain.seatId, b.id, kind, requestId(brain))
+					end
+				end
+			end
+		end
+	end
+end
+
+-- Military -------------------------------------------------------------------------------------
+
+local function order(brain: Brain, sim: Sim, units: { Unit }, kind: Types.OrderKind, target: MatchSim.OrderTarget?)
+	if #units == 0 then
+		return
+	end
+	MatchSim.issueOrder(sim, brain.seatId, ids(units), kind, target)
+	brain.lastOrderTick = sim.tick
+end
+
+local function threatNearCamp(brain: Brain, sim: Sim, hall: Building): (number?, number?, number)
+	local sx, sz, n = 0, 0, 0
+	for _, u in sim.units do
+		if u.seat ~= brain.seatId then
+			local near = dist(u.x, u.z, hall.x, hall.z) < 75
+			if not near then
+				for _, b in sim.buildings do
+					if b.seat == brain.seatId and dist(u.x, u.z, b.x, b.z) < 34 then
+						near = true
+						break
+					end
+				end
+			end
+			if near then
+				sx += u.x
+				sz += u.z
+				n += 1
+			end
+		end
+	end
+	if n == 0 then
+		return nil, nil, 0
+	end
+	return sx / n, sz / n, n
+end
+
+local function enemyStrength(sim: Sim, seatId: number): number
+	local s = strengthOf(myUnits(sim, seatId))
+	for _, b in sim.buildings do
+		if b.seat == seatId and b.btype == "Tower" and b.built then
+			s += 2
+		end
+	end
+	return s
+end
+
+local function chooseVictim(brain: Brain, sim: Sim): number?
+	local best, bestScore = nil, math.huge
+	for _, seat in sim.seats do
+		if seat.seatId ~= brain.seatId and seat.alive then
+			local neighbour = math.abs(seat.seatId - brain.seatId) % 2 == 1
+			local score = enemyStrength(sim, seat.seatId) + (if neighbour then 0 else 3)
+			if score < bestScore then
+				best, bestScore = seat.seatId, score
+			end
+		end
 	end
 	return best
 end
 
-local function targetValue(brain: Brain, sim: Sim, squad: Squad, info: BeaconInfo, leader: number?): number
-	local stats = RulesConfig.units[squad.unitType]
-	local cost = MatchSim.routeCost(squad, info.id)
-	if cost == math.huge then
-		return 0
-	end
-	local value = if info.isCenter then 2 else 1
-
-	if info.isCenter and sim.tick < RulesConfig.centerOpenTick then
-		local eta = cost / stats.speed
-		local waitSeconds = (RulesConfig.centerOpenTick - sim.tick) * RulesConfig.tickSeconds
-		if waitSeconds > eta + 8 then
-			value = 0.2 -- not worth standing in front of a locked center yet
-		end
-	end
-
-	if brain.personality == "Flanker" and not info.isCenter then
-		value *= 1.5
-	elseif brain.personality == "Centrist" and info.isCenter then
-		value *= 1.7
-	end
-
-	-- How much this point needs another squad.
-	local others = 0
-	for id in info.myTargeting do
-		if id ~= squad.id then
-			others += 1
-		end
-	end
-	if info.owner == brain.seat then
-		if info.enemyHp > 0 then
-			value *= 1.3 -- defend
-		elseif others >= 1 then
-			value *= 0.1
-		else
-			value *= 0.45
-		end
-	elseif info.owner == nil then
-		value *= 1.0
-	else
-		value *= 1.1
-		if brain.personality == "Raider" then
-			value *= 1.35
-		end
-		if leader and info.owner == leader then
-			value *= 1.35 -- slow down the leader
-		end
-	end
-
-	-- Threat versus what we would bring.
-	local ours = info.myHp + (if info.myTargeting[squad.id] then 0 else squad.hp)
-	if info.enemyHp > 0 then
-		local ratio = info.enemyHp / math.max(ours, 1)
-		if ratio > 1.6 then
-			value *= 0.35
-		elseif ratio > 1.0 then
-			value *= 0.7
-		end
-		if (info.enemyTypes[stats.counters] or 0) > 0 then
-			value *= 1.25
-		end
-		if (info.enemyTypes[RulesConfig.counteredBy[squad.unitType]] or 0) > 0 then
-			value *= 0.8
-		end
-		value *= 1 / (1 + 0.3 * others)
-	else
-		value *= 1 / (1 + 0.7 * others)
-	end
-
-	value /= 1 + cost / 120
-	if squad.mode == "MoveTo" and squad.targetNode == info.id then
-		value *= 1.2 -- stickiness
-	end
-	return value
-end
-
-local CARGO = RulesConfig.cargoTargetId
-
--- Value of going for the cargo. A cargo on the ground counts only if the squad can reach
--- it AND bring it home (at carrier speed) before it expires. An enemy carrier nearby is
--- worth intercepting.
-local function cargoValue(brain: Brain, sim: Sim, squad: Squad): number
+local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
+	local army = myUnits(sim, brain.seatId)
 	local cargo = sim.cargo
-	if not cargo then
-		return 0
-	end
-	local stats = RulesConfig.units[squad.unitType]
-	local cost = MatchSim.pointRouteCost(squad, cargo.x, cargo.z)
-	if cost == math.huge then
-		return 0
-	end
-	local raider = brain.personality == "Raider"
-	if cargo.carrier then
-		local carrier = sim.squadById[cargo.carrier]
-		if not carrier or carrier.seat == brain.seat or cost > 140 then
-			return 0
-		end
-		return (if raider then 1.5 else 1.0) / (1 + cost / 120)
-	end
-	local seat = sim.seats[brain.seat]
-	local nearest = Graph.nearestNode(cargo.x, cargo.z, brain.seat)
-	local node = MapConfig.node(nearest)
-	local homeDistance = dist(cargo.x, cargo.z, node.x, node.z) + Graph.distance(nearest, seat.baseId, brain.seat)
-	local toCargo = cost / stats.speed + RulesConfig.cargoPickupTicks * RulesConfig.tickSeconds
-	local home = homeDistance / (stats.speed * RulesConfig.carrierSpeedFactor)
-	local secondsLeft = (cargo.expireTick - sim.tick) * RulesConfig.tickSeconds
-	if toCargo + home + 4 > secondsLeft then
-		return 0
-	end
-	local value = if raider then 2.4 else 1.4
-	local others = 0
-	local enemyHp, myHp = 0, squad.hp
-	for _, other in sim.squads do
-		if other.seat == brain.seat then
-			if other.id ~= squad.id and other.mode == "MoveTo" and other.targetNode == CARGO then
-				others += 1
+	-- Our carrier goes home, whatever else happens.
+	local fighters: { Unit } = {}
+	for _, u in army do
+		if cargo and cargo.carrier == u.id then
+			if u.mode ~= "ReturnBase" then
+				order(brain, sim, { u }, "ReturnBase", nil)
 			end
-		elseif dist(other.x, other.z, cargo.x, cargo.z) <= 30 then
-			enemyHp += other.hp
+		else
+			table.insert(fighters, u)
 		end
 	end
-	if enemyHp > myHp * 1.5 then
-		value *= 0.4
-	end
-	value *= 1 / (1 + 0.8 * others)
-	value /= 1 + cost / 120
-	if squad.mode == "MoveTo" and squad.targetNode == CARGO then
-		value *= 1.2
-	end
-	return value
-end
-
-local function bestTarget(brain: Brain, sim: Sim, squad: Squad, infos: { [string]: BeaconInfo }): (string?, number)
-	local leader = leaderSeat(sim)
-	local bestId: string? = nil
-	local bestValue = cargoValue(brain, sim, squad) * (0.92 + brain.rng:nextFloat() * 0.16)
-	if bestValue > 0 then
-		bestId = CARGO
-	end
-	for _, id in MapConfig.beaconIds do
-		-- Small seeded jitter so equal routes do not always resolve the same way.
-		local value = targetValue(brain, sim, squad, infos[id], leader) * (0.92 + brain.rng:nextFloat() * 0.16)
-		if value > bestValue then
-			bestValue = value
-			bestId = id
-		end
-	end
-	return bestId, bestValue
-end
-
-local function order(brain: Brain, sim: Sim, squad: Squad, kind: Types.OrderKind, target: string?): boolean
-	local ok = MatchSim.issueOrder(sim, brain.seat, { squad.id }, kind, target)
-	if ok then
-		brain.holdUntil[squad.id] = sim.tick + RulesConfig.botMinHoldTicks
-	end
-	return ok
-end
-
-local function pickRecruitType(brain: Brain, infos: { [string]: BeaconInfo }): Types.UnitType
-	-- Counter the most common enemy type near the points this bot cares about.
-	local counts: { [Types.UnitType]: number } = {}
-	for _, info in infos do
-		local relevant = info.owner == brain.seat or next(info.myTargeting) ~= nil
-		if relevant then
-			for unitType, n in info.enemyTypes do
-				counts[unitType] = (counts[unitType] or 0) + n
-			end
-		end
-	end
-	local bestType: Types.UnitType? = nil
-	local bestCount = 0
-	for _, unitType in RulesConfig.unitOrder do
-		local n = counts[unitType] or 0
-		if n > bestCount then
-			bestCount = n
-			bestType = unitType
-		end
-	end
-	if bestType then
-		return RulesConfig.counteredBy[bestType]
-	end
-	-- Nothing visible: alternate types.
-	brain.typeCursor = brain.typeCursor % #RulesConfig.unitOrder + 1
-	return RulesConfig.unitOrder[brain.typeCursor]
-end
-
-local function enemyHpAround(sim: Sim, seatId: number, x: number, z: number, radius: number): (number, number)
-	local enemy, mine = 0, 0
-	for _, squad in sim.squads do
-		if dist(squad.x, squad.z, x, z) <= radius then
-			if squad.seat == seatId then
-				mine += squad.hp
-			else
-				enemy += squad.hp
-			end
-		end
-	end
-	return enemy, mine
-end
-
--- Called by the server every tick; acts only when the evaluation timer expires.
-function BotBrain.think(brain: Brain, sim: Sim)
-	if sim.phase ~= "Running" or sim.tick < brain.nextTick then
+	if #fighters == 0 then
 		return
 	end
-	brain.nextTick = sim.tick + brain.rng:int(RulesConfig.botDecisionMinTicks, RulesConfig.botDecisionMaxTicks)
+	local strength = strengthOf(fighters)
 
-	local seat = sim.seats[brain.seat]
-	local mine: { Squad } = {}
-	for _, squad in sim.squads do
-		if squad.seat == brain.seat then
-			table.insert(mine, squad)
-		end
-	end
-	local infos = gather(sim, brain.seat)
-
-	-- 0. Our squad carries the cargo: take it home; send the nearest other squad along.
-	local cargo = sim.cargo
-	if cargo and cargo.carrier then
-		local carrier = sim.squadById[cargo.carrier]
-		if carrier and carrier.seat == brain.seat then
-			if carrier.mode ~= "ReturnBase" then
-				if order(brain, sim, carrier, "ReturnBase", nil) then
-					return
-				end
-			elseif brain.escortFor ~= cargo.index then
-				brain.escortFor = cargo.index
-				local escort: Squad? = nil
-				local escortD = 40
-				for _, squad in mine do
-					if squad.id ~= carrier.id and squad.mode ~= "ReturnBase" then
-						local d = dist(squad.x, squad.z, carrier.x, carrier.z)
-						if d < escortD then
-							escort, escortD = squad, d
-						end
-					end
-				end
-				if escort and order(brain, sim, escort, "ReturnBase", nil) then
-					return
+	-- 1. Defend the camp.
+	local tx, tz, threats = threatNearCamp(brain, sim, hall)
+	if tx and tz and threats > 0 then
+		brain.defending = true
+		if sim.tick - brain.lastOrderTick >= 40 or dist(tx, tz, brain.lastGoalX, brain.lastGoalZ) > 20 then
+			brain.lastGoalX, brain.lastGoalZ = tx, tz
+			local defenders = {}
+			for _, u in fighters do
+				if u.unitType ~= "Ram" then
+					table.insert(defenders, u)
 				end
 			end
+			order(brain, sim, defenders, "MoveTo", { x = tx, z = tz })
 		end
+		return
+	end
+	if brain.defending then
+		brain.defending = false
+		brain.lastOrderTick = -1000
 	end
 
-	-- 1. Retreat a badly hurt squad that is outnumbered.
-	for _, squad in mine do
-		if squad.hp / squad.maxHp < 0.35 and squad.mode ~= "ReturnBase" then
-			local enemy, ours = enemyHpAround(sim, brain.seat, squad.x, squad.z, 30)
-			if enemy > ours * 1.3 then
-				local refuge: string? = nil
-				local refugeCost = math.huge
-				for _, id in MapConfig.beaconIds do
-					local info = infos[id]
-					if not info.isCenter and info.owner == brain.seat and info.enemyHp == 0 then
-						local cost = MatchSim.routeCost(squad, id)
-						if cost < refugeCost then
-							refugeCost = cost
-							refuge = id
-						end
-					end
-				end
-				if refuge and refuge ~= squad.targetNode then
-					if order(brain, sim, squad, "MoveTo", refuge) then
-						return
-					end
-				elseif not refuge then
-					if order(brain, sim, squad, "ReturnBase", nil) then
-						return
+	-- 2. An attack wave in progress.
+	if brain.waveTarget then
+		local victim = sim.seats[brain.waveTarget]
+		local victimHall = MatchSim.townHallOf(sim, brain.waveTarget)
+		if not victim.alive or not victimHall then
+			brain.waveTarget = nil
+		elseif strength < brain.waveStartStrength * 0.4 then
+			brain.waveTarget = nil
+			order(brain, sim, fighters, "ReturnBase", nil)
+			return
+		elseif sim.tick - brain.lastOrderTick >= 60 then
+			local rams, others = {}, {}
+			for _, u in fighters do
+				table.insert(if u.unitType == "Ram" then rams else others, u)
+			end
+			-- Rams go for the nearest tower, then the Town Hall.
+			local ramTarget: Building? = nil
+			local bestD = math.huge
+			for _, b in sim.buildings do
+				if b.seat == brain.waveTarget and (b.btype == "Tower" or b.btype == "TownHall") then
+					local d = dist(b.x, b.z, hall.x, hall.z) + (if b.btype == "TownHall" then 60 else 0)
+					if d < bestD then
+						ramTarget, bestD = b, d
 					end
 				end
 			end
+			if ramTarget then
+				order(brain, sim, rams, "Attack", { building = ramTarget.id })
+			end
+			order(brain, sim, others, "MoveTo", { x = victimHall.x, z = victimHall.z })
+			return
+		else
+			return
 		end
 	end
 
-	-- 2. Send idle squads (fresh recruits, squads back at camp) out.
-	for _, squad in mine do
-		-- There is no healing, so a squad that retreated to camp goes back out once its hold expires.
-		local idle = squad.mode == "Hold"
-			or (squad.mode == "ReturnBase" and not squad.moving and sim.tick >= (brain.holdUntil[squad.id] or 0))
-		if idle then
-			local target = bestTarget(brain, sim, squad, infos)
-			if target and order(brain, sim, squad, "MoveTo", target) then
-				return
-			end
+	-- 3. Start a wave?
+	local waveSize = WAVE_SIZE[brain.style]
+	if (#fighters >= waveSize and sim.tick >= WAVE_TICK[brain.style]) or #fighters >= 12 then
+		local victim = chooseVictim(brain, sim)
+		if victim and (brain.style ~= "Control" or strength > enemyStrength(sim, victim) * 1.3) then
+			brain.waveTarget = victim
+			brain.waveStartStrength = strength
+			brain.waveSince = sim.tick
+			brain.lastOrderTick = -1000
+			return
 		end
 	end
 
-	-- 3. Recruit when there is room.
-	local canRecruit = MatchSim.recruitState(sim, brain.seat)
-	if canRecruit then
-		local wanted = pickRecruitType(brain, infos)
-		local unitType: Types.UnitType? = nil
-		if seat.supplies >= RulesConfig.units[wanted].cost then
-			unitType = wanted
-		elseif #mine == 0 then
-			-- Without any army, take whatever is affordable now.
-			for _, candidate in RulesConfig.unitOrder do
-				if seat.supplies >= RulesConfig.units[candidate].cost then
-					unitType = candidate
-					break
-				end
-			end
-		end
-		if unitType then
-			brain.requestCounter += 1
-			local ok = MatchSim.recruit(sim, brain.seat, unitType, "bot-" .. brain.requestCounter)
-			if ok then
-				return
-			end
+	-- 4. Cargo on the ground: the nearest pair of squads fetch it.
+	if cargo and not cargo.carrier and sim.tick - brain.lastOrderTick >= 30 then
+		table.sort(fighters, function(a, b)
+			return dist(a.x, a.z, cargo.x, cargo.z) < dist(b.x, b.z, cargo.x, cargo.z)
+		end)
+		local pair = { fighters[1], fighters[2] }
+		local d = dist(fighters[1].x, fighters[1].z, cargo.x, cargo.z)
+		if d < 220 and fighters[1].targetTag ~= "CARGO" then
+			order(brain, sim, pair, "MoveTo", { id = RulesConfig.cargoTargetId })
+			return
 		end
 	end
 
-	-- 4. Review one squad per evaluation, round-robin.
-	if #mine > 0 then
-		brain.reviewCursor = brain.reviewCursor % #mine + 1
-		local squad = mine[brain.reviewCursor]
-		if sim.tick >= (brain.holdUntil[squad.id] or 0) and squad.mode ~= "ReturnBase" then
-			local target, value = bestTarget(brain, sim, squad, infos)
-			local current = 0
-			if squad.mode == "MoveTo" and squad.targetNode == CARGO then
-				current = cargoValue(brain, sim, squad)
-			elseif squad.mode == "MoveTo" and squad.targetNode and infos[squad.targetNode] then
-				current = targetValue(brain, sim, squad, infos[squad.targetNode], leaderSeat(sim))
-			end
-			if target and target ~= squad.targetNode and value > current * 1.3 then
-				order(brain, sim, squad, "MoveTo", target)
+	-- 5. Hold beacons: go for the nearest one we do not own.
+	if sim.tick - brain.lastOrderTick < 80 then
+		return
+	end
+	local best: string? = nil
+	local bestD = math.huge
+	for _, beacon in sim.beaconList do
+		if beacon.owner ~= brain.seatId and beacon.status ~= "Locked" then
+			local node = MapConfig.node(beacon.id)
+			local d = dist(node.x, node.z, hall.x, hall.z) + (if beacon.isCenter then 30 else 0)
+			if d < bestD then
+				best, bestD = beacon.id, d
 			end
 		end
 	end
+	local idle = {}
+	for _, u in fighters do
+		if u.arrived and u.unitType ~= "Ram" then
+			table.insert(idle, u)
+		end
+	end
+	-- Control keeps one squad at home.
+	if brain.style == "Control" and #idle > 1 then
+		table.remove(idle, 1)
+	end
+	if best and #idle >= (if brain.style == "Rush" then 1 else 2) then
+		order(brain, sim, idle, "MoveTo", { id = best })
+	end
+end
+
+function BotBrain.think(brain: Brain, sim: Sim)
+	if sim.phase ~= "Running" or sim.tick < brain.nextThink then
+		return
+	end
+	brain.nextThink = sim.tick + RulesConfig.botThinkTicks
+	local seat = sim.seats[brain.seatId]
+	if not seat.alive then
+		return
+	end
+	local hall = MatchSim.townHallOf(sim, brain.seatId)
+	if not hall then
+		return
+	end
+	manageWorkers(brain, sim, hall)
+	manageBuildings(brain, sim, hall)
+	manageResearch(brain, sim, hall)
+	manageArmy(brain, sim)
+	manageMilitary(brain, sim, hall)
 end
 
 return BotBrain

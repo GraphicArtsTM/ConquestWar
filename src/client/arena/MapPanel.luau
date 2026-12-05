@@ -1,9 +1,10 @@
 --!nonstrict
--- Simple arena map with two labelled modes.
---   Order:   tap a beacon, your own camp or the cargo to send the selected squads there;
---            tap one of your squads to select its card.
---   Inspect: tap anywhere (or a camp / squad) to move the camera there; the HUD then shows
---            "To commander". The map is rotated like the camera: your camp at the bottom.
+-- Arena map with two labelled modes. The map is rotated like the camera: your camp is
+-- at the bottom. It shows forests, rocks, water, gold mines, every building, squads,
+-- beacons, the cargo and your commander.
+--   Order:   a tap acts like a tap in the world (move there, attack an enemy building,
+--            capture a beacon, open your building); a tap on your squad selects it.
+--   Inspect: a tap moves the camera there; the HUD then shows "To commander".
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -23,15 +24,30 @@ local CameraController = require(script.Parent.CameraController)
 
 local MapPanel = {}
 
-local WORLD = MapConfig.arenaSize + 20 -- studs shown across the map
+local WORLD = MapConfig.arenaSize -- studs shown across the map
+local BLOCK = 2 -- cells per terrain block on the map
+local TERRAIN_COLORS = {
+	[1] = Color3.fromRGB(46, 96, 52),
+	[2] = Color3.fromRGB(128, 124, 118),
+	[3] = Color3.fromRGB(70, 130, 190),
+}
 
 local gui: ScreenGui
 local refs = {}
 local open = false
 local mode = "Order" -- "Order" | "Inspect"
-local nodeButtons: { [string]: any } = {}
-local squadDots: { [number]: any } = {}
-local onCargoTap: () -> () = function() end
+local terrainFrames: { Frame } = {}
+local terrainDirty = true
+local terrainBuiltAt = 0
+local terrainSize = 0
+local terrainForward = ""
+local beaconDots: { [string]: any } = {}
+local buildingDots: { [number]: Frame } = {}
+local squadDots: { [number]: Frame } = {}
+local mineDots: { [number]: Frame } = {}
+
+-- Set by the bootstrap: a tap on a world point, the same as tapping the world.
+MapPanel.onWorldTap = nil :: ((Vector3) -> ())?
 
 local function forward(): (number, number)
 	local seat = MatchStore.mySeat()
@@ -58,101 +74,140 @@ local function toWorld(px: number, py: number): (number, number)
 	return -fz * sx - fx * sy, fx * sx - fz * sy
 end
 
-local function act(kind: string, id: any, worldX: number?, worldZ: number?)
-	if mode == "Inspect" then
-		if worldX and worldZ then
-			CameraController.inspect(Vector3.new(worldX, 0, worldZ))
-			MapPanel.setOpen(false)
-		end
-		return
-	end
-	if kind == "node" then
-		local node = MapConfig.node(id)
-		if node.kind == "Base" then
-			if node.seat == MatchStore.mySeat() then
-				Controller.orderTo(id)
-			end
-		elseif node.kind ~= "Junction" then
-			Controller.orderTo(id)
-		end
-	elseif kind == "squad" then
-		Controller.selectSquadId(id)
-	elseif kind == "cargo" then
-		onCargoTap()
-	end
+-- Places an axis-aligned world rectangle (rotations are multiples of 90 degrees).
+local function placeRect(frame: GuiObject, x0: number, z0: number, x1: number, z1: number)
+	local ax, ay = toMap(x0, z0)
+	local bx, by = toMap(x1, z1)
+	frame.Position = UDim2.fromOffset(math.min(ax, bx), math.min(ay, by))
+	frame.Size = UDim2.fromOffset(math.max(1, math.abs(bx - ax)), math.max(1, math.abs(by - ay)))
 end
 
-local function circleButton(size: number, zIndex: number): TextButton
-	local button = Ui.make("TextButton", {
+local function placeAt(guiObject: GuiObject, x: number, z: number)
+	local px, py = toMap(x, z)
+	guiObject.Position = UDim2.fromOffset(px, py)
+end
+
+local function dot(size: number, zIndex: number, round: boolean): Frame
+	local frame = Ui.make("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Size = UDim2.fromOffset(size, size),
-		BackgroundColor3 = Ui.colors.panelLight,
-		AutoButtonColor = true,
-		Text = "",
-		FontFace = Ui.fontBold,
-		TextSize = 14,
-		TextColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
 		ZIndex = zIndex,
 		Parent = refs.area,
-	}) :: TextButton
-	Ui.corner(size).Parent = button
-	return button
+	}) :: Frame
+	if round then
+		Ui.corner(size).Parent = frame
+	end
+	return frame
 end
 
-local function buildStatic()
-	-- Roads
-	for _, edge in MapConfig.edges do
-		local road = Ui.make("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			BackgroundColor3 = Color3.fromRGB(206, 182, 136),
-			BorderSizePixel = 0,
-			ZIndex = 2,
-			Parent = refs.area,
-		})
-		nodeButtons["road:" .. edge.a .. edge.b] = { road = road, edge = edge }
+-- Terrain: blocks of BLOCK x BLOCK cells by majority, merged into horizontal runs.
+local function rebuildTerrain()
+	for _, frame in terrainFrames do
+		frame:Destroy()
 	end
-	for _, node in MapConfig.nodes do
-		local size = if node.kind == "Center"
-			then 46
-			elseif node.kind == "Beacon" then 38
-			elseif node.kind == "Base" then 40
-			else 10
-		local button = circleButton(size, if node.kind == "Junction" then 3 else 4)
-		if node.kind == "Junction" then
-			button.BackgroundColor3 = Color3.fromRGB(206, 182, 136)
-			button.Active = false
-			button.AutoButtonColor = false
-		end
-		if node.kind == "Base" then
-			button:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(0, 8)
-		end
-		local stroke = Ui.stroke(Color3.new(1, 1, 1), 3, 0.2)
-		stroke.Parent = button
-		local id = node.id
-		button.Activated:Connect(function()
-			act("node", id, node.x, node.z)
-		end)
-		nodeButtons[id] = { button = button, stroke = stroke, node = node }
+	terrainFrames = {}
+	local world = MatchStore.world
+	if not world then
+		return
 	end
-	refs.cargo = circleButton(34, 6)
-	refs.cargo.Text = "💎"
-	refs.cargo.TextSize = 20
-	refs.cargo.BackgroundColor3 = Color3.fromRGB(20, 70, 90)
-	refs.cargo.Activated:Connect(function()
-		local pos = MatchStore.state and MatchStore.state.cargo
-		act("cargo", nil, pos and pos.x, pos and pos.z)
-	end)
-	refs.commander = Ui.make("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Size = UDim2.fromOffset(16, 16),
-		BackgroundColor3 = Color3.new(1, 1, 1),
-		ZIndex = 7,
-		Parent = refs.area,
-	}, { Ui.corner(8) })
+	local W = world.w
+	local blocks = W // BLOCK
+	local c = MapConfig.cellSize
+	local half = MapConfig.halfSize
+	local function blockType(bx: number, bz: number): number
+		local counts = { 0, 0, 0 }
+		for z = bz * BLOCK, bz * BLOCK + BLOCK - 1 do
+			for x = bx * BLOCK, bx * BLOCK + BLOCK - 1 do
+				local t = world.terrain[z * W + x + 1]
+				if t > 0 then
+					counts[t] += 1
+				end
+			end
+		end
+		local best, bestCount = 0, BLOCK * BLOCK // 2 - 1
+		for t = 1, 3 do
+			if counts[t] > bestCount then
+				best, bestCount = t, counts[t]
+			end
+		end
+		return best
+	end
+	for bz = 0, blocks - 1 do
+		local runStart, runType = nil, 0
+		for bx = 0, blocks do
+			local t = if bx < blocks then blockType(bx, bz) else 0
+			if t ~= runType then
+				if runStart and runType > 0 then
+					local frame = Ui.make("Frame", {
+						BackgroundColor3 = TERRAIN_COLORS[runType],
+						BorderSizePixel = 0,
+						ZIndex = 2,
+						Parent = refs.area,
+					}) :: Frame
+					placeRect(
+						frame,
+						-half + runStart * BLOCK * c,
+						-half + bz * BLOCK * c,
+						-half + bx * BLOCK * c,
+						-half + (bz + 1) * BLOCK * c
+					)
+					table.insert(terrainFrames, frame)
+				end
+				runStart, runType = bx, t
+			end
+		end
+	end
+	terrainDirty = false
+	terrainBuiltAt = os.clock()
+	terrainSize = refs.area.AbsoluteSize.X
+	local fx, fz = forward()
+	terrainForward = fx .. ":" .. fz
 end
 
-function MapPanel.start(cargoTap: () -> ())
-	onCargoTap = cargoTap
+local function tapAt(px: number, py: number)
+	local x, z = toWorld(px, py)
+	if mode == "Inspect" then
+		CameraController.inspect(Vector3.new(x, 0, z))
+		MapPanel.setOpen(false)
+		return
+	end
+	-- Own squads are tiny on the map: pick them with a finger-sized radius.
+	local best, bestD = nil, 12
+	for _, squad in MatchStore.mySquads() do
+		local sx, sy = toMap(squad.x, squad.z)
+		local d = math.sqrt((sx - px) ^ 2 + (sy - py) ^ 2)
+		if d < bestD then
+			best, bestD = squad, d
+		end
+	end
+	if best then
+		Controller.selectSquad(best.id)
+		return
+	end
+	-- Beacons: a generous radius too.
+	for _, id in MapConfig.beaconIds do
+		local node = MapConfig.node(id)
+		local bx, by = toMap(node.x, node.z)
+		if math.sqrt((bx - px) ^ 2 + (by - py) ^ 2) < 18 then
+			Controller.orderTo(id)
+			return
+		end
+	end
+	local cargo = MatchStore.state and MatchStore.state.cargo
+	if cargo and not cargo.carrier then
+		local cx, cy = toMap(cargo.x, cargo.z)
+		if math.sqrt((cx - px) ^ 2 + (cy - py) ^ 2) < 16 then
+			Controller.orderTo(RulesConfig.cargoTargetId)
+			return
+		end
+	end
+	if MapPanel.onWorldTap then
+		MapPanel.onWorldTap(Vector3.new(x, 0, z))
+	end
+end
+
+function MapPanel.start()
 	gui = Ui.screen("FB_Map", 8, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	gui.Enabled = false
 	local panel = Ui.make("Frame", {
@@ -201,7 +256,32 @@ function MapPanel.start(cargoTap: () -> ())
 		TextColor3 = Ui.colors.textDim,
 		Parent = panel,
 	})
-	buildStatic()
+	for _, id in MapConfig.beaconIds do
+		local node = MapConfig.node(id)
+		local frame = dot(if node.kind == "Center" then 26 else 20, 6, true)
+		local stroke = Ui.stroke(Color3.new(1, 1, 1), 2, 0.1)
+		stroke.Parent = frame
+		local label = Ui.label({
+			Size = UDim2.fromScale(1, 1),
+			TextSize = 11,
+			FontFace = Ui.fontBold,
+			ZIndex = 7,
+			Parent = frame,
+		})
+		beaconDots[id] = { frame = frame, stroke = stroke, label = label, node = node }
+	end
+	refs.cargo = dot(18, 9, true)
+	refs.cargo.BackgroundColor3 = Color3.fromRGB(120, 230, 255)
+	refs.commander = dot(12, 10, true)
+	refs.commander.BackgroundColor3 = Color3.new(1, 1, 1)
+	refs.view = Ui.make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Size = UDim2.fromOffset(40, 30),
+		BackgroundTransparency = 1,
+		ZIndex = 11,
+		Parent = refs.area,
+	})
+	Ui.stroke(Color3.new(1, 1, 1), 1.5, 0.3).Parent = refs.view
 
 	refs.orderMode.Activated:Connect(function()
 		mode = "Order"
@@ -212,15 +292,19 @@ function MapPanel.start(cargoTap: () -> ())
 	refs.close.Activated:Connect(function()
 		MapPanel.setOpen(false)
 	end)
-	-- A tap on empty map area: only Inspect mode reacts (never sends an order).
 	refs.area.InputBegan:Connect(function(input)
 		local t = input.UserInputType
-		if mode ~= "Inspect" or (t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch) then
+		if t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then
 			return
 		end
 		local rel = Vector2.new(input.Position.X, input.Position.Y) - refs.area.AbsolutePosition
-		local x, z = toWorld(rel.X, rel.Y)
-		act("ground", nil, x, z)
+		tapAt(rel.X, rel.Y)
+	end)
+	MatchStore.worldChanged:connect(function()
+		terrainDirty = true
+	end)
+	MatchStore.treesCut:connect(function()
+		terrainDirty = true
 	end)
 end
 
@@ -239,14 +323,18 @@ function MapPanel.isOpen(): boolean
 	return open
 end
 
-local function placeAt(guiObject: GuiObject, x: number, z: number)
-	local px, py = toMap(x, z)
-	guiObject.Position = UDim2.fromOffset(px, py)
+local function syncDots(map: { [number]: Frame }, seen: { [number]: boolean })
+	for id, frame in map do
+		if not seen[id] then
+			frame:Destroy()
+			map[id] = nil
+		end
+	end
 end
 
 function MapPanel.update()
 	local state = MatchStore.state
-	local running = state ~= nil and state.phase == "Running" and MatchStore.mySeat() ~= nil
+	local running = state ~= nil and state.phase == "Running"
 	if not running then
 		open = false
 	end
@@ -256,7 +344,7 @@ function MapPanel.update()
 	end
 	-- Fit the panel into the screen (phones in landscape are short).
 	local viewport = Workspace.CurrentCamera.ViewportSize
-	local side = math.clamp(viewport.Y - 150, 220, 460)
+	local side = math.clamp(viewport.Y - 150, 220, 520)
 	refs.panel.Size = UDim2.fromOffset(math.max(side, 360), side + 82)
 
 	refs.title.Text = Lang.t("map.button")
@@ -266,84 +354,94 @@ function MapPanel.update()
 	refs.inspectMode.BackgroundColor3 = if mode == "Inspect" then Color3.fromRGB(70, 110, 170) else Ui.colors.panelLight
 	refs.hint.Text = Lang.t(if mode == "Order" then "map.hintOrder" else "map.hintInspect")
 
+	local fx, fz = forward()
 	local size = refs.area.AbsoluteSize.X
-	local scale = size / WORLD
-	for key, entry in nodeButtons do
-		if entry.road then
-			local a, b = MapConfig.node(entry.edge.a), MapConfig.node(entry.edge.b)
-			local ax, ay = toMap(a.x, a.z)
-			local bx, by = toMap(b.x, b.z)
-			local length = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
-			entry.road.Position = UDim2.fromOffset((ax + bx) / 2, (ay + by) / 2)
-			entry.road.Size = UDim2.fromOffset(length, math.max(3, MapConfig.roadWidth * scale * 0.6))
-			entry.road.Rotation = math.deg(math.atan2(by - ay, bx - ax))
-		else
-			local node = entry.node
-			placeAt(entry.button, node.x, node.z)
-			if node.kind == "Base" then
-				local seat = MatchStore.seat(node.seat)
-				entry.button.BackgroundColor3 = Ui.sideColor(seat and seat.side)
-				entry.button.Text = Ui.sideSymbol(seat and seat.side)
-				entry.stroke.Transparency = if node.seat == MatchStore.mySeat() then 0 else 0.7
-			elseif node.kind ~= "Junction" then
-				local beacon = MatchStore.beacon(key)
-				local owner = beacon and MatchStore.seat(beacon.owner)
-				entry.button.BackgroundColor3 = if owner then Ui.sideColor(owner.side) else Ui.colors.panelLight
-				entry.button.Text = if beacon and beacon.status == "Locked"
-					then "🔒"
-					else "+" .. (if node.kind == "Center"
-						then RulesConfig.centerBeaconPoints
-						else RulesConfig.sideBeaconPoints)
-				local contested = beacon and beacon.status == "Contested"
-				entry.stroke.Color = if contested
-					then (if math.sin(os.clock() * 10) > 0 then Ui.colors.contested else Color3.new(1, 1, 1))
-					elseif beacon and beacon.status == "Capturing" then Ui.colors.accent
-					else Color3.new(1, 1, 1)
-			end
-		end
+	if
+		size > 0
+		and (
+			math.abs(size - terrainSize) > 1
+			or terrainForward ~= fx .. ":" .. fz
+			or (terrainDirty and os.clock() - terrainBuiltAt > 3)
+		)
+	then
+		rebuildTerrain()
 	end
+	local scale = size / WORLD
+	local mine = MatchStore.mySeat()
+
+	for id, entry in beaconDots do
+		placeAt(entry.frame, entry.node.x, entry.node.z)
+		local beacon = MatchStore.beacon(id)
+		local owner = beacon and MatchStore.seat(beacon.owner)
+		entry.frame.BackgroundColor3 = if owner then Ui.sideColor(owner.side) else Color3.fromRGB(230, 225, 210)
+		entry.label.Text = if beacon and beacon.status == "Locked" then "🔒" else "⚑"
+		local contested = beacon and beacon.status == "Contested"
+		entry.stroke.Color = if contested
+			then (if math.sin(os.clock() * 10) > 0 then Ui.colors.contested else Color3.new(1, 1, 1))
+			elseif beacon and beacon.status == "Capturing" then Ui.colors.accent
+			else Color3.new(0, 0, 0)
+	end
+
+	-- Mines
+	local world = MatchStore.world
+	if world then
+		local seen = {}
+		for _, m in world.mines do
+			seen[m.id] = true
+			local frame = mineDots[m.id]
+			if not frame then
+				frame = dot(math.max(5, m.size * MapConfig.cellSize * scale), 4, false)
+				frame.BackgroundColor3 = Color3.fromRGB(246, 200, 64)
+				mineDots[m.id] = frame
+			end
+			placeAt(frame, m.x, m.z)
+			local gold = MatchStore.mineGold(m.id)
+			frame.BackgroundTransparency = if gold == 0 then 0.7 else 0
+		end
+		syncDots(mineDots, seen)
+	end
+
+	-- Buildings
+	local seenB = {}
+	local c = MapConfig.cellSize
+	for _, b in state.buildings do
+		seenB[b.id] = true
+		local frame = buildingDots[b.id]
+		if not frame then
+			frame = Ui.make("Frame", { BorderSizePixel = 0, ZIndex = 5, Parent = refs.area }) :: Frame
+			local seat = MatchStore.seat(b.seat)
+			frame.BackgroundColor3 = Ui.sideColor(seat and seat.side)
+			if b.btype == "TownHall" then
+				Ui.stroke(Color3.new(1, 1, 1), 2, 0).Parent = frame
+			end
+			buildingDots[b.id] = frame
+		end
+		local s = RulesConfig.buildings[b.btype].size
+		local x0, z0 = -MapConfig.halfSize + b.cx * c, -MapConfig.halfSize + b.cz * c
+		placeRect(frame, x0, z0, x0 + s * c, z0 + s * c)
+		frame.BackgroundTransparency = if b.built then 0 else 0.5
+	end
+	syncDots(buildingDots, seenB)
 
 	-- Squads
-	local seen = {}
-	local mine = MatchStore.mySeat()
+	local seenS = {}
 	for _, squad in state.squads do
-		seen[squad.id] = true
-		local dot = squadDots[squad.id]
-		if not dot then
+		seenS[squad.id] = true
+		local frame = squadDots[squad.id]
+		if not frame then
 			local own = squad.seat == mine
-			local button = circleButton(if own then 22 else 14, 5)
+			frame = dot(if own then 9 else 7, 8, true)
 			local seat = MatchStore.seat(squad.seat)
-			button.BackgroundColor3 = Ui.sideColor(seat and seat.side)
-			button.Text = if own then tostring(squad.slot) else ""
-			button.TextSize = 13
-			local stroke = Ui.stroke(Color3.new(1, 1, 1), 2, if own then 0 else 0.5)
-			stroke.Parent = button
-			local id = squad.id
-			button.Activated:Connect(function()
-				local current = nil
-				for _, s in MatchStore.state.squads do
-					if s.id == id then
-						current = s
-					end
-				end
-				if current then
-					act(if current.seat == MatchStore.mySeat() then "squad" else "enemy", id, current.x, current.z)
-				end
-			end)
-			dot = { button = button }
-			squadDots[squad.id] = dot
+			frame.BackgroundColor3 = Ui.sideColor(seat and seat.side)
+			Ui.stroke(if own then Color3.new(1, 1, 1) else Color3.new(0, 0, 0), 1.5, 0).Parent = frame
+			squadDots[squad.id] = frame
 		end
 		local x, z = MatchStore.squadPose(squad.id)
-		placeAt(dot.button, x or squad.x, z or squad.z)
+		placeAt(frame, x or squad.x, z or squad.z)
 	end
-	for id, dot in squadDots do
-		if not seen[id] then
-			dot.button:Destroy()
-			squadDots[id] = nil
-		end
-	end
+	syncDots(squadDots, seenS)
 
-	-- Cargo and commander
+	-- Cargo, commander and the camera view
 	local cargo = state.cargo
 	refs.cargo.Visible = cargo ~= nil
 	if cargo then
@@ -360,13 +458,17 @@ function MapPanel.update()
 	if root then
 		placeAt(refs.commander, root.Position.X, root.Position.Z)
 	end
+	local camera = Workspace.CurrentCamera
+	local focus = camera.Focus.Position
+	placeAt(refs.view, focus.X, focus.Z)
+	refs.view.Size = UDim2.fromOffset(120 * scale, 80 * scale)
 end
 
 function MapPanel.clear()
-	for id, dot in squadDots do
-		dot.button:Destroy()
-		squadDots[id] = nil
-	end
+	syncDots(squadDots, {})
+	syncDots(buildingDots, {})
+	syncDots(mineDots, {})
+	terrainDirty = true
 	open = false
 end
 

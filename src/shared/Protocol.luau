@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 1
+Protocol.version = 2
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -15,8 +15,12 @@ Protocol.C2S = {
 	CancelQueue = "CancelQueue", -- { requestId }
 	RequestRejoin = "RequestRejoin", -- { requestId }
 	ReturnToMenu = "ReturnToMenu", -- { }
-	IssueOrder = "IssueOrder", -- { matchId, requestId, kind, squadIds, targetId? }
-	Recruit = "Recruit", -- { matchId, requestId, unitType }
+	IssueOrder = "IssueOrder", -- { matchId, requestId, kind, squadIds, targetId?, x?, z?, buildingId? }
+	Build = "Build", -- { matchId, requestId, btype, cx, cz }
+	Train = "Train", -- { matchId, requestId, buildingId, kind }
+	CancelTrain = "CancelTrain", -- { matchId, requestId, buildingId }
+	Research = "Research", -- { matchId, requestId, buildingId, research }
+	SetGoldWorkers = "SetGoldWorkers", -- { matchId, requestId, count }
 	LeaveMatch = "LeaveMatch", -- { matchId, confirmed = true }
 }
 
@@ -24,7 +28,7 @@ Protocol.C2S = {
 Protocol.S2C = {
 	LobbyState = "LobbyState", -- NetLobbyState
 	Snapshot = "Snapshot", -- NetSnapshot
-	State = "State", -- NetState, ~10 Hz
+	State = "State", -- NetCodec-packed NetState, ~10 Hz
 	Events = "Events", -- { matchId, events = { SimEvent } }
 	CommandResult = "CommandResult", -- { requestId, ok, err?, ... }
 	Results = "Results", -- NetResults
@@ -32,5 +36,6 @@ Protocol.S2C = {
 
 Protocol.maxRequestIdLength = 40
 Protocol.maxTargetIdLength = 16
+Protocol.maxOrderUnits = 40
 
 return Protocol

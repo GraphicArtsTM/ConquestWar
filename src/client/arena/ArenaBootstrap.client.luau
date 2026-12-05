@@ -8,7 +8,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
-local MapConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MapConfig"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local MapConfig = require(Shared:WaitForChild("MapConfig"))
+local NetCodec = require(Shared:WaitForChild("NetCodec"))
+local Protocol = require(Shared:WaitForChild("Protocol"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -19,6 +22,10 @@ local ClientNet = require(Arena:WaitForChild("ClientNet"))
 local MatchStore = require(Arena:WaitForChild("MatchStore"))
 local CameraController = require(Arena:WaitForChild("CameraController"))
 local SquadView = require(Arena:WaitForChild("SquadView"))
+local WorldView = require(Arena:WaitForChild("WorldView"))
+local BuildingView = require(Arena:WaitForChild("BuildingView"))
+local WorkerView = require(Arena:WaitForChild("WorkerView"))
+local BuildMode = require(Arena:WaitForChild("BuildMode"))
 local BeaconView = require(Arena:WaitForChild("BeaconView"))
 local RouteView = require(Arena:WaitForChild("RouteView"))
 local CargoView = require(Arena:WaitForChild("CargoView"))
@@ -34,11 +41,11 @@ local ResultsScreen = require(Arena:WaitForChild("ResultsScreen"))
 local S2C, C2S = ClientNet.S2C, ClientNet.C2S
 local player = Players.LocalPlayer
 
--- A tap on the cargo marker: my own carrier selects its card, otherwise send squads there.
+-- A tap on the cargo marker: my own carrier is selected, otherwise send the army there.
 local function onCargoTap()
 	local carrier = CargoView.myCarrier()
 	if carrier then
-		Controller.selectSquadId(carrier)
+		Controller.selectSquad(carrier)
 	else
 		Controller.orderTo("CARGO")
 	end
@@ -47,6 +54,9 @@ end
 -- Clean the views between matches (server match <-> tutorial).
 local function resetViews()
 	SquadView.clear()
+	BuildingView.clear()
+	WorkerView.clear()
+	Fx.clear()
 	RouteView.clear()
 	MapPanel.clear()
 	Hud.reset()
@@ -63,12 +73,20 @@ end
 
 -- Views ------------------------------------------------------------------------------------
 CameraController.start()
+WorldView.start()
+BuildingView.start()
+WorkerView.start()
+BuildMode.start()
 SquadView.start()
 BeaconView.start(Controller.orderTo)
 RouteView.start()
 CargoView.start(onCargoTap)
 Fx.start()
-MapPanel.start(onCargoTap)
+MapPanel.start()
+MapPanel.onWorldTap = function(point: Vector3)
+	MapPanel.setOpen(false)
+	InputController.tapPoint(point)
+end
 Hud.start()
 MenuScreen.start({
 	training = startTraining,
@@ -83,6 +101,7 @@ TutorialRunner.init()
 -- Every event source (server or the local training sim) goes through the store.
 MatchStore.eventsReceived:connect(function(events)
 	SquadView.onEvents(events)
+	BuildingView.onEvents(events)
 	BeaconView.onEvents(events)
 	Hud.onEvents(events)
 	Fx.onEvents(events)
@@ -99,7 +118,7 @@ TutorialRunner.finished = function(outcome: string)
 	end
 	CameraController.recenter()
 	-- Resync with the server: lobby state and a running match (as a spectator).
-	ClientNet.send(C2S.ClientReady, { protocol = 1 })
+	ClientNet.send(C2S.ClientReady, { protocol = Protocol.version })
 	if outcome == "battle" then
 		ClientNet.request(C2S.RequestQueue, {}, function() end)
 	end
@@ -121,10 +140,22 @@ commanderRing.Parent = Workspace
 
 -- Network ----------------------------------------------------------------------------------
 -- While the training runs locally, server match messages are ignored (lobby still updates).
+-- Packed fields (buffers) become plain tables before the store sees them.
+local function decodeSnapshot(snapshot)
+	if typeof(snapshot.state) == "table" and snapshot.state.sq ~= nil then
+		snapshot.state = NetCodec.decode(snapshot.state)
+	end
+	if typeof(snapshot.goneTrees) == "buffer" then
+		snapshot.goneTrees = NetCodec.decodeCells(snapshot.goneTrees)
+	end
+	return snapshot
+end
+
 ClientNet.on(S2C.Snapshot, function(snapshot)
-	if MatchStore.localMode then
+	if MatchStore.localMode or typeof(snapshot) ~= "table" then
 		return
 	end
+	snapshot = decodeSnapshot(snapshot)
 	local isNew = MatchStore.matchId() ~= snapshot.matchId
 	MatchStore.applySnapshot(snapshot)
 	if isNew then
@@ -147,7 +178,7 @@ ClientNet.on(S2C.State, function(state)
 			ClientNet.send(C2S.RequestSnapshot, { matchId = state.matchId })
 			return
 		end
-		MatchStore.applyState(state)
+		MatchStore.applyState(NetCodec.decode(state))
 	end
 end)
 
@@ -155,7 +186,7 @@ ClientNet.on(S2C.Events, function(payload)
 	if MatchStore.localMode or typeof(payload) ~= "table" or payload.matchId ~= MatchStore.matchId() then
 		return
 	end
-	MatchStore.eventsReceived:fire(payload.events)
+	MatchStore.applyEvents(payload.events)
 end)
 
 ClientNet.on(S2C.Results, function(results)
@@ -176,11 +207,16 @@ Lang.changed:connect(function()
 	-- Texts are refreshed every frame by the views; nothing else to rebuild.
 end)
 
-ClientNet.send(C2S.ClientReady, { protocol = 1 })
+ClientNet.send(C2S.ClientReady, { protocol = Protocol.version })
 
 -- Frame loop -------------------------------------------------------------------------------
 RunService.RenderStepped:Connect(function(dt)
+	WorldView.update(dt)
+	BuildingView.update(dt)
+	WorkerView.update(dt)
 	SquadView.update(dt)
+	Fx.update(dt)
+	BuildMode.update()
 	BeaconView.update(dt)
 	RouteView.update()
 	CargoView.update(dt)

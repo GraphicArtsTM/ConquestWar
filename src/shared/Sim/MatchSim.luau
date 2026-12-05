@@ -1,53 +1,80 @@
 --!strict
--- Authoritative Four Banners match simulation. Pure Luau: no Roblox APIs, so the same
--- code runs on the arena server and in the headless tests (tests/run.luau).
+-- Authoritative Four Banners match simulation (strategy layer). Pure Luau: no Roblox
+-- APIs, so the same code runs on the arena server, in the client tutorial and in the
+-- headless tests (tests/run.luau).
 --
--- Fixed step of 0.1 s. Order inside one step (GDD section 10):
---   1. finished recruits and the one-time recovery squad
---   2. movement (including follow re-planning)
---   3. pick ready attacks from one shared snapshot
---   4. apply all damage at once, remove the fallen
---   5. cargo (expiry before delivery, then pickup) and beacons (capture / contest)
---   6. supplies and influence on payout ticks
---   7. finish after tick 3900 (the final payout is part of the result)
--- Commands from humans and bots go through the same issueOrder / recruit functions.
+-- Fixed step of 0.1 s. Order inside one step:
+--   1. construction, training queues and research
+--   2. workers (find work, walk, gather, carry home)
+--   3. squads (orders, engagement, movement)
+--   4. combat: pick attacks from one snapshot, apply all damage at once, remove the fallen
+--      (a fallen Town Hall eliminates its seat)
+--   5. cargo, beacons, payouts (gold + influence every 10 s)
+--   6. bookkeeping (population), finish at 12:00 or when one seat is left
+-- Humans and bots use the same command functions (issueOrder, build, train, research,
+-- setGoldWorkers).
 
 local Types = require("../Types")
 local RulesConfig = require("../RulesConfig")
 local MapConfig = require("../MapConfig")
-local Graph = require("./Graph")
+local Grid = require("./Grid")
+local WorldGen = require("./WorldGen")
+local Placement = require("./Placement")
 local Ranking = require("./Ranking")
 
-type Squad = Types.Squad
+type Unit = Types.Unit
+type Worker = Types.Worker
+type Building = Types.Building
 type Seat = Types.Seat
 type Beacon = Types.Beacon
-type Waypoint = Types.Waypoint
+type Point = Types.Point
 type UnitType = Types.UnitType
+type World = Types.World
+type CommandReply = Types.CommandReply
 
 export type Sim = {
 	matchId: string,
 	seed: number,
 	tick: number,
 	phase: Types.SimPhase,
+	world: World,
 	seats: { Seat },
-	squads: { Squad }, -- alive squads, ascending id
-	squadById: { [number]: Squad },
-	squadOwner: { [number]: number }, -- every squad id ever issued -> seat
+	units: { Unit }, -- alive squads, ascending id
+	unitById: { [number]: Unit },
+	workers: { Worker },
+	workerById: { [number]: Worker },
+	buildings: { Building },
+	buildingById: { [number]: Building },
+	owner: { [number]: number }, -- every entity id ever issued -> seat
+	nextId: number,
 	beacons: { [string]: Beacon },
 	beaconList: { Beacon },
-	nextSquadId: number,
+	mineById: { [number]: Types.Mine },
+	mineWorkers: { [number]: number },
+	treeReserve: { [number]: number },
+	cutThisTick: { number },
+	goneTrees: { number },
 	events: { Types.SimEvent },
 	result: Types.MatchResult?,
 	cargo: Types.Cargo?,
-	cargoCount: number, -- cargo events already spawned
-	recruitTicks: number, -- RulesConfig.recruitTicks, shorter in the tutorial
+	cargoCount: number,
+	speed: number, -- construction / training speed (tutorial: faster)
+	blockRev: number, -- grows whenever a building appears or disappears
+}
+
+export type OrderTarget = {
+	id: string?, -- beacon id, own base id or "CARGO"
+	x: number?,
+	z: number?,
+	building: number?,
 }
 
 local MatchSim = {}
 
 local INF = math.huge
 local TICK = RulesConfig.tickSeconds
-local MAX_REPLIES = 32
+local MAX_REPLIES = 48
+local MAX_ORDER_UNITS = 40
 
 local function dist(ax: number, az: number, bx: number, bz: number): number
 	local dx, dz = ax - bx, az - bz
@@ -65,12 +92,16 @@ local function newStats(): Types.SeatStats
 		sidePoints = 0,
 		centerPayouts = 0,
 		sideBeaconsLastPayout = 0,
-		recruits = 0,
+		gathered = 0,
+		built = 0,
+		trained = 0,
+		kills = 0,
+		razed = 0,
+		deliveries = 0,
+		pickups = 0,
 		usefulOrders = 0,
 		usefulMinutes = {},
 		controlTicks = 0,
-		deliveries = 0,
-		pickups = 0,
 	}
 end
 
@@ -79,293 +110,312 @@ local function markUseful(sim: Sim, seat: Seat)
 	seat.stats.usefulMinutes[math.floor(sim.tick / 600)] = true
 end
 
--- Squads ------------------------------------------------------------------------
-
-local function forceCount(sim: Sim, seat: Seat): number
-	local n = if seat.recruit then 1 else 0
-	for _, squad in sim.squads do
-		if squad.seat == seat.seatId and squad.alive then
-			n += 1
-		end
-	end
-	return n
+local function newId(sim: Sim, seatId: number): number
+	local id = sim.nextId
+	sim.nextId += 1
+	sim.owner[id] = seatId
+	return id
 end
 
-local function freeSlot(sim: Sim, seat: Seat): number?
-	local used: { [number]: boolean } = {}
-	for _, squad in sim.squads do
-		if squad.seat == seat.seatId and squad.alive then
-			used[squad.slot] = true
-		end
-	end
-	if seat.recruit then
-		used[seat.recruit.slot] = true
-	end
-	for slot = 1, RulesConfig.maxSquads do
-		if not used[slot] then
-			return slot
-		end
-	end
-	return nil
+local function clampToArena(x: number, z: number): (number, number)
+	local h = MapConfig.halfSize - MapConfig.cellSize * 1.5
+	return math.clamp(x, -h, h), math.clamp(z, -h, h)
 end
 
-local function spawnSquad(sim: Sim, seat: Seat, unitType: UnitType, slot: number): Squad
-	local stats = RulesConfig.units[unitType]
-	local base = MapConfig.node(seat.baseId)
-	local ox, oz = MapConfig.slotOffset(seat.baseId, seat.seatId, slot)
-	local fx, fz = MapConfig.forwardOfSeat(seat.seatId)
-	local squad: Squad = {
-		id = sim.nextSquadId,
+-- Upgrades ------------------------------------------------------------------------------
+
+local function weaponsMult(seat: Seat): number
+	if seat.upgrades.Weapons2 then
+		return RulesConfig.effects.weapons2
+	elseif seat.upgrades.Weapons1 then
+		return RulesConfig.effects.weapons1
+	end
+	return 1
+end
+
+local function armorMult(seat: Seat): number
+	if seat.upgrades.Armor2 then
+		return RulesConfig.effects.armor2
+	elseif seat.upgrades.Armor1 then
+		return RulesConfig.effects.armor1
+	end
+	return 1
+end
+
+-- Grid occupancy -------------------------------------------------------------------------
+
+local function setOcc(sim: Sim, b: Building, value: number)
+	for z = b.cz, b.cz + b.size - 1 do
+		for x = b.cx, b.cx + b.size - 1 do
+			sim.world.occ[MapConfig.index(x, z)] = value
+		end
+	end
+	sim.blockRev += 1
+end
+
+-- Moves an entity standing on a blocked cell to the nearest free one.
+local function unstick(sim: Sim, e: { x: number, z: number, path: { Point }, pathRev: number })
+	if Grid.walkableAt(sim.world, e.x, e.z) then
+		return
+	end
+	local cx, cz = MapConfig.cellOf(e.x, e.z)
+	local nx, nz = Grid.nearestWalkable(sim.world, cx, cz, 10)
+	if nx and nz then
+		e.x, e.z = MapConfig.cellCenter(nx, nz)
+	end
+	e.path = {}
+	e.pathRev = -1
+end
+
+-- Free cell next to a building, on the side facing (towardX, towardZ).
+local function exitPoint(sim: Sim, b: Building, towardX: number, towardZ: number): (number, number)
+	local dx, dz = towardX - b.x, towardZ - b.z
+	local d = math.sqrt(dx * dx + dz * dz)
+	if d < 1e-6 then
+		dx, dz, d = 0, 1, 1
+	end
+	local reach = b.size * MapConfig.cellSize / 2 + 3
+	local px, pz = b.x + dx / d * reach, b.z + dz / d * reach
+	local cx, cz = MapConfig.cellOf(px, pz)
+	local nx, nz = Grid.nearestWalkable(sim.world, cx, cz, 10)
+	if nx and nz then
+		return MapConfig.cellCenter(nx, nz)
+	end
+	return px, pz
+end
+
+-- Buildings ------------------------------------------------------------------------------
+
+local function addBuilding(
+	sim: Sim,
+	seat: Seat,
+	btype: Types.BuildingType,
+	cx: number,
+	cz: number,
+	built: boolean
+): Building
+	local stats = RulesConfig.buildings[btype]
+	local x, z = MapConfig.rectCenter(cx, cz, stats.size)
+	local maxHp = stats.maxHp
+	if seat.upgrades.Masonry then
+		maxHp *= RulesConfig.effects.masonryHp
+	end
+	-- Rally point: in front of the building, towards the arena center.
+	local rx, rz = 0, 0
+	local d = dist(x, z, 0, 0)
+	if d > 1 then
+		local reach = stats.size * MapConfig.cellSize / 2 + 14
+		rx, rz = x - x / d * reach, z - z / d * reach
+	end
+	local b: Building = {
+		id = newId(sim, seat.seatId),
 		seat = seat.seatId,
-		slot = slot,
+		btype = btype,
+		cx = cx,
+		cz = cz,
+		size = stats.size,
+		x = x,
+		z = z,
+		hp = if built then maxHp else math.max(1, maxHp * RulesConfig.foundationHpShare),
+		maxHp = maxHp,
+		alive = true,
+		built = built,
+		progress = if built then stats.buildTicks else 0,
+		buildTicks = stats.buildTicks,
+		queue = {},
+		research = nil,
+		researchLeft = 0,
+		researchTotal = 0,
+		cooldown = 0,
+		rallyX = rx,
+		rallyZ = rz,
+	}
+	table.insert(sim.buildings, b)
+	sim.buildingById[b.id] = b
+	setOcc(sim, b, b.id)
+	for _, u in sim.units do
+		unstick(sim, u)
+	end
+	for _, w in sim.workers do
+		unstick(sim, w)
+	end
+	return b
+end
+
+local function removeBuilding(sim: Sim, b: Building)
+	if not b.alive then
+		return
+	end
+	b.alive = false
+	sim.buildingById[b.id] = nil
+	setOcc(sim, b, 0)
+	b.queue = {}
+end
+
+-- Units and workers ------------------------------------------------------------------------
+
+local function spawnUnit(sim: Sim, seat: Seat, unitType: UnitType, x: number, z: number): Unit
+	local stats = RulesConfig.units[unitType]
+	local fx, fz = MapConfig.forwardOfSeat(seat.seatId)
+	local u: Unit = {
+		id = newId(sim, seat.seatId),
+		seat = seat.seatId,
 		unitType = unitType,
 		hp = stats.maxHp,
 		maxHp = stats.maxHp,
 		alive = true,
-		x = base.x + ox,
-		z = base.z + oz,
+		x = x,
+		z = z,
 		faceX = fx,
 		faceZ = fz,
-		lastNode = seat.baseId,
-		waypoints = {},
+		path = {},
 		mode = "Hold",
-		targetNode = seat.baseId,
-		followRepathTick = 0,
+		goalX = x,
+		goalZ = z,
+		targetTag = "POINT",
+		attackBuilding = nil,
+		engage = nil,
+		repathTick = 0,
+		pathRev = sim.blockRev,
 		cooldown = 0,
 		moving = false,
+		arrived = true,
 		spawnTick = sim.tick,
 	}
-	sim.nextSquadId += 1
-	table.insert(sim.squads, squad) -- ids grow, so the list stays sorted
-	sim.squadById[squad.id] = squad
-	sim.squadOwner[squad.id] = seat.seatId
-	emit(sim, { kind = "spawn", a = squad.id, seat = seat.seatId, tick = sim.tick })
-	return squad
+	table.insert(sim.units, u)
+	sim.unitById[u.id] = u
+	emit(sim, { kind = "spawn", a = u.id, seat = seat.seatId, tick = sim.tick })
+	return u
 end
 
--- Cost of reaching `destNode` from the squad's current position, through either end
--- of the road segment it is on. Returns the chosen start node too.
-local function routeStart(squad: Squad, destNode: string): (string?, number)
-	local candidates = { squad.lastNode }
-	local first = squad.waypoints[1]
-	if first and first.node and first.node ~= squad.lastNode then
-		table.insert(candidates, first.node)
-	end
-	local bestNode: string? = nil
-	local bestCost = INF
-	for _, id in candidates do
-		local node = MapConfig.node(id)
-		local cost = dist(squad.x, squad.z, node.x, node.z) + Graph.distance(id, destNode, squad.seat)
-		if cost < bestCost - 1e-9 then
-			bestCost = cost
-			bestNode = id
-		end
-	end
-	return bestNode, bestCost
-end
-
-function MatchSim.routeCost(squad: Squad, destNode: string): number
-	local _, cost = routeStart(squad, destNode)
-	return cost
-end
-
--- Replaces the squad's route with: [start node] -> road path -> final point.
-local function planRoute(squad: Squad, destNode: string, finalX: number, finalZ: number): boolean
-	local startId = routeStart(squad, destNode)
-	if not startId then
-		return false
-	end
-	local path = Graph.path(startId, destNode, squad.seat)
-	if not path then
-		return false
-	end
-	local waypoints: { Waypoint } = {}
-	if #path > 1 then
-		local start = MapConfig.node(startId)
-		if dist(squad.x, squad.z, start.x, start.z) > 0.01 then
-			table.insert(waypoints, { x = start.x, z = start.z, node = startId })
-		end
-		for i = 2, #path do
-			local node = MapConfig.node(path[i])
-			table.insert(waypoints, { x = node.x, z = node.z, node = node.id })
-		end
-	elseif startId ~= squad.lastNode then
-		-- Turning back to the node ahead on the current segment.
-		local start = MapConfig.node(startId)
-		table.insert(waypoints, { x = start.x, z = start.z, node = startId })
-	end
-	if dist(squad.x, squad.z, finalX, finalZ) > 0.01 then
-		table.insert(waypoints, { x = finalX, z = finalZ })
-	end
-	squad.waypoints = waypoints
-	squad.moving = #waypoints > 0
-	return true
-end
-
--- Route to an arbitrary point on the road network (dropped cargo, a carrier's position).
--- The point is projected on the nearest road this seat may use. A squad already on that
--- segment walks straight to it; otherwise it goes through the cheaper end of the segment.
-local function pointRoute(squad: Squad, px: number, pz: number): (string?, number, number, number)
-	local a, b, qx, qz = Graph.nearestEdgePoint(px, pz, squad.seat)
-	local na, nb = MapConfig.node(a), MapConfig.node(b)
-	local _, _, onSegment = Graph.projectOnSegment(squad.x, squad.z, na.x, na.z, nb.x, nb.z)
-	if onSegment < 1 then
-		return nil, qx, qz, dist(squad.x, squad.z, qx, qz)
-	end
-	local costA = MatchSim.routeCost(squad, a) + dist(na.x, na.z, qx, qz)
-	local costB = MatchSim.routeCost(squad, b) + dist(nb.x, nb.z, qx, qz)
-	if costA <= costB then
-		return a, qx, qz, costA
-	end
-	return b, qx, qz, costB
-end
-
-function MatchSim.pointRouteCost(squad: Squad, px: number, pz: number): number
-	local _, _, _, cost = pointRoute(squad, px, pz)
-	return cost
-end
-
-local function planRouteToPoint(squad: Squad, px: number, pz: number): boolean
-	local endNode, qx, qz = pointRoute(squad, px, pz)
-	if endNode == nil then
-		squad.waypoints = { { x = qx, z = qz } }
-		squad.moving = dist(squad.x, squad.z, qx, qz) > 0.01
-		if not squad.moving then
-			squad.waypoints = {}
-		end
-		return true
-	end
-	return planRoute(squad, endNode, qx, qz)
-end
-
-local function clampToArena(x: number, z: number): (number, number)
-	local h = MapConfig.halfSize - 4
-	return math.clamp(x, -h, h), math.clamp(z, -h, h)
-end
-
--- Fan position next to the commander, tied to the nearest allowed road node.
-local function followPoint(sim: Sim, squad: Squad): (string, number, number)
-	local seat = sim.seats[squad.seat]
-	local cx, cz = seat.commanderX, seat.commanderZ
-	local nodeId = Graph.nearestNode(cx, cz, squad.seat)
-	local node = MapConfig.node(nodeId)
-	local toNodeX, toNodeZ = node.x - cx, node.z - cz
-	local angle
-	if toNodeX * toNodeX + toNodeZ * toNodeZ < 1 then
-		local fx, fz = MapConfig.forwardOfSeat(squad.seat)
-		angle = math.atan2(-fz, -fx)
-	else
-		angle = math.atan2(toNodeZ, toNodeX)
-	end
-	angle += (squad.slot - 2) * 0.8
-	local px = cx + math.cos(angle) * RulesConfig.followFanRadius
-	local pz = cz + math.sin(angle) * RulesConfig.followFanRadius
-	local dx, dz = px - node.x, pz - node.z
-	local d = math.sqrt(dx * dx + dz * dz)
-	if d > RulesConfig.followMaxOffset then
-		px = node.x + dx / d * RulesConfig.followMaxOffset
-		pz = node.z + dz / d * RulesConfig.followMaxOffset
-	end
-	px, pz = clampToArena(px, pz)
-	return nodeId, px, pz
-end
-
-local function currentGoal(squad: Squad): (number, number)
-	local last = squad.waypoints[#squad.waypoints]
-	if last then
-		return last.x, last.z
-	end
-	return squad.x, squad.z
-end
-
-local function isCarrier(sim: Sim, squad: Squad): boolean
-	local cargo = sim.cargo
-	return cargo ~= nil and cargo.carrier == squad.id
-end
-MatchSim.isCarrier = isCarrier
-
-local function moveSquad(sim: Sim, squad: Squad)
-	local speed = RulesConfig.units[squad.unitType].speed
-	if isCarrier(sim, squad) then
-		speed *= RulesConfig.carrierSpeedFactor
-	end
-	local budget = speed * TICK
-	while budget > 1e-6 and #squad.waypoints > 0 do
-		local wp = squad.waypoints[1]
-		local dx, dz = wp.x - squad.x, wp.z - squad.z
-		local d = math.sqrt(dx * dx + dz * dz)
-		if d > 1e-6 then
-			squad.faceX, squad.faceZ = dx / d, dz / d
-		end
-		if d <= budget then
-			squad.x, squad.z = wp.x, wp.z
-			budget -= d
-			if wp.node then
-				squad.lastNode = wp.node
+local function countGoldJobs(sim: Sim, seatId: number): (number, number)
+	local gold, total = 0, 0
+	for _, w in sim.workers do
+		if w.seat == seatId then
+			total += 1
+			if w.job == "Gold" then
+				gold += 1
 			end
-			table.remove(squad.waypoints, 1)
-		else
-			squad.x += dx / d * budget
-			squad.z += dz / d * budget
-			budget = 0
 		end
 	end
-	squad.moving = #squad.waypoints > 0
+	return gold, total
 end
 
-local function inSafeZone(x: number, z: number): boolean
-	for _, baseId in MapConfig.baseIdBySeat do
-		local base = MapConfig.node(baseId)
-		if dist(x, z, base.x, base.z) <= MapConfig.baseSafeRadius then
-			return true
+local function spawnWorker(sim: Sim, seat: Seat, x: number, z: number): Worker
+	local gold = countGoldJobs(sim, seat.seatId)
+	local w: Worker = {
+		id = newId(sim, seat.seatId),
+		seat = seat.seatId,
+		hp = RulesConfig.workerHp,
+		alive = true,
+		x = x,
+		z = z,
+		faceX = 0,
+		faceZ = 1,
+		path = {},
+		state = "Idle",
+		job = if gold < seat.goldWorkers then "Gold" else "Wood",
+		carry = 0,
+		carryType = nil,
+		treeCell = nil,
+		mineId = nil,
+		timer = 0,
+		retryTick = 0,
+		pathRev = sim.blockRev,
+		moving = false,
+	}
+	table.insert(sim.workers, w)
+	sim.workerById[w.id] = w
+	emit(sim, { kind = "worker", a = w.id, seat = seat.seatId, tick = sim.tick })
+	return w
+end
+
+local function releaseWork(sim: Sim, w: Worker)
+	if w.treeCell then
+		local n = sim.treeReserve[w.treeCell]
+		if n then
+			sim.treeReserve[w.treeCell] = if n > 1 then n - 1 else nil
+		end
+		w.treeCell = nil
+	end
+	if w.mineId then
+		local n = sim.mineWorkers[w.mineId] or 0
+		sim.mineWorkers[w.mineId] = math.max(0, n - 1)
+		w.mineId = nil
+	end
+end
+
+local function townHallOf(sim: Sim, seatId: number): Building?
+	for _, b in sim.buildings do
+		if b.seat == seatId and b.btype == "TownHall" and b.alive then
+			return b
 		end
 	end
-	return false
+	return nil
 end
-MatchSim.inSafeZone = inSafeZone
+MatchSim.townHallOf = townHallOf
 
--- Construction ----------------------------------------------------------------------
+-- Construction -----------------------------------------------------------------------------
 
 function MatchSim.new(params: Types.SimParams): Sim
 	assert(#params.seats == 4, "a match has exactly four seats")
+	local world = WorldGen.generate(params.seed)
 	local sim: Sim = {
 		matchId = params.matchId,
 		seed = params.seed,
 		tick = 0,
 		phase = "Running",
+		world = world,
 		seats = {},
-		squads = {},
-		squadById = {},
-		squadOwner = {},
+		units = {},
+		unitById = {},
+		workers = {},
+		workerById = {},
+		buildings = {},
+		buildingById = {},
+		owner = {},
+		nextId = 101,
 		beacons = {},
 		beaconList = {},
-		nextSquadId = 101,
+		mineById = {},
+		mineWorkers = {},
+		treeReserve = {},
+		cutThisTick = {},
+		goneTrees = {},
 		events = {},
 		result = nil,
 		cargo = nil,
 		cargoCount = 0,
-		recruitTicks = RulesConfig.recruitTicks,
+		speed = 1,
+		blockRev = 0,
 	}
+	for _, mine in world.mines do
+		sim.mineById[mine.id] = mine
+		sim.mineWorkers[mine.id] = 0
+	end
 	for i, init in params.seats do
-		local baseId = MapConfig.baseIdBySeat[i]
-		local base = MapConfig.node(baseId)
+		local base = MapConfig.node(MapConfig.baseIdBySeat[i])
 		local seat: Seat = {
 			seatId = i,
 			mode = init.mode,
 			userId = init.userId,
 			name = init.name,
 			side = init.side,
-			baseId = baseId,
+			baseId = MapConfig.baseIdBySeat[i],
 			score = 0,
-			supplies = RulesConfig.startSupplies,
-			recruit = nil,
-			noForceTicks = 0,
-			recoveryUsed = false,
+			gold = RulesConfig.startGold,
+			wood = RulesConfig.startWood,
+			pop = 0,
+			popCap = 0,
+			goldWorkers = RulesConfig.startGoldWorkers,
+			alive = true,
+			eliminatedTick = nil,
+			upgrades = {},
 			commanderX = base.x,
 			commanderZ = base.z,
 			stats = newStats(),
-			recruitReplies = {},
-			recruitReplyOrder = {},
+			replies = {},
+			replyOrder = {},
 		}
 		table.insert(sim.seats, seat)
 	end
@@ -378,6 +428,7 @@ function MatchSim.new(params: Types.SimParams): Sim
 			radius = node.radius,
 			captureTicks = if isCenter then RulesConfig.centerCaptureTicks else RulesConfig.sideCaptureTicks,
 			points = if isCenter then RulesConfig.centerBeaconPoints else RulesConfig.sideBeaconPoints,
+			gold = if isCenter then RulesConfig.centerBeaconGold else RulesConfig.sideBeaconGold,
 			owner = nil,
 			progressSeat = nil,
 			progress = 0,
@@ -387,182 +438,439 @@ function MatchSim.new(params: Types.SimParams): Sim
 		sim.beacons[id] = beacon
 		table.insert(sim.beaconList, beacon)
 	end
-	-- Every camp starts with one free squad of guards.
+	-- Every camp: Town Hall, workers around it and one squad of guards in front.
 	for _, seat in sim.seats do
-		spawnSquad(sim, seat, RulesConfig.startUnit, 1)
+		local th = MapConfig.townHalls[seat.seatId]
+		local hall = addBuilding(sim, seat, "TownHall", th.cx, th.cz, true)
+		for k = 1, RulesConfig.startWorkers do
+			local angle = (k - 0.5) / RulesConfig.startWorkers * math.pi * 2
+			local px, pz = hall.x + math.cos(angle) * 16, hall.z + math.sin(angle) * 16
+			local cx, cz = MapConfig.cellOf(px, pz)
+			local nx, nz = Grid.nearestWalkable(world, cx, cz, 6)
+			if nx and nz then
+				px, pz = MapConfig.cellCenter(nx, nz)
+			end
+			spawnWorker(sim, seat, px, pz)
+		end
+		local gx, gz = exitPoint(sim, hall, hall.rallyX, hall.rallyZ)
+		spawnUnit(sim, seat, "Guard", gx, gz)
 	end
+	MatchSim.updatePopulation(sim)
+	sim.events = {}
 	return sim
 end
 
--- Commands (shared by humans and bots) ------------------------------------------
+-- Population --------------------------------------------------------------------------------
 
-local VALID_ORDERS = { MoveTo = true, Follow = true, ReturnBase = true }
-
-function MatchSim.isValidTarget(seatId: number, targetId: string): boolean
-	return MapConfig.isBeacon(targetId) or targetId == MapConfig.baseIdBySeat[seatId]
+function MatchSim.updatePopulation(sim: Sim)
+	local used = { 0, 0, 0, 0 }
+	local cap = { 0, 0, 0, 0 }
+	for _, w in sim.workers do
+		used[w.seat] += RulesConfig.workerPop
+	end
+	for _, u in sim.units do
+		used[u.seat] += RulesConfig.units[u.unitType].pop
+	end
+	for _, b in sim.buildings do
+		for _, item in b.queue do
+			local _, _, pop = RulesConfig.trainCost(item.kind)
+			used[b.seat] += pop
+		end
+		if b.built then
+			cap[b.seat] += RulesConfig.buildings[b.btype].popCap
+		end
+	end
+	for i, seat in sim.seats do
+		seat.pop = used[i]
+		seat.popCap = math.min(RulesConfig.maxPop, cap[i])
+	end
 end
 
--- The cargo marker is a target while it lies on the ground or is carried by another side.
--- (A tap on your own carrier only selects its card on the client.)
-function MatchSim.cargoTargetable(sim: Sim, seatId: number): boolean
-	local cargo = sim.cargo
-	if not cargo then
-		return false
+-- Commands (shared by humans and bots) ------------------------------------------------------
+
+local function remember(seat: Seat, requestId: string, reply: CommandReply)
+	seat.replies[requestId] = reply
+	table.insert(seat.replyOrder, requestId)
+	if #seat.replyOrder > MAX_REPLIES then
+		local old = table.remove(seat.replyOrder, 1)
+		if old then
+			seat.replies[old] = nil
+		end
 	end
-	if cargo.carrier then
-		local carrier = sim.squadById[cargo.carrier]
-		return carrier ~= nil and carrier.seat ~= seatId
+end
+
+local function commandSeat(sim: Sim, seatId: number): (Seat?, string?)
+	if sim.phase ~= "Running" then
+		return nil, "phase"
 	end
-	return true
+	local seat = sim.seats[seatId]
+	if not seat then
+		return nil, "badRequest"
+	end
+	if not seat.alive then
+		return nil, "eliminated"
+	end
+	return seat, nil
+end
+
+-- Spread offsets for a group heading to one point.
+local function groupOffset(index: number, count: number): (number, number)
+	if count <= 1 or index == 1 then
+		return 0, 0
+	end
+	local ring = if index <= 7 then 1 else 2
+	local first = if ring == 1 then 2 else 8
+	local slots = if ring == 1 then 6 else 12
+	local angle = (index - first) / slots * math.pi * 2
+	local r = ring * 9
+	return math.cos(angle) * r, math.sin(angle) * r
+end
+
+local function setPath(sim: Sim, u: Unit, gx: number, gz: number)
+	gx, gz = clampToArena(gx, gz)
+	u.goalX, u.goalZ = gx, gz
+	local path = Grid.findPath(sim.world, u.x, u.z, gx, gz)
+	u.path = path
+	u.pathRev = sim.blockRev
+	u.moving = #path > 0
+	u.arrived = #path == 0
+end
+
+local function baseGoal(sim: Sim, seat: Seat, index: number, count: number): (number, number)
+	local hall = townHallOf(sim, seat.seatId)
+	local base = MapConfig.node(seat.baseId)
+	local hx, hz = base.x, base.z
+	if hall then
+		hx, hz = exitPoint(sim, hall, hall.rallyX, hall.rallyZ)
+	end
+	local ox, oz = groupOffset(index, count)
+	return hx + ox, hz + oz
 end
 
 function MatchSim.issueOrder(
 	sim: Sim,
 	seatId: number,
-	squadIds: { number },
+	unitIds: { number },
 	kind: Types.OrderKind,
-	targetId: string?
+	target: OrderTarget?
 ): (boolean, string?)
-	if sim.phase ~= "Running" then
-		return false, "phase"
-	end
-	local seat = sim.seats[seatId]
+	local seat, err = commandSeat(sim, seatId)
 	if not seat then
-		return false, "badRequest"
+		return false, err
 	end
-	if not VALID_ORDERS[kind] then
+	if kind ~= "MoveTo" and kind ~= "Follow" and kind ~= "ReturnBase" and kind ~= "Attack" then
 		return false, "badKind"
 	end
-	if #squadIds < 1 or #squadIds > RulesConfig.maxSquads then
+	if #unitIds < 1 or #unitIds > MAX_ORDER_UNITS then
 		return false, "noSquads"
 	end
-	local list: { Squad } = {}
+	local list: { Unit } = {}
 	local seen: { [number]: boolean } = {}
-	for _, id in squadIds do
-		if sim.squadOwner[id] ~= seatId then
+	for _, id in unitIds do
+		if sim.owner[id] ~= seatId then
 			return false, "notOwner"
 		end
-		local squad = sim.squadById[id]
-		if squad and squad.alive and not seen[id] then
+		local u = sim.unitById[id]
+		if u and u.alive and not seen[id] then
 			seen[id] = true
-			table.insert(list, squad)
+			table.insert(list, u)
 		end
 	end
 	if #list == 0 then
 		return false, "noSquads"
 	end
-
-	local toCargo = kind == "MoveTo" and targetId == RulesConfig.cargoTargetId
-	if toCargo then
-		if not MatchSim.cargoTargetable(sim, seatId) then
-			return false, "badTarget"
-		end
-	elseif kind == "MoveTo" then
-		if type(targetId) ~= "string" or not MatchSim.isValidTarget(seatId, targetId) then
-			return false, "badTarget"
-		end
-		if targetId == seat.baseId then
+	local t = target or {}
+	local gx, gz = 0, 0
+	local tag = "POINT"
+	local attackId: number? = nil
+	if kind == "MoveTo" then
+		if t.id == RulesConfig.cargoTargetId then
+			local cargo = sim.cargo
+			if not cargo or (cargo.carrier and sim.owner[cargo.carrier] == seatId) then
+				return false, "badTarget"
+			end
+			gx, gz = cargo.x, cargo.z
+			tag = "CARGO"
+		elseif t.id == seat.baseId then
 			kind = "ReturnBase"
+		elseif t.id ~= nil then
+			if not MapConfig.isBeacon(t.id) then
+				return false, "badTarget"
+			end
+			local node = MapConfig.node(t.id)
+			gx, gz = node.x, node.z
+			tag = t.id
+		elseif t.x ~= nil and t.z ~= nil then
+			if t.x ~= t.x or t.z ~= t.z or math.abs(t.x) > MapConfig.halfSize or math.abs(t.z) > MapConfig.halfSize then
+				return false, "badTarget"
+			end
+			gx, gz = t.x, t.z
+		else
+			return false, "badTarget"
+		end
+	elseif kind == "Attack" then
+		local b = if t.building then sim.buildingById[t.building] else nil
+		if not b or b.seat == seatId then
+			return false, "badTarget"
+		end
+		gx, gz = b.x, b.z
+		tag = "B"
+		attackId = b.id
+	end
+	local count = #list
+	for index, u in list do
+		u.engage = nil
+		u.attackBuilding = nil
+		if kind == "ReturnBase" then
+			local bx, bz = baseGoal(sim, seat, index, count)
+			u.mode = "ReturnBase"
+			u.targetTag = "BASE"
+			setPath(sim, u, bx, bz)
+		elseif kind == "Follow" then
+			u.mode = "Follow"
+			u.targetTag = "FOLLOW"
+			u.repathTick = 0 -- plan on the next step
+		elseif kind == "Attack" then
+			u.mode = "Attack"
+			u.targetTag = tag
+			u.attackBuilding = attackId
+			setPath(sim, u, gx, gz)
+		else
+			local ox, oz = groupOffset(index, count)
+			if tag == "CARGO" then
+				ox, oz = ox * 0.5, oz * 0.5
+			end
+			u.mode = "MoveTo"
+			u.targetTag = tag
+			setPath(sim, u, gx + ox, gz + oz)
 		end
 	end
-
-	local changed = false
-	for _, squad in list do
-		local oldMode, oldTarget = squad.mode, squad.targetNode
-		if toCargo then
-			-- Goes to the cargo's current position; does not chase a moving carrier.
-			local cargo = sim.cargo :: Types.Cargo
-			if planRouteToPoint(squad, cargo.x, cargo.z) then
-				squad.mode = "MoveTo"
-				squad.targetNode = RulesConfig.cargoTargetId
-			end
-		elseif kind == "MoveTo" then
-			local dest = targetId :: string
-			local node = MapConfig.node(dest)
-			local ox, oz = MapConfig.slotOffset(dest, seatId, squad.slot)
-			if planRoute(squad, dest, node.x + ox, node.z + oz) then
-				squad.mode = "MoveTo"
-				squad.targetNode = dest
-			end
-		elseif kind == "ReturnBase" then
-			local node = MapConfig.node(seat.baseId)
-			local ox, oz = MapConfig.slotOffset(seat.baseId, seatId, squad.slot)
-			if planRoute(squad, seat.baseId, node.x + ox, node.z + oz) then
-				squad.mode = "ReturnBase"
-				squad.targetNode = seat.baseId
-			end
-		else -- Follow
-			local nodeId, px, pz = followPoint(sim, squad)
-			if planRoute(squad, nodeId, px, pz) then
-				squad.mode = "Follow"
-				squad.targetNode = nodeId
-				squad.followRepathTick = sim.tick + RulesConfig.followRepathTicks
-			end
-		end
-		if squad.mode ~= oldMode or squad.targetNode ~= oldTarget then
-			changed = true
-		end
-	end
-	if changed then
-		markUseful(sim, seat)
-	end
+	markUseful(sim, seat)
 	return true, nil
 end
 
-local function recruitInner(sim: Sim, seat: Seat, unitType: any, requestId: string): Types.CommandReply
-	if sim.phase ~= "Running" then
-		return { ok = false, err = "phase" }
-	end
-	if not RulesConfig.isUnitType(unitType) then
-		return { ok = false, err = "badRequest" }
-	end
-	if seat.recruit then
-		return { ok = false, err = "busy" }
-	end
-	if forceCount(sim, seat) >= RulesConfig.maxSquads then
-		return { ok = false, err = "limit" }
-	end
-	local stats = RulesConfig.units[unitType :: UnitType]
-	if seat.supplies < stats.cost then
-		return { ok = false, err = "supplies" }
-	end
-	local slot = freeSlot(sim, seat)
-	if not slot then
-		return { ok = false, err = "limit" }
-	end
-	seat.supplies -= stats.cost
-	seat.recruit = {
-		unitType = unitType :: UnitType,
-		readyTick = sim.tick + sim.recruitTicks,
-		slot = slot,
-		requestId = requestId,
-	}
-	seat.noForceTicks = 0
-	seat.stats.recruits += 1
-	markUseful(sim, seat)
-	return { ok = true, err = nil }
+local function payCheck(seat: Seat, gold: number, wood: number): boolean
+	return seat.gold >= gold and seat.wood >= wood
 end
 
--- Idempotent per requestId: a repeated request returns the first answer and is not charged twice.
-function MatchSim.recruit(sim: Sim, seatId: number, unitType: any, requestId: string): (boolean, string?)
-	local seat = sim.seats[seatId]
+local function cached(seat: Seat, requestId: string): CommandReply?
+	return seat.replies[requestId]
+end
+
+function MatchSim.canPlace(
+	sim: Sim,
+	seatId: number,
+	btype: Types.BuildingType,
+	cx: number,
+	cz: number
+): (boolean, string?)
+	return Placement.check(sim.world, sim.buildings :: any, seatId, btype, cx, cz)
+end
+
+function MatchSim.build(
+	sim: Sim,
+	seatId: number,
+	btype: any,
+	cx: number,
+	cz: number,
+	requestId: string
+): (boolean, string?, number?)
+	local seat, err = commandSeat(sim, seatId)
 	if not seat then
-		return false, "badRequest"
+		return false, err, nil
 	end
-	local cached = seat.recruitReplies[requestId]
-	if cached then
-		return cached.ok, cached.err
+	local old = cached(seat, requestId)
+	if old then
+		return old.ok, old.err, old.id
 	end
-	local reply = recruitInner(sim, seat, unitType, requestId)
-	seat.recruitReplies[requestId] = reply
-	table.insert(seat.recruitReplyOrder, requestId)
-	if #seat.recruitReplyOrder > MAX_REPLIES then
-		local old = table.remove(seat.recruitReplyOrder, 1)
-		if old then
-			seat.recruitReplies[old] = nil
+	local reply: CommandReply
+	local badCells = type(cx) ~= "number" or type(cz) ~= "number" or cx % 1 ~= 0 or cz % 1 ~= 0
+	if not RulesConfig.isBuildingType(btype) or not RulesConfig.buildings[btype].buildable or badCells then
+		reply = { ok = false, err = "badRequest" }
+	else
+		local stats = RulesConfig.buildings[btype :: Types.BuildingType]
+		local ok, why = MatchSim.canPlace(sim, seatId, btype, cx, cz)
+		if not ok then
+			reply = { ok = false, err = why }
+		elseif not payCheck(seat, stats.gold, stats.wood) then
+			reply = { ok = false, err = "resources" }
+		else
+			seat.gold -= stats.gold
+			seat.wood -= stats.wood
+			local b = addBuilding(sim, seat, btype, cx, cz, false)
+			emit(sim, { kind = "placed", a = b.id, seat = seatId, text = btype, tick = sim.tick })
+			markUseful(sim, seat)
+			reply = { ok = true, err = nil, id = b.id }
 		end
 	end
+	remember(seat, requestId, reply)
+	return reply.ok, reply.err, reply.id
+end
+
+function MatchSim.train(sim: Sim, seatId: number, buildingId: number, kind: any, requestId: string): (boolean, string?)
+	local seat, err = commandSeat(sim, seatId)
+	if not seat then
+		return false, err
+	end
+	local old = cached(seat, requestId)
+	if old then
+		return old.ok, old.err
+	end
+	local reply: CommandReply
+	local b = sim.buildingById[buildingId]
+	if not RulesConfig.isTrainType(kind) then
+		reply = { ok = false, err = "badRequest" }
+	elseif not b or b.seat ~= seatId then
+		reply = { ok = false, err = "notOwner" }
+	elseif not b.built then
+		reply = { ok = false, err = "notBuilt" }
+	elseif not table.find(RulesConfig.buildings[b.btype].trains, kind) then
+		reply = { ok = false, err = "badKind" }
+	elseif #b.queue >= RulesConfig.queueLimit then
+		reply = { ok = false, err = "queueFull" }
+	else
+		local gold, wood, pop, ticks = RulesConfig.trainCost(kind)
+		MatchSim.updatePopulation(sim)
+		if seat.pop + pop > seat.popCap then
+			reply = { ok = false, err = "pop" }
+		elseif not payCheck(seat, gold, wood) then
+			reply = { ok = false, err = "resources" }
+		else
+			seat.gold -= gold
+			seat.wood -= wood
+			table.insert(b.queue, { kind = kind, ticksLeft = ticks, total = ticks, requestId = requestId })
+			seat.pop += pop
+			markUseful(sim, seat)
+			reply = { ok = true, err = nil }
+		end
+	end
+	remember(seat, requestId, reply)
 	return reply.ok, reply.err
+end
+
+-- Removes the last queued item and refunds it.
+function MatchSim.cancelTrain(sim: Sim, seatId: number, buildingId: number): (boolean, string?)
+	local seat, err = commandSeat(sim, seatId)
+	if not seat then
+		return false, err
+	end
+	local b = sim.buildingById[buildingId]
+	if not b or b.seat ~= seatId then
+		return false, "notOwner"
+	end
+	local item = table.remove(b.queue)
+	if not item then
+		return false, "badRequest"
+	end
+	local gold, wood = RulesConfig.trainCost(item.kind)
+	seat.gold = math.min(RulesConfig.maxResource, seat.gold + math.floor(gold * RulesConfig.refundShare))
+	seat.wood = math.min(RulesConfig.maxResource, seat.wood + math.floor(wood * RulesConfig.refundShare))
+	MatchSim.updatePopulation(sim)
+	return true, nil
+end
+
+local function researchBusy(sim: Sim, seatId: number, rid: Types.ResearchId): boolean
+	for _, b in sim.buildings do
+		if b.seat == seatId and b.research == rid then
+			return true
+		end
+	end
+	return false
+end
+
+function MatchSim.research(
+	sim: Sim,
+	seatId: number,
+	buildingId: number,
+	rid: any,
+	requestId: string
+): (boolean, string?)
+	local seat, err = commandSeat(sim, seatId)
+	if not seat then
+		return false, err
+	end
+	local old = cached(seat, requestId)
+	if old then
+		return old.ok, old.err
+	end
+	local reply: CommandReply
+	local b = sim.buildingById[buildingId]
+	if not RulesConfig.isResearch(rid) then
+		reply = { ok = false, err = "badRequest" }
+	elseif not b or b.seat ~= seatId then
+		reply = { ok = false, err = "notOwner" }
+	elseif not b.built then
+		reply = { ok = false, err = "notBuilt" }
+	else
+		local stats = RulesConfig.researches[rid :: Types.ResearchId]
+		if stats.at ~= b.btype then
+			reply = { ok = false, err = "badRequest" }
+		elseif seat.upgrades[rid] or researchBusy(sim, seatId, rid) then
+			reply = { ok = false, err = "done" }
+		elseif b.research then
+			reply = { ok = false, err = "busy" }
+		elseif stats.requires and not seat.upgrades[stats.requires] then
+			reply = { ok = false, err = "requires" }
+		elseif not payCheck(seat, stats.gold, stats.wood) then
+			reply = { ok = false, err = "resources" }
+		else
+			seat.gold -= stats.gold
+			seat.wood -= stats.wood
+			b.research = rid
+			b.researchLeft = stats.ticks
+			b.researchTotal = stats.ticks
+			markUseful(sim, seat)
+			reply = { ok = true, err = nil }
+		end
+	end
+	remember(seat, requestId, reply)
+	return reply.ok, reply.err
+end
+
+-- Desired number of workers on gold; the rest cut wood. Workers switch at once.
+function MatchSim.setGoldWorkers(sim: Sim, seatId: number, count: any): (boolean, string?)
+	local seat, err = commandSeat(sim, seatId)
+	if not seat then
+		return false, err
+	end
+	if type(count) ~= "number" or count ~= count then
+		return false, "badRequest"
+	end
+	local _, total = countGoldJobs(sim, seatId)
+	seat.goldWorkers = math.clamp(math.floor(count), 0, math.max(total, 0))
+	MatchSim.rebalanceJobs(sim, seatId)
+	return true, nil
+end
+
+function MatchSim.rebalanceJobs(sim: Sim, seatId: number)
+	local seat = sim.seats[seatId]
+	local gold = countGoldJobs(sim, seatId)
+	local want = seat.goldWorkers
+	-- Prefer switching workers that carry nothing.
+	for pass = 1, 2 do
+		for i = #sim.workers, 1, -1 do
+			local w = sim.workers[i]
+			if w.seat == seatId and (pass == 2 or w.carry == 0) then
+				if gold > want and w.job == "Gold" then
+					w.job = "Wood"
+					gold -= 1
+					releaseWork(sim, w)
+					if w.carry == 0 then
+						w.state = "Idle"
+						w.path = {}
+					end
+				elseif gold < want and w.job == "Wood" then
+					w.job = "Gold"
+					gold += 1
+					releaseWork(sim, w)
+					if w.carry == 0 then
+						w.state = "Idle"
+						w.path = {}
+					end
+				end
+			end
+		end
+	end
 end
 
 -- The arena server feeds the validated avatar position here before every step.
@@ -580,133 +888,798 @@ function MatchSim.setSeatMode(sim: Sim, seatId: number, mode: Types.SeatMode)
 	end
 end
 
-function MatchSim.recruitState(sim: Sim, seatId: number): (boolean, string?)
-	-- Same checks as recruiting, without a type: for the HUD and the bots.
-	local seat = sim.seats[seatId]
-	if sim.phase ~= "Running" then
-		return false, "phase"
-	end
-	if seat.recruit then
-		return false, "busy"
-	end
-	if forceCount(sim, seat) >= RulesConfig.maxSquads then
-		return false, "limit"
-	end
-	return true, nil
-end
+-- Movement ----------------------------------------------------------------------------------
 
-function MatchSim.forceCount(sim: Sim, seatId: number): number
-	return forceCount(sim, sim.seats[seatId])
-end
+type Mover = {
+	x: number,
+	z: number,
+	faceX: number,
+	faceZ: number,
+	path: { Point },
+	moving: boolean,
+	pathRev: number,
+}
 
--- Step -----------------------------------------------------------------------------
-
-local function stepRecruits(sim: Sim)
-	for _, seat in sim.seats do
-		local recruit = seat.recruit
-		if recruit and sim.tick >= recruit.readyTick then
-			seat.recruit = nil
-			spawnSquad(sim, seat, recruit.unitType, recruit.slot)
+local function moveAlong(m: Mover, speed: number)
+	local budget = speed * TICK
+	local path = m.path
+	while budget > 1e-6 and #path > 0 do
+		local wp = path[1]
+		local dx, dz = wp.x - m.x, wp.z - m.z
+		local d = math.sqrt(dx * dx + dz * dz)
+		if d > 1e-6 then
+			m.faceX, m.faceZ = dx / d, dz / d
 		end
-		if not seat.recoveryUsed and seat.noForceTicks >= RulesConfig.recoveryTicks then
-			local slot = freeSlot(sim, seat)
-			if slot and forceCount(sim, seat) == 0 then
-				seat.recoveryUsed = true
-				seat.noForceTicks = 0
-				spawnSquad(sim, seat, RulesConfig.startUnit, slot)
-				emit(sim, { kind = "recovery", seat = seat.seatId, tick = sim.tick })
+		if d <= budget then
+			m.x, m.z = wp.x, wp.z
+			budget -= d
+			table.remove(path, 1)
+		else
+			m.x += dx / d * budget
+			m.z += dz / d * budget
+			budget = 0
+		end
+	end
+	m.moving = #path > 0
+end
+
+-- After a building appeared: is the remaining path still free?
+local function pathBlocked(sim: Sim, m: Mover): boolean
+	local px, pz = m.x, m.z
+	for _, wp in m.path do
+		if not Grid.lineClear(sim.world, px, pz, wp.x, wp.z) then
+			return true
+		end
+		px, pz = wp.x, wp.z
+	end
+	return false
+end
+
+-- Workers ------------------------------------------------------------------------------------
+
+local function isOwnDropoff(sim: Sim, seatId: number, occValue: number): boolean
+	if occValue <= 0 then
+		return false
+	end
+	local b = sim.buildingById[occValue]
+	return b ~= nil and b.seat == seatId and b.built and RulesConfig.buildings[b.btype].dropoff
+end
+
+local function touchesDropoff(sim: Sim, seatId: number, cell: number): boolean
+	local cx, cz = MapConfig.cellOfIndex(cell)
+	local occ = sim.world.occ
+	for dz = -1, 1 do
+		for dx = -1, 1 do
+			local x, z = cx + dx, cz + dz
+			if MapConfig.inGrid(x, z) and isOwnDropoff(sim, seatId, occ[MapConfig.index(x, z)]) then
+				return true
 			end
 		end
 	end
+	return false
 end
 
-local function stepMovement(sim: Sim)
-	for _, squad in sim.squads do
-		if squad.mode == "Follow" and sim.tick >= squad.followRepathTick then
-			squad.followRepathTick = sim.tick + RulesConfig.followRepathTicks
-			local nodeId, px, pz = followPoint(sim, squad)
-			local gx, gz = currentGoal(squad)
-			if nodeId ~= squad.targetNode or dist(gx, gz, px, pz) > 1.5 then
-				if planRoute(squad, nodeId, px, pz) then
-					squad.targetNode = nodeId
+local ORTHO = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+
+local function findTree(sim: Sim, w: Worker): boolean
+	local world = sim.world
+	local found: number? = nil
+	local path, _ = Grid.searchFrom(world, w.x, w.z, function(cell: number): boolean
+		local cx, cz = MapConfig.cellOfIndex(cell)
+		for _, d in ORTHO do
+			local x, z = cx + d[1], cz + d[2]
+			if MapConfig.inGrid(x, z) then
+				local i = MapConfig.index(x, z)
+				if world.terrain[i] == 1 and (sim.treeReserve[i] or 0) < 2 then
+					found = i
+					return true
 				end
 			end
 		end
-		moveSquad(sim, squad)
+		return false
+	end, RulesConfig.workerSearchCells)
+	local tree = found
+	if not path or not tree then
+		return false
+	end
+	w.treeCell = tree
+	sim.treeReserve[tree] = (sim.treeReserve[tree] or 0) + 1
+	w.path = path
+	w.pathRev = sim.blockRev
+	w.state = "ToRes"
+	w.moving = #path > 0
+	return true
+end
+
+local function findMine(sim: Sim, w: Worker): boolean
+	local candidates = {}
+	for _, mine in sim.world.mines do
+		if mine.gold > 0 then
+			table.insert(candidates, mine)
+		end
+	end
+	if #candidates == 0 then
+		return false
+	end
+	table.sort(candidates, function(a, b)
+		local fa = (sim.mineWorkers[a.id] or 0) >= RulesConfig.maxWorkersPerMine
+		local fb = (sim.mineWorkers[b.id] or 0) >= RulesConfig.maxWorkersPerMine
+		if fa ~= fb then
+			return not fa
+		end
+		local da, db = dist(w.x, w.z, a.x, a.z), dist(w.x, w.z, b.x, b.z)
+		if da ~= db then
+			return da < db
+		end
+		return a.id > b.id
+	end)
+	for i = 1, math.min(3, #candidates) do
+		local mine = candidates[i]
+		-- Very distant mines are not worth the walk without a storehouse nearby.
+		if dist(w.x, w.z, mine.x, mine.z) < 200 then
+			local path = Grid.searchFrom(sim.world, w.x, w.z, function(cell: number): boolean
+				return Grid.touchesOcc(sim.world, cell, mine.id)
+			end, RulesConfig.workerSearchCells * 2)
+			if path then
+				w.mineId = mine.id
+				sim.mineWorkers[mine.id] = (sim.mineWorkers[mine.id] or 0) + 1
+				w.path = path
+				w.pathRev = sim.blockRev
+				w.state = "ToRes"
+				w.moving = #path > 0
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function goDrop(sim: Sim, w: Worker): boolean
+	local seatId = w.seat
+	local path = Grid.searchFrom(sim.world, w.x, w.z, function(cell: number): boolean
+		return touchesDropoff(sim, seatId, cell)
+	end, RulesConfig.workerSearchCells * 3)
+	if not path then
+		return false
+	end
+	w.path = path
+	w.pathRev = sim.blockRev
+	w.state = "ToDrop"
+	w.moving = #path > 0
+	return true
+end
+
+local function findWork(sim: Sim, w: Worker)
+	releaseWork(sim, w)
+	if w.carry > 0 then
+		if goDrop(sim, w) then
+			return
+		end
+		w.retryTick = sim.tick + RulesConfig.workerRetryTicks
+		return
+	end
+	local ok = false
+	if w.job == "Gold" then
+		ok = findMine(sim, w) or findTree(sim, w)
+	else
+		ok = findTree(sim, w)
+	end
+	if not ok then
+		w.state = "Idle"
+		w.retryTick = sim.tick + RulesConfig.workerRetryTicks
 	end
 end
 
-type Attack = { attacker: Squad, target: Squad, damage: number }
+local function cutTree(sim: Sim, cell: number)
+	local world = sim.world
+	world.terrain[cell] = 0
+	world.wood[cell] = nil
+	world.treeCount -= 1
+	sim.treeReserve[cell] = nil
+	table.insert(sim.cutThisTick, cell)
+	table.insert(sim.goneTrees, cell)
+end
 
-local function stepCombat(sim: Sim)
-	local attacks: { Attack } = {}
-	-- Snapshot of who is in a safe circle, taken before any damage.
-	local safe: { [number]: boolean } = {}
-	for _, squad in sim.squads do
-		safe[squad.id] = inSafeZone(squad.x, squad.z)
-		if squad.cooldown > 0 then
-			squad.cooldown -= 1
+local function stepWorker(sim: Sim, w: Worker)
+	local seat = sim.seats[w.seat]
+	if w.pathRev ~= sim.blockRev and #w.path > 0 then
+		w.pathRev = sim.blockRev
+		if pathBlocked(sim, w) then
+			w.state = "Idle"
+			w.path = {}
 		end
 	end
-	for _, attacker in sim.squads do
-		if attacker.cooldown <= 0 and not safe[attacker.id] then
-			local stats = RulesConfig.units[attacker.unitType]
-			local best: Squad? = nil
-			local bestD = INF
-			for _, target in sim.squads do
-				if target.seat ~= attacker.seat and not safe[target.id] then
-					local d = dist(attacker.x, attacker.z, target.x, target.z)
-					-- Nearest enemy in range; equal distance -> lower id (list is id-sorted).
-					if d <= stats.range and d < bestD then
-						best = target
-						bestD = d
+	if w.state == "Idle" then
+		w.moving = false
+		if sim.tick >= w.retryTick then
+			findWork(sim, w)
+		end
+		return
+	end
+	if w.state == "ToRes" or w.state == "ToDrop" then
+		if #w.path > 0 then
+			moveAlong(w :: any, RulesConfig.workerSpeed)
+			if #w.path > 0 then
+				return
+			end
+		end
+		w.moving = false
+		if w.state == "ToRes" then
+			w.state = "Gather"
+			w.timer = 0
+		else
+			-- Arrived next to a dropoff: unload.
+			local cx, cz = MapConfig.cellOf(w.x, w.z)
+			if w.carry > 0 and touchesDropoff(sim, w.seat, MapConfig.index(cx, cz)) then
+				if w.carryType == "Gold" then
+					seat.gold = math.min(RulesConfig.maxResource, seat.gold + w.carry)
+				else
+					seat.wood = math.min(RulesConfig.maxResource, seat.wood + w.carry)
+				end
+				seat.stats.gathered += w.carry
+				w.carry = 0
+				w.carryType = nil
+			end
+			w.state = "Idle"
+			findWork(sim, w)
+		end
+		return
+	end
+	-- Gather
+	local world = sim.world
+	local cap, needed, mult
+	local res: Types.Resource
+	if w.treeCell then
+		res = "Wood"
+		cap = RulesConfig.carryWood
+		needed = RulesConfig.gatherWoodTicks
+		mult = if seat.upgrades.Axes then RulesConfig.effects.axesWood else 1
+		if world.terrain[w.treeCell] ~= 1 then
+			-- Someone else finished this tree.
+			if w.carry >= cap or w.carry > 0 and not findTree(sim, w) then
+				releaseWork(sim, w)
+				if not goDrop(sim, w) then
+					w.state = "Idle"
+				end
+			elseif w.carry == 0 then
+				findWork(sim, w)
+			end
+			return
+		end
+		local tx, tz = MapConfig.cellOfIndex(w.treeCell)
+		local x, z = MapConfig.cellCenter(tx, tz)
+		local d = dist(w.x, w.z, x, z)
+		if d > 1e-6 then
+			w.faceX, w.faceZ = (x - w.x) / d, (z - w.z) / d
+		end
+	elseif w.mineId then
+		res = "Gold"
+		cap = RulesConfig.carryGold
+		needed = RulesConfig.gatherGoldTicks
+		mult = if seat.upgrades.Picks then RulesConfig.effects.picksGold else 1
+		local mine = sim.mineById[w.mineId]
+		if not mine or mine.gold <= 0 then
+			releaseWork(sim, w)
+			if w.carry > 0 then
+				if not goDrop(sim, w) then
+					w.state = "Idle"
+				end
+			else
+				findWork(sim, w)
+			end
+			return
+		end
+		local d = dist(w.x, w.z, mine.x, mine.z)
+		if d > 1e-6 then
+			w.faceX, w.faceZ = (mine.x - w.x) / d, (mine.z - w.z) / d
+		end
+	else
+		findWork(sim, w)
+		return
+	end
+	if w.carryType ~= res then
+		w.carry = 0
+		w.carryType = res
+	end
+	w.timer += mult
+	if w.timer >= needed then
+		w.timer -= needed
+		w.carry += 1
+		if res == "Wood" then
+			local cell = w.treeCell :: number
+			local left = (world.wood[cell] or 0) - 1
+			if left <= 0 then
+				cutTree(sim, cell)
+				w.treeCell = nil
+			else
+				world.wood[cell] = left
+			end
+		else
+			local mine = sim.mineById[w.mineId :: number]
+			mine.gold -= 1
+			if mine.gold <= 0 then
+				emit(sim, { kind = "mineEmpty", a = mine.id, tick = sim.tick })
+			end
+		end
+	end
+	if w.carry >= cap or (res == "Wood" and w.treeCell == nil and w.carry > 0) then
+		local keepMine = w.mineId
+		if res == "Wood" then
+			releaseWork(sim, w)
+		else
+			-- Keep the mine slot while carrying: the worker comes back to it.
+			w.mineId = nil
+			sim.mineWorkers[keepMine :: number] = math.max(0, (sim.mineWorkers[keepMine :: number] or 1) - 1)
+		end
+		if not goDrop(sim, w) then
+			w.state = "Idle"
+			w.retryTick = sim.tick + RulesConfig.workerRetryTicks
+		end
+	end
+end
+
+-- Squads -------------------------------------------------------------------------------------
+
+local function acquireRadius(stats: RulesConfig.UnitStats): number
+	return math.max(RulesConfig.acquireRadius, stats.range + 8)
+end
+
+-- Distance from a unit to an entity it may fight (unit, worker or building).
+local function targetDistance(sim: Sim, u: Unit, id: number): number?
+	local o = sim.unitById[id]
+	if o then
+		return dist(u.x, u.z, o.x, o.z)
+	end
+	local w = sim.workerById[id]
+	if w then
+		return dist(u.x, u.z, w.x, w.z)
+	end
+	local b = sim.buildingById[id]
+	if b then
+		return Grid.distanceToRect(u.x, u.z, b.cx, b.cz, b.size)
+	end
+	return nil
+end
+
+local function targetPosition(sim: Sim, id: number): (number?, number?)
+	local o = sim.unitById[id]
+	if o then
+		return o.x, o.z
+	end
+	local w = sim.workerById[id]
+	if w then
+		return w.x, w.z
+	end
+	local b = sim.buildingById[id]
+	if b then
+		return b.x, b.z
+	end
+	return nil, nil
+end
+
+local function chooseTarget(sim: Sim, u: Unit): number?
+	local stats = RulesConfig.units[u.unitType]
+	if u.mode == "ReturnBase" then
+		return nil
+	end
+	if u.attackBuilding then
+		local b = sim.buildingById[u.attackBuilding]
+		if b then
+			return b.id
+		end
+		u.attackBuilding = nil
+		u.mode = "MoveTo"
+		u.targetTag = "POINT"
+		u.goalX, u.goalZ = u.x, u.z
+	end
+	local radius = acquireRadius(stats)
+	local holding = u.arrived
+	local function leashOk(x: number, z: number): boolean
+		return not holding or dist(u.goalX, u.goalZ, x, z) <= RulesConfig.leashRadius
+	end
+	if not stats.buildingsOnly then
+		local best: number? = nil
+		local bestD = radius
+		for _, o in sim.units do
+			if o.seat ~= u.seat then
+				local d = dist(u.x, u.z, o.x, o.z)
+				if d <= bestD and leashOk(o.x, o.z) then
+					best, bestD = o.id, d
+				end
+			end
+		end
+		if best then
+			return best
+		end
+		for _, w in sim.workers do
+			if w.seat ~= u.seat then
+				local d = dist(u.x, u.z, w.x, w.z)
+				if d <= bestD and leashOk(w.x, w.z) then
+					best, bestD = w.id, d
+				end
+			end
+		end
+		if best then
+			return best
+		end
+	end
+	-- Buildings: rams always, others when idle (this is how walls get broken through).
+	if stats.buildingsOnly or holding then
+		local best: number? = nil
+		local bestD = radius
+		for _, b in sim.buildings do
+			if b.seat ~= u.seat then
+				local d = Grid.distanceToRect(u.x, u.z, b.cx, b.cz, b.size)
+				if d <= bestD and leashOk(b.x, b.z) then
+					best, bestD = b.id, d
+				end
+			end
+		end
+		return best
+	end
+	return nil
+end
+
+local function carrierOf(sim: Sim, u: Unit): boolean
+	local cargo = sim.cargo
+	return cargo ~= nil and cargo.carrier == u.id
+end
+MatchSim.isCarrier = carrierOf
+
+local function followGoal(sim: Sim, u: Unit, index: number): (number, number)
+	local seat = sim.seats[u.seat]
+	local cx, cz = seat.commanderX, seat.commanderZ
+	local angle = index * 2.1
+	return cx + math.cos(angle) * RulesConfig.followFanRadius, cz + math.sin(angle) * RulesConfig.followFanRadius
+end
+
+local function stepUnit(sim: Sim, u: Unit, index: number)
+	local stats = RulesConfig.units[u.unitType]
+	local speed = stats.speed
+	if carrierOf(sim, u) then
+		speed *= RulesConfig.carrierSpeedFactor
+	end
+	if u.cooldown > 0 then
+		u.cooldown -= 1
+	end
+	if u.mode == "Follow" and sim.tick >= u.repathTick then
+		u.repathTick = sim.tick + RulesConfig.followRepathTicks
+		local gx, gz = followGoal(sim, u, index)
+		if
+			dist(gx, gz, u.goalX, u.goalZ) > 5
+			or u.pathRev ~= sim.blockRev
+			or (#u.path == 0 and dist(u.x, u.z, gx, gz) > 6)
+		then
+			setPath(sim, u, gx, gz)
+		end
+	end
+	local targetId = chooseTarget(sim, u)
+	u.engage = targetId
+	if targetId then
+		local d = targetDistance(sim, u, targetId) or INF
+		if d <= stats.range then
+			-- In range: stand and fight (combat step). Face the target.
+			local tx, tz = targetPosition(sim, targetId)
+			if tx and tz then
+				local dd = dist(u.x, u.z, tx, tz)
+				if dd > 1e-6 then
+					u.faceX, u.faceZ = (tx - u.x) / dd, (tz - u.z) / dd
+				end
+			end
+			return
+		end
+		-- Close in: straight when the way is free, otherwise by path (re-planned once a second).
+		local tx, tz = targetPosition(sim, targetId)
+		if tx and tz then
+			local isBuilding = sim.buildingById[targetId] ~= nil
+			if not isBuilding and Grid.lineClear(sim.world, u.x, u.z, tx, tz) then
+				u.path = { { x = tx, z = tz } }
+			elseif sim.tick >= u.repathTick or #u.path == 0 then
+				u.repathTick = sim.tick + RulesConfig.repathTicks
+				u.path = Grid.findPath(sim.world, u.x, u.z, tx, tz, 4000)
+			end
+			u.pathRev = -1 -- the order path is re-planned after the fight
+			moveAlong(u :: any, speed)
+		end
+		return
+	end
+	-- No fight: follow the order.
+	if u.pathRev ~= sim.blockRev then
+		if #u.path > 0 and u.pathRev ~= -1 and not pathBlocked(sim, u) then
+			u.pathRev = sim.blockRev
+		elseif dist(u.x, u.z, u.goalX, u.goalZ) > 4 then
+			setPath(sim, u, u.goalX, u.goalZ)
+		else
+			u.pathRev = sim.blockRev
+			u.path = {}
+		end
+	end
+	if #u.path > 0 then
+		moveAlong(u :: any, speed)
+	else
+		u.moving = false
+		u.arrived = true
+		if u.mode == "ReturnBase" then
+			u.mode = "Hold"
+		end
+	end
+end
+
+-- Combat --------------------------------------------------------------------------------------
+
+type Hit = { attacker: number, target: number, damage: number }
+
+local function damageAgainst(
+	sim: Sim,
+	attackerSeat: Seat,
+	base: number,
+	targetId: number,
+	vsBuildings: number,
+	counters: UnitType?
+): number
+	local o = sim.unitById[targetId]
+	if o then
+		local dmg = base * weaponsMult(attackerSeat) * armorMult(sim.seats[o.seat])
+		if counters and counters == o.unitType then
+			dmg *= RulesConfig.counterMultiplier
+		end
+		return dmg
+	end
+	local w = sim.workerById[targetId]
+	if w then
+		return base * weaponsMult(attackerSeat) * RulesConfig.workerDamageMultiplier
+	end
+	return base * weaponsMult(attackerSeat) * vsBuildings
+end
+
+local function eliminate(sim: Sim, seat: Seat)
+	if not seat.alive then
+		return
+	end
+	seat.alive = false
+	seat.eliminatedTick = sim.tick
+	for _, b in sim.buildings do
+		if b.seat == seat.seatId and b.alive then
+			removeBuilding(sim, b)
+			emit(sim, { kind = "razed", a = b.id, seat = seat.seatId, tick = sim.tick })
+		end
+	end
+	for _, u in sim.units do
+		if u.seat == seat.seatId then
+			u.hp = 0
+		end
+	end
+	for _, w in sim.workers do
+		if w.seat == seat.seatId then
+			w.hp = 0
+		end
+	end
+	for _, beacon in sim.beaconList do
+		if beacon.owner == seat.seatId then
+			beacon.owner = nil
+			beacon.scoring = false
+			beacon.status = if beacon.isCenter and sim.tick <= RulesConfig.centerOpenTick then "Locked" else "Neutral"
+		end
+	end
+	emit(sim, { kind = "eliminated", seat = seat.seatId, tick = sim.tick })
+end
+
+local function dropCargo(sim: Sim, u: Unit)
+	local cargo = sim.cargo
+	if cargo and cargo.carrier == u.id then
+		local cx, cz = MapConfig.cellOf(u.x, u.z)
+		local nx, nz = Grid.nearestWalkable(sim.world, cx, cz, 6)
+		local x, z = u.x, u.z
+		if nx and nz then
+			x, z = MapConfig.cellCenter(nx, nz)
+		end
+		cargo.carrier = nil
+		cargo.x, cargo.z = x, z
+		cargo.pickupSeat = nil
+		cargo.pickupProgress = 0
+		cargo.lockedUntil = sim.tick + RulesConfig.cargoDropLockTicks
+		emit(sim, { kind = "cargoDrop", a = u.id, seat = u.seat, tick = sim.tick })
+	end
+end
+
+local function stepCombat(sim: Sim)
+	local hits: { Hit } = {}
+	for _, u in sim.units do
+		local targetId = u.engage
+		if targetId and u.cooldown <= 0 then
+			local stats = RulesConfig.units[u.unitType]
+			local d = targetDistance(sim, u, targetId)
+			if d and d <= stats.range then
+				local damage =
+					damageAgainst(sim, sim.seats[u.seat], stats.damage, targetId, stats.vsBuildings, stats.counters)
+				table.insert(hits, { attacker = u.id, target = targetId, damage = damage })
+				u.cooldown = RulesConfig.attackCooldownTicks
+			end
+		end
+	end
+	-- Towers and Town Halls shoot the nearest enemy: squads first, then workers.
+	for _, b in sim.buildings do
+		local attack = RulesConfig.buildings[b.btype].attack
+		if attack and b.built and b.alive then
+			if b.cooldown > 0 then
+				b.cooldown -= 1
+			else
+				local best: number? = nil
+				local bestD = INF
+				local reach = attack.range + b.size * MapConfig.cellSize / 2
+				for _, u in sim.units do
+					if u.seat ~= b.seat then
+						local d = dist(b.x, b.z, u.x, u.z)
+						if d <= reach and d < bestD then
+							best, bestD = u.id, d
+						end
+					end
+				end
+				if not best then
+					for _, w in sim.workers do
+						if w.seat ~= b.seat then
+							local d = dist(b.x, b.z, w.x, w.z)
+							if d <= reach and d < bestD then
+								best, bestD = w.id, d
+							end
+						end
+					end
+				end
+				if best then
+					local seat = sim.seats[b.seat]
+					local dmg = attack.damage
+					if b.btype == "Tower" and seat.upgrades.Masonry then
+						dmg *= RulesConfig.effects.masonryTower
+					end
+					local o = sim.unitById[best]
+					if o then
+						dmg *= armorMult(sim.seats[o.seat])
+					else
+						dmg *= RulesConfig.workerDamageMultiplier
+					end
+					table.insert(hits, { attacker = b.id, target = best, damage = dmg })
+					b.cooldown = attack.cooldown
+				end
+			end
+		end
+	end
+	-- Apply simultaneously.
+	for _, hit in hits do
+		local kind = "attack"
+		local o = sim.unitById[hit.target]
+		if o then
+			o.hp = math.max(0, o.hp - hit.damage)
+		else
+			local w = sim.workerById[hit.target]
+			if w then
+				w.hp = math.max(0, w.hp - hit.damage)
+			else
+				local b = sim.buildingById[hit.target]
+				if b then
+					b.hp = math.max(0, b.hp - hit.damage)
+					kind = "hitBuilding"
+				end
+			end
+		end
+		emit(sim, { kind = kind, a = hit.attacker, b = hit.target, amount = hit.damage, tick = sim.tick })
+	end
+	-- Remove the fallen. Buildings first: a fallen Town Hall eliminates the whole seat.
+	for _, b in sim.buildings do
+		if b.alive and b.hp <= 0 then
+			removeBuilding(sim, b)
+			local killer: number? = nil
+			for _, hit in hits do
+				if hit.target == b.id then
+					killer = sim.owner[hit.attacker]
+				end
+			end
+			if killer then
+				sim.seats[killer].stats.razed += 1
+			end
+			emit(sim, { kind = "razed", a = b.id, seat = b.seat, text = b.btype, tick = sim.tick })
+			if b.btype == "TownHall" then
+				eliminate(sim, sim.seats[b.seat])
+			end
+		end
+	end
+	local liveBuildings: { Building } = {}
+	for _, b in sim.buildings do
+		if b.alive then
+			table.insert(liveBuildings, b)
+		end
+	end
+	sim.buildings = liveBuildings
+
+	local liveUnits: { Unit } = {}
+	for _, u in sim.units do
+		if u.hp <= 0 then
+			dropCargo(sim, u)
+			u.alive = false
+			sim.unitById[u.id] = nil
+			for _, hit in hits do
+				if hit.target == u.id then
+					local killer = sim.owner[hit.attacker]
+					if killer and killer ~= u.seat then
+						sim.seats[killer].stats.kills += 1
+						break
 					end
 				end
 			end
-			if best then
-				local damage = stats.damage
-				if stats.counters == best.unitType then
-					damage *= RulesConfig.counterMultiplier
-				end
-				table.insert(attacks, { attacker = attacker, target = best, damage = damage })
-				attacker.cooldown = RulesConfig.attackCooldownTicks
-			end
-		end
-	end
-	-- Apply simultaneously: two squads may destroy each other.
-	for _, attack in attacks do
-		attack.target.hp = math.max(0, attack.target.hp - attack.damage)
-		emit(sim, {
-			kind = "attack",
-			a = attack.attacker.id,
-			b = attack.target.id,
-			amount = attack.damage,
-			tick = sim.tick,
-		})
-	end
-	local survivors: { Squad } = {}
-	for _, squad in sim.squads do
-		if squad.hp <= 0 then
-			local cargo = sim.cargo
-			if cargo and cargo.carrier == squad.id then
-				-- The cargo falls next to the fallen carrier, snapped onto its road segment.
-				local _, _, qx, qz = Graph.nearestEdgePoint(squad.x, squad.z, nil)
-				cargo.carrier = nil
-				cargo.x, cargo.z = qx, qz
-				cargo.pickupSeat = nil
-				cargo.pickupProgress = 0
-				cargo.lockedUntil = sim.tick + RulesConfig.cargoDropLockTicks
-				emit(sim, { kind = "cargoDrop", a = squad.id, seat = squad.seat, tick = sim.tick })
-			end
-			squad.alive = false
-			sim.squadById[squad.id] = nil
-			emit(sim, { kind = "death", a = squad.id, seat = squad.seat, tick = sim.tick })
+			emit(sim, { kind = "death", a = u.id, seat = u.seat, tick = sim.tick })
 		else
-			table.insert(survivors, squad)
+			table.insert(liveUnits, u)
 		end
 	end
-	sim.squads = survivors
+	sim.units = liveUnits
+	local liveWorkers: { Worker } = {}
+	for _, w in sim.workers do
+		if w.hp <= 0 then
+			releaseWork(sim, w)
+			w.alive = false
+			sim.workerById[w.id] = nil
+			emit(sim, { kind = "workerDeath", a = w.id, seat = w.seat, tick = sim.tick })
+		else
+			table.insert(liveWorkers, w)
+		end
+	end
+	sim.workers = liveWorkers
 end
+
+-- Production -----------------------------------------------------------------------------------
+
+local function stepBuildings(sim: Sim)
+	for _, b in sim.buildings do
+		local seat = sim.seats[b.seat]
+		if not b.built then
+			local before = b.progress
+			b.progress = math.min(b.buildTicks, b.progress + sim.speed)
+			local gained = (b.progress - before) / math.max(1, b.buildTicks)
+			b.hp = math.min(b.maxHp, b.hp + gained * b.maxHp * (1 - RulesConfig.foundationHpShare))
+			if b.progress >= b.buildTicks then
+				b.built = true
+				seat.stats.built += 1
+				emit(sim, { kind = "built", a = b.id, seat = b.seat, text = b.btype, tick = sim.tick })
+			end
+			continue
+		end
+		local item = b.queue[1]
+		if item then
+			item.ticksLeft -= sim.speed
+			if item.ticksLeft <= 0 then
+				table.remove(b.queue, 1)
+				local x, z = exitPoint(sim, b, b.rallyX, b.rallyZ)
+				if item.kind == "Worker" then
+					spawnWorker(sim, seat, x, z)
+				else
+					local u = spawnUnit(sim, seat, item.kind :: UnitType, x, z)
+					setPath(sim, u, b.rallyX, b.rallyZ)
+					u.mode = "MoveTo"
+				end
+				seat.stats.trained += 1
+			end
+		end
+		if b.research then
+			b.researchLeft -= sim.speed
+			if b.researchLeft <= 0 then
+				local rid = b.research :: Types.ResearchId
+				seat.upgrades[rid] = true
+				b.research = nil
+				emit(sim, { kind = "research", a = b.id, seat = b.seat, text = rid, tick = sim.tick })
+				if rid == "Masonry" then
+					for _, other in sim.buildings do
+						if other.seat == b.seat then
+							local ratio = other.hp / other.maxHp
+							other.maxHp = RulesConfig.buildings[other.btype].maxHp * RulesConfig.effects.masonryHp
+							other.hp = other.maxHp * ratio
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+-- Cargo, beacons, payouts ------------------------------------------------------------------------
 
 local function stepCargo(sim: Sim)
 	local nextIndex = sim.cargoCount + 1
@@ -715,12 +1688,11 @@ local function stepCargo(sim: Sim)
 		emit(sim, { kind = "cargoWarning", amount = nextIndex, tick = sim.tick })
 	end
 	if spawnTick and sim.tick >= spawnTick and sim.cargo == nil then
-		local center = MapConfig.node("C")
 		sim.cargoCount = nextIndex
 		sim.cargo = {
 			index = nextIndex,
-			x = center.x,
-			z = center.z,
+			x = 0,
+			z = 0,
 			spawnTick = sim.tick,
 			expireTick = sim.tick + RulesConfig.cargoLifetimeTicks,
 			carrier = nil,
@@ -734,30 +1706,34 @@ local function stepCargo(sim: Sim)
 	if not cargo then
 		return
 	end
-	-- Expiry wins over a delivery in the same tick.
 	if sim.tick >= cargo.expireTick then
 		sim.cargo = nil
 		emit(sim, { kind = "cargoExpired", amount = cargo.index, tick = sim.tick })
 		return
 	end
 	if cargo.carrier then
-		local carrier = sim.squadById[cargo.carrier]
+		local carrier = sim.unitById[cargo.carrier]
 		if not carrier then
-			cargo.carrier = nil -- defensive: drops are handled when the carrier falls
+			cargo.carrier = nil
 			return
 		end
 		cargo.x, cargo.z = carrier.x, carrier.z
 		local seat = sim.seats[carrier.seat]
-		local base = MapConfig.node(seat.baseId)
-		if dist(carrier.x, carrier.z, base.x, base.z) <= MapConfig.baseSafeRadius then
-			seat.supplies = math.min(RulesConfig.maxSupplies, seat.supplies + RulesConfig.cargoSupplies)
+		local hall = townHallOf(sim, seat.seatId)
+		if
+			hall
+			and Grid.distanceToRect(carrier.x, carrier.z, hall.cx, hall.cz, hall.size)
+				<= RulesConfig.cargoDeliverRadius - 10
+		then
+			seat.gold = math.min(RulesConfig.maxResource, seat.gold + RulesConfig.cargoGold)
+			seat.wood = math.min(RulesConfig.maxResource, seat.wood + RulesConfig.cargoWood)
 			seat.stats.deliveries += 1
 			sim.cargo = nil
 			emit(sim, {
 				kind = "cargoDelivered",
 				a = carrier.id,
 				seat = seat.seatId,
-				amount = RulesConfig.cargoSupplies,
+				amount = RulesConfig.cargoGold,
 				tick = sim.tick,
 			})
 		end
@@ -766,15 +1742,14 @@ local function stepCargo(sim: Sim)
 	if sim.tick < cargo.lockedUntil then
 		return
 	end
-	-- Pickup: exactly one side inside the circle for a full second.
 	local sides = 0
 	local only: number? = nil
 	local seen: { [number]: boolean } = {}
-	for _, squad in sim.squads do
-		if not seen[squad.seat] and dist(squad.x, squad.z, cargo.x, cargo.z) <= RulesConfig.cargoPickupRadius then
-			seen[squad.seat] = true
+	for _, u in sim.units do
+		if not seen[u.seat] and dist(u.x, u.z, cargo.x, cargo.z) <= RulesConfig.cargoPickupRadius then
+			seen[u.seat] = true
 			sides += 1
-			only = squad.seat
+			only = u.seat
 		end
 	end
 	if sides ~= 1 then
@@ -788,14 +1763,13 @@ local function stepCargo(sim: Sim)
 	end
 	cargo.pickupProgress += 1
 	if cargo.pickupProgress >= RulesConfig.cargoPickupTicks then
-		-- The nearest squad of that side carries it; ties go to the lower id (list order).
-		local best: Squad? = nil
+		local best: Unit? = nil
 		local bestD = INF
-		for _, squad in sim.squads do
-			if squad.seat == only then
-				local d = dist(squad.x, squad.z, cargo.x, cargo.z)
+		for _, u in sim.units do
+			if u.seat == only and u.unitType ~= "Ram" then
+				local d = dist(u.x, u.z, cargo.x, cargo.z)
 				if d < bestD then
-					best, bestD = squad, d
+					best, bestD = u, d
 				end
 			end
 		end
@@ -810,8 +1784,6 @@ local function stepCargo(sim: Sim)
 end
 
 local function stepBeacons(sim: Sim)
-	-- The center opens at 1:30 (tick 900); capture progress counts from the next tick,
-	-- so a full 6 s capture completes at 1:36 exactly.
 	local centerLocked = sim.tick <= RulesConfig.centerOpenTick
 	if sim.tick == RulesConfig.centerOpenTick then
 		emit(sim, { kind = "centerOpen", node = "C", tick = sim.tick })
@@ -828,11 +1800,11 @@ local function stepBeacons(sim: Sim)
 		local present: { [number]: boolean } = {}
 		local sides = 0
 		local only: number? = nil
-		for _, squad in sim.squads do
-			if not present[squad.seat] and dist(squad.x, squad.z, node.x, node.z) <= beacon.radius then
-				present[squad.seat] = true
+		for _, u in sim.units do
+			if not present[u.seat] and dist(u.x, u.z, node.x, node.z) <= beacon.radius then
+				present[u.seat] = true
 				sides += 1
-				only = squad.seat
+				only = u.seat
 			end
 		end
 		if sides >= 2 then
@@ -848,7 +1820,7 @@ local function stepBeacons(sim: Sim)
 			end
 			beacon.progress += 1
 			beacon.status = "Capturing"
-			beacon.scoring = false -- the previous owner is paused while being captured
+			beacon.scoring = false
 			if beacon.progress >= beacon.captureTicks then
 				beacon.owner = challenger
 				beacon.progress = 0
@@ -859,7 +1831,6 @@ local function stepBeacons(sim: Sim)
 				emit(sim, { kind = "capture", seat = challenger, node = beacon.id, tick = sim.tick })
 			end
 		else
-			-- Empty, or only the owner's squads: the flag stays and keeps paying.
 			beacon.progress = 0
 			beacon.progressSeat = nil
 			beacon.status = if beacon.owner then "Owned" else "Neutral"
@@ -873,14 +1844,12 @@ local function stepPayout(sim: Sim)
 		return
 	end
 	local sideCount = { 0, 0, 0, 0 }
-	for _, seat in sim.seats do
-		seat.supplies = math.min(RulesConfig.maxSupplies, seat.supplies + RulesConfig.suppliesPerPayout)
-	end
 	for _, beacon in sim.beaconList do
 		local owner = beacon.owner
 		if owner and beacon.scoring then
 			local seat = sim.seats[owner]
 			seat.score += beacon.points
+			seat.gold = math.min(RulesConfig.maxResource, seat.gold + beacon.gold)
 			if beacon.isCenter then
 				seat.stats.centerPayouts += 1
 				seat.stats.centerPoints += beacon.points
@@ -896,20 +1865,16 @@ local function stepPayout(sim: Sim)
 	emit(sim, { kind = "payout", tick = sim.tick })
 end
 
-local function stepBookkeeping(sim: Sim)
+-- Step ---------------------------------------------------------------------------------------------
+
+function MatchSim.aliveCount(sim: Sim): number
+	local n = 0
 	for _, seat in sim.seats do
-		if seat.mode == "Human" then
-			seat.stats.controlTicks += 1
-		end
-		if not seat.recoveryUsed and forceCount(sim, seat) == 0 then
-			seat.noForceTicks += 1
-		else
-			seat.noForceTicks = 0
+		if seat.alive then
+			n += 1
 		end
 	end
-	if sim.tick == RulesConfig.lastMinuteTick then
-		emit(sim, { kind = "lastMinute", tick = sim.tick })
-	end
+	return n
 end
 
 function MatchSim.step(sim: Sim)
@@ -917,19 +1882,38 @@ function MatchSim.step(sim: Sim)
 		return
 	end
 	sim.tick += 1
-	stepRecruits(sim)
-	stepMovement(sim)
+	stepBuildings(sim)
+	for _, w in sim.workers do
+		stepWorker(sim, w)
+	end
+	local perSeat = { 0, 0, 0, 0 }
+	for _, u in sim.units do
+		perSeat[u.seat] += 1
+		stepUnit(sim, u, perSeat[u.seat])
+	end
 	stepCombat(sim)
 	stepCargo(sim)
 	stepBeacons(sim)
 	stepPayout(sim)
-	stepBookkeeping(sim)
-	if sim.tick >= RulesConfig.matchTicks then
-		sim.phase = "Finished"
-		for _, seat in sim.seats do
-			seat.recruit = nil -- the order book closes with the match
+	MatchSim.updatePopulation(sim)
+	if #sim.cutThisTick > 0 then
+		emit(sim, { kind = "trees", cells = sim.cutThisTick, tick = sim.tick })
+		sim.cutThisTick = {}
+	end
+	for _, seat in sim.seats do
+		if seat.mode == "Human" and seat.alive then
+			seat.stats.controlTicks += 1
 		end
-		sim.cargo = nil -- cargo and its markers disappear with the match
+	end
+	if sim.tick == RulesConfig.lastMinuteTick then
+		emit(sim, { kind = "lastMinute", tick = sim.tick })
+	end
+	if sim.tick >= RulesConfig.matchTicks or MatchSim.aliveCount(sim) <= 1 then
+		sim.phase = "Finished"
+		for _, b in sim.buildings do
+			b.queue = {}
+		end
+		sim.cargo = nil
 		sim.result = Ranking.compute(sim.seats, sim.tick)
 		emit(sim, { kind = "finished", tick = sim.tick })
 	end
@@ -941,16 +1925,25 @@ function MatchSim.drainEvents(sim: Sim): { Types.SimEvent }
 	return events
 end
 
--- Network view -------------------------------------------------------------------
+-- Network view -------------------------------------------------------------------------------------
 
 local function round1(v: number): number
 	return math.floor(v * 10 + 0.5) / 10
 end
 
 function MatchSim.toNetState(sim: Sim): Types.NetState
+	local workerCount = { 0, 0, 0, 0 }
+	for _, w in sim.workers do
+		workerCount[w.seat] += 1
+	end
 	local seats: { Types.NetSeat } = {}
-	for _, seat in sim.seats do
-		local recruit = seat.recruit
+	for i, seat in sim.seats do
+		local upgrades = {}
+		for _, rid in { "Axes", "Picks", "Weapons1", "Weapons2", "Armor1", "Armor2", "Masonry" } do
+			if seat.upgrades[rid] then
+				table.insert(upgrades, rid)
+			end
+		end
 		table.insert(seats, {
 			seatId = seat.seatId,
 			mode = seat.mode,
@@ -958,29 +1951,66 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			name = seat.name,
 			side = seat.side,
 			score = seat.score,
-			supplies = seat.supplies,
-			recruitType = if recruit then recruit.unitType else nil,
-			recruitReadyTick = if recruit then recruit.readyTick else nil,
-			recruitTotalTicks = sim.recruitTicks,
-			recoveryUsed = seat.recoveryUsed,
+			gold = math.floor(seat.gold),
+			wood = math.floor(seat.wood),
+			pop = seat.pop,
+			popCap = seat.popCap,
+			goldWorkers = seat.goldWorkers,
+			workers = workerCount[i],
+			alive = seat.alive,
+			upgrades = upgrades,
 		})
 	end
 	local squads: { Types.NetSquad } = {}
-	for _, squad in sim.squads do
+	for _, u in sim.units do
 		table.insert(squads, {
-			id = squad.id,
-			seat = squad.seat,
-			slot = squad.slot,
-			unitType = squad.unitType,
-			hp = round1(squad.hp),
-			maxHp = squad.maxHp,
-			x = round1(squad.x),
-			z = round1(squad.z),
-			fx = round1(squad.faceX * 10) / 10,
-			fz = round1(squad.faceZ * 10) / 10,
-			mode = squad.mode,
-			target = squad.targetNode,
-			moving = squad.moving,
+			id = u.id,
+			seat = u.seat,
+			unitType = u.unitType,
+			hp = round1(u.hp),
+			maxHp = u.maxHp,
+			x = round1(u.x),
+			z = round1(u.z),
+			fx = round1(u.faceX),
+			fz = round1(u.faceZ),
+			mode = u.mode,
+			target = if u.targetTag == "B" and u.attackBuilding then "B" .. u.attackBuilding else u.targetTag,
+			moving = u.moving,
+		})
+	end
+	local workers: { Types.NetWorker } = {}
+	for _, w in sim.workers do
+		table.insert(workers, {
+			id = w.id,
+			seat = w.seat,
+			x = round1(w.x),
+			z = round1(w.z),
+			fx = round1(w.faceX),
+			fz = round1(w.faceZ),
+			state = w.state,
+			job = w.job,
+			carry = w.carry,
+			moving = w.moving,
+		})
+	end
+	local buildings: { Types.NetBuilding } = {}
+	for _, b in sim.buildings do
+		local item = b.queue[1]
+		table.insert(buildings, {
+			id = b.id,
+			seat = b.seat,
+			btype = b.btype,
+			cx = b.cx,
+			cz = b.cz,
+			hp = math.ceil(b.hp),
+			maxHp = math.ceil(b.maxHp),
+			built = b.built,
+			progress = if b.built then 1 else b.progress / math.max(1, b.buildTicks),
+			queueKind = if item then item.kind else nil,
+			queueProgress = if item then 1 - item.ticksLeft / item.total else 0,
+			queueLength = #b.queue,
+			research = b.research,
+			researchProgress = if b.research then 1 - b.researchLeft / math.max(1, b.researchTotal) else 0,
 		})
 	end
 	local beacons: { Types.NetBeacon } = {}
@@ -994,13 +2024,20 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			scoring = beacon.scoring,
 		})
 	end
+	local mines: { Types.NetMine } = {}
+	for _, mine in sim.world.mines do
+		table.insert(mines, { id = mine.id, gold = mine.gold })
+	end
 	return {
 		matchId = sim.matchId,
 		tick = sim.tick,
 		phase = sim.phase,
 		seats = seats,
 		squads = squads,
+		workers = workers,
+		buildings = buildings,
 		beacons = beacons,
+		mines = mines,
 		cargo = if sim.cargo
 			then {
 				index = sim.cargo.index,

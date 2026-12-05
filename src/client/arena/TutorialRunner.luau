@@ -1,9 +1,11 @@
 --!nonstrict
--- Short training run (stage 2). It runs the same MatchSim locally on the client, so the
--- rules, HUD, markers and taps are exactly those of a real match, but nothing is sent to
--- the server and nothing is rewarded. Opponents are idle training seats.
---   s0 intro -> s1 order to a beacon -> s2 capture it -> s3 recruit rangers
---   -> s4 a weak enemy squad marches on your beacon -> s5 "To battle" / "Menu".
+-- Short training run. It runs the same MatchSim locally on the client, so the rules,
+-- HUD, markers and taps are exactly those of a real match, but nothing is sent to the
+-- server and nothing is rewarded. Opponents are idle training seats; construction and
+-- training run faster (RulesConfig.tutorialSpeed).
+--   s0 intro -> s1 train a worker -> s2 build a house -> s3 build barracks
+--   -> s4 train soldiers -> s5 capture a beacon -> s6 a weak enemy squad attacks the
+--   Town Hall -> s7 "To battle" / "Menu".
 -- "Skip" is always available. The "seen" flag lives for the session only; it moves to the
 -- player profile together with progression (stage 4).
 
@@ -33,9 +35,11 @@ TutorialRunner.seen = false -- this session
 TutorialRunner.finished = nil :: ((string) -> ())? -- set by the bootstrap: ("battle" | "menu")
 
 local MY_SEAT = 1
-local STEPS = 5 -- numbered steps s0..s4; s5 is the final panel
-local ENEMY_TIMEOUT = 45 -- seconds for step 4
-local SUPPLIES = 40
+local STEPS = 7 -- numbered steps s0..s6; s7 is the final panel
+local FINAL = 7
+local ENEMY_TIMEOUT = 60 -- seconds for step 6
+local START_GOLD = 400
+local START_WOOD = 500
 
 local gui: ScreenGui
 local refs = {}
@@ -65,8 +69,8 @@ local function build()
 	local card = Ui.make("Frame", {
 		Name = "Card",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 64),
-		Size = UDim2.fromOffset(460, 96),
+		Position = UDim2.new(0.5, 0, 0, 98),
+		Size = UDim2.fromOffset(460, 100),
 		BackgroundColor3 = Ui.colors.panel,
 		BackgroundTransparency = 0.08,
 		Parent = gui,
@@ -171,11 +175,29 @@ local function backend(name: string, payload)
 	if not sim then
 		return { ok = false, err = "phase" }
 	end
-	if name == ClientNet.C2S.IssueOrder then
-		local ok, err = MatchSim.issueOrder(sim, MY_SEAT, payload.squadIds or {}, payload.kind, payload.targetId)
+	local C2S = ClientNet.C2S
+	if name == C2S.IssueOrder then
+		local ok, err = MatchSim.issueOrder(sim, MY_SEAT, payload.squadIds or {}, payload.kind, {
+			id = payload.targetId,
+			x = payload.x,
+			z = payload.z,
+			building = payload.buildingId,
+		})
 		return { ok = ok, err = err }
-	elseif name == ClientNet.C2S.Recruit then
-		local ok, err = MatchSim.recruit(sim, MY_SEAT, payload.unitType, payload.requestId)
+	elseif name == C2S.Build then
+		local ok, err, id = MatchSim.build(sim, MY_SEAT, payload.btype, payload.cx, payload.cz, payload.requestId)
+		return { ok = ok, err = err, buildingId = id }
+	elseif name == C2S.Train then
+		local ok, err = MatchSim.train(sim, MY_SEAT, payload.buildingId, payload.kind, payload.requestId)
+		return { ok = ok, err = err }
+	elseif name == C2S.CancelTrain then
+		local ok, err = MatchSim.cancelTrain(sim, MY_SEAT, payload.buildingId)
+		return { ok = ok, err = err }
+	elseif name == C2S.Research then
+		local ok, err = MatchSim.research(sim, MY_SEAT, payload.buildingId, payload.research, payload.requestId)
+		return { ok = ok, err = err }
+	elseif name == C2S.SetGoldWorkers then
+		local ok, err = MatchSim.setGoldWorkers(sim, MY_SEAT, payload.count)
 		return { ok = ok, err = err }
 	end
 	return { ok = false, err = "badRequest" }
@@ -185,14 +207,14 @@ local function publish()
 	MatchStore.applyState(MatchSim.toNetState(sim))
 	local events = MatchSim.drainEvents(sim)
 	if #events > 0 then
-		MatchStore.eventsReceived:fire(events)
+		MatchStore.applyEvents(events)
 	end
 end
 
 -- Steps -----------------------------------------------------------------------------------------
 
-local function nearestEnemySeat(beaconId: string): number
-	local beacon = MapConfig.node(beaconId)
+local function nearestEnemySeat(): number
+	local beacon = MapConfig.node(targetBeacon)
 	local best, bestD = 2, math.huge
 	for seatId = 2, 4 do
 		local base = MapConfig.node(MapConfig.baseIdBySeat[seatId])
@@ -204,41 +226,64 @@ local function nearestEnemySeat(beaconId: string): number
 	return best
 end
 
+-- A weakened training squad appears near the captured beacon and attacks my Town Hall.
 local function sendEnemy()
-	local seatId = nearestEnemySeat(targetBeacon)
+	local seatId = nearestEnemySeat()
 	local enemy = nil
-	for _, squad in sim.squads do
-		if squad.seat == seatId then
-			enemy = squad
+	for _, unit in sim.units do
+		if unit.seat == seatId and unit.alive then
+			enemy = unit
 			break
 		end
 	end
-	if not enemy then
+	local hall = nil
+	for _, b in sim.buildings do
+		if b.seat == MY_SEAT and b.btype == "TownHall" and b.alive then
+			hall = b
+		end
+	end
+	if not enemy or not hall then
 		return
 	end
-	-- A weakened training squad: it loses to two squads, never a fair fight.
-	enemy.hp = math.min(enemy.hp, 90)
+	local node = MapConfig.node(targetBeacon)
+	-- Halfway between the beacon and the camp: close enough to arrive quickly.
+	enemy.x = (node.x + hall.x) / 2
+	enemy.z = (node.z + hall.z) / 2
+	enemy.path = {}
+	enemy.hp = math.min(enemy.hp, 70)
 	enemySquadId = enemy.id
-	MatchSim.issueOrder(sim, seatId, { enemy.id }, "MoveTo", targetBeacon)
+	MatchSim.issueOrder(sim, seatId, { enemy.id }, "Attack", { building = hall.id })
+end
+
+local function anyBuilt(btype: string): boolean
+	for _, b in sim.buildings do
+		if b.seat == MY_SEAT and b.btype == btype and b.alive then
+			return true
+		end
+	end
+	return false
 end
 
 function TutorialRunner.goTo(newStep: number)
 	step = newStep
 	stepStartedAt = os.clock()
 	BeaconView.highlight(nil)
-	if step == 1 or step == 2 then
-		BeaconView.highlight(targetBeacon)
-	elseif step == 3 then
-		local seat = sim.seats[MY_SEAT]
-		seat.supplies = math.max(seat.supplies, RulesConfig.units.Ranger.cost + 4)
-		if seat.recruit or MatchSim.forceCount(sim, MY_SEAT) >= 2 then
-			-- Already recruited on their own: go straight to the fight.
-			TutorialRunner.goTo(4)
-		end
-	elseif step == 4 then
-		sendEnemy()
-		BeaconView.highlight(targetBeacon)
+	local seat = sim.seats[MY_SEAT]
+	-- Never get stuck for lack of resources in the lesson.
+	seat.gold = math.max(seat.gold, 200)
+	seat.wood = math.max(seat.wood, 250)
+	if step == 2 and anyBuilt("House") then
+		TutorialRunner.goTo(3)
+	elseif step == 3 and anyBuilt("Barracks") then
+		TutorialRunner.goTo(4)
 	elseif step == 5 then
+		BeaconView.highlight(targetBeacon)
+	elseif step == 6 then
+		sendEnemy()
+		if not enemySquadId then
+			TutorialRunner.goTo(FINAL)
+		end
+	elseif step == FINAL then
 		TutorialRunner.seen = true
 	end
 end
@@ -248,11 +293,11 @@ local function onEvents(events)
 		return
 	end
 	for _, event in events do
-		if step == 2 and event.kind == "capture" and event.seat == MY_SEAT then
+		if step == 5 and event.kind == "capture" and event.seat == MY_SEAT then
 			targetBeacon = event.node or targetBeacon
-			TutorialRunner.goTo(3)
-		elseif step == 4 and event.kind == "death" and event.a == enemySquadId then
-			TutorialRunner.goTo(5)
+			TutorialRunner.goTo(6)
+		elseif step == 6 and event.kind == "death" and event.a == enemySquadId then
+			TutorialRunner.goTo(FINAL)
 		end
 	end
 end
@@ -264,11 +309,11 @@ local function onStep()
 	end
 	MatchSim.step(sim)
 	publish()
-	if step == 4 and os.clock() - stepStartedAt > ENEMY_TIMEOUT then
-		TutorialRunner.goTo(5)
+	if step == 6 and os.clock() - stepStartedAt > ENEMY_TIMEOUT then
+		TutorialRunner.goTo(FINAL)
 	end
-	if sim.phase ~= "Running" and step < 5 then
-		TutorialRunner.goTo(5)
+	if sim.phase ~= "Running" and step < FINAL then
+		TutorialRunner.goTo(FINAL)
 	end
 end
 
@@ -291,25 +336,25 @@ function TutorialRunner.begin()
 		table.insert(seats, { mode = "Bot", userId = nil, name = Lang.t("tutorial.dummy"), side = seatId })
 	end
 	sim = MatchSim.new({ matchId = "tutorial-" .. ClientNet.newRequestId(), seed = 1, seats = seats })
-	sim.recruitTicks = RulesConfig.tutorialRecruitTicks
+	sim.speed = RulesConfig.tutorialSpeed
 	sim.cargoCount = #RulesConfig.cargoSpawnTicks -- no cargo in the first lesson
-	for _, seat in sim.seats do
-		seat.recoveryUsed = true -- no free reinforcements for anyone
-	end
-	sim.seats[MY_SEAT].supplies = SUPPLIES
+	sim.seats[MY_SEAT].gold = START_GOLD
+	sim.seats[MY_SEAT].wood = START_WOOD
 	targetBeacon = "O_NE"
 	enemySquadId = nil
 
 	Controller.localBackend = backend
 	MatchStore.applySnapshot({
 		matchId = sim.matchId,
-		protocol = 1,
+		protocol = 2,
 		rulesVersion = RulesConfig.rulesVersion,
+		seed = sim.seed,
 		yourSeat = MY_SEAT,
 		countdownEndsAt = Workspace:GetServerTimeNow() - 1,
 		timeScale = 1,
 		humansAtStart = 1,
 		tutorial = true,
+		goneTrees = {},
 		state = MatchSim.toNetState(sim),
 	})
 	CameraController.setSeat(MY_SEAT)
@@ -319,7 +364,7 @@ function TutorialRunner.begin()
 	if character then
 		local base = MapConfig.node(MapConfig.baseIdBySeat[MY_SEAT])
 		local fx, fz = MapConfig.forwardOfSeat(MY_SEAT)
-		local pos = Vector3.new(base.x + fx * 4, 4, base.z + fz * 4)
+		local pos = Vector3.new(base.x + fx * 18, 4, base.z + fz * 18)
 		character:PivotTo(CFrame.lookAt(pos, pos + Vector3.new(fx, 0, fz)))
 	end
 	CameraController.recenter()
@@ -327,19 +372,20 @@ function TutorialRunner.begin()
 	table.insert(connections, MatchStore.eventsReceived:connect(onEvents))
 	table.insert(
 		connections,
-		Controller.orderAccepted:connect(function(kind, targetId)
-			-- The center is locked at the start, so only a side beacon completes the step.
-			local sideBeacon = targetId ~= nil and MapConfig.isBeacon(targetId) and targetId ~= "C"
-			if step <= 1 and step >= 0 and kind == "MoveTo" and sideBeacon then
-				targetBeacon = targetId
+		Controller.trainAccepted:connect(function(kind)
+			if step == 1 and kind == "Worker" then
 				TutorialRunner.goTo(2)
+			elseif step == 4 and kind ~= "Worker" then
+				TutorialRunner.goTo(5)
 			end
 		end)
 	)
 	table.insert(
 		connections,
-		Controller.recruitAccepted:connect(function()
-			if step == 3 then
+		Controller.buildAccepted:connect(function(btype)
+			if step == 2 and btype == "House" then
+				TutorialRunner.goTo(3)
+			elseif step == 3 and btype == "Barracks" then
 				TutorialRunner.goTo(4)
 			end
 		end)
@@ -388,13 +434,13 @@ function TutorialRunner.update()
 	if not sim then
 		return
 	end
-	local final = step >= 5
+	local final = step >= FINAL
 	refs.card.Visible = not final
 	refs.final.Visible = final
 	refs.skip.Text = Lang.t("tutorial.skip")
 	if final then
 		refs.finalTitle.Text = Lang.t("tutorial.title")
-		refs.finalText.Text = Lang.t("tutorial.s5")
+		refs.finalText.Text = Lang.t("tutorial.s" .. FINAL)
 		refs.battle.Text = Lang.t("tutorial.fight")
 		refs.menu.Text = Lang.t("tutorial.menu")
 		return

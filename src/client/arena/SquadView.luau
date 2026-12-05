@@ -1,8 +1,9 @@
 --!nonstrict
 -- Draws every squad as a formation of simple figures (5 for guards and rangers, 3 for
--- riders). One server squad = one formation; lost health removes figures, which only
--- shows the health share. Figures are pooled, anchored and moved with BulkMoveTo.
--- Silhouettes: guards carry wide shields, rangers a tall bow, riders sit on a mount.
+-- riders, one ram). One server squad = one formation; lost health removes figures, which
+-- only shows the health share. Figures are pooled, anchored and moved with BulkMoveTo.
+-- Silhouettes: guards carry wide shields, rangers a tall bow, riders sit on a mount, the
+-- ram is a roofed wooden cart with a log. Projectiles are drawn by Fx.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -29,10 +30,11 @@ local METAL = Color3.fromRGB(170, 172, 178)
 local LUNGE_TIME = 0.26
 -- How far a figure moves forward on an attack: riders charge, guards bash with the
 -- shield, rangers recoil after the shot.
-local LUNGE = { Guard = 1.0, Ranger = -0.35, Rider = 1.8 }
+local LUNGE = { Guard = 1.0, Ranger = -0.35, Rider = 1.8, Ram = 1.4 }
 local SPAWN_TIME = 0.5
 
 local FORMATION = {
+	[1] = { Vector3.new(0, 0, 0) },
 	[5] = {
 		Vector3.new(-2.4, 0, -1.0),
 		Vector3.new(0, 0, -1.6),
@@ -116,16 +118,64 @@ local DESIGNS: { [string]: { PartSpec } } = {
 		},
 		{ size = Vector3.new(0.2, 0.2, 4.6), offset = CFrame.new(0.85, 3.6, -1.3), color = WOOD },
 	},
+	Ram = {
+		{
+			size = Vector3.new(3.6, 1.2, 6.0),
+			offset = CFrame.new(0, 1.4, 0),
+			color = WOOD,
+			material = Enum.Material.WoodPlanks,
+		},
+		{
+			size = Vector3.new(1.6, 1.6, 0.6),
+			offset = CFrame.new(-2.0, 0.8, -1.8) * CFrame.Angles(0, math.rad(90), 0),
+			color = DARK,
+			shape = Enum.PartType.Cylinder,
+		},
+		{
+			size = Vector3.new(1.6, 1.6, 0.6),
+			offset = CFrame.new(2.0, 0.8, -1.8) * CFrame.Angles(0, math.rad(90), 0),
+			color = DARK,
+			shape = Enum.PartType.Cylinder,
+		},
+		{
+			size = Vector3.new(1.6, 1.6, 0.6),
+			offset = CFrame.new(-2.0, 0.8, 1.8) * CFrame.Angles(0, math.rad(90), 0),
+			color = DARK,
+			shape = Enum.PartType.Cylinder,
+		},
+		{
+			size = Vector3.new(1.6, 1.6, 0.6),
+			offset = CFrame.new(2.0, 0.8, 1.8) * CFrame.Angles(0, math.rad(90), 0),
+			color = DARK,
+			shape = Enum.PartType.Cylinder,
+		},
+		{
+			size = Vector3.new(7.4, 1.1, 1.1),
+			offset = CFrame.new(0, 2.6, -0.8) * CFrame.Angles(0, math.rad(90), 0),
+			color = Color3.fromRGB(140, 104, 66),
+			shape = Enum.PartType.Cylinder,
+			material = Enum.Material.Wood,
+		},
+		{
+			size = Vector3.new(1.3, 1.3, 0.6),
+			offset = CFrame.new(0, 2.6, -4.5),
+			color = METAL,
+			material = Enum.Material.Metal,
+		},
+		{ size = Vector3.new(4.2, 0.4, 5.4), offset = CFrame.new(0, 4.2, 0.4) * CFrame.Angles(0, 0, 0), tint = 0.8 },
+		{ size = Vector3.new(0.3, 2.2, 0.3), offset = CFrame.new(-1.7, 3.0, 2.6), color = WOOD },
+		{ size = Vector3.new(0.3, 2.2, 0.3), offset = CFrame.new(1.7, 3.0, 2.6), color = WOOD },
+		{ size = Vector3.new(0.3, 2.2, 0.3), offset = CFrame.new(-1.7, 3.0, -1.8), color = WOOD },
+		{ size = Vector3.new(0.3, 2.2, 0.3), offset = CFrame.new(1.7, 3.0, -1.8), color = WOOD },
+	},
 }
 
 type Figure = { unitType: string, parts: { BasePart }, offsets: { CFrame }, tints: { [number]: number } }
 
 local folder: Folder
 local tagFolder: Instance
-local pools: { [string]: { Figure } } = { Guard = {}, Ranger = {}, Rider = {} }
+local pools: { [string]: { Figure } } = { Guard = {}, Ranger = {}, Rider = {}, Ram = {} }
 local visuals: { [number]: any } = {}
-local arrows: { { part: BasePart, from: Vector3, to: Vector3, t: number } } = {}
-local arrowPool: { BasePart } = {}
 local selected: { [number]: boolean } = {}
 
 local function scaleColor(color: Color3, factor: number): Color3
@@ -199,7 +249,7 @@ local function makeTag(visual)
 	local billboard = Ui.make("BillboardGui", {
 		Name = "Squad" .. visual.id,
 		Adornee = visual.anchor,
-		Size = UDim2.fromOffset(if mine then 76 else 64, 26),
+		Size = UDim2.fromOffset(if mine then 46 else 54, 26),
 		StudsOffsetWorldSpace = Vector3.new(0, 0, 0),
 		AlwaysOnTop = true,
 		LightInfluence = 0,
@@ -216,9 +266,7 @@ local function makeTag(visual)
 	local stroke = Ui.stroke(Color3.new(1, 1, 1), 2, if mine then 0.2 else 1)
 	stroke.Parent = box
 	local icon = RulesConfig.units[visual.unitType].icon
-	visual.tagText = if mine
-		then string.format("%d %s", visual.slot, icon)
-		else Ui.sideSymbol(visual.side) .. " " .. icon
+	visual.tagText = if mine then icon else Ui.sideSymbol(visual.side) .. " " .. icon
 	visual.tagLabel = Ui.label({
 		Size = UDim2.fromScale(1, 1),
 		Text = visual.tagText,
@@ -254,7 +302,6 @@ local function createVisual(squad)
 	local visual = {
 		id = squad.id,
 		seat = squad.seat,
-		slot = squad.slot,
 		side = side,
 		unitType = squad.unitType,
 		figures = {},
@@ -278,7 +325,7 @@ local function createVisual(squad)
 	visual.anchor = anchor
 	local ring = newPart()
 	ring.Shape = Enum.PartType.Cylinder
-	ring.Size = Vector3.new(0.15, 9, 9)
+	ring.Size = Vector3.new(0.15, if squad.unitType == "Ram" then 10 else 9, if squad.unitType == "Ram" then 10 else 9)
 	ring.Material = Enum.Material.Neon
 	ring.Color = Color3.new(1, 1, 1)
 	ring.Transparency = 0.55
@@ -304,6 +351,18 @@ local function destroyVisual(visual)
 end
 
 local function nearestEnemyDirection(squad, state): (number?, number?)
+	-- Attacking a building: face it.
+	local target = squad.target
+	if target and string.sub(target, 1, 1) == "B" and target ~= "BASE" then
+		local b = MatchStore.building(tonumber(string.sub(target, 2)))
+		if b then
+			local bx, bz = MatchStore.buildingCenter(b)
+			local d = math.sqrt((bx - squad.x) ^ 2 + (bz - squad.z) ^ 2)
+			if d > 0.1 and d < 40 then
+				return (bx - squad.x) / d, (bz - squad.z) / d
+			end
+		end
+	end
 	local best, bestD = nil, 35
 	for _, other in state.squads do
 		if other.seat ~= squad.seat then
@@ -331,26 +390,15 @@ end
 function SquadView.onEvents(events)
 	for _, event in events do
 		if event.kind == "attack" then
-			local attacker = visuals[event.a]
 			local target = visuals[event.b]
-			if attacker then
-				attacker.lunge = LUNGE_TIME
-				if attacker.unitType == "Ranger" and target then
-					local part = table.remove(arrowPool) or newPart()
-					part.Size = Vector3.new(0.18, 0.18, 2.4)
-					part.Color = Color3.fromRGB(240, 230, 200)
-					part.Material = Enum.Material.Neon
-					part.Parent = folder
-					table.insert(arrows, {
-						part = part,
-						from = Vector3.new(attacker.x, 3, attacker.z),
-						to = Vector3.new(target.x, 2, target.z),
-						t = 0,
-					})
-				end
-			end
 			if target then
 				target.hit = 0.18
+			end
+		end
+		if event.kind == "attack" or event.kind == "hitBuilding" then
+			local attacker = visuals[event.a]
+			if attacker then
+				attacker.lunge = LUNGE_TIME
 			end
 		end
 	end
@@ -399,13 +447,18 @@ function SquadView.update(dt: number)
 		local base = CFrame.new(x, (rise - 1) * 4, z) * CFrame.Angles(0, visual.yaw, 0)
 		local offsets = FORMATION[stats.figures]
 		local isRider = squad.unitType == "Rider"
+		local isRam = squad.unitType == "Ram"
 		local stride = if isRider then 11 else 9
 		local lungeAmount = LUNGE[squad.unitType] or 0.9
 		for i, figure in visual.figures do
 			local offset = offsets[i]
 			local phase = now * stride + i * 1.3
 			local bob, lean, sway
-			if squad.moving then
+			if isRam then
+				bob = if squad.moving then math.abs(math.sin(phase * 0.5)) * 0.1 else 0
+				lean = 0
+				sway = 0
+			elseif squad.moving then
 				bob = math.abs(math.sin(phase)) * (if isRider then 0.55 else 0.3)
 				lean = if isRider then math.sin(phase * 2) * 0.08 - 0.05 else -0.12
 				sway = math.sin(phase) * 0.06
@@ -484,19 +537,6 @@ function SquadView.update(dt: number)
 				table.insert(parts, visual.ring)
 				table.insert(cframes, HIDDEN)
 			end
-		end
-	end
-	for i = #arrows, 1, -1 do
-		local arrow = arrows[i]
-		arrow.t += dt / 0.28
-		if arrow.t >= 1 then
-			arrow.part.CFrame = HIDDEN
-			table.insert(arrowPool, arrow.part)
-			table.remove(arrows, i)
-		else
-			local pos = arrow.from:Lerp(arrow.to, arrow.t) + Vector3.new(0, math.sin(arrow.t * math.pi) * 3, 0)
-			table.insert(parts, arrow.part)
-			table.insert(cframes, CFrame.lookAt(pos, arrow.to + Vector3.new(0, 0.001, 0)))
 		end
 	end
 	if #parts > 0 then

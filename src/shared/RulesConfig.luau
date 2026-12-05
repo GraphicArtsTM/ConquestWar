@@ -1,19 +1,56 @@
 --!strict
--- Balance and timing for a Four Banners match. Every gameplay number lives here,
--- the simulation and the bots only read it. Times are expressed in simulation ticks
+-- Balance and timing for a Four Banners match. Every gameplay number lives here; the
+-- simulation, the bots and the UI only read it. Times are in simulation ticks
 -- (1 tick = 0.1 s) so that the server step and the rules always agree.
 
 local Types = require("./Types")
 
 export type UnitStats = {
 	id: Types.UnitType,
-	cost: number,
+	gold: number,
+	wood: number,
+	pop: number,
+	trainTicks: number,
+	trainedAt: Types.BuildingType,
 	maxHp: number,
 	damage: number,
 	range: number,
 	speed: number, -- studs per second
-	counters: Types.UnitType, -- deals x counterMultiplier damage to this type
+	counters: Types.UnitType?, -- deals x counterMultiplier damage to this type
+	vsBuildings: number, -- damage multiplier against buildings
+	buildingsOnly: boolean,
 	figures: number, -- decorative models drawn on the client
+	icon: string,
+}
+
+export type AttackStats = { damage: number, range: number, cooldown: number }
+
+export type BuildingStats = {
+	id: Types.BuildingType,
+	size: number, -- footprint in cells
+	maxHp: number,
+	wood: number,
+	gold: number,
+	buildTicks: number,
+	popCap: number,
+	dropoff: boolean,
+	zone: number, -- build zone radius around it (studs), 0 = none
+	attack: AttackStats?,
+	trains: { Types.TrainType },
+	research: { Types.ResearchId },
+	requires: Types.BuildingType?,
+	limit: number?,
+	buildable: boolean,
+	icon: string,
+}
+
+export type ResearchStats = {
+	id: Types.ResearchId,
+	gold: number,
+	wood: number,
+	ticks: number,
+	at: Types.BuildingType,
+	requires: Types.ResearchId?,
 	icon: string,
 }
 
@@ -26,115 +63,360 @@ export type SideInfo = {
 
 local RulesConfig = {}
 
-RulesConfig.rulesVersion = "slice-1.0"
+RulesConfig.rulesVersion = "strategy-1.0"
 
 -- Time
 RulesConfig.tickSeconds = 0.1
 RulesConfig.ticksPerSecond = 10
-RulesConfig.matchTicks = 3900 -- 6:30
-RulesConfig.payoutIntervalTicks = 100 -- every 10 s, from 0:10 to 6:30 inclusive
-RulesConfig.centerOpenTick = 900 -- 1:30
-RulesConfig.lastMinuteTick = 3300 -- 5:30
+RulesConfig.matchTicks = 7200 -- 12:00
+RulesConfig.payoutIntervalTicks = 100 -- every 10 s
+RulesConfig.centerOpenTick = 1200 -- 2:00
+RulesConfig.lastMinuteTick = 6600 -- 11:00
 RulesConfig.countdownSeconds = 3
 
--- Supplies
-RulesConfig.startSupplies = 32
-RulesConfig.suppliesPerPayout = 6
-RulesConfig.maxSupplies = 90
-
--- Army
-RulesConfig.maxSquads = 3 -- alive + being recruited
-RulesConfig.recruitTicks = 20 -- 2 s
-RulesConfig.recoveryTicks = 100 -- 10 s without troops and without an order -> free guards, once per match
-RulesConfig.startUnit = "Guard" :: Types.UnitType
+-- Economy
+RulesConfig.startGold = 150
+RulesConfig.startWood = 120
+RulesConfig.startWorkers = 4
+RulesConfig.startGoldWorkers = 2
+RulesConfig.maxResource = 5000
+RulesConfig.maxPop = 60
+RulesConfig.workerGold = 25
+RulesConfig.workerTrainTicks = 40
+RulesConfig.workerHp = 50
+RulesConfig.workerSpeed = 13
+RulesConfig.workerPop = 1
+RulesConfig.carryWood = 8
+RulesConfig.carryGold = 6
+RulesConfig.gatherWoodTicks = 7 -- per unit of wood
+RulesConfig.gatherGoldTicks = 6 -- per unit of gold
+RulesConfig.treeWood = 25
+RulesConfig.mineGold = 2000
+RulesConfig.expansionMineGold = 3000
+RulesConfig.maxWorkersPerMine = 5
+RulesConfig.workerSearchCells = 4000 -- BFS budget when looking for a tree / mine / dropoff
+RulesConfig.workerRetryTicks = 20
+RulesConfig.storehouseEnemyGap = 40 -- a storehouse may not stand closer to enemy buildings
+RulesConfig.queueLimit = 5
+RulesConfig.refundShare = 1 -- share returned when a queued item is cancelled
 
 -- Beacons
 RulesConfig.sideBeaconPoints = 1
 RulesConfig.centerBeaconPoints = 2
-RulesConfig.sideCaptureTicks = 40 -- 4 s
-RulesConfig.centerCaptureTicks = 60 -- 6 s
+RulesConfig.sideBeaconGold = 3
+RulesConfig.centerBeaconGold = 6
+RulesConfig.sideCaptureTicks = 50 -- 5 s
+RulesConfig.centerCaptureTicks = 80 -- 8 s
 
--- Crystal cargo (stage 2): four events per match, one cargo at a time.
-RulesConfig.cargoSpawnTicks = { 550, 1450, 2350, 3250 } -- 0:55, 2:25, 3:55, 5:25
-RulesConfig.cargoWarningTicks = 50 -- warning 5 s before each cargo
-RulesConfig.cargoLifetimeTicks = 500 -- 50 s from spawn, including transport
+-- Crystal cargo: spawns in the center, carried home for gold and wood.
+RulesConfig.cargoSpawnTicks = { 1500, 3300, 5100, 6300 } -- 2:30, 5:30, 8:30, 10:30
+RulesConfig.cargoWarningTicks = 50
+RulesConfig.cargoLifetimeTicks = 600
 RulesConfig.cargoPickupRadius = 12
-RulesConfig.cargoPickupTicks = 10 -- one side alone in the circle for 1 s
-RulesConfig.cargoDropLockTicks = 10 -- dropped cargo can be picked up again after 1 s
-RulesConfig.cargoSupplies = 24
+RulesConfig.cargoPickupTicks = 10
+RulesConfig.cargoDropLockTicks = 10
+RulesConfig.cargoGold = 120
+RulesConfig.cargoWood = 60
+RulesConfig.cargoDeliverRadius = 22
 RulesConfig.carrierSpeedFactor = 0.85
-RulesConfig.cargoTargetId = "CARGO" -- order target id for the current cargo marker
+RulesConfig.cargoTargetId = "CARGO"
 
--- Tutorial (local, no rewards): simplified recruit delay
-RulesConfig.tutorialRecruitTicks = 10
+-- Tutorial (local, no rewards): faster construction and training
+RulesConfig.tutorialSpeed = 3
 
 -- Combat
 RulesConfig.attackCooldownTicks = 10 -- one attack per second
 RulesConfig.counterMultiplier = 1.5
+RulesConfig.workerDamageMultiplier = 1.4 -- workers are soft targets
+RulesConfig.acquireRadius = 22 -- engage enemies this close (ranged: range + 8)
+RulesConfig.leashRadius = 45 -- holding squads do not chase further than this
+RulesConfig.repathTicks = 10
+RulesConfig.foundationHpShare = 0.15 -- a fresh foundation starts with this share of hp
 
 -- Commander / follow
-RulesConfig.followRepathTicks = 10 -- about once per second
-RulesConfig.followFanRadius = 7
-RulesConfig.followMaxOffset = 30 -- how far from its road node a following squad may stand
-RulesConfig.commanderMaxSpeed = 26 -- plausibility cap for the server-side commander position
+RulesConfig.followRepathTicks = 15
+RulesConfig.followFanRadius = 8
+RulesConfig.commanderMaxSpeed = 26
 
 -- Bots
-RulesConfig.botDecisionMinTicks = 12 -- 1.2 s
-RulesConfig.botDecisionMaxTicks = 20 -- 2.0 s
-RulesConfig.botMinHoldTicks = 40 -- keep a target at least 4 s
+RulesConfig.botThinkTicks = 10
+RulesConfig.botStyles = { "Rush", "Boom", "Control" } :: { Types.BotStyle }
 
 -- Lobby (single-place slice)
 RulesConfig.queueWaitSeconds = 22
 RulesConfig.rejoinWindowSeconds = 75
 
 -- Network
-RulesConfig.protocolVersion = 1
-RulesConfig.orderRatePerSecond = 6
-RulesConfig.orderBurst = 10
+RulesConfig.protocolVersion = 2
+RulesConfig.orderRatePerSecond = 8
+RulesConfig.orderBurst = 14
 
-RulesConfig.unitOrder = { "Guard", "Ranger", "Rider" } :: { Types.UnitType }
+RulesConfig.unitOrder = { "Guard", "Ranger", "Rider", "Ram" } :: { Types.UnitType }
 
 RulesConfig.units = {
 	Guard = {
 		id = "Guard",
-		cost = 22,
+		gold = 55,
+		wood = 15,
+		pop = 3,
+		trainTicks = 80,
+		trainedAt = "Barracks",
 		maxHp = 180,
 		damage = 18,
 		range = 8,
-		speed = 14,
+		speed = 13,
 		counters = "Rider",
+		vsBuildings = 0.4,
+		buildingsOnly = false,
 		figures = 5,
 		icon = "🛡",
 	},
 	Ranger = {
 		id = "Ranger",
-		cost = 26,
+		gold = 35,
+		wood = 45,
+		pop = 3,
+		trainTicks = 80,
+		trainedAt = "Barracks",
 		maxHp = 120,
 		damage = 16,
-		range = 28,
-		speed = 14,
+		range = 26,
+		speed = 13,
 		counters = "Guard",
+		vsBuildings = 0.25,
+		buildingsOnly = false,
 		figures = 5,
 		icon = "🏹",
 	},
 	Rider = {
 		id = "Rider",
-		cost = 30,
-		maxHp = 140,
+		gold = 75,
+		wood = 25,
+		pop = 3,
+		trainTicks = 90,
+		trainedAt = "Stable",
+		maxHp = 150,
 		damage = 20,
 		range = 8,
-		speed = 18,
+		speed = 19,
 		counters = "Ranger",
+		vsBuildings = 0.35,
+		buildingsOnly = false,
 		figures = 3,
 		icon = "🐎",
 	},
+	Ram = {
+		id = "Ram",
+		gold = 40,
+		wood = 100,
+		pop = 3,
+		trainTicks = 120,
+		trainedAt = "Forge",
+		maxHp = 420,
+		damage = 50,
+		range = 6,
+		speed = 8,
+		counters = nil,
+		vsBuildings = 1,
+		buildingsOnly = true,
+		figures = 1,
+		icon = "🪵",
+	},
 } :: { [Types.UnitType]: UnitStats }
 
--- Which unit type beats the given one (used by bots and the recruit panel).
+RulesConfig.buildingOrder = {
+	"House",
+	"Storehouse",
+	"Barracks",
+	"Tower",
+	"Palisade",
+	"Stable",
+	"Forge",
+} :: { Types.BuildingType }
+
+RulesConfig.buildings = {
+	TownHall = {
+		id = "TownHall",
+		size = 5,
+		maxHp = 2400,
+		wood = 0,
+		gold = 0,
+		buildTicks = 0,
+		popCap = 10,
+		dropoff = true,
+		zone = 48,
+		attack = { damage = 8, range = 24, cooldown = 10 },
+		trains = { "Worker" },
+		research = { "Axes", "Picks" },
+		requires = nil,
+		limit = 1,
+		buildable = false,
+		icon = "🏰",
+	},
+	House = {
+		id = "House",
+		size = 2,
+		maxHp = 350,
+		wood = 50,
+		gold = 0,
+		buildTicks = 120,
+		popCap = 6,
+		dropoff = false,
+		zone = 0,
+		attack = nil,
+		trains = {},
+		research = {},
+		requires = nil,
+		limit = nil,
+		buildable = true,
+		icon = "🏠",
+	},
+	Storehouse = {
+		id = "Storehouse",
+		size = 3,
+		maxHp = 600,
+		wood = 90,
+		gold = 0,
+		buildTicks = 150,
+		popCap = 0,
+		dropoff = true,
+		zone = 30,
+		attack = nil,
+		trains = {},
+		research = {},
+		requires = nil,
+		limit = nil,
+		buildable = true,
+		icon = "📦",
+	},
+	Barracks = {
+		id = "Barracks",
+		size = 4,
+		maxHp = 1000,
+		wood = 130,
+		gold = 0,
+		buildTicks = 250,
+		popCap = 0,
+		dropoff = false,
+		zone = 20,
+		attack = nil,
+		trains = { "Guard", "Ranger" },
+		research = {},
+		requires = nil,
+		limit = nil,
+		buildable = true,
+		icon = "⚔",
+	},
+	Stable = {
+		id = "Stable",
+		size = 4,
+		maxHp = 900,
+		wood = 110,
+		gold = 70,
+		buildTicks = 250,
+		popCap = 0,
+		dropoff = false,
+		zone = 0,
+		attack = nil,
+		trains = { "Rider" },
+		research = {},
+		requires = "Barracks",
+		limit = nil,
+		buildable = true,
+		icon = "🐎",
+	},
+	Forge = {
+		id = "Forge",
+		size = 3,
+		maxHp = 900,
+		wood = 120,
+		gold = 90,
+		buildTicks = 250,
+		popCap = 0,
+		dropoff = false,
+		zone = 0,
+		attack = nil,
+		trains = { "Ram" },
+		research = { "Weapons1", "Weapons2", "Armor1", "Armor2", "Masonry" },
+		requires = "Barracks",
+		limit = nil,
+		buildable = true,
+		icon = "⚒",
+	},
+	Tower = {
+		id = "Tower",
+		size = 2,
+		maxHp = 800,
+		wood = 60,
+		gold = 60,
+		buildTicks = 220,
+		popCap = 0,
+		dropoff = false,
+		zone = 20,
+		attack = { damage = 12, range = 30, cooldown = 10 },
+		trains = {},
+		research = {},
+		requires = nil,
+		limit = 6,
+		buildable = true,
+		icon = "🗼",
+	},
+	Palisade = {
+		id = "Palisade",
+		size = 1,
+		maxHp = 220,
+		wood = 8,
+		gold = 0,
+		buildTicks = 30,
+		popCap = 0,
+		dropoff = false,
+		zone = 0,
+		attack = nil,
+		trains = {},
+		research = {},
+		requires = nil,
+		limit = nil,
+		buildable = true,
+		icon = "🧱",
+	},
+} :: { [Types.BuildingType]: BuildingStats }
+
+RulesConfig.researches = {
+	Axes = { id = "Axes", gold = 60, wood = 90, ticks = 300, at = "TownHall", requires = nil, icon = "🪓" },
+	Picks = { id = "Picks", gold = 90, wood = 60, ticks = 300, at = "TownHall", requires = nil, icon = "⛏" },
+	Weapons1 = { id = "Weapons1", gold = 100, wood = 60, ticks = 350, at = "Forge", requires = nil, icon = "🗡" },
+	Weapons2 = {
+		id = "Weapons2",
+		gold = 160,
+		wood = 100,
+		ticks = 450,
+		at = "Forge",
+		requires = "Weapons1",
+		icon = "🗡",
+	},
+	Armor1 = { id = "Armor1", gold = 100, wood = 60, ticks = 350, at = "Forge", requires = nil, icon = "🛡" },
+	Armor2 = { id = "Armor2", gold = 160, wood = 100, ticks = 450, at = "Forge", requires = "Armor1", icon = "🛡" },
+	Masonry = { id = "Masonry", gold = 80, wood = 120, ticks = 350, at = "Forge", requires = nil, icon = "🧱" },
+} :: { [Types.ResearchId]: ResearchStats }
+
+-- Effects of researches (multipliers).
+RulesConfig.effects = {
+	axesWood = 1.3, -- faster wood gathering
+	picksGold = 1.3,
+	weapons1 = 1.15,
+	weapons2 = 1.3, -- total, replaces weapons1
+	armor1 = 0.87,
+	armor2 = 0.75,
+	masonryHp = 1.3,
+	masonryTower = 1.25,
+}
+
+-- Which unit type beats the given one (used by bots and the HUD).
 RulesConfig.counteredBy = {
 	Guard = "Ranger",
 	Ranger = "Rider",
 	Rider = "Guard",
+	Ram = "Rider",
 } :: { [Types.UnitType]: Types.UnitType }
 
 -- Four sides. The server assigns them to seats by a random permutation before the start.
@@ -145,14 +427,33 @@ RulesConfig.sides = {
 	{ id = "Purple", nameKey = "side.Purple", symbol = "☾", color = { 152, 88, 214 } },
 } :: { SideInfo }
 
-RulesConfig.botPersonalities = { "Flanker", "Centrist", "Raider" } :: { Types.BotPersonality }
-
 function RulesConfig.unit(unitType: Types.UnitType): UnitStats
 	return RulesConfig.units[unitType]
 end
 
 function RulesConfig.isUnitType(value: any): boolean
-	return value == "Guard" or value == "Ranger" or value == "Rider"
+	return value == "Guard" or value == "Ranger" or value == "Rider" or value == "Ram"
+end
+
+function RulesConfig.isTrainType(value: any): boolean
+	return value == "Worker" or RulesConfig.isUnitType(value)
+end
+
+function RulesConfig.isBuildingType(value: any): boolean
+	return type(value) == "string" and RulesConfig.buildings[value :: any] ~= nil
+end
+
+function RulesConfig.isResearch(value: any): boolean
+	return type(value) == "string" and RulesConfig.researches[value :: any] ~= nil
+end
+
+-- Cost of something that can be queued: (gold, wood, pop, ticks).
+function RulesConfig.trainCost(kind: Types.TrainType): (number, number, number, number)
+	if kind == "Worker" then
+		return RulesConfig.workerGold, 0, RulesConfig.workerPop, RulesConfig.workerTrainTicks
+	end
+	local stats = RulesConfig.units[kind :: Types.UnitType]
+	return stats.gold, stats.wood, stats.pop, stats.trainTicks
 end
 
 return RulesConfig

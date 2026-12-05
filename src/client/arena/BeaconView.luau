@@ -1,5 +1,5 @@
 --!nonstrict
--- Beacon and camp visuals: capture ring coloured by state, a progress disc, the flag in
+-- Beacon visuals: capture ring coloured by state, a progress disc, the flag in
 -- the owner's colour, and a large tappable marker (BillboardGui button) that sends the
 -- selected squads there. Ring colour and the label show the state together on a phone:
 -- "Free", "Capturing" + bar, owner, "Contested", and a lock timer on the center.
@@ -25,7 +25,6 @@ local CLOTH = Color3.fromRGB(225, 220, 205)
 
 local folder: Folder
 local beacons: { [string]: any } = {}
-local camps: { [string]: any } = {}
 local pulses: { { part: BasePart, t: number, radius: number } } = {}
 local onTarget: (string) -> () = function(_id: string) end
 
@@ -111,8 +110,8 @@ local function makeMarker(id: string, clickable: boolean)
 	local points = Ui.label({
 		Name = "Points",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 6, 0, -10),
-		Size = UDim2.fromOffset(30, 18),
+		Position = UDim2.new(1, 10, 0, -12),
+		Size = UDim2.fromOffset(64, 18),
 		BackgroundTransparency = 0,
 		BackgroundColor3 = Ui.colors.accent,
 		TextColor3 = Color3.new(0, 0, 0),
@@ -153,18 +152,6 @@ function BeaconView.start(targetCallback: (string) -> ())
 		entry.progress.CFrame = CFrame.new(node.x, -50, node.z) * FLAT
 		beacons[id] = entry
 	end
-	for seatId, id in MapConfig.baseIdBySeat do
-		local node = MapConfig.node(id)
-		local entry = {
-			id = id,
-			seat = seatId,
-			node = node,
-			ring = disc(node.radius, 0.34, 0.7),
-			marker = nil,
-		}
-		entry.ring.CFrame = CFrame.new(node.x, 0.34, node.z) * FLAT
-		camps[id] = entry
-	end
 end
 
 -- Visible pulse at a target when an order is accepted.
@@ -179,7 +166,7 @@ function BeaconView.pulse(id: string, color: Color3)
 	table.insert(pulses, { part = part, t = 0, radius = math.max(node.radius, 10) })
 end
 
--- Flags and camp banners wave around their pole; a captured flag is raised from below.
+-- Flags wave around their pole; a captured flag is raised from below.
 local cloths: { [BasePart]: { orig: CFrame, phase: number } } = {}
 local raiseAt: { [string]: number } = {}
 local highlightId: string? = nil
@@ -219,16 +206,6 @@ local function setFlag(id: string, color: Color3)
 	end
 end
 
-local function setCampBanner(id: string, color: Color3)
-	local arena = Workspace:FindFirstChild("Arena")
-	local group = arena and arena:FindFirstChild("Camps")
-	local model = group and group:FindFirstChild(id)
-	local banner = model and model:FindFirstChild("Banner")
-	if banner then
-		animateCloth(banner, color, 3.6, nil)
-	end
-end
-
 function BeaconView.onEvents(events)
 	for _, event in events do
 		if event.kind == "capture" and event.node then
@@ -240,18 +217,6 @@ end
 -- Tutorial: keep pulsing one target so the player knows where to tap.
 function BeaconView.highlight(id: string?)
 	highlightId = id
-end
-
-local function ensureCampMarker(entry)
-	local mine = MatchStore.mySeat() == entry.seat
-	if entry.marker and entry.marker.clickable ~= mine then
-		entry.marker.billboard:Destroy()
-		entry.marker = nil
-	end
-	if not entry.marker then
-		entry.marker = makeMarker(entry.id, mine)
-		entry.marker.clickable = mine
-	end
 end
 
 function BeaconView.update(dt: number)
@@ -266,8 +231,12 @@ function BeaconView.update(dt: number)
 		local beacon = MatchStore.beacon(id)
 		local node = entry.node
 		marker.title.Text = Lang.t(node.nameKey)
-		marker.points.Text = "+"
-			.. (if node.kind == "Center" then RulesConfig.centerBeaconPoints else RulesConfig.sideBeaconPoints)
+		local isCenter = node.kind == "Center"
+		marker.points.Text = string.format(
+			"+%d ★ +%d💰",
+			if isCenter then RulesConfig.centerBeaconPoints else RulesConfig.sideBeaconPoints,
+			if isCenter then RulesConfig.centerBeaconGold else RulesConfig.sideBeaconGold
+		)
 		if not beacon then
 			entry.ring.Color = Ui.colors.neutral
 			setFlag(id, CLOTH)
@@ -317,32 +286,6 @@ function BeaconView.update(dt: number)
 		else
 			entry.progress.CFrame = CFrame.new(node.x, -50, node.z) * FLAT
 			marker.barBack.Visible = false
-		end
-	end
-
-	for id, entry in camps do
-		local seat = MatchStore.seat(entry.seat)
-		local color = if seat then Ui.sideColor(seat.side) else Ui.colors.neutral
-		entry.ring.Color = color
-		setCampBanner(id, if seat then color else CLOTH)
-		if inMatch then
-			ensureCampMarker(entry)
-			local marker = entry.marker
-			local anchor = anchorOf(id)
-			marker.billboard.Adornee = anchor
-			marker.billboard.Enabled = anchor ~= nil
-			local mine = MatchStore.mySeat() == entry.seat
-			marker.title.Text = (if seat then Ui.sideSymbol(seat.side) .. " " else "")
-				.. (if mine then Lang.t("node.Base") else (if seat then seat.name else Lang.t("node.Base")))
-			marker.status.Text = if mine
-				then Lang.t("order.ReturnBase")
-				else (if seat and seat.mode ~= "Human" then Lang.t("hud.bot") else "")
-			marker.stroke.Color = color
-			marker.stroke.Transparency = 0
-			marker.points.Visible = false
-			marker.billboard.Size = UDim2.fromOffset(if mine then 132 else 110, if mine then 50 else 40)
-		elseif entry.marker then
-			entry.marker.billboard.Enabled = false
 		end
 	end
 

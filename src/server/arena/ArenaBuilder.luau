@@ -1,7 +1,8 @@
 --!nonstrict
--- Builds the "Valley of Beacons" grey-box from MapConfig with simple parts:
--- ground, roads, camps, beacons, the center crystal, boundary walls, decor and the
--- lobby platform. Built once per server; matches only recolour banners on the client.
+-- Builds the fixed part of the arena with simple parts: ground, beacons, the center
+-- crystal, boundary walls and the lobby platform. Forests, rocks, ponds, mines and all
+-- buildings change every match: the clients draw them from the match seed (WorldView,
+-- BuildingView), so the server builds them never.
 
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -9,7 +10,6 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapConfig = require(Shared.MapConfig)
-local Rng = require(Shared.Sim.Rng)
 
 local ArenaBuilder = {}
 
@@ -68,14 +68,6 @@ local function disc(
 	})
 end
 
-local function distanceToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number
-	local abx, abz = bx - ax, bz - az
-	local len2 = abx * abx + abz * abz
-	local t = if len2 > 0 then math.clamp(((px - ax) * abx + (pz - az) * abz) / len2, 0, 1) else 0
-	local cx, cz = ax + abx * t, az + abz * t
-	return math.sqrt((px - cx) ^ 2 + (pz - cz) ^ 2)
-end
-
 local function buildGround(arena: Folder)
 	local size = MapConfig.arenaSize + 40
 	part({
@@ -86,101 +78,6 @@ local function buildGround(arena: Folder)
 		Material = Enum.Material.Grass,
 		Parent = arena,
 	})
-end
-
-local function buildRoads(arena: Folder)
-	local roads = Instance.new("Folder")
-	roads.Name = "Roads"
-	roads.Parent = arena
-	for _, edge in MapConfig.edges do
-		local a, b = MapConfig.node(edge.a), MapConfig.node(edge.b)
-		local mid = Vector3.new((a.x + b.x) / 2, 0.05, (a.z + b.z) / 2)
-		local look = Vector3.new(b.x, 0.05, b.z)
-		part({
-			Name = edge.a .. "-" .. edge.b,
-			Size = Vector3.new(MapConfig.roadWidth, 0.2, edge.length),
-			CFrame = CFrame.lookAt(mid, look),
-			Color = COLORS.road,
-			Material = Enum.Material.Ground,
-			CanCollide = false,
-			CastShadow = false,
-			Parent = roads,
-		})
-	end
-	for _, node in MapConfig.nodes do
-		if node.kind == "Junction" then
-			disc(
-				roads,
-				node.id,
-				node.x,
-				0.08,
-				node.z,
-				MapConfig.roadWidth * 0.8,
-				0.2,
-				COLORS.road,
-				Enum.Material.Ground
-			)
-		end
-	end
-end
-
-local function buildCamp(arena: Folder, node)
-	local camp = Instance.new("Model")
-	camp.Name = node.id
-	camp:SetAttribute("NodeId", node.id)
-	camp:SetAttribute("Seat", node.seat)
-	camp.Parent = arena:FindFirstChild("Camps")
-
-	disc(camp, "Plaza", node.x, 0.1, node.z, MapConfig.baseSafeRadius, 0.3, COLORS.plaza, Enum.Material.Cobblestone)
-	-- Flag pole and banner (recoloured by the client once sides are known).
-	part({
-		Name = "Pole",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(16, 0.8, 0.8),
-		CFrame = CFrame.new(node.x, 8, node.z) * FLAT,
-		Color = COLORS.wood,
-		Material = Enum.Material.Wood,
-		Parent = camp,
-	})
-	part({
-		Name = "Banner",
-		Size = Vector3.new(0.3, 4.5, 7),
-		CFrame = CFrame.new(node.x, 13.5, node.z) * CFrame.new(0, 0, 3.6),
-		Color = COLORS.cloth,
-		Material = Enum.Material.Fabric,
-		CanCollide = false,
-		Parent = camp,
-	})
-	-- Two tents behind the plaza, away from the center.
-	local back = Vector3.new(node.x, 0, node.z).Unit
-	local side = Vector3.new(-back.Z, 0, back.X)
-	for i = -1, 1, 2 do
-		local pos = Vector3.new(node.x, 0, node.z) + back * 15 + side * (i * 11)
-		local tent = part({
-			Name = "Tent",
-			Size = Vector3.new(7, 5, 7),
-			CFrame = CFrame.lookAt(pos + Vector3.new(0, 2.5, 0), pos + Vector3.new(0, 2.5, 0) - back)
-				* CFrame.Angles(0, 0, 0),
-			Color = COLORS.cloth,
-			Material = Enum.Material.Fabric,
-			Parent = camp,
-		})
-		local wedge = Instance.new("WedgePart")
-		wedge.Name = "TentRoof"
-		wedge.Anchored = true
-		wedge.Size = Vector3.new(7, 2.5, 3.5)
-		wedge.Color = Color3.fromRGB(190, 180, 160)
-		wedge.Material = Enum.Material.Fabric
-		wedge.CFrame = tent.CFrame * CFrame.new(0, 3.75, -1.75)
-		wedge.Parent = camp
-		local wedge2 = wedge:Clone()
-		wedge2.CFrame = tent.CFrame * CFrame.new(0, 3.75, 1.75) * CFrame.Angles(0, math.rad(180), 0)
-		wedge2.Parent = camp
-	end
-	-- Recruit pad in front of the banner.
-	local front = -back
-	local pad = Vector3.new(node.x, 0, node.z) + front * 6
-	disc(camp, "RecruitPad", pad.X, 0.2, pad.Z, 3.5, 0.3, COLORS.stone, Enum.Material.Slate)
 end
 
 local function buildBeacon(arena: Folder, node)
@@ -299,84 +196,6 @@ local function buildBoundary(arena: Folder)
 	end
 end
 
-local function buildDecor(arena: Folder)
-	local decor = Instance.new("Folder")
-	decor.Name = "Decor"
-	decor.Parent = arena
-	local rng = Rng.new(20261205)
-	local placed = 0
-	local tries = 0
-	-- Generated for one quarter and rotated, so the arena stays symmetric.
-	local quarter = {}
-	while placed < 14 and tries < 600 do
-		tries += 1
-		local x = rng:nextFloat() * 380 - 190
-		local z = -(rng:nextFloat() * 190 + 5)
-		-- keep to the northern quarter (|x| < -z) so rotations do not overlap
-		if math.abs(x) < -z - 6 then
-			local ok = true
-			for _, edge in MapConfig.edges do
-				local a, b = MapConfig.node(edge.a), MapConfig.node(edge.b)
-				if distanceToSegment(x, z, a.x, a.z, b.x, b.z) < MapConfig.roadWidth + 6 then
-					ok = false
-					break
-				end
-			end
-			if ok then
-				for _, node in MapConfig.nodes do
-					if math.sqrt((node.x - x) ^ 2 + (node.z - z) ^ 2) < node.radius + 14 then
-						ok = false
-						break
-					end
-				end
-			end
-			if ok then
-				placed += 1
-				table.insert(quarter, {
-					x = x,
-					z = z,
-					kind = if rng:nextFloat() < 0.65 then "tree" else "rock",
-					s = 0.8 + rng:nextFloat() * 0.6,
-				})
-			end
-		end
-	end
-	for k = 0, 3 do
-		for _, item in quarter do
-			local x, z = MapConfig.rotate(item.x, item.z, k)
-			if item.kind == "tree" then
-				part({
-					Name = "Trunk",
-					Size = Vector3.new(1.4, 6 * item.s, 1.4),
-					CFrame = CFrame.new(x, 3 * item.s, z),
-					Color = COLORS.wood,
-					Material = Enum.Material.Wood,
-					Parent = decor,
-				})
-				part({
-					Name = "Leaves",
-					Shape = Enum.PartType.Ball,
-					Size = Vector3.new(7, 7, 7) * item.s,
-					CFrame = CFrame.new(x, 7.5 * item.s, z),
-					Color = COLORS.leaves,
-					Material = Enum.Material.Grass,
-					CanCollide = false,
-					Parent = decor,
-				})
-			else
-				part({
-					Name = "Rock",
-					Size = Vector3.new(5, 2.5, 4) * item.s,
-					CFrame = CFrame.new(x, 1 * item.s, z) * CFrame.Angles(0, (x + z) % 3, 0.15),
-					Color = COLORS.stoneDark,
-					Material = Enum.Material.Rock,
-					Parent = decor,
-				})
-			end
-		end
-	end
-end
-
 local function buildLobby(): SpawnLocation
 	local lobby = Instance.new("Folder")
 	lobby.Name = "Lobby"
@@ -435,23 +254,19 @@ function ArenaBuilder.build(): Folder
 	end
 	local arena = Instance.new("Folder")
 	arena.Name = "Arena"
-	for _, name in { "Camps", "Beacons" } do
+	for _, name in { "Beacons" } do
 		local folder = Instance.new("Folder")
 		folder.Name = name
 		folder.Parent = arena
 	end
 	buildGround(arena)
-	buildRoads(arena)
 	for _, node in MapConfig.nodes do
-		if node.kind == "Base" then
-			buildCamp(arena, node)
-		elseif node.kind == "Beacon" or node.kind == "Center" then
+		if node.kind == "Beacon" or node.kind == "Center" then
 			buildBeacon(arena, node)
 		end
 	end
 	buildAnchors(arena)
 	buildBoundary(arena)
-	buildDecor(arena)
 	arena.Parent = Workspace
 	if not Workspace:FindFirstChild("Lobby") then
 		buildLobby()

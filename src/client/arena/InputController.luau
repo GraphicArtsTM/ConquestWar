@@ -1,11 +1,15 @@
 --!nonstrict
--- Hotkeys and world taps/clicks. A tap or click on the ground sends an order only when it
--- lands inside a beacon ring, the player's own camp or next to the cargo; empty ground,
--- UI, the thumbstick and pinch gestures never send orders. When one tap hits several
--- targets (cargo inside the center ring), a chooser with big named buttons appears.
---   PC: 1-3 select a squad, 4 all, F follow, R return to base, B recruit, M map,
---       Space back to the commander, LMB on a beacon / cargo.
---   Phone: squad cards and buttons in the HUD, tap on a beacon, the cargo or a marker.
+-- Hotkeys and world taps/clicks. One tap means one thing, by priority:
+--   placing a building -> put the ghost there;
+--   enemy building     -> selected army attacks it;
+--   my building        -> open its panel;
+--   cargo              -> my carrier is selected, otherwise the army goes for it;
+--   my squad           -> select it (a second tap selects its whole type);
+--   beacon ring        -> the army goes to capture it;
+--   open ground        -> the army moves there (closes an open building panel first).
+-- UI, the thumbstick, drags and pinches never send orders.
+--   PC: 1 all, 2-5 a unit type, F follow, R return, B build, H town hall, M map,
+--       Space back to the commander, Esc cancel, LMB on the world, RMB drag to look around.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,21 +21,21 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 
-local Common = script.Parent.Parent:WaitForChild("Common")
-local Lang = require(Common:WaitForChild("Lang"))
-
 local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
 local CameraController = require(script.Parent.CameraController)
 local CargoView = require(script.Parent.CargoView)
 local MapPanel = require(script.Parent.MapPanel)
+local BuildMode = require(script.Parent.BuildMode)
 local Hud = require(script.Parent.Hud)
 
 local InputController = {}
 
-local TAP_SLACK = 4 -- studs around a ring that still count as a hit
+local TAP_SLACK = 2 -- studs around a ring or footprint that still count as a hit
 local CARGO_TAP_RADIUS = 9
+local SQUAD_TAP_RADIUS = 5
 
+-- Ground point under a screen position (InputObject / TouchTap coordinates).
 local function groundPoint(screenPos: Vector2): Vector3?
 	local camera = Workspace.CurrentCamera
 	local ray = camera:ScreenPointToRay(screenPos.X, screenPos.Y)
@@ -45,107 +49,112 @@ local function groundPoint(screenPos: Vector2): Vector3?
 	return ray.Origin + ray.Direction * t
 end
 
--- Everything a tap at this screen point could mean, best first:
--- { { kind = "cargo" | "carrier" | "node", id = string?, text = string, d = number } }
-function InputController.candidatesAt(screenPos: Vector2): { any }
-	local point = groundPoint(screenPos)
-	local list = {}
-	if not point then
-		return list
+local function buildingAt(x: number, z: number)
+	local state = MatchStore.state
+	if not state then
+		return nil
 	end
-	local cargoPos = CargoView.position()
-	if cargoPos then
-		local d = math.sqrt((cargoPos.X - point.X) ^ 2 + (cargoPos.Z - point.Z) ^ 2)
-		if d <= CARGO_TAP_RADIUS then
-			local carrier = CargoView.myCarrier()
-			if carrier then
-				table.insert(
-					list,
-					{ kind = "carrier", id = carrier, text = "💎 " .. Lang.t("cargo.carrying"), d = -1 }
-				)
-			else
-				table.insert(list, { kind = "cargo", text = "💎 " .. Lang.t("cargo.label"), d = -1 })
-			end
-		end
-	end
-	local ids = table.clone(MapConfig.beaconIds)
-	local mySeat = MatchStore.mySeat()
-	if mySeat then
-		table.insert(ids, MapConfig.baseIdBySeat[mySeat])
-	end
-	for _, id in ids do
-		local node = MapConfig.node(id)
-		local d = math.sqrt((node.x - point.X) ^ 2 + (node.z - point.Z) ^ 2)
-		if d <= node.radius + TAP_SLACK then
-			local beacon = MatchStore.beacon(id)
-			local text = Lang.t(node.nameKey)
-			if beacon and beacon.status == "Contested" then
-				text = "⚔ " .. text
-				d -= 100 -- a contested beacon is the more likely intent
-			end
-			table.insert(list, { kind = "node", id = id, text = text, d = d })
-		end
-	end
-	table.sort(list, function(a, b)
-		return a.d < b.d
-	end)
-	return list
-end
-
--- Order target under a screen point (best candidate), for compatibility.
-function InputController.targetAt(screenPos: Vector2): string?
-	for _, candidate in InputController.candidatesAt(screenPos) do
-		if candidate.kind == "node" then
-			return candidate.id
+	local c = MapConfig.cellSize
+	for _, b in state.buildings do
+		local size = RulesConfig.buildings[b.btype].size
+		local x0 = -MapConfig.halfSize + b.cx * c - TAP_SLACK
+		local z0 = -MapConfig.halfSize + b.cz * c - TAP_SLACK
+		local span = size * c + TAP_SLACK * 2
+		if x >= x0 and x <= x0 + span and z >= z0 and z <= z0 + span then
+			return b
 		end
 	end
 	return nil
 end
 
-local function perform(candidate)
-	if candidate.kind == "carrier" then
-		Controller.selectSquadId(candidate.id)
-	elseif candidate.kind == "cargo" then
-		Controller.orderTo(RulesConfig.cargoTargetId)
-	else
-		Controller.orderTo(candidate.id)
+local function mySquadAt(x: number, z: number)
+	local best, bestD = nil, SQUAD_TAP_RADIUS
+	for _, squad in MatchStore.mySquads() do
+		local sx, sz = MatchStore.squadPose(squad.id)
+		sx, sz = sx or squad.x, sz or squad.z
+		local d = math.sqrt((sx - x) ^ 2 + (sz - z) ^ 2)
+		if d < bestD then
+			best, bestD = squad, d
+		end
+	end
+	return best
+end
+
+local function beaconAt(x: number, z: number): string?
+	for _, id in MapConfig.beaconIds do
+		local node = MapConfig.node(id)
+		if math.sqrt((node.x - x) ^ 2 + (node.z - z) ^ 2) <= node.radius + TAP_SLACK then
+			return id
+		end
+	end
+	return nil
+end
+
+function InputController.tapPoint(point: Vector3)
+	if BuildMode.isActive() then
+		BuildMode.tap(point)
+		return
+	end
+	local x, z = point.X, point.Z
+	local mine = MatchStore.mySeat()
+	local building = buildingAt(x, z)
+	if building then
+		if building.seat ~= mine then
+			Controller.orderAttack(building.id)
+		else
+			Controller.selectBuilding(if Controller.selectedBuildingId == building.id then nil else building.id)
+		end
+		return
+	end
+	local cargoPos = CargoView.position()
+	if cargoPos and math.sqrt((cargoPos.X - x) ^ 2 + (cargoPos.Z - z) ^ 2) <= CARGO_TAP_RADIUS then
+		local carrier = CargoView.myCarrier()
+		if carrier then
+			Controller.selectSquad(carrier)
+		else
+			Controller.orderTo(RulesConfig.cargoTargetId)
+		end
+		return
+	end
+	local squad = mySquadAt(x, z)
+	if squad then
+		Controller.selectSquad(squad.id)
+		return
+	end
+	local beacon = beaconAt(x, z)
+	if beacon then
+		Controller.orderTo(beacon)
+		return
+	end
+	if Controller.selectedBuildingId then
+		Controller.selectBuilding(nil)
+		return
+	end
+	if math.abs(x) < MapConfig.halfSize and math.abs(z) < MapConfig.halfSize then
+		Controller.orderToPoint(x, z)
 	end
 end
 
 local function tapAt(screenPos: Vector2)
-	local candidates = InputController.candidatesAt(screenPos)
-	if #candidates == 0 then
-		Hud.hideChooser()
-		return
+	local point = groundPoint(screenPos)
+	if point then
+		InputController.tapPoint(point)
 	end
-	if #candidates == 1 then
-		Hud.hideChooser()
-		perform(candidates[1])
-		return
-	end
-	local options = {}
-	for _, candidate in candidates do
-		table.insert(options, {
-			text = candidate.text,
-			action = function()
-				perform(candidate)
-			end,
-		})
-	end
-	Hud.showChooser(screenPos, options)
 end
 
 local function inMatch(): boolean
-	return MatchStore.mySeat() ~= nil and MatchStore.state ~= nil and MatchStore.state.phase == "Running"
+	return Controller.canCommand()
 end
 
-local KEY_SLOTS = {
-	[Enum.KeyCode.One] = 1,
-	[Enum.KeyCode.Two] = 2,
-	[Enum.KeyCode.Three] = 3,
-	[Enum.KeyCode.KeypadOne] = 1,
-	[Enum.KeyCode.KeypadTwo] = 2,
-	[Enum.KeyCode.KeypadThree] = 3,
+local TYPE_KEYS = {
+	[Enum.KeyCode.Two] = "Guard",
+	[Enum.KeyCode.Three] = "Ranger",
+	[Enum.KeyCode.Four] = "Rider",
+	[Enum.KeyCode.Five] = "Ram",
+	[Enum.KeyCode.KeypadTwo] = "Guard",
+	[Enum.KeyCode.KeypadThree] = "Ranger",
+	[Enum.KeyCode.KeypadFour] = "Rider",
+	[Enum.KeyCode.KeypadFive] = "Ram",
 }
 
 function InputController.start()
@@ -170,31 +179,60 @@ function InputController.start()
 			return
 		end
 		if input.UserInputType == Enum.UserInputType.Keyboard then
+			local key = input.KeyCode
+			if key == Enum.KeyCode.M then
+				MapPanel.toggle()
+				return
+			elseif key == Enum.KeyCode.Space then
+				CameraController.recenter()
+				return
+			end
 			if not inMatch() then
 				return
 			end
-			local key = input.KeyCode
-			local slot = KEY_SLOTS[key]
-			if slot then
-				Controller.select(slot)
-			elseif key == Enum.KeyCode.Four or key == Enum.KeyCode.KeypadFour then
-				Controller.select(nil)
+			local unitType = TYPE_KEYS[key]
+			if unitType then
+				Controller.selectType(unitType)
+			elseif key == Enum.KeyCode.One or key == Enum.KeyCode.KeypadOne then
+				Controller.selectAll()
 			elseif key == Enum.KeyCode.F then
 				Controller.order("Follow")
 			elseif key == Enum.KeyCode.R then
 				Controller.order("ReturnBase")
 			elseif key == Enum.KeyCode.B then
-				Controller.recruitPanelToggle:fire(nil)
-			elseif key == Enum.KeyCode.Space then
-				CameraController.recenter()
-			elseif key == Enum.KeyCode.M then
-				MapPanel.toggle()
+				Hud.toggleBuildMenu()
+			elseif key == Enum.KeyCode.H then
+				local th = MatchStore.myTownHall()
+				if th then
+					Controller.selectBuilding(th.id)
+					local x, z = MatchStore.buildingCenter(th)
+					CameraController.inspect(Vector3.new(x, 0, z))
+				end
+			elseif key == Enum.KeyCode.Escape then
+				if BuildMode.isActive() then
+					BuildMode.cancel()
+				else
+					Controller.selectBuilding(nil)
+					Hud.closePanels()
+				end
 			end
 		elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
 			if not inMatch() or MapPanel.isOpen() then
 				return
 			end
 			tapAt(Vector2.new(input.Position.X, input.Position.Y))
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input, processed)
+		-- A right click without a drag cancels the placement.
+		if
+			not processed
+			and input.UserInputType == Enum.UserInputType.MouseButton2
+			and BuildMode.isActive()
+			and not CameraController.wasDragging()
+		then
+			BuildMode.cancel()
 		end
 	end)
 

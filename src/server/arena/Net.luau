@@ -116,4 +116,19 @@ function Net.idList(value: any, maxCount: number): { number }?
 	return list
 end
 
+function Net.num(value: any, lo: number, hi: number): number?
+	if typeof(value) == "number" and value == value and value >= lo and value <= hi then
+		return value
+	end
+	return nil
+end
+
+function Net.int(value: any, lo: number, hi: number): number?
+	local n = Net.num(value, lo, hi)
+	if n and n % 1 == 0 then
+		return n
+	end
+	return nil
+end
+
 return Net

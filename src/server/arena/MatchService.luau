@@ -1,6 +1,6 @@
 --!nonstrict
 -- Match lifecycle for the single-place vertical slice:
---   local queue -> roster closes -> 3 s countdown -> 6:30 simulation -> results -> next match.
+--   local queue -> roster closes -> 3 s countdown -> 12:00 simulation -> results -> next match.
 -- Free seats are filled by bots. A disconnected player's seat is driven by a takeover
 -- bot; the same user can return within 75 s while the match is running.
 -- All game rules live in Shared/Sim/MatchSim; this module only feeds it validated input.
@@ -16,6 +16,7 @@ local Protocol = require(Shared.Protocol)
 local RulesConfig = require(Shared.RulesConfig)
 local MapConfig = require(Shared.MapConfig)
 local MatchSim = require(Shared.Sim.MatchSim)
+local NetCodec = require(Shared.NetCodec)
 local BotBrain = require(Shared.Sim.BotBrain)
 local Rng = require(Shared.Sim.Rng)
 
@@ -165,11 +166,13 @@ local function snapshotFor(match: Match, player: Player)
 		matchId = match.id,
 		protocol = Protocol.version,
 		rulesVersion = RulesConfig.rulesVersion,
+		seed = match.seed,
 		yourSeat = controlledSeat(player),
 		countdownEndsAt = match.countdownEndsAt,
 		timeScale = timeScale(),
 		humansAtStart = match.humansAtStart,
-		state = MatchSim.toNetState(match.sim),
+		goneTrees = NetCodec.encodeCells(match.sim.goneTrees),
+		state = NetCodec.encode(MatchSim.toNetState(match.sim)),
 	}
 end
 
@@ -197,7 +200,8 @@ local function pivotToBase(player: Player, seatId: number)
 	end
 	local base = MapConfig.node(MapConfig.baseIdBySeat[seatId])
 	local fx, fz = MapConfig.forwardOfSeat(seatId)
-	local pos = Vector3.new(base.x + fx * 4, 4, base.z + fz * 4)
+	-- In front of the Town Hall (it is 20 studs wide).
+	local pos = Vector3.new(base.x + fx * 20, 4, base.z + fz * 20)
 	character:PivotTo(CFrame.lookAt(pos, pos + Vector3.new(fx, 0, fz)))
 	if active then
 		active.lastCommander[seatId] = pos
@@ -239,9 +243,9 @@ end
 
 -- Lifecycle -------------------------------------------------------------------------
 
-local function makeBrain(match: Match, seatId: number, personalityIndex: number)
-	local personality = RulesConfig.botPersonalities[(personalityIndex - 1) % #RulesConfig.botPersonalities + 1]
-	match.brains[seatId] = BotBrain.new(seatId, personality, match.seed, match.sim.tick)
+local function makeBrain(match: Match, seatId: number, styleIndex: number)
+	local style = RulesConfig.botStyles[(styleIndex - 1) % #RulesConfig.botStyles + 1]
+	match.brains[seatId] = BotBrain.new(seatId, style, match.seed, match.sim.tick)
 end
 
 local function startMatch(players: { Player })
@@ -332,7 +336,7 @@ local function finishMatch(match: Match)
 end
 
 local function flushState(match: Match)
-	Net.broadcast(S2C.State, MatchSim.toNetState(match.sim))
+	Net.broadcast(S2C.State, NetCodec.encode(MatchSim.toNetState(match.sim)))
 	if #match.pendingEvents > 0 then
 		Net.broadcast(S2C.Events, { matchId = match.id, events = match.pendingEvents })
 		match.pendingEvents = {}
@@ -505,62 +509,131 @@ local function onReturnToMenu(player: Player, _payload)
 	sendLobbyState(player)
 end
 
-local function onIssueOrder(player: Player, payload)
+-- Common checks of every match command: request id, match id, rate limit, seat control.
+local function commandContext(player: Player, payload, kind: string): (string?, Match?, number?)
 	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
 	if not requestId then
-		return
+		return nil, nil, nil
 	end
 	local match = active
 	if not match or payload.matchId ~= match.id then
-		reply(player, requestId, false, "phase", { kind = "order" })
-		return
+		reply(player, requestId, false, "phase", { kind = kind })
+		return nil, nil, nil
 	end
 	if not Net.allow(player) then
-		reply(player, requestId, false, "rate", { kind = "order" })
-		return
+		reply(player, requestId, false, "rate", { kind = kind })
+		return nil, nil, nil
 	end
 	local seatId = controlledSeat(player)
 	if not seatId or not match.started then
-		reply(player, requestId, false, if seatId then "phase" else "control", { kind = "order" })
+		reply(player, requestId, false, if seatId then "phase" else "control", { kind = kind })
+		return nil, nil, nil
+	end
+	return requestId, match, seatId
+end
+
+local function onIssueOrder(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "order")
+	if not requestId or not match or not seatId then
 		return
 	end
 	local kind = Net.str(payload.kind, 12)
-	local squadIds = Net.idList(payload.squadIds, RulesConfig.maxSquads)
+	local squadIds = Net.idList(payload.squadIds, Protocol.maxOrderUnits)
 	local targetId = if payload.targetId ~= nil then Net.str(payload.targetId, Protocol.maxTargetIdLength) else nil
-	if not kind or not squadIds or (payload.targetId ~= nil and not targetId) then
+	local x = Net.num(payload.x, -MapConfig.halfSize, MapConfig.halfSize)
+	local z = Net.num(payload.z, -MapConfig.halfSize, MapConfig.halfSize)
+	local buildingId = Net.num(payload.buildingId, 0, 1e9)
+	if
+		not kind
+		or not squadIds
+		or (payload.targetId ~= nil and not targetId)
+		or ((payload.x ~= nil or payload.z ~= nil) and (not x or not z))
+		or (payload.buildingId ~= nil and not buildingId)
+	then
 		reply(player, requestId, false, "badRequest", { kind = "order" })
 		return
 	end
-	local ok, err = MatchSim.issueOrder(match.sim, seatId, squadIds, kind, targetId)
-	reply(player, requestId, ok, err, {
-		kind = "order",
-		orderKind = kind,
-		squadIds = squadIds,
-		targetId = targetId,
+	local ok, err = MatchSim.issueOrder(match.sim, seatId, squadIds, kind :: any, {
+		id = targetId,
+		x = x,
+		z = z,
+		building = buildingId,
 	})
+	reply(player, requestId, ok, err, { kind = "order", orderKind = kind, squadIds = squadIds, targetId = targetId })
 end
 
-local function onRecruit(player: Player, payload)
-	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
-	if not requestId then
+local function onBuild(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "build")
+	if not requestId or not match or not seatId then
 		return
 	end
-	local match = active
-	if not match or payload.matchId ~= match.id then
-		reply(player, requestId, false, "phase", { kind = "recruit" })
+	local btype = Net.str(payload.btype, 16)
+	local cx = Net.int(payload.cx, 0, MapConfig.gridSize - 1)
+	local cz = Net.int(payload.cz, 0, MapConfig.gridSize - 1)
+	if not btype or not cx or not cz then
+		reply(player, requestId, false, "badRequest", { kind = "build" })
 		return
 	end
-	if not Net.allow(player) then
-		reply(player, requestId, false, "rate", { kind = "recruit" })
+	local ok, err, id = MatchSim.build(match.sim, seatId, btype, cx, cz, requestId)
+	reply(player, requestId, ok, err, { kind = "build", btype = btype, buildingId = id })
+end
+
+local function onTrain(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "train")
+	if not requestId or not match or not seatId then
 		return
 	end
-	local seatId = controlledSeat(player)
-	if not seatId or not match.started then
-		reply(player, requestId, false, if seatId then "phase" else "control", { kind = "recruit" })
+	local buildingId = Net.int(payload.buildingId, 0, 1e9)
+	local kind = Net.str(payload.kind, 12)
+	if not buildingId or not kind then
+		reply(player, requestId, false, "badRequest", { kind = "train" })
 		return
 	end
-	local ok, err = MatchSim.recruit(match.sim, seatId, payload.unitType, requestId)
-	reply(player, requestId, ok, err, { kind = "recruit", unitType = payload.unitType })
+	local ok, err = MatchSim.train(match.sim, seatId, buildingId, kind, requestId)
+	reply(player, requestId, ok, err, { kind = "train", unitType = kind })
+end
+
+local function onCancelTrain(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "cancel")
+	if not requestId or not match or not seatId then
+		return
+	end
+	local buildingId = Net.int(payload.buildingId, 0, 1e9)
+	if not buildingId then
+		reply(player, requestId, false, "badRequest", { kind = "cancel" })
+		return
+	end
+	local ok, err = MatchSim.cancelTrain(match.sim, seatId, buildingId)
+	reply(player, requestId, ok, err, { kind = "cancel" })
+end
+
+local function onResearch(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "research")
+	if not requestId or not match or not seatId then
+		return
+	end
+	local buildingId = Net.int(payload.buildingId, 0, 1e9)
+	local rid = Net.str(payload.research, 16)
+	if not buildingId or not rid then
+		reply(player, requestId, false, "badRequest", { kind = "research" })
+		return
+	end
+	local ok, err = MatchSim.research(match.sim, seatId, buildingId, rid, requestId)
+	reply(player, requestId, ok, err, { kind = "research", research = rid })
+end
+
+local function onSetGoldWorkers(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "jobs")
+	if not requestId or not match or not seatId then
+		return
+	end
+	local count = Net.int(payload.count, 0, RulesConfig.maxPop)
+	if not count then
+		reply(player, requestId, false, "badRequest", { kind = "jobs" })
+		return
+	end
+	local ok, err = MatchSim.setGoldWorkers(match.sim, seatId, count)
+	reply(player, requestId, ok, err, { kind = "jobs" })
 end
 
 local function onLeaveMatch(player: Player, payload)
@@ -626,7 +699,11 @@ function MatchService.start()
 	Net.on(C2S.RequestRejoin, onRequestRejoin)
 	Net.on(C2S.ReturnToMenu, onReturnToMenu)
 	Net.on(C2S.IssueOrder, onIssueOrder)
-	Net.on(C2S.Recruit, onRecruit)
+	Net.on(C2S.Build, onBuild)
+	Net.on(C2S.Train, onTrain)
+	Net.on(C2S.CancelTrain, onCancelTrain)
+	Net.on(C2S.Research, onResearch)
+	Net.on(C2S.SetGoldWorkers, onSetGoldWorkers)
 	Net.on(C2S.LeaveMatch, onLeaveMatch)
 	Net.on(C2S.RequestSnapshot, onRequestSnapshot)
 

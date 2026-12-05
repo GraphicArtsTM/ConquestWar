@@ -1,41 +1,63 @@
 --!strict
 -- Shared types: simulation state (server authority) and the network protocol payloads.
+-- Strategy layer: workers gather gold and wood, buildings on a cell grid, squads move
+-- freely by grid pathfinding, a seat is eliminated when its Town Hall falls.
 
-export type UnitType = "Guard" | "Ranger" | "Rider"
-export type OrderKind = "MoveTo" | "Follow" | "ReturnBase"
-export type SquadMode = "Hold" | "MoveTo" | "Follow" | "ReturnBase"
+export type UnitType = "Guard" | "Ranger" | "Rider" | "Ram"
+export type TrainType = UnitType | "Worker"
+export type BuildingType = "TownHall" | "House" | "Storehouse" | "Barracks" | "Stable" | "Forge" | "Tower" | "Palisade"
+export type ResearchId = "Axes" | "Picks" | "Weapons1" | "Weapons2" | "Armor1" | "Armor2" | "Masonry"
+export type Resource = "Gold" | "Wood"
+export type OrderKind = "MoveTo" | "Follow" | "ReturnBase" | "Attack"
+export type SquadMode = "Hold" | "MoveTo" | "Follow" | "ReturnBase" | "Attack"
+export type WorkerState = "Idle" | "ToRes" | "Gather" | "ToDrop"
 export type SeatMode = "Human" | "Bot" | "TakeoverBot"
-export type BotPersonality = "Flanker" | "Centrist" | "Raider"
+export type BotStyle = "Rush" | "Boom" | "Control"
 export type SimPhase = "Running" | "Finished"
-export type NodeKind = "Base" | "Junction" | "Beacon" | "Center"
+export type NodeKind = "Base" | "Beacon" | "Center"
 export type BeaconStatus = "Locked" | "Neutral" | "Owned" | "Capturing" | "Contested"
 
+-- Fixed points of the arena (camps and beacons). Everything else comes from WorldGen.
 export type MapNode = {
 	id: string,
 	x: number,
 	z: number,
 	kind: NodeKind,
-	seat: number?, -- owner seat for bases
-	radius: number, -- capture radius for beacons, safe radius for bases, 0 for junctions
+	seat: number?,
+	radius: number,
 	nameKey: string,
 }
 
-export type MapEdge = {
-	a: string,
-	b: string,
-	length: number,
-}
+export type Point = { x: number, z: number }
 
-export type Waypoint = {
-	x: number,
+-- Generated terrain of one match (identical on server and clients for the same seed).
+export type Mine = {
+	id: number, -- negative ids are used in the occupancy grid
+	cx: number, -- footprint min corner (cells)
+	cz: number,
+	size: number,
+	x: number, -- world center
 	z: number,
-	node: string?, -- nil for the final "slot" point next to a node or next to the commander
+	gold: number,
+	expansion: boolean,
 }
 
-export type Squad = {
+export type World = {
+	seed: number,
+	w: number, -- cells per side
+	cell: number, -- studs per cell
+	half: number, -- half arena size in studs
+	terrain: { number }, -- 0 open, 1 tree, 2 rock, 3 water; index = cz * w + cx + 1
+	wood: { [number]: number }, -- wood left per tree cell
+	occ: { number }, -- 0 free, >0 building id, <0 mine id
+	mines: { Mine },
+	townHalls: { { cx: number, cz: number } }, -- seat -> Town Hall footprint min corner
+	treeCount: number,
+}
+
+export type Unit = {
 	id: number,
 	seat: number,
-	slot: number, -- 1..3, matches the card in the HUD
 	unitType: UnitType,
 	hp: number,
 	maxHp: number,
@@ -44,21 +66,72 @@ export type Squad = {
 	z: number,
 	faceX: number,
 	faceZ: number,
-	lastNode: string, -- last road node reached, or the node the squad is parked next to
-	waypoints: { Waypoint },
+	path: { Point },
 	mode: SquadMode,
-	targetNode: string?, -- destination node (beacon, own base, or the follow node)
-	followRepathTick: number,
+	goalX: number,
+	goalZ: number,
+	targetTag: string, -- beacon id, "BASE", "CARGO", "POINT", "FOLLOW", "B" (attack building)
+	attackBuilding: number?, -- building id for the Attack order
+	engage: number?, -- unit/worker/building being fought (entity id)
+	repathTick: number,
+	pathRev: number,
 	cooldown: number,
 	moving: boolean,
+	arrived: boolean, -- the order path is finished (holding position, leash applies)
 	spawnTick: number,
 }
 
-export type Recruit = {
-	unitType: UnitType,
-	readyTick: number,
-	slot: number,
-	requestId: string,
+export type Worker = {
+	id: number,
+	seat: number,
+	hp: number,
+	alive: boolean,
+	x: number,
+	z: number,
+	faceX: number,
+	faceZ: number,
+	path: { Point },
+	state: WorkerState,
+	job: Resource,
+	carry: number,
+	carryType: Resource?,
+	treeCell: number?, -- reserved tree (cell index)
+	mineId: number?,
+	timer: number,
+	retryTick: number,
+	pathRev: number,
+	moving: boolean,
+}
+
+export type QueueItem = {
+	kind: TrainType,
+	ticksLeft: number,
+	total: number,
+	requestId: string?,
+}
+
+export type Building = {
+	id: number,
+	seat: number,
+	btype: BuildingType,
+	cx: number,
+	cz: number,
+	size: number,
+	x: number, -- world center
+	z: number,
+	hp: number,
+	maxHp: number,
+	alive: boolean,
+	built: boolean,
+	progress: number, -- construction ticks done
+	buildTicks: number,
+	queue: { QueueItem },
+	research: ResearchId?,
+	researchLeft: number,
+	researchTotal: number,
+	cooldown: number,
+	rallyX: number,
+	rallyZ: number,
 }
 
 export type SeatStats = {
@@ -67,11 +140,15 @@ export type SeatStats = {
 	sidePoints: number,
 	centerPayouts: number,
 	sideBeaconsLastPayout: number,
-	recruits: number,
-	usefulOrders: number,
-	usefulMinutes: { [number]: boolean },
+	gathered: number,
+	built: number,
+	trained: number,
+	kills: number,
+	razed: number,
 	deliveries: number,
 	pickups: number,
+	usefulOrders: number,
+	usefulMinutes: { [number]: boolean },
 	controlTicks: number, -- ticks this seat was driven by its human
 }
 
@@ -83,15 +160,19 @@ export type Seat = {
 	side: number, -- index into RulesConfig.sides
 	baseId: string,
 	score: number,
-	supplies: number,
-	recruit: Recruit?,
-	noForceTicks: number,
-	recoveryUsed: boolean,
+	gold: number,
+	wood: number,
+	pop: number, -- used, including queued
+	popCap: number,
+	goldWorkers: number, -- desired number of workers on gold
+	alive: boolean,
+	eliminatedTick: number?,
+	upgrades: { [string]: boolean },
 	commanderX: number,
 	commanderZ: number,
 	stats: SeatStats,
-	recruitReplies: { [string]: CommandReply },
-	recruitReplyOrder: { string },
+	replies: { [string]: CommandReply },
+	replyOrder: { string },
 }
 
 export type Beacon = {
@@ -100,6 +181,7 @@ export type Beacon = {
 	radius: number,
 	captureTicks: number,
 	points: number,
+	gold: number,
 	owner: number?,
 	progressSeat: number?,
 	progress: number,
@@ -108,12 +190,12 @@ export type Beacon = {
 }
 
 export type Cargo = {
-	index: number, -- 1..4, which event of the match
+	index: number,
 	x: number,
 	z: number,
 	spawnTick: number,
 	expireTick: number,
-	carrier: number?, -- squad id
+	carrier: number?, -- unit id
 	pickupSeat: number?,
 	pickupProgress: number,
 	lockedUntil: number,
@@ -122,17 +204,22 @@ export type Cargo = {
 export type CommandReply = {
 	ok: boolean,
 	err: string?,
+	id: number?,
 }
 
 export type SimEvent = {
-	-- "attack" | "death" | "spawn" | "capture" | "centerOpen" | "payout" | "recovery" | "lastMinute"
-	-- | "cargoWarning" | "cargoSpawn" | "cargoPickup" | "cargoDrop" | "cargoDelivered" | "cargoExpired" | "finished"
+	-- "attack" | "hitBuilding" | "death" | "workerDeath" | "spawn" | "worker" | "capture" | "centerOpen"
+	-- | "payout" | "lastMinute" | "placed" | "built" | "razed" | "research" | "trees" | "mineEmpty"
+	-- | "eliminated" | "cargoWarning" | "cargoSpawn" | "cargoPickup" | "cargoDrop" | "cargoDelivered"
+	-- | "cargoExpired" | "finished"
 	kind: string,
 	a: number?,
 	b: number?,
 	amount: number?,
 	seat: number?,
 	node: string?,
+	text: string?,
+	cells: { number }?,
 	tick: number,
 }
 
@@ -140,12 +227,17 @@ export type SeatResult = {
 	seatId: number,
 	place: number,
 	score: number,
+	alive: boolean,
+	eliminatedTick: number?,
 	centerPayouts: number,
 	sideBeaconsLastPayout: number,
 	centerPoints: number,
 	sidePoints: number,
 	captures: number,
 	deliveries: number,
+	gathered: number,
+	kills: number,
+	razed: number,
 	mode: SeatMode,
 	userId: number?,
 	name: string,
@@ -175,7 +267,6 @@ export type SimParams = {
 export type NetSquad = {
 	id: number,
 	seat: number,
-	slot: number,
 	unitType: UnitType,
 	hp: number,
 	maxHp: number,
@@ -186,6 +277,36 @@ export type NetSquad = {
 	mode: SquadMode,
 	target: string?,
 	moving: boolean,
+}
+
+export type NetWorker = {
+	id: number,
+	seat: number,
+	x: number,
+	z: number,
+	fx: number,
+	fz: number,
+	state: WorkerState,
+	job: Resource,
+	carry: number,
+	moving: boolean,
+}
+
+export type NetBuilding = {
+	id: number,
+	seat: number,
+	btype: BuildingType,
+	cx: number,
+	cz: number,
+	hp: number,
+	maxHp: number,
+	built: boolean,
+	progress: number, -- 0..1 construction
+	queueKind: TrainType?,
+	queueProgress: number, -- 0..1 of the first item
+	queueLength: number,
+	research: ResearchId?,
+	researchProgress: number,
 }
 
 export type NetBeacon = {
@@ -204,11 +325,14 @@ export type NetSeat = {
 	name: string,
 	side: number,
 	score: number,
-	supplies: number,
-	recruitType: UnitType?,
-	recruitReadyTick: number?,
-	recruitTotalTicks: number,
-	recoveryUsed: boolean,
+	gold: number,
+	wood: number,
+	pop: number,
+	popCap: number,
+	goldWorkers: number,
+	workers: number,
+	alive: boolean,
+	upgrades: { string },
 }
 
 export type NetCargo = {
@@ -218,8 +342,13 @@ export type NetCargo = {
 	expireTick: number,
 	carrier: number?,
 	pickupSeat: number?,
-	pickupProgress: number, -- 0..1
+	pickupProgress: number,
 	lockedUntil: number,
+}
+
+export type NetMine = {
+	id: number,
+	gold: number,
 }
 
 export type NetState = {
@@ -228,7 +357,10 @@ export type NetState = {
 	phase: SimPhase,
 	seats: { NetSeat },
 	squads: { NetSquad },
+	workers: { NetWorker },
+	buildings: { NetBuilding },
 	beacons: { NetBeacon },
+	mines: { NetMine },
 	cargo: NetCargo?,
 }
 
@@ -236,11 +368,13 @@ export type NetSnapshot = {
 	matchId: string,
 	protocol: number,
 	rulesVersion: string,
+	seed: number,
 	yourSeat: number?,
-	countdownEndsAt: number, -- workspace:GetServerTimeNow() at which tick 0 starts
+	countdownEndsAt: number,
 	timeScale: number,
 	humansAtStart: number,
 	tutorial: boolean?,
+	goneTrees: { number }, -- tree cells already cut down
 	state: NetState,
 }
 
@@ -250,7 +384,7 @@ export type NetLobbyState = {
 	phase: LobbyPhase,
 	queuedNames: { string },
 	inQueue: boolean,
-	queueDeadline: number?, -- server time
+	queueDeadline: number?,
 	inMatch: boolean,
 	matchId: string?,
 	canRejoin: boolean,
