@@ -70,6 +70,8 @@ export type SeatStats = {
 	recruits: number,
 	usefulOrders: number,
 	usefulMinutes: { [number]: boolean },
+	deliveries: number,
+	pickups: number,
 	controlTicks: number, -- ticks this seat was driven by its human
 }
 
@@ -105,13 +107,27 @@ export type Beacon = {
 	scoring: boolean,
 }
 
+export type Cargo = {
+	index: number, -- 1..4, which event of the match
+	x: number,
+	z: number,
+	spawnTick: number,
+	expireTick: number,
+	carrier: number?, -- squad id
+	pickupSeat: number?,
+	pickupProgress: number,
+	lockedUntil: number,
+}
+
 export type CommandReply = {
 	ok: boolean,
 	err: string?,
 }
 
 export type SimEvent = {
-	kind: string, -- "attack" | "death" | "spawn" | "capture" | "centerOpen" | "payout" | "recovery" | "lastMinute"
+	-- "attack" | "death" | "spawn" | "capture" | "centerOpen" | "payout" | "recovery" | "lastMinute"
+	-- | "cargoWarning" | "cargoSpawn" | "cargoPickup" | "cargoDrop" | "cargoDelivered" | "cargoExpired" | "finished"
+	kind: string,
 	a: number?,
 	b: number?,
 	amount: number?,
@@ -129,6 +145,7 @@ export type SeatResult = {
 	centerPoints: number,
 	sidePoints: number,
 	captures: number,
+	deliveries: number,
 	mode: SeatMode,
 	userId: number?,
 	name: string,
@@ -190,7 +207,19 @@ export type NetSeat = {
 	supplies: number,
 	recruitType: UnitType?,
 	recruitReadyTick: number?,
+	recruitTotalTicks: number,
 	recoveryUsed: boolean,
+}
+
+export type NetCargo = {
+	index: number,
+	x: number,
+	z: number,
+	expireTick: number,
+	carrier: number?,
+	pickupSeat: number?,
+	pickupProgress: number, -- 0..1
+	lockedUntil: number,
 }
 
 export type NetState = {
@@ -200,6 +229,7 @@ export type NetState = {
 	seats: { NetSeat },
 	squads: { NetSquad },
 	beacons: { NetBeacon },
+	cargo: NetCargo?,
 }
 
 export type NetSnapshot = {
@@ -210,6 +240,7 @@ export type NetSnapshot = {
 	countdownEndsAt: number, -- workspace:GetServerTimeNow() at which tick 0 starts
 	timeScale: number,
 	humansAtStart: number,
+	tutorial: boolean?,
 	state: NetState,
 }
 

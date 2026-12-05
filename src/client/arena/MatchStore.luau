@@ -196,6 +196,24 @@ function MatchStore.applyLobby(lobby)
 	MatchStore.lobbyChanged:fire(lobby)
 end
 
+-- Tutorial mode: the client runs its own local simulation and ignores the server's match
+-- messages until it leaves (lobby updates still arrive).
+MatchStore.localMode = false
+
+function MatchStore.enterLocal()
+	MatchStore.localMode = true
+	MatchStore.clear()
+end
+
+function MatchStore.leaveLocal()
+	MatchStore.localMode = false
+	MatchStore.clear()
+end
+
+function MatchStore.isTutorial(): boolean
+	return MatchStore.snapshot ~= nil and MatchStore.snapshot.tutorial == true
+end
+
 function MatchStore.clear()
 	MatchStore.snapshot = nil
 	MatchStore.state = nil

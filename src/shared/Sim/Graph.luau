@@ -113,6 +113,40 @@ function Graph.nearestNode(x: number, z: number, seat: number): string
 	return bestId
 end
 
+-- Closest point on a road segment.
+function Graph.projectOnSegment(
+	px: number,
+	pz: number,
+	ax: number,
+	az: number,
+	bx: number,
+	bz: number
+): (number, number, number)
+	local abx, abz = bx - ax, bz - az
+	local len2 = abx * abx + abz * abz
+	local t = if len2 > 0 then math.clamp(((px - ax) * abx + (pz - az) * abz) / len2, 0, 1) else 0
+	local qx, qz = ax + abx * t, az + abz * t
+	return qx, qz, math.sqrt((px - qx) ^ 2 + (pz - qz) ^ 2)
+end
+
+-- Nearest point on any road the seat may use (seat = nil: any road). Returns the edge
+-- end ids, the projected point and its distance from (px, pz).
+function Graph.nearestEdgePoint(px: number, pz: number, seat: number?): (string, string, number, number, number)
+	local bestA, bestB = "C", "C"
+	local bestX, bestZ, bestD = 0, 0, INF
+	for _, edge in MapConfig.edges do
+		local allowed = seat == nil or (Graph.isNodeAllowed(edge.a, seat) and Graph.isNodeAllowed(edge.b, seat))
+		if allowed then
+			local a, b = MapConfig.nodeById[edge.a], MapConfig.nodeById[edge.b]
+			local qx, qz, d = Graph.projectOnSegment(px, pz, a.x, a.z, b.x, b.z)
+			if d < bestD - 1e-9 then
+				bestA, bestB, bestX, bestZ, bestD = edge.a, edge.b, qx, qz, d
+			end
+		end
+	end
+	return bestA, bestB, bestX, bestZ, bestD
+end
+
 function Graph.dist2D(ax: number, az: number, bx: number, bz: number): number
 	local dx, dz = ax - bx, az - bz
 	return math.sqrt(dx * dx + dz * dz)

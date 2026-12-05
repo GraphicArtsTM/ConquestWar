@@ -401,6 +401,148 @@ test("ranking: ties by center payouts, then side beacons, shared places 1,1,3,4"
 	eq(result.places[4].place, 4)
 end)
 
+local function toTick(sim: Sim, tick: number)
+	stepN(sim, tick - sim.tick)
+end
+
+test("cargo: warning at 0:50, spawns at 0:55 in the center", function()
+	local sim = newSim()
+	local warned, spawned = false, false
+	for _ = 1, 549 do
+		MatchSim.step(sim)
+		for _, e in MatchSim.drainEvents(sim) do
+			if e.kind == "cargoWarning" then
+				eq(sim.tick, 500, "warning tick")
+				warned = true
+			end
+		end
+	end
+	truthy(warned, "warned")
+	eq(sim.cargo, nil, "not yet")
+	MatchSim.step(sim)
+	for _, e in MatchSim.drainEvents(sim) do
+		spawned = spawned or e.kind == "cargoSpawn"
+	end
+	truthy(spawned and sim.cargo ~= nil, "spawned at 0:55")
+	local cargo = sim.cargo :: Types.Cargo
+	eq(cargo.x, 0)
+	eq(cargo.z, 0)
+	eq(cargo.expireTick, 550 + 500, "50 s lifetime")
+end)
+
+test("cargo: one side 1 s picks up, two sides reset, carrier is slower", function()
+	local sim = newSim()
+	toTick(sim, 550)
+	local a = squadsOf(sim, 1)[1]
+	local b = squadsOf(sim, 2)[1]
+	place(sim, a, "C", -10, 0)
+	place(sim, b, "C", 10, 0) -- 20 apart: no melee, both inside 12
+	stepN(sim, 20)
+	eq((sim.cargo :: Types.Cargo).carrier, nil, "contested pickup")
+	place(sim, b, "B_E")
+	stepN(sim, RulesConfig.cargoPickupTicks - 1)
+	eq((sim.cargo :: Types.Cargo).carrier, nil, "less than 1 s")
+	MatchSim.step(sim)
+	eq((sim.cargo :: Types.Cargo).carrier, a.id, "picked up")
+	-- 0.85 speed
+	truthy(MatchSim.issueOrder(sim, 1, { a.id }, "ReturnBase"))
+	local x0, z0 = a.x, a.z
+	MatchSim.step(sim)
+	local moved = math.sqrt((a.x - x0) ^ 2 + (a.z - z0) ^ 2)
+	truthy(math.abs(moved - 14 * 0.85 * 0.1) < 1e-6, "carrier speed, got " .. moved)
+end)
+
+test("cargo: delivery gives +24 once, capped at 90", function()
+	local sim = newSim()
+	toTick(sim, 550)
+	local a = squadsOf(sim, 1)[1]
+	place(sim, a, "C")
+	stepN(sim, RulesConfig.cargoPickupTicks)
+	eq((sim.cargo :: Types.Cargo).carrier, a.id)
+	local before = sim.seats[1].supplies
+	truthy(MatchSim.issueOrder(sim, 1, { a.id }, "ReturnBase"))
+	local delivered = 0
+	for _ = 1, 400 do
+		MatchSim.step(sim)
+		for _, e in MatchSim.drainEvents(sim) do
+			if e.kind == "cargoDelivered" then
+				delivered += 1
+			end
+		end
+	end
+	eq(delivered, 1, "one delivery")
+	eq(sim.cargo, nil, "event over")
+	eq(sim.seats[1].stats.deliveries, 1)
+	truthy(sim.seats[1].supplies >= math.min(90, before + 24), "supplies added")
+	truthy(sim.seats[1].supplies <= 90, "cap")
+end)
+
+test("cargo: carrier falls -> cargo drops on the road, 1 s lock, then re-pickup", function()
+	local sim = newSim()
+	toTick(sim, 550)
+	local a = squadsOf(sim, 1)[1]
+	place(sim, a, "C")
+	stepN(sim, RulesConfig.cargoPickupTicks)
+	eq((sim.cargo :: Types.Cargo).carrier, a.id)
+	local j = MapConfig.node("J_N")
+	a.x, a.z = j.x + 3, j.z + 40 -- on the J_N - C road
+	a.waypoints = {}
+	a.hp = 1
+	local b = spawnExtra(sim, 2, "Rider")
+	b.x, b.z = a.x + 4, a.z
+	b.waypoints = {}
+	b.cooldown = 0
+	a.cooldown = 5
+	MatchSim.step(sim)
+	eq(a.alive, false)
+	local cargo = sim.cargo :: Types.Cargo
+	truthy(cargo ~= nil, "still exists")
+	eq(cargo.carrier, nil, "dropped")
+	truthy(math.abs(cargo.x - j.x) < 1e-6, "snapped onto the road (x = 0)")
+	stepN(sim, RulesConfig.cargoDropLockTicks - 1)
+	eq(cargo.carrier, nil, "locked for 1 s")
+	stepN(sim, RulesConfig.cargoPickupTicks + 1)
+	eq(cargo.carrier, b.id, "picked up by the rider")
+end)
+
+test("cargo: expires after 50 s even while carried; expiry wins over delivery", function()
+	local sim = newSim()
+	toTick(sim, 550)
+	local a = squadsOf(sim, 1)[1]
+	place(sim, a, "C")
+	stepN(sim, RulesConfig.cargoPickupTicks)
+	local cargo = sim.cargo :: Types.Cargo
+	eq(cargo.carrier, a.id)
+	-- Arrive home exactly on the expiry tick.
+	toTick(sim, cargo.expireTick - 1)
+	local base = MapConfig.node("B_N")
+	a.x, a.z = base.x, base.z + 22.5 -- one step (1.19 studs) from the safe circle
+	a.waypoints = { { x = base.x, z = base.z + 10 } }
+	a.moving = true
+	local supplies = sim.seats[1].supplies
+	MatchSim.step(sim) -- tick == expireTick, the squad enters the circle this tick
+	eq(sim.cargo, nil, "gone")
+	eq(sim.seats[1].stats.deliveries, 0, "no delivery on the expiry tick")
+	truthy(sim.seats[1].supplies - supplies < 24, "no +24")
+end)
+
+test("cargo: orders to the marker; own carrier is not a target", function()
+	local sim = newSim()
+	local a = squadsOf(sim, 1)[1]
+	local ok, err = MatchSim.issueOrder(sim, 1, { a.id }, "MoveTo", "CARGO")
+	eq(ok, false)
+	eq(err, "badTarget", "no cargo yet")
+	toTick(sim, 550)
+	truthy(MatchSim.issueOrder(sim, 1, { a.id }, "MoveTo", "CARGO"))
+	eq(a.targetNode, "CARGO")
+	stepN(sim, 160)
+	eq((sim.cargo :: Types.Cargo).carrier, a.id, "walked there and picked it up")
+	ok, err = MatchSim.issueOrder(sim, 1, { a.id }, "MoveTo", "CARGO")
+	eq(err, "badTarget", "own carrier")
+	local b = squadsOf(sim, 2)[1]
+	truthy(MatchSim.issueOrder(sim, 2, { b.id }, "MoveTo", "CARGO"), "enemy may target the carrier position")
+end)
+
 local function runBotMatch(seed: number): Sim
 	local sim = MatchSim.new({ matchId = "bots-" .. seed, seed = seed, seats = seats() })
 	local brains = {}
@@ -468,6 +610,7 @@ end)
 test("full match: bots use all unit types and the center", function()
 	local usedTypes: { [string]: boolean } = {}
 	local centerPoints = 0
+	local deliveries = 0
 	for seed = 1, 6 do
 		local sim = MatchSim.new({ matchId = "x", seed = seed, seats = seats() })
 		local brains = {}
@@ -490,10 +633,12 @@ test("full match: bots use all unit types and the center", function()
 		end
 		for _, seat in sim.seats do
 			centerPoints += seat.stats.centerPoints
+			deliveries += seat.stats.deliveries
 		end
 	end
 	truthy(usedTypes.Guard and usedTypes.Ranger and usedTypes.Rider, "all three types recruited")
 	truthy(centerPoints > 0, "center is played")
+	truthy(deliveries > 0, "bots deliver cargo")
 end)
 
 test("locale: every key exists in EN and RU", function()

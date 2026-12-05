@@ -1,6 +1,7 @@
 --!nonstrict
--- Slice main menu: big "Play", queue status with the start timer, cancel, return to a
--- match after a disconnect, language switch. In the online beta this moves to the Lobby place.
+-- Slice main menu: big "Play", "Training", queue status with the start timer, cancel,
+-- return to a match after a disconnect, language switch. The first "Play" of a session
+-- starts the short training first. In the online beta this moves to the Lobby place.
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -17,6 +18,12 @@ local MenuScreen = {}
 local gui: ScreenGui
 local refs = {}
 local busy = false
+local callbacks = {
+	training = function() end,
+	needsTraining = function(): boolean
+		return false
+	end,
+}
 
 local function request(name: string)
 	if busy then
@@ -28,7 +35,9 @@ local function request(name: string)
 	end)
 end
 
-function MenuScreen.start()
+-- options: { training: () -> (), needsTraining: () -> boolean }
+function MenuScreen.start(options)
+	callbacks = options or callbacks
 	gui = Ui.screen("FB_Menu", 10, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	local backdrop = Ui.make("Frame", {
 		Name = "Backdrop",
@@ -42,12 +51,12 @@ function MenuScreen.start()
 		Name = "Panel",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(440, 330),
+		Size = UDim2.fromOffset(440, 350),
 		BackgroundColor3 = Ui.colors.panel,
 		BackgroundTransparency = 0.05,
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(18) })
-	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(440, 330), Parent = panel })
+	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(440, 350), Parent = panel })
 	refs.title = Ui.label({
 		Size = UDim2.new(1, 0, 0, 40),
 		FontFace = Ui.fontBold,
@@ -87,15 +96,24 @@ function MenuScreen.start()
 		TextSize = 28,
 		Parent = panel,
 	})
+	refs.training = Ui.button({
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 192),
+		Size = UDim2.fromOffset(260, 48),
+		BackgroundColor3 = Ui.colors.panelLight,
+		TextSize = 18,
+		Parent = panel,
+	})
 	refs.status = Ui.label({
-		Position = UDim2.fromOffset(0, 190),
-		Size = UDim2.new(1, 0, 0, 44),
+		Position = UDim2.fromOffset(0, 244),
+		Size = UDim2.new(1, 0, 0, 40),
 		TextSize = 15,
 		Parent = panel,
 	})
+	-- Takes the place of "Training" while a return to the match is possible.
 	refs.rejoin = Ui.button({
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 236),
+		Position = UDim2.new(0.5, 0, 0, 192),
 		Size = UDim2.fromOffset(260, 48),
 		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
 		Visible = false,
@@ -123,9 +141,18 @@ function MenuScreen.start()
 		local lobby = MatchStore.lobby
 		if lobby and lobby.inQueue then
 			request(ClientNet.C2S.CancelQueue)
+		elseif callbacks.needsTraining() then
+			callbacks.training()
 		else
 			request(ClientNet.C2S.RequestQueue)
 		end
+	end)
+	refs.training.Activated:Connect(function()
+		local lobby = MatchStore.lobby
+		if lobby and lobby.inQueue then
+			request(ClientNet.C2S.CancelQueue)
+		end
+		callbacks.training()
 	end)
 	refs.rejoin.Activated:Connect(function()
 		request(ClientNet.C2S.RequestRejoin)
@@ -139,7 +166,11 @@ function MenuScreen.update()
 	local lobby = MatchStore.lobby
 	local playing = MatchStore.mySeat() ~= nil and MatchStore.state ~= nil and MatchStore.state.phase == "Running"
 	local showingResults = MatchStore.results ~= nil and MatchStore.results.yourSeat ~= nil
-	local visible = not playing and not showingResults and lobby ~= nil and not lobby.inMatch
+	local visible = not playing
+		and not showingResults
+		and not MatchStore.localMode
+		and lobby ~= nil
+		and not lobby.inMatch
 	gui.Enabled = visible
 	if not visible then
 		return
@@ -168,6 +199,8 @@ function MenuScreen.update()
 	refs.status.Text = status
 	refs.rejoin.Visible = lobby.canRejoin == true
 	refs.rejoin.Text = Lang.t("menu.rejoin")
+	refs.training.Visible = not refs.rejoin.Visible
+	refs.training.Text = "🎓 " .. Lang.t("menu.training")
 end
 
 return MenuScreen

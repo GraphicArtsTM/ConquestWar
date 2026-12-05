@@ -179,6 +179,26 @@ function BeaconView.pulse(id: string, color: Color3)
 	table.insert(pulses, { part = part, t = 0, radius = math.max(node.radius, 10) })
 end
 
+-- Flags and camp banners wave around their pole; a captured flag is raised from below.
+local cloths: { [BasePart]: { orig: CFrame, phase: number } } = {}
+local raiseAt: { [string]: number } = {}
+local highlightId: string? = nil
+local lastHighlightPulse = 0
+
+local function animateCloth(cloth: BasePart, color: Color3, hinge: number, raise: number?)
+	local info = cloths[cloth]
+	if not info then
+		info = { orig = cloth.CFrame, phase = math.random() * 6 }
+		cloths[cloth] = info
+	end
+	if cloth.Color ~= color then
+		cloth.Color = color
+	end
+	local drop = if raise then (1 - raise) * 6 else 0
+	local pivot = info.orig * CFrame.new(0, -drop, -hinge)
+	cloth.CFrame = pivot * CFrame.Angles(0, math.sin(os.clock() * 3 + info.phase) * 0.2, 0) * CFrame.new(0, 0, hinge)
+end
+
 local function setFlag(id: string, color: Color3)
 	local arena = Workspace:FindFirstChild("Arena")
 	if not arena then
@@ -187,8 +207,15 @@ local function setFlag(id: string, color: Color3)
 	local group = arena:FindFirstChild("Beacons")
 	local model = group and group:FindFirstChild(id)
 	local flag = model and model:FindFirstChild("Flag")
-	if flag and flag.Color ~= color then
-		flag.Color = color
+	if flag then
+		local raise = nil
+		if raiseAt[id] then
+			raise = math.clamp(os.clock() - raiseAt[id], 0, 1)
+			if raise >= 1 then
+				raiseAt[id] = nil
+			end
+		end
+		animateCloth(flag, color, 2.6, raise)
 	end
 end
 
@@ -197,9 +224,22 @@ local function setCampBanner(id: string, color: Color3)
 	local group = arena and arena:FindFirstChild("Camps")
 	local model = group and group:FindFirstChild(id)
 	local banner = model and model:FindFirstChild("Banner")
-	if banner and banner.Color ~= color then
-		banner.Color = color
+	if banner then
+		animateCloth(banner, color, 3.6, nil)
 	end
+end
+
+function BeaconView.onEvents(events)
+	for _, event in events do
+		if event.kind == "capture" and event.node then
+			raiseAt[event.node] = os.clock()
+		end
+	end
+end
+
+-- Tutorial: keep pulsing one target so the player knows where to tap.
+function BeaconView.highlight(id: string?)
+	highlightId = id
 end
 
 local function ensureCampMarker(entry)
@@ -306,6 +346,10 @@ function BeaconView.update(dt: number)
 		end
 	end
 
+	if highlightId and os.clock() - lastHighlightPulse > 0.9 then
+		lastHighlightPulse = os.clock()
+		BeaconView.pulse(highlightId, Ui.colors.accent)
+	end
 	for i = #pulses, 1, -1 do
 		local pulse = pulses[i]
 		pulse.t += dt / 0.6

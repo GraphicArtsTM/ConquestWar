@@ -7,7 +7,7 @@
 --   2. movement (including follow re-planning)
 --   3. pick ready attacks from one shared snapshot
 --   4. apply all damage at once, remove the fallen
---   5. beacons (capture / contest)
+--   5. cargo (expiry before delivery, then pickup) and beacons (capture / contest)
 --   6. supplies and influence on payout ticks
 --   7. finish after tick 3900 (the final payout is part of the result)
 -- Commands from humans and bots go through the same issueOrder / recruit functions.
@@ -38,6 +38,9 @@ export type Sim = {
 	nextSquadId: number,
 	events: { Types.SimEvent },
 	result: Types.MatchResult?,
+	cargo: Types.Cargo?,
+	cargoCount: number, -- cargo events already spawned
+	recruitTicks: number, -- RulesConfig.recruitTicks, shorter in the tutorial
 }
 
 local MatchSim = {}
@@ -66,6 +69,8 @@ local function newStats(): Types.SeatStats
 		usefulOrders = 0,
 		usefulMinutes = {},
 		controlTicks = 0,
+		deliveries = 0,
+		pickups = 0,
 	}
 end
 
@@ -197,6 +202,42 @@ local function planRoute(squad: Squad, destNode: string, finalX: number, finalZ:
 	return true
 end
 
+-- Route to an arbitrary point on the road network (dropped cargo, a carrier's position).
+-- The point is projected on the nearest road this seat may use. A squad already on that
+-- segment walks straight to it; otherwise it goes through the cheaper end of the segment.
+local function pointRoute(squad: Squad, px: number, pz: number): (string?, number, number, number)
+	local a, b, qx, qz = Graph.nearestEdgePoint(px, pz, squad.seat)
+	local na, nb = MapConfig.node(a), MapConfig.node(b)
+	local _, _, onSegment = Graph.projectOnSegment(squad.x, squad.z, na.x, na.z, nb.x, nb.z)
+	if onSegment < 1 then
+		return nil, qx, qz, dist(squad.x, squad.z, qx, qz)
+	end
+	local costA = MatchSim.routeCost(squad, a) + dist(na.x, na.z, qx, qz)
+	local costB = MatchSim.routeCost(squad, b) + dist(nb.x, nb.z, qx, qz)
+	if costA <= costB then
+		return a, qx, qz, costA
+	end
+	return b, qx, qz, costB
+end
+
+function MatchSim.pointRouteCost(squad: Squad, px: number, pz: number): number
+	local _, _, _, cost = pointRoute(squad, px, pz)
+	return cost
+end
+
+local function planRouteToPoint(squad: Squad, px: number, pz: number): boolean
+	local endNode, qx, qz = pointRoute(squad, px, pz)
+	if endNode == nil then
+		squad.waypoints = { { x = qx, z = qz } }
+		squad.moving = dist(squad.x, squad.z, qx, qz) > 0.01
+		if not squad.moving then
+			squad.waypoints = {}
+		end
+		return true
+	end
+	return planRoute(squad, endNode, qx, qz)
+end
+
 local function clampToArena(x: number, z: number): (number, number)
 	local h = MapConfig.halfSize - 4
 	return math.clamp(x, -h, h), math.clamp(z, -h, h)
@@ -237,8 +278,18 @@ local function currentGoal(squad: Squad): (number, number)
 	return squad.x, squad.z
 end
 
-local function moveSquad(squad: Squad)
-	local budget = RulesConfig.units[squad.unitType].speed * TICK
+local function isCarrier(sim: Sim, squad: Squad): boolean
+	local cargo = sim.cargo
+	return cargo ~= nil and cargo.carrier == squad.id
+end
+MatchSim.isCarrier = isCarrier
+
+local function moveSquad(sim: Sim, squad: Squad)
+	local speed = RulesConfig.units[squad.unitType].speed
+	if isCarrier(sim, squad) then
+		speed *= RulesConfig.carrierSpeedFactor
+	end
+	local budget = speed * TICK
 	while budget > 1e-6 and #squad.waypoints > 0 do
 		local wp = squad.waypoints[1]
 		local dx, dz = wp.x - squad.x, wp.z - squad.z
@@ -291,6 +342,9 @@ function MatchSim.new(params: Types.SimParams): Sim
 		nextSquadId = 101,
 		events = {},
 		result = nil,
+		cargo = nil,
+		cargoCount = 0,
+		recruitTicks = RulesConfig.recruitTicks,
 	}
 	for i, init in params.seats do
 		local baseId = MapConfig.baseIdBySeat[i]
@@ -348,6 +402,20 @@ function MatchSim.isValidTarget(seatId: number, targetId: string): boolean
 	return MapConfig.isBeacon(targetId) or targetId == MapConfig.baseIdBySeat[seatId]
 end
 
+-- The cargo marker is a target while it lies on the ground or is carried by another side.
+-- (A tap on your own carrier only selects its card on the client.)
+function MatchSim.cargoTargetable(sim: Sim, seatId: number): boolean
+	local cargo = sim.cargo
+	if not cargo then
+		return false
+	end
+	if cargo.carrier then
+		local carrier = sim.squadById[cargo.carrier]
+		return carrier ~= nil and carrier.seat ~= seatId
+	end
+	return true
+end
+
 function MatchSim.issueOrder(
 	sim: Sim,
 	seatId: number,
@@ -384,7 +452,12 @@ function MatchSim.issueOrder(
 		return false, "noSquads"
 	end
 
-	if kind == "MoveTo" then
+	local toCargo = kind == "MoveTo" and targetId == RulesConfig.cargoTargetId
+	if toCargo then
+		if not MatchSim.cargoTargetable(sim, seatId) then
+			return false, "badTarget"
+		end
+	elseif kind == "MoveTo" then
 		if type(targetId) ~= "string" or not MatchSim.isValidTarget(seatId, targetId) then
 			return false, "badTarget"
 		end
@@ -396,7 +469,14 @@ function MatchSim.issueOrder(
 	local changed = false
 	for _, squad in list do
 		local oldMode, oldTarget = squad.mode, squad.targetNode
-		if kind == "MoveTo" then
+		if toCargo then
+			-- Goes to the cargo's current position; does not chase a moving carrier.
+			local cargo = sim.cargo :: Types.Cargo
+			if planRouteToPoint(squad, cargo.x, cargo.z) then
+				squad.mode = "MoveTo"
+				squad.targetNode = RulesConfig.cargoTargetId
+			end
+		elseif kind == "MoveTo" then
 			local dest = targetId :: string
 			local node = MapConfig.node(dest)
 			local ox, oz = MapConfig.slotOffset(dest, seatId, squad.slot)
@@ -453,7 +533,7 @@ local function recruitInner(sim: Sim, seat: Seat, unitType: any, requestId: stri
 	seat.supplies -= stats.cost
 	seat.recruit = {
 		unitType = unitType :: UnitType,
-		readyTick = sim.tick + RulesConfig.recruitTicks,
+		readyTick = sim.tick + sim.recruitTicks,
 		slot = slot,
 		requestId = requestId,
 	}
@@ -552,7 +632,7 @@ local function stepMovement(sim: Sim)
 				end
 			end
 		end
-		moveSquad(squad)
+		moveSquad(sim, squad)
 	end
 end
 
@@ -607,6 +687,17 @@ local function stepCombat(sim: Sim)
 	local survivors: { Squad } = {}
 	for _, squad in sim.squads do
 		if squad.hp <= 0 then
+			local cargo = sim.cargo
+			if cargo and cargo.carrier == squad.id then
+				-- The cargo falls next to the fallen carrier, snapped onto its road segment.
+				local _, _, qx, qz = Graph.nearestEdgePoint(squad.x, squad.z, nil)
+				cargo.carrier = nil
+				cargo.x, cargo.z = qx, qz
+				cargo.pickupSeat = nil
+				cargo.pickupProgress = 0
+				cargo.lockedUntil = sim.tick + RulesConfig.cargoDropLockTicks
+				emit(sim, { kind = "cargoDrop", a = squad.id, seat = squad.seat, tick = sim.tick })
+			end
 			squad.alive = false
 			sim.squadById[squad.id] = nil
 			emit(sim, { kind = "death", a = squad.id, seat = squad.seat, tick = sim.tick })
@@ -615,6 +706,107 @@ local function stepCombat(sim: Sim)
 		end
 	end
 	sim.squads = survivors
+end
+
+local function stepCargo(sim: Sim)
+	local nextIndex = sim.cargoCount + 1
+	local spawnTick = RulesConfig.cargoSpawnTicks[nextIndex]
+	if spawnTick and sim.tick == spawnTick - RulesConfig.cargoWarningTicks then
+		emit(sim, { kind = "cargoWarning", amount = nextIndex, tick = sim.tick })
+	end
+	if spawnTick and sim.tick >= spawnTick and sim.cargo == nil then
+		local center = MapConfig.node("C")
+		sim.cargoCount = nextIndex
+		sim.cargo = {
+			index = nextIndex,
+			x = center.x,
+			z = center.z,
+			spawnTick = sim.tick,
+			expireTick = sim.tick + RulesConfig.cargoLifetimeTicks,
+			carrier = nil,
+			pickupSeat = nil,
+			pickupProgress = 0,
+			lockedUntil = sim.tick,
+		}
+		emit(sim, { kind = "cargoSpawn", amount = nextIndex, node = "C", tick = sim.tick })
+	end
+	local cargo = sim.cargo
+	if not cargo then
+		return
+	end
+	-- Expiry wins over a delivery in the same tick.
+	if sim.tick >= cargo.expireTick then
+		sim.cargo = nil
+		emit(sim, { kind = "cargoExpired", amount = cargo.index, tick = sim.tick })
+		return
+	end
+	if cargo.carrier then
+		local carrier = sim.squadById[cargo.carrier]
+		if not carrier then
+			cargo.carrier = nil -- defensive: drops are handled when the carrier falls
+			return
+		end
+		cargo.x, cargo.z = carrier.x, carrier.z
+		local seat = sim.seats[carrier.seat]
+		local base = MapConfig.node(seat.baseId)
+		if dist(carrier.x, carrier.z, base.x, base.z) <= MapConfig.baseSafeRadius then
+			seat.supplies = math.min(RulesConfig.maxSupplies, seat.supplies + RulesConfig.cargoSupplies)
+			seat.stats.deliveries += 1
+			sim.cargo = nil
+			emit(sim, {
+				kind = "cargoDelivered",
+				a = carrier.id,
+				seat = seat.seatId,
+				amount = RulesConfig.cargoSupplies,
+				tick = sim.tick,
+			})
+		end
+		return
+	end
+	if sim.tick < cargo.lockedUntil then
+		return
+	end
+	-- Pickup: exactly one side inside the circle for a full second.
+	local sides = 0
+	local only: number? = nil
+	local seen: { [number]: boolean } = {}
+	for _, squad in sim.squads do
+		if not seen[squad.seat] and dist(squad.x, squad.z, cargo.x, cargo.z) <= RulesConfig.cargoPickupRadius then
+			seen[squad.seat] = true
+			sides += 1
+			only = squad.seat
+		end
+	end
+	if sides ~= 1 then
+		cargo.pickupSeat = nil
+		cargo.pickupProgress = 0
+		return
+	end
+	if cargo.pickupSeat ~= only then
+		cargo.pickupSeat = only
+		cargo.pickupProgress = 0
+	end
+	cargo.pickupProgress += 1
+	if cargo.pickupProgress >= RulesConfig.cargoPickupTicks then
+		-- The nearest squad of that side carries it; ties go to the lower id (list order).
+		local best: Squad? = nil
+		local bestD = INF
+		for _, squad in sim.squads do
+			if squad.seat == only then
+				local d = dist(squad.x, squad.z, cargo.x, cargo.z)
+				if d < bestD then
+					best, bestD = squad, d
+				end
+			end
+		end
+		if best then
+			cargo.carrier = best.id
+			cargo.pickupSeat = nil
+			cargo.pickupProgress = 0
+			sim.seats[best.seat].stats.pickups += 1
+			emit(sim, { kind = "cargoPickup", a = best.id, seat = best.seat, tick = sim.tick })
+		end
+	end
 end
 
 local function stepBeacons(sim: Sim)
@@ -728,6 +920,7 @@ function MatchSim.step(sim: Sim)
 	stepRecruits(sim)
 	stepMovement(sim)
 	stepCombat(sim)
+	stepCargo(sim)
 	stepBeacons(sim)
 	stepPayout(sim)
 	stepBookkeeping(sim)
@@ -736,6 +929,7 @@ function MatchSim.step(sim: Sim)
 		for _, seat in sim.seats do
 			seat.recruit = nil -- the order book closes with the match
 		end
+		sim.cargo = nil -- cargo and its markers disappear with the match
 		sim.result = Ranking.compute(sim.seats, sim.tick)
 		emit(sim, { kind = "finished", tick = sim.tick })
 	end
@@ -767,6 +961,7 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			supplies = seat.supplies,
 			recruitType = if recruit then recruit.unitType else nil,
 			recruitReadyTick = if recruit then recruit.readyTick else nil,
+			recruitTotalTicks = sim.recruitTicks,
 			recoveryUsed = seat.recoveryUsed,
 		})
 	end
@@ -806,6 +1001,18 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 		seats = seats,
 		squads = squads,
 		beacons = beacons,
+		cargo = if sim.cargo
+			then {
+				index = sim.cargo.index,
+				x = round1(sim.cargo.x),
+				z = round1(sim.cargo.z),
+				expireTick = sim.cargo.expireTick,
+				carrier = sim.cargo.carrier,
+				pickupSeat = sim.cargo.pickupSeat,
+				pickupProgress = sim.cargo.pickupProgress / RulesConfig.cargoPickupTicks,
+				lockedUntil = sim.cargo.lockedUntil,
+			}
+			else nil,
 	}
 end
 

@@ -17,6 +17,8 @@ local Lang = require(Common:WaitForChild("Lang"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
+local CameraController = require(script.Parent.CameraController)
+local MapPanel = require(script.Parent.MapPanel)
 
 local Hud = {}
 
@@ -207,6 +209,105 @@ local function buildMenu()
 		leaveOpen = false
 	end)
 	refs.leave = { button = button, dialog = dialog, text = text, yes = yes, no = no }
+end
+
+-- Map and "To commander" (left side, under the menu button) ------------------------------
+
+local function buildMapButtons()
+	refs.map = Ui.button({
+		Name = "MapButton",
+		Position = UDim2.fromOffset(8, 64),
+		Size = UDim2.fromOffset(96, 48),
+		TextSize = 16,
+		BackgroundColor3 = Ui.colors.panel,
+		Parent = gui,
+	})
+	refs.map.Activated:Connect(function()
+		MapPanel.toggle()
+	end)
+	refs.toCommander = Ui.button({
+		Name = "ToCommander",
+		Position = UDim2.fromOffset(8, 120),
+		Size = UDim2.fromOffset(170, 48),
+		TextSize = 16,
+		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
+		Visible = false,
+		Parent = gui,
+	})
+	refs.toCommander.Activated:Connect(function()
+		CameraController.recenter()
+	end)
+end
+
+-- Target chooser: shown when one tap hits several targets (e.g. cargo inside a beacon ring).
+local function buildChooser()
+	local frame = Ui.make("Frame", {
+		Name = "Chooser",
+		AnchorPoint = Vector2.new(0.5, 1),
+		Size = UDim2.fromOffset(220, 40),
+		BackgroundColor3 = Ui.colors.panel,
+		BackgroundTransparency = 0.05,
+		Visible = false,
+		ZIndex = 30,
+		Parent = gui,
+	}, { Ui.corner(12), Ui.padding(8) })
+	Ui.make("UIListLayout", {
+		Padding = UDim.new(0, 6),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = frame,
+	})
+	local title = Ui.label({
+		LayoutOrder = 0,
+		Size = UDim2.new(1, 0, 0, 22),
+		FontFace = Ui.fontBold,
+		TextSize = 14,
+		TextColor3 = Ui.colors.textDim,
+		ZIndex = 31,
+		Parent = frame,
+	})
+	refs.chooser = { frame = frame, title = title, buttons = {}, openedAt = 0 }
+end
+
+-- options: { { text = string, action = () -> () } }, best first.
+function Hud.showChooser(screenPos: Vector2, options)
+	local chooser = refs.chooser
+	for _, button in chooser.buttons do
+		button:Destroy()
+	end
+	chooser.buttons = {}
+	chooser.title.Text = Lang.t("hud.chooseTarget")
+	for i, option in options do
+		local button = Ui.button({
+			LayoutOrder = i,
+			Size = UDim2.new(1, 0, 0, 48),
+			Text = option.text,
+			TextSize = 16,
+			ZIndex = 31,
+			Parent = chooser.frame,
+		})
+		button.Activated:Connect(function()
+			chooser.frame.Visible = false
+			option.action()
+		end)
+		table.insert(chooser.buttons, button)
+	end
+	local height = 16 + 22 + #options * 54
+	chooser.frame.Size = UDim2.fromOffset(220, height)
+	local inset = gui.AbsolutePosition
+	local size = gui.AbsoluteSize
+	local x = math.clamp(screenPos.X - inset.X, 120, size.X - 120)
+	local y = math.clamp(screenPos.Y - inset.Y - 16, height + 8, size.Y - 8)
+	chooser.frame.Position = UDim2.fromOffset(x, y)
+	chooser.frame.Visible = true
+	chooser.openedAt = os.clock()
+end
+
+function Hud.hideChooser()
+	refs.chooser.frame.Visible = false
+end
+
+function Hud.isChooserOpen(): boolean
+	return refs.chooser.frame.Visible
 end
 
 -- Bottom cluster ----------------------------------------------------------------------------
@@ -482,8 +583,19 @@ local function recruitSlot(): number?
 	return nil
 end
 
+local function isCarrier(squad): boolean
+	local cargo = MatchStore.state and MatchStore.state.cargo
+	return cargo ~= nil and cargo.carrier == squad.id
+end
+
 local function squadStatus(squad): string
+	if isCarrier(squad) then
+		return Lang.t("status.Carrying")
+	end
 	local target = squad.target
+	if target == RulesConfig.cargoTargetId then
+		return Lang.t("status.Cargo")
+	end
 	local targetName = if target and MapConfig.nodeById[target] then Lang.t(MapConfig.nodeById[target].nameKey) else ""
 	if squad.mode == "Hold" then
 		return Lang.t("status.Hold")
@@ -515,6 +627,26 @@ function Hud.onEvents(events)
 			end
 		elseif event.kind == "recovery" and event.seat == mine then
 			Hud.toast(Lang.t("hud.freeGuards"))
+		elseif event.kind == "cargoSpawn" then
+			Hud.toast(Lang.t("cargo.spawned"))
+		elseif event.kind == "cargoPickup" then
+			local seat = MatchStore.seat(event.seat)
+			if event.seat == mine then
+				Hud.toast(Lang.t("cargo.pickedYou"))
+			elseif seat then
+				Hud.toast(Lang.t("cargo.pickedOther", Ui.sideSymbol(seat.side) .. " " .. seat.name))
+			end
+		elseif event.kind == "cargoDrop" then
+			Hud.toast(Lang.t("cargo.dropped"))
+		elseif event.kind == "cargoDelivered" then
+			local seat = MatchStore.seat(event.seat)
+			local who = if event.seat == mine
+				then Lang.t("hud.you")
+				elseif seat then Ui.sideSymbol(seat.side) .. " " .. seat.name
+				else "?"
+			Hud.toast(Lang.t("cargo.deliveredBy", who, RulesConfig.cargoSupplies))
+		elseif event.kind == "cargoExpired" then
+			Hud.toast(Lang.t("cargo.expired"))
 		end
 	end
 end
@@ -528,8 +660,18 @@ function Hud.update(_dt: number)
 	local visible = running and mySeatId ~= nil
 	gui.Enabled = running
 	refs.cluster = refs.cluster or gui:FindFirstChild("Cluster")
+	local tutorial = MatchStore.isTutorial()
 	refs.cluster.Visible = visible
-	refs.leave.button.Visible = visible
+	refs.leave.button.Visible = visible and not tutorial
+	refs.map.Visible = visible
+	refs.map.Text = "🗺 " .. Lang.t("map.button") .. (if showKeys() then " [M]" else "")
+	refs.toCommander.Visible = visible and CameraController.isInspecting()
+	-- The training card sits under the top bar: move toasts below it.
+	refs.toast.Position = UDim2.new(0.5, 0, 0, if tutorial then 168 else 92)
+	refs.toCommander.Text = Lang.t("hud.toCommander") .. keyHint("Space")
+	if not visible or MapPanel.isOpen() then
+		refs.chooser.frame.Visible = false
+	end
 	if not state then
 		return
 	end
@@ -538,7 +680,8 @@ function Hud.update(_dt: number)
 
 	-- Timer and badges
 	local left = MatchStore.secondsLeft()
-	refs.timer.Text = Lang.formatTime(left)
+	refs.timer.Text = if tutorial then Lang.t("tutorial.title") else Lang.formatTime(left)
+	refs.timer.TextSize = if tutorial then 16 else 26
 	refs.timer.TextColor3 = if tick >= RulesConfig.lastMinuteTick
 		then (if math.sin(now * 6) > 0 then Ui.colors.bad else Ui.colors.text)
 		else Ui.colors.text
@@ -575,11 +718,23 @@ function Hud.update(_dt: number)
 		refs.countdown.Visible = false
 	end
 
-	-- Notices: center lock, center open, last minute
+	-- Notices by priority: last minute, cargo warning, center timers
 	local notice = ""
 	local toCenter = (RulesConfig.centerOpenTick - tick) * RulesConfig.tickSeconds
-	if tick >= RulesConfig.lastMinuteTick and tick < RulesConfig.lastMinuteTick + 50 then
+	local cargoIn = nil
+	if not state.cargo then
+		for _, spawnTick in RulesConfig.cargoSpawnTicks do
+			if tick >= spawnTick - RulesConfig.cargoWarningTicks and tick < spawnTick then
+				cargoIn = (spawnTick - tick) * RulesConfig.tickSeconds
+			end
+		end
+	end
+	if tutorial then
+		notice = ""
+	elseif tick >= RulesConfig.lastMinuteTick and tick < RulesConfig.lastMinuteTick + 50 then
 		notice = Lang.t("hud.lastMinute")
+	elseif cargoIn then
+		notice = "💎 " .. Lang.t("cargo.warning", Lang.formatTime(cargoIn))
 	elseif toCenter > 0 and toCenter <= 30 then
 		notice = Lang.t("hud.centerOpensIn", Lang.formatTime(toCenter))
 	elseif toCenter <= 0 and toCenter > -5 then
@@ -606,7 +761,7 @@ function Hud.update(_dt: number)
 
 	-- Hints
 	local hint = nil
-	if MatchStore.isStarted() then
+	if MatchStore.isStarted() and not tutorial then
 		if not Controller.firstOrderDone then
 			hint = Lang.t("hud.firstHint")
 		elseif not Controller.firstRecruitDone and tick > 50 and #MatchStore.mySquads() < 2 then
@@ -636,7 +791,10 @@ function Hud.update(_dt: number)
 		card.key.Visible = showKeys()
 		if squad then
 			local stats = RulesConfig.units[squad.unitType]
-			card.title.Text = stats.icon .. " " .. Lang.t("unit." .. squad.unitType)
+			card.title.Text = (if isCarrier(squad) then "💎 " else "")
+				.. stats.icon
+				.. " "
+				.. Lang.t("unit." .. squad.unitType)
 			card.barBack.Visible = true
 			local ratio = squad.hp / squad.maxHp
 			card.barFill.Size = UDim2.fromScale(ratio, 1)
@@ -650,8 +808,12 @@ function Hud.update(_dt: number)
 			local secondsLeft = math.max(0, ((seat.recruitReadyTick or tick) - tick) * RulesConfig.tickSeconds)
 			card.title.Text = RulesConfig.units[seat.recruitType].icon .. " " .. Lang.t("unit." .. seat.recruitType)
 			card.barBack.Visible = true
-			card.barFill.Size =
-				UDim2.fromScale(1 - secondsLeft / (RulesConfig.recruitTicks * RulesConfig.tickSeconds), 1)
+			card.barFill.Size = UDim2.fromScale(
+				1
+					- secondsLeft
+						/ (math.max(1, seat.recruitTotalTicks or RulesConfig.recruitTicks) * RulesConfig.tickSeconds),
+				1
+			)
 			card.barFill.BackgroundColor3 = Ui.colors.accent
 			card.status.Text = Lang.t("hud.recruiting", string.format("%.1f", secondsLeft))
 			card.card.BackgroundColor3 = Ui.colors.panelLight
@@ -688,6 +850,8 @@ function Hud.start()
 	gui.Enabled = false
 	buildTop()
 	buildMenu()
+	buildMapButtons()
+	buildChooser()
 	buildCluster()
 	buildRecruitPanel()
 	refs.cluster = gui:FindFirstChild("Cluster")
@@ -698,6 +862,7 @@ function Hud.reset()
 	recruitOpen = false
 	leaveOpen = false
 	refs.toast.Visible = false
+	refs.chooser.frame.Visible = false
 end
 
 return Hud

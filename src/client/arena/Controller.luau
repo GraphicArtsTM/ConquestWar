@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
+local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Signal = require(Common:WaitForChild("Signal"))
@@ -28,6 +29,23 @@ Controller.toast = Signal.new() -- (text, kind)
 Controller.firstOrderDone = false
 Controller.firstRecruitDone = false
 Controller.recruitPanelToggle = Signal.new() -- (open?)
+Controller.orderAccepted = Signal.new() -- (kind, targetId) used by the tutorial
+Controller.recruitAccepted = Signal.new() -- (unitType)
+
+-- The tutorial runs its own local simulation: it installs a handler here that answers
+-- requests the same way the server does. nil = send to the server.
+Controller.localBackend = nil :: ((string, { [string]: any }) -> { [string]: any })?
+
+local function send(name: string, payload: { [string]: any }, callback: (any) -> ())
+	local backend = Controller.localBackend
+	if backend then
+		payload.requestId = ClientNet.newRequestId()
+		local reply = backend(name, payload)
+		task.defer(callback, reply)
+	else
+		ClientNet.request(name, payload, callback)
+	end
+end
 
 local function myColor(): Color3
 	local seat = MatchStore.seat(MatchStore.mySeat())
@@ -90,7 +108,7 @@ function Controller.order(kind: string, targetId: string?)
 		kind = "ReturnBase"
 		targetId = nil
 	end
-	ClientNet.request(ClientNet.C2S.IssueOrder, {
+	send(ClientNet.C2S.IssueOrder, {
 		matchId = MatchStore.matchId(),
 		kind = kind,
 		squadIds = ids,
@@ -101,9 +119,12 @@ function Controller.order(kind: string, targetId: string?)
 			return
 		end
 		Controller.firstOrderDone = true
+		Controller.orderAccepted:fire(kind, targetId)
 		local color = myColor()
 		local seatId = MatchStore.mySeat()
 		local dest = if kind == "ReturnBase" then MapConfig.baseIdBySeat[seatId] else targetId
+		local cargo = MatchStore.state and MatchStore.state.cargo
+		local toCargo = targetId == RulesConfig.cargoTargetId
 		for _, squad in squads do
 			local x, z = MatchStore.squadPose(squad.id)
 			x, z = x or squad.x, z or squad.z
@@ -113,16 +134,21 @@ function Controller.order(kind: string, targetId: string?)
 				if root then
 					RouteView.showLine(x, z, root.Position.X, root.Position.Z, color)
 				end
+			elseif toCargo then
+				if cargo then
+					RouteView.showToPoint(seatId, x, z, cargo.x, cargo.z, color)
+				end
 			elseif dest then
 				RouteView.showToNode(seatId, squad.slot, x, z, dest, color)
 			end
 		end
-		if dest and kind ~= "Follow" then
+		if dest and kind ~= "Follow" and not toCargo then
 			BeaconView.pulse(dest, color)
 		end
 		local label = if kind == "Follow"
 			then Lang.t("order.Follow")
 			elseif kind == "ReturnBase" then Lang.t("order.ReturnBase")
+			elseif toCargo then Lang.t("cargo.label")
 			else Lang.t(MapConfig.node(dest).nameKey)
 		Controller.toast:fire(Lang.t("order.sent", label), "info")
 	end)
@@ -132,11 +158,21 @@ function Controller.orderTo(targetId: string)
 	Controller.order("MoveTo", targetId)
 end
 
+-- Select the card of one of my squads by id (e.g. a tap on my own carrier).
+function Controller.selectSquadId(id: number)
+	for _, squad in MatchStore.mySquads() do
+		if squad.id == id then
+			Controller.select(squad.slot)
+			return
+		end
+	end
+end
+
 function Controller.recruit(unitType: string)
 	if not canCommand() then
 		return
 	end
-	ClientNet.request(ClientNet.C2S.Recruit, {
+	send(ClientNet.C2S.Recruit, {
 		matchId = MatchStore.matchId(),
 		unitType = unitType,
 	}, function(reply)
@@ -145,6 +181,7 @@ function Controller.recruit(unitType: string)
 			return
 		end
 		Controller.firstRecruitDone = true
+		Controller.recruitAccepted:fire(unitType)
 		Controller.recruitPanelToggle:fire(false)
 	end)
 end

@@ -54,6 +54,20 @@ RulesConfig.centerBeaconPoints = 2
 RulesConfig.sideCaptureTicks = 40 -- 4 s
 RulesConfig.centerCaptureTicks = 60 -- 6 s
 
+-- Crystal cargo (stage 2): four events per match, one cargo at a time.
+RulesConfig.cargoSpawnTicks = { 550, 1450, 2350, 3250 } -- 0:55, 2:25, 3:55, 5:25
+RulesConfig.cargoWarningTicks = 50 -- warning 5 s before each cargo
+RulesConfig.cargoLifetimeTicks = 500 -- 50 s from spawn, including transport
+RulesConfig.cargoPickupRadius = 12
+RulesConfig.cargoPickupTicks = 10 -- one side alone in the circle for 1 s
+RulesConfig.cargoDropLockTicks = 10 -- dropped cargo can be picked up again after 1 s
+RulesConfig.cargoSupplies = 24
+RulesConfig.carrierSpeedFactor = 0.85
+RulesConfig.cargoTargetId = "CARGO" -- order target id for the current cargo marker
+
+-- Tutorial (local, no rewards): simplified recruit delay
+RulesConfig.tutorialRecruitTicks = 10
+
 -- Combat
 RulesConfig.attackCooldownTicks = 10 -- one attack per second
 RulesConfig.counterMultiplier = 1.5

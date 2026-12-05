@@ -1,6 +1,6 @@
 --!nonstrict
 -- Results: places and influence of all four seats, points from the center and side
--- beacons, captures. Main button "Play again", next to it "Menu".
+-- beacons, captures, cargo deliveries. Main button "Play again", next to it "Menu".
 
 local Players = game:GetService("Players")
 
@@ -19,12 +19,13 @@ local dismissedFor: string? = nil
 local busy = false
 
 local COLUMNS = {
-	{ key = "results.place", width = 0.12 },
-	{ key = "results.side", width = 0.36 },
-	{ key = "results.score", width = 0.14 },
-	{ key = "results.center", width = 0.12 },
-	{ key = "results.sides", width = 0.14 },
-	{ key = "results.captures", width = 0.12 },
+	{ key = "results.place", width = 0.1 },
+	{ key = "results.side", width = 0.32 },
+	{ key = "results.score", width = 0.13 },
+	{ key = "results.center", width = 0.11 },
+	{ key = "results.sides", width = 0.13 },
+	{ key = "results.captures", width = 0.11 },
+	{ key = "results.deliveries", width = 0.1 },
 }
 
 local function row(parent: Instance, y: number, height: number)
@@ -184,6 +185,7 @@ function ResultsScreen.update()
 		r.cells[4].Text = tostring(entry.centerPoints)
 		r.cells[5].Text = tostring(entry.sidePoints)
 		r.cells[6].Text = tostring(entry.captures)
+		r.cells[7].Text = "💎 " .. tostring(entry.deliveries or 0)
 		r.frame.BackgroundTransparency = if isMe then 0.2 else 0.7
 	end
 	refs.note.Text = Lang.t("results.rewardsLater")

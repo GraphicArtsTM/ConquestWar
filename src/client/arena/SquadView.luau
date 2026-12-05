@@ -26,6 +26,12 @@ local MOUNT = Color3.fromRGB(126, 92, 62)
 local METAL = Color3.fromRGB(170, 172, 178)
 
 -- Formation offsets in squad space; the squad faces -Z.
+local LUNGE_TIME = 0.26
+-- How far a figure moves forward on an attack: riders charge, guards bash with the
+-- shield, rangers recoil after the shot.
+local LUNGE = { Guard = 1.0, Ranger = -0.35, Rider = 1.8 }
+local SPAWN_TIME = 0.5
+
 local FORMATION = {
 	[5] = {
 		Vector3.new(-2.4, 0, -1.0),
@@ -193,7 +199,7 @@ local function makeTag(visual)
 	local billboard = Ui.make("BillboardGui", {
 		Name = "Squad" .. visual.id,
 		Adornee = visual.anchor,
-		Size = UDim2.fromOffset(if mine then 64 else 52, 26),
+		Size = UDim2.fromOffset(if mine then 76 else 64, 26),
 		StudsOffsetWorldSpace = Vector3.new(0, 0, 0),
 		AlwaysOnTop = true,
 		LightInfluence = 0,
@@ -210,9 +216,12 @@ local function makeTag(visual)
 	local stroke = Ui.stroke(Color3.new(1, 1, 1), 2, if mine then 0.2 else 1)
 	stroke.Parent = box
 	local icon = RulesConfig.units[visual.unitType].icon
-	Ui.label({
+	visual.tagText = if mine
+		then string.format("%d %s", visual.slot, icon)
+		else Ui.sideSymbol(visual.side) .. " " .. icon
+	visual.tagLabel = Ui.label({
 		Size = UDim2.fromScale(1, 1),
-		Text = if mine then string.format("%d %s", visual.slot, icon) else Ui.sideSymbol(visual.side) .. " " .. icon,
+		Text = visual.tagText,
 		FontFace = Ui.fontBold,
 		TextSize = 13,
 		TextColor3 = Color3.new(1, 1, 1),
@@ -252,6 +261,8 @@ local function createVisual(squad)
 		lostAt = {},
 		yaw = math.atan2(-squad.fx, -squad.fz),
 		lunge = 0,
+		spacing = 1,
+		bornAt = os.clock(),
 		hit = 0,
 		dyingSince = nil,
 		x = squad.x,
@@ -323,7 +334,7 @@ function SquadView.onEvents(events)
 			local attacker = visuals[event.a]
 			local target = visuals[event.b]
 			if attacker then
-				attacker.lunge = 0.22
+				attacker.lunge = LUNGE_TIME
 				if attacker.unitType == "Ranger" and target then
 					local part = table.remove(arrowPool) or newPart()
 					part.Size = Vector3.new(0.18, 0.18, 2.4)
@@ -381,14 +392,33 @@ function SquadView.update(dt: number)
 
 		local stats = RulesConfig.units[squad.unitType]
 		local visible = math.clamp(math.ceil(squad.hp / squad.maxHp * stats.figures - 1e-6), 1, stats.figures)
-		local base = CFrame.new(x, 0, z) * CFrame.Angles(0, visual.yaw, 0)
+		-- Marching formations close up on the road and open again when they stop.
+		local wantSpacing = if squad.moving then 0.7 else 1
+		visual.spacing += (wantSpacing - visual.spacing) * math.clamp(dt * 4, 0, 1)
+		local rise = math.clamp((now - visual.bornAt) / SPAWN_TIME, 0, 1)
+		local base = CFrame.new(x, (rise - 1) * 4, z) * CFrame.Angles(0, visual.yaw, 0)
 		local offsets = FORMATION[stats.figures]
+		local isRider = squad.unitType == "Rider"
+		local stride = if isRider then 11 else 9
+		local lungeAmount = LUNGE[squad.unitType] or 0.9
 		for i, figure in visual.figures do
 			local offset = offsets[i]
-			local bob = if squad.moving then math.abs(math.sin(now * 9 + i * 1.3)) * 0.35 else 0
-			local lunge = if visual.lunge > 0 then math.sin(visual.lunge / 0.22 * math.pi) * 0.9 else 0
+			local phase = now * stride + i * 1.3
+			local bob, lean, sway
+			if squad.moving then
+				bob = math.abs(math.sin(phase)) * (if isRider then 0.55 else 0.3)
+				lean = if isRider then math.sin(phase * 2) * 0.08 - 0.05 else -0.12
+				sway = math.sin(phase) * 0.06
+			else
+				bob = math.sin(now * 2 + i) * 0.04 -- idle breathing
+				lean = 0
+				sway = 0
+			end
+			local lunge = if visual.lunge > 0 then math.sin(visual.lunge / LUNGE_TIME * math.pi) * lungeAmount else 0
 			local shake = if visual.hit > 0 then math.sin(now * 80 + i) * 0.15 else 0
-			local root = base * CFrame.new(offset.X + shake, bob, offset.Z - lunge)
+			local root = base
+				* CFrame.new(offset.X * visual.spacing + shake, bob, offset.Z * visual.spacing - lunge)
+				* CFrame.Angles(lean, sway, 0)
 			if i > visible then
 				-- Lost figure: falls over and sinks for half a second, then hides.
 				visual.lostAt[i] = visual.lostAt[i] or now
@@ -413,6 +443,10 @@ function SquadView.update(dt: number)
 			cframes,
 			if selected[squad.id] then CFrame.new(x, 0.3, z) * CFrame.Angles(0, 0, math.rad(90)) else HIDDEN
 		)
+		if visual.tagLabel then
+			local carrying = state.cargo ~= nil and state.cargo.carrier == squad.id
+			visual.tagLabel.Text = if carrying then "💎 " .. visual.tagText else visual.tagText
+		end
 		if visual.hpFill then
 			local ratio = squad.hp / squad.maxHp
 			visual.hpFill.Size = UDim2.fromScale(ratio, 1)

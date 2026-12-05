@@ -8,6 +8,7 @@ local Types = require("../Types")
 local RulesConfig = require("../RulesConfig")
 local MapConfig = require("../MapConfig")
 local Rng = require("./Rng")
+local Graph = require("./Graph")
 local MatchSim = require("./MatchSim")
 
 type Sim = MatchSim.Sim
@@ -22,6 +23,7 @@ export type Brain = {
 	typeCursor: number,
 	requestCounter: number,
 	reviewCursor: number,
+	escortFor: number, -- cargo index an escort was already sent for
 }
 
 type BeaconInfo = {
@@ -54,6 +56,7 @@ function BotBrain.new(seat: number, personality: Types.BotPersonality, seed: num
 		typeCursor = rng:int(1, 3),
 		requestCounter = 0,
 		reviewCursor = 0,
+		escortFor = 0,
 	}
 end
 
@@ -182,10 +185,69 @@ local function targetValue(brain: Brain, sim: Sim, squad: Squad, info: BeaconInf
 	return value
 end
 
+local CARGO = RulesConfig.cargoTargetId
+
+-- Value of going for the cargo. A cargo on the ground counts only if the squad can reach
+-- it AND bring it home (at carrier speed) before it expires. An enemy carrier nearby is
+-- worth intercepting.
+local function cargoValue(brain: Brain, sim: Sim, squad: Squad): number
+	local cargo = sim.cargo
+	if not cargo then
+		return 0
+	end
+	local stats = RulesConfig.units[squad.unitType]
+	local cost = MatchSim.pointRouteCost(squad, cargo.x, cargo.z)
+	if cost == math.huge then
+		return 0
+	end
+	local raider = brain.personality == "Raider"
+	if cargo.carrier then
+		local carrier = sim.squadById[cargo.carrier]
+		if not carrier or carrier.seat == brain.seat or cost > 140 then
+			return 0
+		end
+		return (if raider then 1.5 else 1.0) / (1 + cost / 120)
+	end
+	local seat = sim.seats[brain.seat]
+	local nearest = Graph.nearestNode(cargo.x, cargo.z, brain.seat)
+	local node = MapConfig.node(nearest)
+	local homeDistance = dist(cargo.x, cargo.z, node.x, node.z) + Graph.distance(nearest, seat.baseId, brain.seat)
+	local toCargo = cost / stats.speed + RulesConfig.cargoPickupTicks * RulesConfig.tickSeconds
+	local home = homeDistance / (stats.speed * RulesConfig.carrierSpeedFactor)
+	local secondsLeft = (cargo.expireTick - sim.tick) * RulesConfig.tickSeconds
+	if toCargo + home + 4 > secondsLeft then
+		return 0
+	end
+	local value = if raider then 2.4 else 1.4
+	local others = 0
+	local enemyHp, myHp = 0, squad.hp
+	for _, other in sim.squads do
+		if other.seat == brain.seat then
+			if other.id ~= squad.id and other.mode == "MoveTo" and other.targetNode == CARGO then
+				others += 1
+			end
+		elseif dist(other.x, other.z, cargo.x, cargo.z) <= 30 then
+			enemyHp += other.hp
+		end
+	end
+	if enemyHp > myHp * 1.5 then
+		value *= 0.4
+	end
+	value *= 1 / (1 + 0.8 * others)
+	value /= 1 + cost / 120
+	if squad.mode == "MoveTo" and squad.targetNode == CARGO then
+		value *= 1.2
+	end
+	return value
+end
+
 local function bestTarget(brain: Brain, sim: Sim, squad: Squad, infos: { [string]: BeaconInfo }): (string?, number)
 	local leader = leaderSeat(sim)
 	local bestId: string? = nil
-	local bestValue = 0
+	local bestValue = cargoValue(brain, sim, squad) * (0.92 + brain.rng:nextFloat() * 0.16)
+	if bestValue > 0 then
+		bestId = CARGO
+	end
 	for _, id in MapConfig.beaconIds do
 		-- Small seeded jitter so equal routes do not always resolve the same way.
 		local value = targetValue(brain, sim, squad, infos[id], leader) * (0.92 + brain.rng:nextFloat() * 0.16)
@@ -263,6 +325,34 @@ function BotBrain.think(brain: Brain, sim: Sim)
 	end
 	local infos = gather(sim, brain.seat)
 
+	-- 0. Our squad carries the cargo: take it home; send the nearest other squad along.
+	local cargo = sim.cargo
+	if cargo and cargo.carrier then
+		local carrier = sim.squadById[cargo.carrier]
+		if carrier and carrier.seat == brain.seat then
+			if carrier.mode ~= "ReturnBase" then
+				if order(brain, sim, carrier, "ReturnBase", nil) then
+					return
+				end
+			elseif brain.escortFor ~= cargo.index then
+				brain.escortFor = cargo.index
+				local escort: Squad? = nil
+				local escortD = 40
+				for _, squad in mine do
+					if squad.id ~= carrier.id and squad.mode ~= "ReturnBase" then
+						local d = dist(squad.x, squad.z, carrier.x, carrier.z)
+						if d < escortD then
+							escort, escortD = squad, d
+						end
+					end
+				end
+				if escort and order(brain, sim, escort, "ReturnBase", nil) then
+					return
+				end
+			end
+		end
+	end
+
 	-- 1. Retreat a badly hurt squad that is outnumbered.
 	for _, squad in mine do
 		if squad.hp / squad.maxHp < 0.35 and squad.mode ~= "ReturnBase" then
@@ -338,7 +428,9 @@ function BotBrain.think(brain: Brain, sim: Sim)
 		if sim.tick >= (brain.holdUntil[squad.id] or 0) and squad.mode ~= "ReturnBase" then
 			local target, value = bestTarget(brain, sim, squad, infos)
 			local current = 0
-			if squad.mode == "MoveTo" and squad.targetNode and infos[squad.targetNode] then
+			if squad.mode == "MoveTo" and squad.targetNode == CARGO then
+				current = cargoValue(brain, sim, squad)
+			elseif squad.mode == "MoveTo" and squad.targetNode and infos[squad.targetNode] then
 				current = targetValue(brain, sim, squad, infos[squad.targetNode], leaderSeat(sim))
 			end
 			if target and target ~= squad.targetNode and value > current * 1.3 then

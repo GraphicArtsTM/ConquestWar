@@ -20,6 +20,7 @@ local yaw = 0 -- radians; 0 looks towards -Z (north)
 local targetYaw = 0
 local focus = Vector3.new(0, 0, 0)
 local pinchStart: number? = nil
+local inspectTarget: Vector3? = nil -- "Inspect" mode: the camera looks at a map point
 
 local player = Players.LocalPlayer
 
@@ -37,7 +38,17 @@ function CameraController.zoomBy(delta: number)
 	targetDistance = math.clamp(targetDistance + delta, MIN_DISTANCE, MAX_DISTANCE)
 end
 
+-- Look at a point of the arena (map "Inspect" mode). The commander stays controllable.
+function CameraController.inspect(position: Vector3)
+	inspectTarget = Vector3.new(position.X, 0, position.Z)
+end
+
+function CameraController.isInspecting(): boolean
+	return inspectTarget ~= nil
+end
+
 function CameraController.recenter()
+	inspectTarget = nil
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if root then
@@ -85,7 +96,9 @@ function CameraController.start()
 		end
 		local character = player.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if root then
+		if inspectTarget then
+			focus = focus:Lerp(inspectTarget, math.clamp(dt * 5, 0, 1))
+		elseif root then
 			local target = Vector3.new(root.Position.X, 0, root.Position.Z)
 			local jump = (target - focus).Magnitude
 			if jump > 80 then

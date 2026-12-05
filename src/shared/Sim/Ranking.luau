@@ -38,6 +38,7 @@ function Ranking.compute(seats: { Types.Seat }, endTick: number): Types.MatchRes
 			centerPoints = seat.stats.centerPoints,
 			sidePoints = seat.stats.sidePoints,
 			captures = seat.stats.captures,
+			deliveries = seat.stats.deliveries,
 			mode = seat.mode,
 			userId = seat.userId,
 			name = seat.name,
