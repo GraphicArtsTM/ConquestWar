@@ -1,0 +1,672 @@
+--!nonstrict
+-- Match lifecycle for the single-place vertical slice:
+--   local queue -> roster closes -> 3 s countdown -> 6:30 simulation -> results -> next match.
+-- Free seats are filled by bots. A disconnected player's seat is driven by a takeover
+-- bot; the same user can return within 75 s while the match is running.
+-- All game rules live in Shared/Sim/MatchSim; this module only feeds it validated input.
+
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Protocol = require(Shared.Protocol)
+local RulesConfig = require(Shared.RulesConfig)
+local MapConfig = require(Shared.MapConfig)
+local MatchSim = require(Shared.Sim.MatchSim)
+local BotBrain = require(Shared.Sim.BotBrain)
+local Rng = require(Shared.Sim.Rng)
+
+local Net = require(script.Parent.Net)
+
+local C2S, S2C = Protocol.C2S, Protocol.S2C
+
+local MatchService = {}
+
+local BOT_NAMES = { "Arden", "Brask", "Corvel", "Dunmor", "Elsk", "Faro" }
+local MAX_STEPS_PER_FRAME = 60
+local BROADCAST_INTERVAL = 0.1
+
+type Match = {
+	id: string,
+	seed: number,
+	sim: MatchSim.Sim,
+	humansAtStart: number,
+	countdownEndsAt: number,
+	started: boolean,
+	finished: boolean,
+	acc: number,
+	lastBroadcast: number,
+	seatByUser: { [number]: number },
+	playerBySeat: { [number]: Player? },
+	brains: { [number]: BotBrain.Brain },
+	lastCommander: { [number]: Vector3 },
+	rejoinDeadline: { [number]: number },
+	leftForGood: { [number]: boolean },
+	pendingEvents: { any },
+	results: any?,
+}
+
+local queue: { Player } = {}
+local queueSince: number? = nil
+local active: Match? = nil
+local inResults: { [Player]: boolean } = {}
+
+local function now(): number
+	return Workspace:GetServerTimeNow()
+end
+
+local function timeScale(): number
+	if RunService:IsStudio() then
+		local value = Workspace:GetAttribute("FB_TimeScale")
+		if typeof(value) == "number" and value > 0 then
+			return math.clamp(value, 0.1, 30)
+		end
+	end
+	return 1
+end
+
+local function newId(): string
+	return string.sub(HttpService:GenerateGUID(false), 1, 8)
+end
+
+local function queueIndex(player: Player): number?
+	return table.find(queue, player)
+end
+
+local function removeFromQueue(player: Player)
+	local index = queueIndex(player)
+	if index then
+		table.remove(queue, index)
+	end
+	if #queue == 0 then
+		queueSince = nil
+	end
+end
+
+local function seatOf(player: Player): number?
+	if not active then
+		return nil
+	end
+	return active.seatByUser[player.UserId]
+end
+
+-- The human currently controlling a seat of the running match, if any.
+local function controlledSeat(player: Player): number?
+	local match = active
+	if not match or match.finished then
+		return nil
+	end
+	local seatId = match.seatByUser[player.UserId]
+	if not seatId then
+		return nil
+	end
+	local seat = match.sim.seats[seatId]
+	if seat.mode == "Human" and match.playerBySeat[seatId] == player then
+		return seatId
+	end
+	return nil
+end
+
+local function canRejoin(player: Player): boolean
+	local match = active
+	if not match or match.finished then
+		return false
+	end
+	local seatId = match.seatByUser[player.UserId]
+	if not seatId or match.leftForGood[seatId] then
+		return false
+	end
+	local deadline = match.rejoinDeadline[seatId]
+	return match.sim.seats[seatId].mode == "TakeoverBot" and deadline ~= nil and now() <= deadline
+end
+
+local function lobbyStateFor(player: Player)
+	local phase = "Idle"
+	local match = active
+	local playing = controlledSeat(player) ~= nil
+	if match and not match.finished then
+		phase = if match.started then "Running" else "Countdown"
+	elseif inResults[player] then
+		phase = "Results"
+	end
+	if #queue > 0 and not playing and phase ~= "Results" then
+		phase = if phase == "Idle" then "Queue" else phase
+	end
+	local names = {}
+	for _, queued in queue do
+		table.insert(names, queued.DisplayName)
+	end
+	return {
+		phase = phase,
+		queuedNames = names,
+		inQueue = queueIndex(player) ~= nil,
+		queueDeadline = if queueSince then queueSince + RulesConfig.queueWaitSeconds else nil,
+		inMatch = playing,
+		matchId = if match then match.id else nil,
+		canRejoin = canRejoin(player),
+	}
+end
+
+local function sendLobbyState(player: Player)
+	Net.send(S2C.LobbyState, player, lobbyStateFor(player))
+end
+
+local function broadcastLobbyState()
+	for _, player in Players:GetPlayers() do
+		sendLobbyState(player)
+	end
+end
+
+local function snapshotFor(match: Match, player: Player)
+	return {
+		matchId = match.id,
+		protocol = Protocol.version,
+		rulesVersion = RulesConfig.rulesVersion,
+		yourSeat = controlledSeat(player),
+		countdownEndsAt = match.countdownEndsAt,
+		timeScale = timeScale(),
+		humansAtStart = match.humansAtStart,
+		state = MatchSim.toNetState(match.sim),
+	}
+end
+
+local function sendSnapshot(player: Player)
+	local match = active
+	if match then
+		Net.send(S2C.Snapshot, player, snapshotFor(match, player))
+	end
+end
+
+-- Commander avatars ------------------------------------------------------------------
+
+local function rootOf(player: Player): BasePart?
+	local character = player.Character
+	if not character then
+		return nil
+	end
+	return character:FindFirstChild("HumanoidRootPart") :: BasePart?
+end
+
+local function pivotToBase(player: Player, seatId: number)
+	local character = player.Character
+	if not character then
+		return
+	end
+	local base = MapConfig.node(MapConfig.baseIdBySeat[seatId])
+	local fx, fz = MapConfig.forwardOfSeat(seatId)
+	local pos = Vector3.new(base.x + fx * 4, 4, base.z + fz * 4)
+	character:PivotTo(CFrame.lookAt(pos, pos + Vector3.new(fx, 0, fz)))
+	if active then
+		active.lastCommander[seatId] = pos
+	end
+end
+
+local function pivotToLobby(player: Player)
+	local character = player.Character
+	if not character then
+		return
+	end
+	local offset = Vector3.new(math.random(-12, 12), 0, math.random(-8, 8))
+	local pos = Vector3.new(MapConfig.lobby.x, 4, MapConfig.lobby.z) + offset
+	character:PivotTo(CFrame.lookAt(pos, pos - Vector3.new(0, 0, 1)))
+end
+
+-- Validated commander position: inside the arena, at a plausible speed. The army
+-- never jumps after a teleported avatar: it only re-plans towards the accepted point.
+local function updateCommanders(match: Match, dt: number)
+	local maxStep = RulesConfig.commanderMaxSpeed * dt * 1.5 + 0.5
+	for seatId, player in match.playerBySeat do
+		local seat = match.sim.seats[seatId]
+		if player and seat.mode == "Human" then
+			local root = rootOf(player)
+			if root then
+				local pos = root.Position
+				local last = match.lastCommander[seatId] or pos
+				local delta = Vector3.new(pos.X - last.X, 0, pos.Z - last.Z)
+				if delta.Magnitude > maxStep then
+					delta = delta.Unit * maxStep
+				end
+				local accepted = Vector3.new(last.X + delta.X, 0, last.Z + delta.Z)
+				match.lastCommander[seatId] = accepted
+				MatchSim.setCommander(match.sim, seatId, accepted.X, accepted.Z)
+			end
+		end
+	end
+end
+
+-- Lifecycle -------------------------------------------------------------------------
+
+local function makeBrain(match: Match, seatId: number, personalityIndex: number)
+	local personality = RulesConfig.botPersonalities[(personalityIndex - 1) % #RulesConfig.botPersonalities + 1]
+	match.brains[seatId] = BotBrain.new(seatId, personality, match.seed, match.sim.tick)
+end
+
+local function startMatch(players: { Player })
+	local seed = Random.new():NextInteger(1, 2 ^ 31 - 2)
+	local rng = Rng.new(seed)
+	local seatOrder = Rng.shuffled(rng, { 1, 2, 3, 4 })
+	local sideOrder = Rng.shuffled(rng, { 1, 2, 3, 4 })
+	local botNames = Rng.shuffled(rng, BOT_NAMES)
+
+	local inits = {}
+	local seatByUser = {}
+	local playerBySeat = {}
+	for i = 1, 4 do
+		inits[i] = { mode = "Bot", userId = nil, name = botNames[i], side = sideOrder[i] }
+	end
+	for i, player in players do
+		local seatId = seatOrder[i]
+		inits[seatId] = { mode = "Human", userId = player.UserId, name = player.DisplayName, side = sideOrder[seatId] }
+		seatByUser[player.UserId] = seatId
+		playerBySeat[seatId] = player
+	end
+
+	local match: Match = {
+		id = newId(),
+		seed = seed,
+		sim = MatchSim.new({ matchId = "", seed = seed, seats = inits }),
+		humansAtStart = #players,
+		countdownEndsAt = now() + RulesConfig.countdownSeconds,
+		started = false,
+		finished = false,
+		acc = 0,
+		lastBroadcast = 0,
+		seatByUser = seatByUser,
+		playerBySeat = playerBySeat,
+		brains = {},
+		lastCommander = {},
+		rejoinDeadline = {},
+		leftForGood = {},
+		pendingEvents = {},
+		results = nil,
+	}
+	match.sim.matchId = match.id
+	local personalityIndex = rng:int(1, 3)
+	for seatId = 1, 4 do
+		if inits[seatId].mode == "Bot" then
+			makeBrain(match, seatId, personalityIndex)
+			personalityIndex += 1
+		end
+	end
+	active = match
+	inResults = {}
+	for _, player in players do
+		removeFromQueue(player)
+		pivotToBase(player, seatByUser[player.UserId])
+	end
+	print(string.format("[FourBanners] match %s: %d human(s), seed %d", match.id, #players, seed))
+	for _, player in Players:GetPlayers() do
+		sendSnapshot(player)
+	end
+	broadcastLobbyState()
+end
+
+local function finishMatch(match: Match)
+	match.finished = true
+	local result = match.sim.result
+	match.results = result
+	for _, player in Players:GetPlayers() do
+		local seatId = match.seatByUser[player.UserId]
+		local wasPlaying = seatId ~= nil and not match.leftForGood[seatId] and match.playerBySeat[seatId] == player
+		if wasPlaying then
+			inResults[player] = true
+		end
+		Net.send(S2C.Results, player, {
+			matchId = match.id,
+			yourSeat = if wasPlaying then seatId else nil,
+			humansAtStart = match.humansAtStart,
+			result = result,
+		})
+	end
+	if result then
+		local line = {}
+		for _, row in result.places do
+			table.insert(line, string.format("#%d %s %d", row.place, row.name, row.score))
+		end
+		print("[FourBanners] match " .. match.id .. " finished: " .. table.concat(line, ", "))
+	end
+	broadcastLobbyState()
+end
+
+local function flushState(match: Match)
+	Net.broadcast(S2C.State, MatchSim.toNetState(match.sim))
+	if #match.pendingEvents > 0 then
+		Net.broadcast(S2C.Events, { matchId = match.id, events = match.pendingEvents })
+		match.pendingEvents = {}
+	end
+end
+
+local function stepMatch(match: Match, dt: number)
+	if not match.started then
+		if now() < match.countdownEndsAt then
+			return
+		end
+		match.started = true
+		broadcastLobbyState()
+	end
+	updateCommanders(match, dt)
+	match.acc += dt * timeScale()
+	local steps = 0
+	while match.acc >= RulesConfig.tickSeconds and steps < MAX_STEPS_PER_FRAME do
+		match.acc -= RulesConfig.tickSeconds
+		steps += 1
+		for _, brain in match.brains do
+			BotBrain.think(brain, match.sim)
+		end
+		MatchSim.step(match.sim)
+		for _, event in MatchSim.drainEvents(match.sim) do
+			table.insert(match.pendingEvents, event)
+		end
+		if match.sim.phase == "Finished" then
+			break
+		end
+	end
+	if steps == MAX_STEPS_PER_FRAME then
+		match.acc = math.min(match.acc, RulesConfig.tickSeconds) -- do not spiral after a hitch
+	end
+	local t = os.clock()
+	if match.sim.phase == "Finished" or t - match.lastBroadcast >= BROADCAST_INTERVAL then
+		match.lastBroadcast = t
+		flushState(match)
+	end
+	if match.sim.phase == "Finished" then
+		finishMatch(match)
+	end
+end
+
+local function stepQueue()
+	for i = #queue, 1, -1 do
+		if queue[i].Parent ~= Players then
+			table.remove(queue, i)
+		end
+	end
+	if #queue == 0 then
+		queueSince = nil
+		return
+	end
+	if active and not active.finished then
+		return -- one match per server in the slice; the queue waits for the next one
+	end
+	local everyoneQueued = true
+	for _, player in Players:GetPlayers() do
+		if not queueIndex(player) then
+			everyoneQueued = false
+			break
+		end
+	end
+	local waited = queueSince ~= nil and now() - queueSince >= RulesConfig.queueWaitSeconds
+	if #queue >= 4 or everyoneQueued or waited then
+		local roster = {}
+		for i = 1, math.min(4, #queue) do
+			table.insert(roster, queue[i])
+		end
+		startMatch(roster)
+	end
+end
+
+local function toTakeoverBot(match: Match, seatId: number)
+	MatchSim.setSeatMode(match.sim, seatId, "TakeoverBot")
+	match.playerBySeat[seatId] = nil
+	makeBrain(match, seatId, seatId)
+end
+
+-- Handlers ----------------------------------------------------------------------------
+
+local function reply(player: Player, requestId: any, ok: boolean, err: string?, extra: { [string]: any }?)
+	local payload = { requestId = requestId, ok = ok, err = err }
+	if extra then
+		for key, value in extra do
+			payload[key] = value
+		end
+	end
+	Net.send(S2C.CommandResult, player, payload)
+end
+
+local function onClientReady(player: Player, payload)
+	if payload.protocol ~= Protocol.version then
+		warn("[FourBanners] protocol mismatch from " .. player.Name)
+	end
+	sendLobbyState(player)
+	local match = active
+	if match then
+		if not match.finished then
+			sendSnapshot(player)
+		elseif inResults[player] and match.results then
+			Net.send(S2C.Results, player, {
+				matchId = match.id,
+				yourSeat = match.seatByUser[player.UserId],
+				humansAtStart = match.humansAtStart,
+				result = match.results,
+			})
+		end
+	end
+end
+
+local function onRequestQueue(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	if not requestId then
+		return
+	end
+	if controlledSeat(player) then
+		reply(player, requestId, false, "phase")
+		return
+	end
+	inResults[player] = nil
+	if not queueIndex(player) then
+		table.insert(queue, player)
+		queueSince = queueSince or now()
+	end
+	-- Back to the lobby platform while waiting.
+	pivotToLobby(player)
+	reply(player, requestId, true, nil)
+	broadcastLobbyState()
+end
+
+local function onCancelQueue(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	removeFromQueue(player)
+	if requestId then
+		reply(player, requestId, true, nil)
+	end
+	broadcastLobbyState()
+end
+
+local function onRequestRejoin(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	local match = active
+	if not requestId or not match or not canRejoin(player) then
+		if requestId then
+			reply(player, requestId, false, "phase")
+		end
+		return
+	end
+	local seatId = match.seatByUser[player.UserId]
+	-- Control returns between two steps, so the bot and the human never act in the same tick.
+	match.brains[seatId] = nil
+	match.rejoinDeadline[seatId] = nil
+	match.playerBySeat[seatId] = player
+	MatchSim.setSeatMode(match.sim, seatId, "Human")
+	removeFromQueue(player)
+	pivotToBase(player, seatId)
+	reply(player, requestId, true, nil)
+	sendSnapshot(player)
+	broadcastLobbyState()
+end
+
+local function onReturnToMenu(player: Player, _payload)
+	if controlledSeat(player) then
+		return
+	end
+	inResults[player] = nil
+	pivotToLobby(player)
+	sendLobbyState(player)
+end
+
+local function onIssueOrder(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	if not requestId then
+		return
+	end
+	local match = active
+	if not match or payload.matchId ~= match.id then
+		reply(player, requestId, false, "phase", { kind = "order" })
+		return
+	end
+	if not Net.allow(player) then
+		reply(player, requestId, false, "rate", { kind = "order" })
+		return
+	end
+	local seatId = controlledSeat(player)
+	if not seatId or not match.started then
+		reply(player, requestId, false, if seatId then "phase" else "control", { kind = "order" })
+		return
+	end
+	local kind = Net.str(payload.kind, 12)
+	local squadIds = Net.idList(payload.squadIds, RulesConfig.maxSquads)
+	local targetId = if payload.targetId ~= nil then Net.str(payload.targetId, Protocol.maxTargetIdLength) else nil
+	if not kind or not squadIds or (payload.targetId ~= nil and not targetId) then
+		reply(player, requestId, false, "badRequest", { kind = "order" })
+		return
+	end
+	local ok, err = MatchSim.issueOrder(match.sim, seatId, squadIds, kind, targetId)
+	reply(player, requestId, ok, err, {
+		kind = "order",
+		orderKind = kind,
+		squadIds = squadIds,
+		targetId = targetId,
+	})
+end
+
+local function onRecruit(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	if not requestId then
+		return
+	end
+	local match = active
+	if not match or payload.matchId ~= match.id then
+		reply(player, requestId, false, "phase", { kind = "recruit" })
+		return
+	end
+	if not Net.allow(player) then
+		reply(player, requestId, false, "rate", { kind = "recruit" })
+		return
+	end
+	local seatId = controlledSeat(player)
+	if not seatId or not match.started then
+		reply(player, requestId, false, if seatId then "phase" else "control", { kind = "recruit" })
+		return
+	end
+	local ok, err = MatchSim.recruit(match.sim, seatId, payload.unitType, requestId)
+	reply(player, requestId, ok, err, { kind = "recruit", unitType = payload.unitType })
+end
+
+local function onLeaveMatch(player: Player, payload)
+	local match = active
+	if not match or payload.matchId ~= match.id or payload.confirmed ~= true then
+		return
+	end
+	local seatId = controlledSeat(player)
+	if not seatId then
+		return
+	end
+	match.leftForGood[seatId] = true
+	toTakeoverBot(match, seatId)
+	pivotToLobby(player)
+	broadcastLobbyState()
+end
+
+local snapshotTimes: { [Player]: number } = {}
+local function onRequestSnapshot(player: Player, _payload)
+	local t = os.clock()
+	if snapshotTimes[player] and t - snapshotTimes[player] < 1 then
+		return
+	end
+	snapshotTimes[player] = t
+	sendSnapshot(player)
+end
+
+local function onPlayerRemoving(player: Player)
+	removeFromQueue(player)
+	inResults[player] = nil
+	snapshotTimes[player] = nil
+	local match = active
+	if match and not match.finished then
+		local seatId = match.seatByUser[player.UserId]
+		if seatId and match.playerBySeat[seatId] == player then
+			-- Same tick: the takeover bot keeps the seat's squads, supplies and flags.
+			toTakeoverBot(match, seatId)
+			match.rejoinDeadline[seatId] = now() + RulesConfig.rejoinWindowSeconds
+		end
+	end
+	broadcastLobbyState()
+end
+
+local function onCharacterAdded(player: Player, character: Model)
+	local humanoid = character:WaitForChild("Humanoid", 10) :: Humanoid?
+	if humanoid then
+		humanoid.UseJumpPower = true
+		humanoid.JumpPower = 0 -- the commander does not need to jump; frees Space and the mobile jump button
+		humanoid.WalkSpeed = 20
+	end
+	task.defer(function()
+		local seatId = controlledSeat(player)
+		if seatId then
+			pivotToBase(player, seatId)
+		end
+	end)
+end
+
+function MatchService.start()
+	Net.on(C2S.ClientReady, onClientReady)
+	Net.on(C2S.RequestQueue, onRequestQueue)
+	Net.on(C2S.CancelQueue, onCancelQueue)
+	Net.on(C2S.RequestRejoin, onRequestRejoin)
+	Net.on(C2S.ReturnToMenu, onReturnToMenu)
+	Net.on(C2S.IssueOrder, onIssueOrder)
+	Net.on(C2S.Recruit, onRecruit)
+	Net.on(C2S.LeaveMatch, onLeaveMatch)
+	Net.on(C2S.RequestSnapshot, onRequestSnapshot)
+
+	local function hook(player: Player)
+		player.CharacterAdded:Connect(function(character)
+			onCharacterAdded(player, character)
+		end)
+		if player.Character then
+			onCharacterAdded(player, player.Character)
+		end
+	end
+	Players.PlayerAdded:Connect(hook)
+	for _, player in Players:GetPlayers() do
+		hook(player)
+	end
+	Players.PlayerRemoving:Connect(onPlayerRemoving)
+
+	local lastLobbyBroadcast = 0
+	RunService.Heartbeat:Connect(function(dt)
+		stepQueue()
+		local match = active
+		if match and not match.finished then
+			stepMatch(match, dt)
+		end
+		-- Keep queue timers and rejoin offers fresh for menus.
+		local t = os.clock()
+		if t - lastLobbyBroadcast >= 1 then
+			lastLobbyBroadcast = t
+			if #queue > 0 or (match and not match.finished) then
+				broadcastLobbyState()
+			end
+		end
+	end)
+end
+
+-- Exposed for debugging from the Studio command bar.
+function MatchService.getActive()
+	return active
+end
+
+MatchService.seatOf = seatOf
+
+return MatchService

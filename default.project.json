@@ -1,0 +1,36 @@
+{
+  "name": "FourBanners",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Shared": {
+        "$path": "src/shared"
+      }
+    },
+    "ServerScriptService": {
+      "Arena": {
+        "$path": "src/server/arena"
+      }
+    },
+    "StarterPlayer": {
+      "$properties": {
+        "CharacterUseJumpPower": true,
+        "CharacterJumpPower": 0,
+        "CharacterWalkSpeed": 20
+      },
+      "StarterPlayerScripts": {
+        "Common": {
+          "$path": "src/client/common"
+        },
+        "Arena": {
+          "$path": "src/client/arena"
+        }
+      }
+    },
+    "Workspace": {
+      "$properties": {
+        "StreamingEnabled": false
+      }
+    }
+  }
+}
