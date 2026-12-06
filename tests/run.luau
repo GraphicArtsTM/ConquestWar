@@ -171,7 +171,7 @@ test("world: creeks make water, every gold mine can be reached from a camp", fun
 	end
 end)
 
-test("world: bridges stand on roads over creeks, ruins in clearings", function()
+test("world: bridges stand on roads over creeks, never overlap; ruins in clearings", function()
 	for _, seed in { 5, 64, 2024 } do
 		local world = WorldGen.generate(seed)
 		local layout = WorldGen.layout(seed)
@@ -180,6 +180,12 @@ test("world: bridges stand on roads over creeks, ruins in clearings", function()
 		for _, b in crossings do
 			local cx, cz = MapConfig.cellOf(b.x, b.z)
 			eq(world.terrain[MapConfig.index(cx, cz)], 0, "a bridge carries a walkable road")
+		end
+		for i, a in crossings do
+			for j = i + 1, #crossings do
+				local b = crossings[j]
+				truthy((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2 > 14 * 14, "bridges never overlap")
+			end
 		end
 		eq(#layout.landmarks, 4, "one ruin per sector")
 		for _, lm in layout.landmarks do

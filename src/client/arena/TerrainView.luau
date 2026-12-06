@@ -2,6 +2,9 @@
 -- Paints the generated map into Roblox Terrain on this client: smooth grass with darker
 -- forest floor, dirt roads and lighter trails, water with muddy banks (and under bridges),
 -- rock outcrops as smooth mounds, a cliff along the arena wall and mountains beyond it.
+-- Flat objects stand on paving or packed earth, never on grass, so the terrain's grass
+-- blades do not poke through them: cobblestone under the beacon plazas and the ruins,
+-- a trodden yard around each Town Hall and bare earth under every new building.
 -- The terrain is only a picture: the simulation still works on the 4-stud cell grid, and
 -- WorldView adds invisible walls where water and rock block the commander.
 --
@@ -51,7 +54,8 @@ local function setLook(terrain: Terrain)
 		terrain:SetMaterialColor(M.Grass, Color3.fromRGB(110, 150, 76))
 		terrain:SetMaterialColor(M.LeafyGrass, Color3.fromRGB(84, 122, 60))
 		terrain:SetMaterialColor(M.Ground, Color3.fromRGB(150, 122, 86))
-		terrain:SetMaterialColor(M.Sand, Color3.fromRGB(196, 176, 132))
+		terrain:SetMaterialColor(M.Sand, Color3.fromRGB(178, 158, 118))
+		terrain:SetMaterialColor(M.Cobblestone, Color3.fromRGB(150, 144, 132))
 		terrain:SetMaterialColor(M.Mud, Color3.fromRGB(104, 88, 66))
 		terrain:SetMaterialColor(M.Rock, Color3.fromRGB(132, 128, 122))
 		terrain:SetMaterialColor(M.Slate, Color3.fromRGB(110, 108, 104))
@@ -60,7 +64,6 @@ local function setLook(terrain: Terrain)
 		terrain.WaterReflectance = 0.35
 		terrain.WaterWaveSize = 0.06
 		terrain.WaterWaveSpeed = 6
-		terrain.Decoration = false
 	end)
 end
 
@@ -91,7 +94,8 @@ end
 local function roadKinds(layout): { [number]: string }
 	local kinds = {}
 	for _, p in layout.paths do
-		local inner = p.width - 0.6
+		-- trails get a little extra so they read as a continuous track, not a dotted line
+		local inner = if p.kind == "trail" then p.width + 0.2 else p.width - 0.2
 		local pts = p.pts
 		for i = 1, #pts - 1 do
 			local a, b = pts[i], pts[i + 1]
@@ -137,10 +141,48 @@ local function countAround(world, cx: number, cz: number, value: number, r: numb
 	return hit, total
 end
 
+-- Hard ground under flat objects: "paved" (cobblestone) or "yard" (packed earth).
+local function groundCells(layout): { [number]: string }
+	local cells = {}
+	local function disc(x: number, z: number, r: number, kind: string, ragged: number)
+		local c0x, c0z = MapConfig.cellOf(x - r - 4, z - r - 4)
+		local c1x, c1z = MapConfig.cellOf(x + r + 4, z + r + 4)
+		for cz = c0z, c1z do
+			for cx = c0x, c1x do
+				if MapConfig.inGrid(cx, cz) then
+					local px, pz = MapConfig.cellCenter(cx, cz)
+					local d = math.sqrt((px - x) ^ 2 + (pz - z) ^ 2)
+					if d <= r + (noise(cx, cz, 2, 13) - 0.5) * ragged then
+						local i = MapConfig.index(cx, cz)
+						if cells[i] ~= "paved" then
+							cells[i] = kind
+						end
+					end
+				end
+			end
+		end
+	end
+	for _, id in MapConfig.beaconIds do
+		local node = MapConfig.node(id)
+		disc(node.x, node.z, node.radius + (if id == "C" then 3 else 2), "paved", 0)
+	end
+	for _, lm in layout.landmarks do
+		disc(lm.x, lm.z, 9, "paved", 4)
+	end
+	local th = MapConfig.townHallCell
+	for k = 0, 3 do
+		local cx, cz = MapConfig.rotateRect(th.cx, th.cz, MapConfig.townHallSize, k)
+		local x, z = MapConfig.rectCenter(cx, cz, MapConfig.townHallSize)
+		disc(x, z, 15, "yard", 8)
+	end
+	return cells
+end
+
 local function buildArena(terrain: Terrain, world)
 	local layout = WorldGen.layout(world.seed)
 	local roads = roadKinds(layout)
 	local bridges = bridgeCells(layout)
+	local hard = groundCells(layout)
 	local mineCell: { [number]: boolean } = {}
 	for _, mine in world.mines do
 		for dz = 0, mine.size - 1 do
@@ -182,8 +224,10 @@ local function buildArena(terrain: Terrain, world)
 			elseif mineCell[i] then
 				top = M.Rock
 				mound, moundOcc = M.Rock, 0.55
-			elseif roads[i] then
-				top = if roads[i] == "main" then M.Ground else M.Sand
+			elseif hard[i] == "paved" then
+				top = M.Cobblestone
+			elseif roads[i] or hard[i] then
+				top = if roads[i] == "trail" and not hard[i] then M.Sand else M.Ground
 			elseif t == 1 then
 				top = M.LeafyGrass
 			else
@@ -242,6 +286,15 @@ local function buildOutskirts(terrain: Terrain)
 	-- Keep the lobby platform free of terrain.
 	terrain:FillBlock(CFrame.new(lobby.x, 2, lobby.z), Vector3.new(112, 28, 88), M.Air)
 	terrain:FillBlock(CFrame.new(lobby.x, -10, lobby.z), Vector3.new(112, 4, 88), M.Ground)
+end
+
+-- Bare earth under a new building (and a cell around it), so no grass grows through its floor.
+function TerrainView.paintFootprint(cx: number, cz: number, size: number)
+	local x, z = MapConfig.rectCenter(cx, cz, size)
+	local side = (size + 2) * MapConfig.cellSize
+	pcall(function()
+		Workspace.Terrain:FillBlock(CFrame.new(x, -2, z), Vector3.new(side, 4, side), M.Ground)
+	end)
 end
 
 -- Mountains and hills around the arena, built once at start so the lobby looks finished.

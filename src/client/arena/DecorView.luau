@@ -18,6 +18,7 @@ local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
 
 local MatchStore = require(script.Parent.MatchStore)
+local TerrainView = require(script.Parent.TerrainView)
 
 local DecorView = {}
 
@@ -180,62 +181,78 @@ local function reeds(parent, x, z, i)
 end
 
 -- The landmark ruin: a broken colonnade on a cobbled floor, a fallen column, a wall stub.
+-- An old temple: a stepped stone platform, two rows of thick columns (plinth, shaft, capital)
+-- broken at different heights, one lintel still in place, a crumbling back wall and blocks
+-- scattered around. Warm weathered stone, so it reads as a landmark from the camera.
 local function ruin(parent, lm)
 	local model = Instance.new("Model")
 	model.Name = "Ruin"
 	model.Parent = parent
 	local base = CFrame.new(lm.x, 0, lm.z) * CFrame.Angles(0, lm.yaw, 0)
-	local marble = Color3.fromRGB(196, 190, 176)
-	newPart({
-		Name = "Floor",
-		Size = Vector3.new(15, 0.5, 11),
-		CFrame = base * CFrame.new(0, 0.2, 0),
-		Color = Color3.fromRGB(162, 154, 140),
-		Material = Enum.Material.Cobblestone,
-		Parent = model,
-	})
-	local heights = { 7, 4.5, 6.5, 2.2, 7, 3 }
-	for k = 1, 6 do
-		local row = if k <= 3 then -4 else 4
-		local col = ((k - 1) % 3 - 1) * 5
-		local h = heights[k]
-		newPart({
-			Name = "Column",
-			Shape = Enum.PartType.Cylinder,
-			Size = Vector3.new(h, 1.4, 1.4),
-			CFrame = base * CFrame.new(col, h / 2 + 0.4, row) * CFrame.Angles(0, 0, math.rad(90)),
-			Color = marble,
-			Material = Enum.Material.Marble,
-			CastShadow = true,
+	local stone = Color3.fromRGB(170, 162, 148)
+	local dark = Color3.fromRGB(138, 130, 116)
+	local function block(name, size, offset, color, material, shadow)
+		return newPart({
+			Name = name,
+			Size = size,
+			CFrame = base * offset,
+			Color = color or stone,
+			Material = material or Enum.Material.Limestone,
+			CastShadow = shadow ~= false,
 			Parent = model,
 		})
 	end
-	newPart({
-		Name = "Architrave",
-		Size = Vector3.new(7, 0.9, 1.6),
-		CFrame = base * CFrame.new(2.5, 7.8, 4),
-		Color = marble,
-		Material = Enum.Material.Marble,
-		CastShadow = true,
-		Parent = model,
-	})
+	-- stepped platform
+	block("Step", Vector3.new(18, 0.6, 13), CFrame.new(0, 0.1, 0), dark, Enum.Material.Cobblestone, false)
+	block("Floor", Vector3.new(15.5, 0.6, 10.5), CFrame.new(0, 0.6, 0), stone, Enum.Material.Cobblestone, false)
+	local top = 0.9
+	local heights = { 8.5, 8.5, 4.2, 2.4, 6, 8.5 }
+	for k = 1, 6 do
+		local row = if k <= 3 then -3.6 else 3.6
+		local col = ((k - 1) % 3 - 1) * 5.4
+		local h = heights[k]
+		block("Plinth", Vector3.new(3, 0.8, 3), CFrame.new(col, top + 0.4, row))
+		newPart({
+			Name = "Column",
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(h, 2.2, 2.2),
+			CFrame = base * CFrame.new(col, top + 0.8 + h / 2, row) * CFrame.Angles(0, 0, math.rad(90)),
+			Color = stone,
+			Material = Enum.Material.Limestone,
+			CastShadow = true,
+			Parent = model,
+		})
+		if h > 7 then
+			block("Capital", Vector3.new(2.9, 0.7, 2.9), CFrame.new(col, top + 0.8 + h + 0.35, row))
+		else
+			-- broken top: a tilted stub
+			block(
+				"Break",
+				Vector3.new(1.8, 0.6, 1.8),
+				CFrame.new(col, top + 0.8 + h + 0.1, row) * CFrame.Angles(0.35, 0.6, 0.2),
+				dark
+			)
+		end
+	end
+	-- the lintel that still bridges the two standing columns of the front row
+	block("Lintel", Vector3.new(8.6, 1.3, 2.6), CFrame.new(-2.7, top + 0.8 + 8.5 + 0.7 + 0.65, -3.6))
+	-- crumbling back wall
+	block("Wall", Vector3.new(1.4, 4.2, 9), CFrame.new(-8.6, 2.1, 0), dark, Enum.Material.Brick)
+	block("Wall", Vector3.new(1.4, 2.4, 3.2), CFrame.new(-8.6, 1.2, -6), dark, Enum.Material.Brick)
+	-- fallen column and scattered blocks
 	newPart({
 		Name = "Fallen",
 		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(6, 1.3, 1.3),
-		CFrame = base * CFrame.new(-1, 0.85, 0.5) * CFrame.Angles(0, 0.5, 0),
-		Color = marble,
-		Material = Enum.Material.Marble,
+		Size = Vector3.new(7, 2, 2),
+		CFrame = base * CFrame.new(1.5, 1, -8.6) * CFrame.Angles(0, 0.35, 0),
+		Color = stone,
+		Material = Enum.Material.Limestone,
+		CastShadow = true,
 		Parent = model,
 	})
-	newPart({
-		Name = "Wall",
-		Size = Vector3.new(1, 2.4, 6),
-		CFrame = base * CFrame.new(-7, 1.4, 1),
-		Color = Color3.fromRGB(150, 142, 128),
-		Material = Enum.Material.Brick,
-		Parent = model,
-	})
+	block("Block", Vector3.new(2.4, 1.6, 2.4), CFrame.new(7.8, 0.8, -6.6) * CFrame.Angles(0, 0.4, 0.1), dark)
+	block("Block", Vector3.new(1.8, 1.2, 1.8), CFrame.new(9.6, 0.6, 2.2) * CFrame.Angles(0.2, 0.9, 0), stone)
+	block("Block", Vector3.new(2.6, 1.3, 1.6), CFrame.new(-4, 0.65, 8.2) * CFrame.Angles(0, -0.5, 0.15), dark)
 end
 
 local function around(world, cx: number, cz: number, value: number): boolean
@@ -352,6 +369,7 @@ function DecorView.update()
 			seenBuildings[b.id] = true
 			local stats = RulesConfig.buildings[b.btype]
 			local size = if stats then stats.size else 3
+			TerrainView.paintFootprint(b.cx, b.cz, size)
 			for cz = b.cz - 1, b.cz + size do
 				for cx = b.cx - 1, b.cx + size do
 					if cx >= 0 and cz >= 0 and cx < W and cz < W then

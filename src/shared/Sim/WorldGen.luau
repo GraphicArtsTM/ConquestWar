@@ -151,7 +151,7 @@ end
 --   * a creek runs across the field between the camp and the center; the main road and the
 --     flank trails cross it on bridges, elsewhere it has to be walked around;
 --   * side beacons lie on the diagonals; a trail leads from each to its corner gold mine and
---     another to the ring road around the center plaza;
+--     another (the flank trail) straight to the edge of the center plaza;
 --   * the open field holds a rich gold vein on one side of the main road and an old ruin on
 --     the other; groves and rock outcrops are placed off the roads so they frame them;
 --   * dense forest along the arena edge, mountains beyond it (client terrain).
@@ -162,7 +162,8 @@ function WorldGen.layout(seed: number): Layout
 	end
 	local th = MapConfig.townHallCell
 	local tx, tz = MapConfig.rectCenter(th.cx, th.cz, MapConfig.townHallSize)
-	local ringRoad = MapConfig.centerRadius + 24
+	local plazaEdge = MapConfig.centerRadius + 7 -- where roads end at the center plaza
+	local plazaClear = MapConfig.centerRadius + 28 -- open ground around the plaza
 
 	-- Canonical features of the northern quarter --------------------------------------
 	local baseMine = { cx = 54, cz = 7, expansion = false, gold = RulesConfig.mineGold }
@@ -187,7 +188,7 @@ function WorldGen.layout(seed: number): Layout
 		{ x = ruin.x, z = ruin.z, r = 10 },
 	}
 	local wiggle = range(-18, 18)
-	local diag = math.sqrt(0.5) * ringRoad
+	local diag = math.sqrt(0.5) * plazaEdge
 	local cPaths: { Path } = {
 		-- main road: camp to the center plaza
 		{
@@ -216,11 +217,11 @@ function WorldGen.layout(seed: number): Layout
 		},
 		-- trail: beacon to the corner mine
 		{ pts = { { x = ne.x, z = ne.z }, { x = emx, z = emz } }, width = 3.6, kind = "trail" },
-		-- flank trail: beacon to the ring road
+		-- flank trail: beacon to the center plaza, along the diagonal
 		{
 			pts = smooth({
 				{ x = ne.x - 10, z = ne.z + 10 },
-				{ x = range(62, 72), z = -range(62, 72) },
+				{ x = range(64, 72), z = -range(64, 72) },
 				{ x = diag, z = -diag },
 			}, 3),
 			width = 3.6,
@@ -264,7 +265,7 @@ function WorldGen.layout(seed: number): Layout
 			if
 				distanceToPaths(allPaths, x, z) > r * 0.8 + 5
 				and not insideCircles(allClear, x, z, r * 0.6 + 4)
-				and (x * x + z * z) > (ringRoad + r + 6) ^ 2
+				and (x * x + z * z) > (plazaClear + r + 2) ^ 2
 			then
 				return x, z
 			end
@@ -351,14 +352,8 @@ function WorldGen.layout(seed: number): Layout
 		local lx, lz = MapConfig.rotate(ruin.x, ruin.z, k)
 		table.insert(landmarks, { x = lx, z = lz, yaw = ruin.yaw + k * math.pi / 2, kind = ruin.kind })
 	end
-	-- The ring road around the center plaza (24 points: symmetric under the rotations).
-	local ring = {}
-	for i = 0, 24 do
-		local a = i / 24 * math.pi * 2
-		table.insert(ring, { x = math.cos(a) * ringRoad, z = math.sin(a) * ringRoad })
-	end
-	table.insert(paths, { pts = ring, width = 3.2, kind = "trail" })
-	table.insert(clear, { x = 0, z = 0, r = ringRoad + 8 })
+	-- The center plaza stands in open ground: eight roads meet there, nothing else.
+	table.insert(clear, { x = 0, z = 0, r = plazaClear })
 
 	return {
 		clear = clear,
@@ -415,8 +410,12 @@ end
 export type Crossing = { x: number, z: number, dirX: number, dirZ: number, length: number, width: number }
 
 -- Where roads cross creeks: bridges. Same list on every client.
+-- Crossings closer than MERGE_DISTANCE (a trail crossing two creek ends in a row) become one
+-- long bridge, so no two bridges ever overlap.
+local MERGE_DISTANCE = 14
+
 function WorldGen.crossings(layout: Layout): { Crossing }
-	local out: { Crossing } = {}
+	local raw: { Crossing } = {}
 	for _, s in layout.streams do
 		for i = 1, #s.pts - 1 do
 			local s1, s2 = s.pts[i], s.pts[i + 1]
@@ -430,7 +429,7 @@ function WorldGen.crossings(layout: Layout): { Crossing }
 						if t >= 0 and t < 1 and u >= 0 and u < 1 then
 							local dx, dz = p2.x - p1.x, p2.z - p1.z
 							local len = math.sqrt(dx * dx + dz * dz)
-							table.insert(out, {
+							table.insert(raw, {
 								x = p1.x + dx * t,
 								z = p1.z + dz * t,
 								dirX = dx / len,
@@ -441,6 +440,65 @@ function WorldGen.crossings(layout: Layout): { Crossing }
 						end
 					end
 				end
+			end
+		end
+	end
+	-- Group crossings that lie close together; each group becomes one bridge spanning all of it.
+	local used: { boolean } = {}
+	local out: { Crossing } = {}
+	for i, a in raw do
+		if not used[i] then
+			used[i] = true
+			local group = { a }
+			local grew = true
+			while grew do
+				grew = false
+				for j, b in raw do
+					if not used[j] then
+						for _, g in group do
+							local dx, dz = b.x - g.x, b.z - g.z
+							if dx * dx + dz * dz < MERGE_DISTANCE * MERGE_DISTANCE then
+								used[j] = true
+								table.insert(group, b)
+								grew = true
+								break
+							end
+						end
+					end
+				end
+			end
+			if #group == 1 then
+				table.insert(out, a)
+			else
+				local sx, sz, dirX, dirZ, width, length = 0, 0, 0, 0, 0, 0
+				for _, g in group do
+					sx += g.x
+					sz += g.z
+					-- directions of one road may point either way: align them before averaging
+					local sign = if g.dirX * a.dirX + g.dirZ * a.dirZ < 0 then -1 else 1
+					dirX += g.dirX * sign
+					dirZ += g.dirZ * sign
+					width = math.max(width, g.width)
+					length = math.max(length, g.length)
+				end
+				local mx, mz = sx / #group, sz / #group
+				local dl = math.sqrt(dirX * dirX + dirZ * dirZ)
+				dirX, dirZ = dirX / dl, dirZ / dl
+				-- span from the first to the last crossing along the bridge, plus the banks
+				local lo, hi = 0, 0
+				for _, g in group do
+					local along = (g.x - mx) * dirX + (g.z - mz) * dirZ
+					lo = math.min(lo, along)
+					hi = math.max(hi, along)
+				end
+				table.insert(out, {
+					x = mx + dirX * (lo + hi) / 2,
+					z = mz + dirZ * (lo + hi) / 2,
+					dirX = dirX,
+					dirZ = dirZ,
+					length = (hi - lo) + length,
+					width = width,
+				})
 			end
 		end
 	end

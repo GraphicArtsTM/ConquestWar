@@ -1057,19 +1057,33 @@ local function updatePlaceBar()
 	bar.cancel.Size = if BuildMode.usesConfirm() then UDim2.new(0.5, -4, 0, 48) else UDim2.new(1, 0, 0, 48)
 end
 
+-- Each hint shows for a short while and then stays quiet, so a banner never sits on top
+-- of the battlefield for the whole match.
+local HINT_SECONDS = 12
+local hintShownAt: { [string]: number } = {}
+
 local function updateHint(seat, tick: number)
-	local hint = nil
+	local key = nil
 	if MatchStore.isStarted() and not MatchStore.isTutorial() then
 		if seat.pop >= seat.popCap and seat.popCap < RulesConfig.maxPop then
-			hint = Lang.t("hint.pop")
+			key = "hint.pop"
 		elseif #MatchStore.myBuildings("Barracks") == 0 and tick > 600 and tick < 2400 then
-			hint = Lang.t("hint.barracks")
+			key = "hint.barracks"
 		elseif not Controller.firstOrderDone and tick > 1200 and #MatchStore.mySquads() > 0 then
-			hint = Lang.t("hint.order")
+			key = "hint.order"
 		end
 	end
-	refs.hint.Visible = hint ~= nil
-	refs.hint.Text = hint or ""
+	if key then
+		local now = os.clock()
+		local since = hintShownAt[key]
+		if not since then
+			hintShownAt[key] = now
+		elseif now - since > HINT_SECONDS then
+			key = nil
+		end
+	end
+	refs.hint.Visible = key ~= nil
+	refs.hint.Text = if key then Lang.t(key) else ""
 end
 
 function Hud.update(_dt: number)

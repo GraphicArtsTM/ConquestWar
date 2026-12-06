@@ -30,7 +30,6 @@ local WorldView = {}
 local CELL = MapConfig.cellSize
 local W = MapConfig.gridSize
 local HALF = MapConfig.halfSize
-local FLAT = CFrame.Angles(0, 0, math.rad(90)) -- a Cylinder standing upright
 
 local folder: Folder? = nil
 local currentWorld = nil
@@ -138,79 +137,100 @@ local function trunk(parent: Instance, x: number, z: number, height: number, wid
 	})
 end
 
+-- A smooth ellipsoid of leaves (a block shaped by a sphere mesh, so it can be stretched).
+local function blob(parent: Instance, size: Vector3, cf: CFrame, color: Color3, shadow: boolean): Part
+	local p = newPart({
+		Name = "Crown",
+		Size = size,
+		CFrame = cf,
+		Color = color,
+		Material = Enum.Material.Grass,
+		CanCollide = false,
+		CastShadow = shadow,
+		Parent = parent,
+	})
+	local mesh = Instance.new("SpecialMesh")
+	mesh.MeshType = Enum.MeshType.Sphere
+	mesh.Parent = p
+	return p
+end
+
 -- One tree; `y` lifts it onto hills outside the arena.
+--   fir:   three stacked, narrowing ellipsoids - a dark tapering spire;
+--   oak:   a broad, slightly flattened crown (edge oaks get a second lobe);
+--   birch: a pale trunk with a light, tall and narrow crown.
 local function makeTree(parent: Instance, i: number, x: number, z: number, kind: string, edge: boolean, y: number)
 	local r1, r2, r3 = rand(i, 1), rand(i, 2), rand(i, 3)
 	x += (r1 - 0.5) * 1.2
 	z += (r2 - 0.5) * 1.2
 	local parts = {}
 	local cx, cz = MapConfig.cellOf(x, z)
+	local turn = CFrame.Angles(0, r3 * math.pi * 2, 0)
 	if kind == "Fir" then
-		local h = 1.6 + r3 * 0.8
-		if edge then
-			table.insert(parts, trunk(parent, x, z, h + 1, 0.8, BARK))
-		end
+		local h = 1.2 + r3 * 0.8
 		local color = pick(FIR, r2)
-		local width = 5.4 + r1 * 1.2
-		local level = h
-		for k = 0, 2 do
-			local d = width * (1 - k * 0.3)
-			local tier = 1.9 - k * 0.2
-			table.insert(
-				parts,
-				newPart({
-					Name = "Tier",
-					Shape = Enum.PartType.Cylinder,
-					Size = Vector3.new(tier, d, d),
-					CFrame = CFrame.new(x, level + tier / 2, z) * FLAT,
-					Color = color,
-					Material = Enum.Material.Grass,
-					CanCollide = false,
-					CastShadow = edge,
-					Parent = parent,
-				})
+		local w = 4.8 + r1 * 1.0
+		local tall = 1 + r3 * 0.25
+		-- the lowest blob comes first: addTrunk measures the tree from parts[1]
+		table.insert(
+			parts,
+			blob(parent, Vector3.new(w, 4.4 * tall, w), CFrame.new(x, h + 2.0 * tall, z) * turn, color, edge)
+		)
+		table.insert(
+			parts,
+			blob(
+				parent,
+				Vector3.new(w * 0.7, 4.0 * tall, w * 0.7),
+				CFrame.new(x, h + 4.4 * tall, z) * turn,
+				color,
+				edge
 			)
-			level += tier * 0.85
+		)
+		table.insert(
+			parts,
+			blob(
+				parent,
+				Vector3.new(w * 0.4, 3.6 * tall, w * 0.4),
+				CFrame.new(x, h + 6.6 * tall, z) * turn,
+				color,
+				edge
+			)
+		)
+		if edge then
+			table.insert(parts, 1, trunk(parent, x, z, h + 1.2, 0.8, BARK))
 		end
 	elseif kind == "Birch" then
-		local h = 3.2 + r3 * 1.2
-		table.insert(parts, trunk(parent, x, z, h + 0.6, 0.55, Color3.fromRGB(214, 208, 192)))
-		local s = 3.6 + r1 * 1.2
+		local h = 3.0 + r3 * 1.2
+		table.insert(parts, trunk(parent, x, z, h + 1.2, 0.55, Color3.fromRGB(214, 208, 192)))
+		local s = 3.2 + r1 * 1.0
 		table.insert(
 			parts,
-			newPart({
-				Name = "Crown",
-				Shape = Enum.PartType.Ball,
-				Size = Vector3.new(s, s, s),
-				CFrame = CFrame.new(x, h + s * 0.42, z),
-				Color = pick(BIRCH, r2),
-				Material = Enum.Material.Grass,
-				CanCollide = false,
-				CastShadow = true,
-				Parent = parent,
-			})
+			blob(parent, Vector3.new(s, s * 1.5, s), CFrame.new(x, h + s * 0.6, z) * turn, pick(BIRCH, r2), true)
 		)
 	else
-		local h = 2.4 + r3 * 1.0
-		if edge then
-			table.insert(parts, trunk(parent, x, z, h + 0.6, 0.9, BARK))
-		end
+		local h = 2.2 + r3 * 1.0
 		local s = 5.2 + r1 * 1.4
 		local autumn = noise(cx, cz, 10, 8) > 0.8 and r3 > 0.35
+		local color = if autumn then pick(AUTUMN, r2) else pick(OAK, r2)
 		table.insert(
 			parts,
-			newPart({
-				Name = "Crown",
-				Shape = Enum.PartType.Ball,
-				Size = Vector3.new(s, s, s),
-				CFrame = CFrame.new(x, h + s * 0.4, z),
-				Color = if autumn then pick(AUTUMN, r2) else pick(OAK, r2),
-				Material = Enum.Material.Grass,
-				CanCollide = false,
-				CastShadow = edge,
-				Parent = parent,
-			})
+			blob(parent, Vector3.new(s, s * 0.82, s * 0.92), CFrame.new(x, h + s * 0.38, z) * turn, color, edge)
 		)
+		if edge then
+			table.insert(parts, 1, trunk(parent, x, z, h + 0.6, 0.9, BARK))
+			-- a second, smaller lobe breaks the perfect round silhouette at the forest edge
+			local lobe = s * 0.62
+			table.insert(
+				parts,
+				blob(
+					parent,
+					Vector3.new(lobe, lobe * 0.8, lobe),
+					CFrame.new(x, h + s * 0.58, z) * turn * CFrame.new(s * 0.3, 0, 0),
+					color,
+					true
+				)
+			)
+		end
 	end
 	if y ~= 0 then
 		for _, p in parts do
