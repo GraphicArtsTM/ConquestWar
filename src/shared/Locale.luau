@@ -34,6 +34,13 @@ local strings: { [string]: { [string]: string } } = {
 		["hud.toCommander"] = "To commander",
 
 		["order.Follow"] = "Follow me",
+		["order.Hold"] = "Stop",
+		["select.first"] = "Select troops first: a card below or tap a squad",
+		["select.none"] = "No troops selected — pick a card below",
+		["select.empty"] = "Selected: no squads of this type yet",
+		["select.some"] = "Selected: {1}",
+		["select.clear"] = "Deselect",
+		["hint.select"] = "Pick troops with the cards below, then tap the ground or an enemy building",
 		["order.ReturnBase"] = "Return",
 		["order.build"] = "Build",
 		["order.sent"] = "Order: {1}",
@@ -107,7 +114,7 @@ local strings: { [string]: { [string]: string } } = {
 
 		["hint.pop"] = "Population is full: build a House",
 		["hint.barracks"] = "Build Barracks to train an army",
-		["hint.order"] = "Tap the ground to move your army, tap an enemy building to attack",
+		["hint.order"] = "Tap the ground to move the selected troops, an enemy building to attack it",
 
 		["elim.title"] = "Your Town Hall has fallen",
 		["elim.text"] = "You are out of this match. Watch till the end or go back to the lobby.",
@@ -117,7 +124,7 @@ local strings: { [string]: { [string]: string } } = {
 		["err.phase"] = "The match is not running",
 		["err.busy"] = "Already in progress",
 		["err.limit"] = "Limit reached",
-		["err.noSquads"] = "No squad selected",
+		["err.noSquads"] = "No squads in the selection",
 		["err.notOwner"] = "That is not yours",
 		["err.badTarget"] = "Not a valid target",
 		["err.badKind"] = "Not possible here",
@@ -232,6 +239,13 @@ local strings: { [string]: { [string]: string } } = {
 		["hud.toCommander"] = "К командиру",
 
 		["order.Follow"] = "За мной",
+		["order.Hold"] = "Стоп",
+		["select.first"] = "Сначала выберите войска: карточка внизу или тап по отряду",
+		["select.none"] = "Войска не выбраны — выберите карточку внизу",
+		["select.empty"] = "Выбрано: таких отрядов пока нет",
+		["select.some"] = "Выбрано: {1}",
+		["select.clear"] = "Снять",
+		["hint.select"] = "Выберите войска карточками внизу, затем коснитесь земли или здания врага",
 		["order.ReturnBase"] = "На базу",
 		["order.build"] = "Стройка",
 		["order.sent"] = "Приказ: {1}",
@@ -305,7 +319,7 @@ local strings: { [string]: { [string]: string } } = {
 
 		["hint.pop"] = "Население заполнено: постройте дом",
 		["hint.barracks"] = "Постройте казарму, чтобы нанимать армию",
-		["hint.order"] = "Коснитесь земли — армия идёт туда; коснитесь здания врага — атака",
+		["hint.order"] = "Коснитесь земли — выбранные войска идут туда; здания врага — атакуют его",
 
 		["elim.title"] = "Ваша ратуша пала",
 		["elim.text"] = "Вы выбыли из матча. Досмотрите до конца или вернитесь в лобби.",
@@ -315,7 +329,7 @@ local strings: { [string]: { [string]: string } } = {
 		["err.phase"] = "Матч не идёт",
 		["err.busy"] = "Уже выполняется",
 		["err.limit"] = "Достигнут предел",
-		["err.noSquads"] = "Отряд не выбран",
+		["err.noSquads"] = "В выборе нет отрядов",
 		["err.notOwner"] = "Это не ваше",
 		["err.badTarget"] = "Неверная цель",
 		["err.badKind"] = "Здесь так нельзя",

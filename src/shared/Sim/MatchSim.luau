@@ -307,6 +307,8 @@ local function spawnUnit(sim: Sim, seat: Seat, unitType: UnitType, x: number, z:
 		moving = false,
 		arrived = true,
 		spawnTick = sim.tick,
+		lastHitBy = nil,
+		lastHitTick = -math.huge,
 	}
 	table.insert(sim.units, u)
 	sim.unitById[u.id] = u
@@ -601,7 +603,7 @@ function MatchSim.issueOrder(
 	if not seat then
 		return false, err
 	end
-	if kind ~= "MoveTo" and kind ~= "Follow" and kind ~= "ReturnBase" and kind ~= "Attack" then
+	if kind ~= "MoveTo" and kind ~= "Follow" and kind ~= "ReturnBase" and kind ~= "Attack" and kind ~= "Hold" then
 		return false, "badKind"
 	end
 	if #unitIds < 1 or #unitIds > MAX_ORDER_UNITS then
@@ -678,6 +680,15 @@ function MatchSim.issueOrder(
 			u.targetTag = tag
 			u.attackBuilding = attackId
 			setPath(sim, u, gx, gz)
+		elseif kind == "Hold" then
+			-- Stop: stand here and defend this spot (the leash keeps the squad near it).
+			u.mode = "Hold"
+			u.targetTag = "POINT"
+			u.goalX, u.goalZ = u.x, u.z
+			u.path = {}
+			u.pathRev = sim.blockRev
+			u.moving = false
+			u.arrived = true
 		else
 			local ox, oz = groupOffset(index, count)
 			if tag == "CARGO" then
@@ -1405,6 +1416,26 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 			return best
 		end
 	end
+	-- Struck by something it cannot see (a tower or archers out of sight): a squad that stands
+	-- (holding a spot, or following the commander) strikes back, as long as that does not drag
+	-- it off its post. A squad on the march keeps marching, so a move order is always a way out
+	-- of tower fire. Rams only answer buildings.
+	if u.lastHitBy and (holding or u.mode == "Follow") and sim.tick - u.lastHitTick <= RulesConfig.retaliateTicks then
+		local id = u.lastHitBy
+		local isBuilding = sim.buildingById[id] ~= nil
+		local d = targetDistance(sim, u, id)
+		local tx, tz = targetPosition(sim, id)
+		if
+			d
+			and tx
+			and tz
+			and d <= RulesConfig.retaliateRadius
+			and (isBuilding or not stats.buildingsOnly)
+			and leashOk(tx, tz)
+		then
+			return id
+		end
+	end
 	-- Buildings: rams always, others when idle (this is how walls get broken through).
 	if stats.buildingsOnly or holding then
 		local best: number? = nil
@@ -1748,6 +1779,10 @@ local function stepCombat(sim: Sim)
 		local o = sim.unitById[hit.target]
 		if o then
 			o.hp = math.max(0, o.hp - hit.damage)
+			if sim.owner[hit.attacker] ~= o.seat then
+				o.lastHitBy = hit.attacker
+				o.lastHitTick = sim.tick
+			end
 		else
 			local w = sim.workerById[hit.target]
 			local h = sim.heroById[hit.target]

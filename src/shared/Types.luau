@@ -21,7 +21,7 @@ export type ResearchId =
 	| "HeroVitality1"
 	| "HeroVitality2"
 export type Resource = "Gold" | "Wood"
-export type OrderKind = "MoveTo" | "Follow" | "ReturnBase" | "Attack"
+export type OrderKind = "MoveTo" | "Follow" | "ReturnBase" | "Attack" | "Hold"
 export type SquadMode = "Hold" | "MoveTo" | "Follow" | "ReturnBase" | "Attack"
 export type WorkerState = "Idle" | "ToRes" | "Gather" | "ToDrop"
 export type SeatMode = "Human" | "Bot" | "TakeoverBot"
@@ -92,6 +92,8 @@ export type Unit = {
 	moving: boolean,
 	arrived: boolean, -- the order path is finished (holding position, leash applies)
 	spawnTick: number,
+	lastHitBy: number?, -- who hurt this squad last (strikes back at an attacker it cannot see)
+	lastHitTick: number,
 }
 
 export type Worker = {

@@ -41,6 +41,8 @@ local panelType: string? = nil
 
 local CLUSTER_W = 360
 local GAP = 6
+local STRIP_H = 30 -- "selected: ..." strip above the order buttons
+local CLUSTER_H = STRIP_H + GAP + 48 + GAP + 60
 
 local function showKeys(): boolean
 	return UserInputService.KeyboardEnabled
@@ -363,31 +365,68 @@ end
 -- Bottom cluster: orders and army cards ---------------------------------------------------------
 
 local CARD_TYPES = { "All", "Guard", "Ranger", "Rider", "Ram" }
+local cardsFlashUntil = 0
 
 local function buildCluster()
 	local cluster = Ui.make("Frame", {
 		Name = "Cluster",
 		AnchorPoint = Vector2.new(1, 1),
 		Position = UDim2.new(1, -10, 1, -10),
-		Size = UDim2.fromOffset(CLUSTER_W, 48 + GAP + 60),
+		Size = UDim2.fromOffset(CLUSTER_W, CLUSTER_H),
 		BackgroundTransparency = 1,
 		Parent = gui,
 	})
-	local orderW = (CLUSTER_W - GAP * 2) / 3
+	-- What is selected, and a clear button.
+	local strip = Ui.make("Frame", {
+		Name = "Selection",
+		Size = UDim2.fromOffset(CLUSTER_W, STRIP_H),
+		BackgroundColor3 = Ui.colors.panel,
+		BackgroundTransparency = 0.15,
+		Parent = cluster,
+	}, { Ui.corner(8) })
+	refs.selText = Ui.label({
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(1, -120, 1, 0),
+		TextSize = 14,
+		TextWrapped = false,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = strip,
+	})
+	refs.selClear = Ui.button({
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -3, 0.5, 0),
+		Size = UDim2.fromOffset(108, STRIP_H - 6),
+		TextSize = 13,
+		BackgroundColor3 = Color3.fromRGB(96, 52, 48),
+		Parent = strip,
+	})
+	refs.selClear.Activated:Connect(function()
+		Controller.clearSelection()
+	end)
+	refs.selStrip = strip
+
+	local orderY = STRIP_H + GAP
+	local orderW = (CLUSTER_W - GAP * 3) / 4
 	local function orderButton(index: number, color: Color3?)
 		return Ui.button({
-			Position = UDim2.fromOffset((index - 1) * (orderW + GAP), 0),
+			Position = UDim2.fromOffset((index - 1) * (orderW + GAP), orderY),
 			Size = UDim2.fromOffset(orderW, 48),
-			TextSize = 15,
+			TextSize = 13,
+			TextWrapped = true,
 			BackgroundColor3 = color or Ui.colors.panel,
 			Parent = cluster,
 		})
 	end
 	refs.follow = orderButton(1)
-	refs.returnBase = orderButton(2)
-	refs.buildButton = orderButton(3, Color3.fromRGB(120, 92, 48))
+	refs.hold = orderButton(2)
+	refs.returnBase = orderButton(3)
+	refs.buildButton = orderButton(4, Color3.fromRGB(120, 92, 48))
 	refs.follow.Activated:Connect(function()
 		Controller.order("Follow")
+	end)
+	refs.hold.Activated:Connect(function()
+		Controller.order("Hold")
 	end)
 	refs.returnBase.Activated:Connect(function()
 		Controller.order("ReturnBase")
@@ -396,11 +435,12 @@ local function buildCluster()
 		Hud.toggleBuildMenu()
 	end)
 	refs.cards = {}
+	local cardY = orderY + 48 + GAP
 	local cardW = (CLUSTER_W - GAP * 4) / 5
 	for i, kind in CARD_TYPES do
 		local card = Ui.button({
 			Name = "Card" .. kind,
-			Position = UDim2.fromOffset((i - 1) * (cardW + GAP), 48 + GAP),
+			Position = UDim2.fromOffset((i - 1) * (cardW + GAP), cardY),
 			Size = UDim2.fromOffset(cardW, 60),
 			BackgroundColor3 = Ui.colors.panel,
 			Parent = cluster,
@@ -420,16 +460,28 @@ local function buildCluster()
 			TextColor3 = Ui.colors.textDim,
 			Parent = card,
 		})
+		-- a check mark in the corner of a selected card
+		local mark = Ui.label({
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -3, 0, 1),
+			Size = UDim2.fromOffset(16, 16),
+			Text = "✔",
+			TextSize = 13,
+			FontFace = Ui.fontBold,
+			TextColor3 = Ui.colors.accent,
+			Visible = false,
+			Parent = card,
+		})
 		card.Activated:Connect(function()
-			if kind == "All" then
-				Controller.selectAll()
-			else
-				Controller.selectType(kind)
-			end
+			Controller.toggleCard(kind)
 		end)
-		refs.cards[kind] = { card = card, stroke = stroke, title = title, count = count }
+		refs.cards[kind] = { card = card, stroke = stroke, title = title, count = count, mark = mark }
 	end
 	refs.cluster = cluster
+	-- An order with nothing selected: the cards blink to show where to choose.
+	Controller.needSelection:connect(function()
+		cardsFlashUntil = os.clock() + 1.2
+	end)
 end
 
 -- Side panel (build menu / selected building) -------------------------------------------------
@@ -438,7 +490,7 @@ local function buildPanel()
 	local panel = Ui.make("ScrollingFrame", {
 		Name = "SidePanel",
 		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -10, 1, -(10 + 48 + GAP + 60 + 10)),
+		Position = UDim2.new(1, -10, 1, -(10 + CLUSTER_H + 10)),
 		Size = UDim2.fromOffset(CLUSTER_W, 230),
 		BackgroundColor3 = Ui.colors.panel,
 		BackgroundTransparency = 0.08,
@@ -648,13 +700,17 @@ function Hud.closePanels()
 	Controller.selectBuilding(nil)
 end
 
+function Hud.panelsOpen(): boolean
+	return buildOpen or Controller.selectedBuildingId ~= nil
+end
+
 -- Placement bar (while BuildMode is active) ----------------------------------------------------
 
 local function buildPlaceBar()
 	local bar = Ui.make("Frame", {
 		Name = "PlaceBar",
 		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -10, 1, -(10 + 48 + GAP + 60 + 10)),
+		Position = UDim2.new(1, -10, 1, -(10 + CLUSTER_H + 10)),
 		Size = UDim2.fromOffset(CLUSTER_W, 96),
 		BackgroundColor3 = Ui.colors.panel,
 		BackgroundTransparency = 0.08,
@@ -947,23 +1003,70 @@ local function updateEconomy(seat)
 	refs.woodWorkers.Text = "👷🌲 " .. math.max(0, seat.workers - gold)
 end
 
+-- "Selected: 🛡 3 · 🏹 2" or a prompt to choose.
+local function selectionText(squads): string
+	if not Controller.hasSelection() then
+		return Lang.t("select.none")
+	end
+	if #squads == 0 then
+		return Lang.t("select.empty")
+	end
+	local counts = {}
+	for _, squad in squads do
+		counts[squad.unitType] = (counts[squad.unitType] or 0) + 1
+	end
+	local parts = {}
+	for _, unitType in RulesConfig.unitOrder do
+		if counts[unitType] then
+			table.insert(parts, RulesConfig.units[unitType].icon .. " " .. counts[unitType])
+		end
+	end
+	return Lang.t("select.some", table.concat(parts, " · "))
+end
+
 local function updateCluster()
-	refs.follow.Text = Lang.t("order.Follow") .. keyHint("F")
-	refs.returnBase.Text = Lang.t("order.ReturnBase") .. keyHint("R")
+	local squads = Controller.selectedSquads()
+	local any = Controller.hasSelection()
+	local canOrder = #squads > 0
+	refs.follow.Text = "🚩 " .. Lang.t("order.Follow") .. keyHint("F")
+	refs.hold.Text = "✋ " .. Lang.t("order.Hold") .. keyHint("X")
+	refs.returnBase.Text = "🏰 " .. Lang.t("order.ReturnBase") .. keyHint("R")
 	refs.buildButton.Text = "🔨 " .. Lang.t("order.build") .. keyHint("B")
+	for _, button in { refs.follow, refs.hold, refs.returnBase } do
+		button.BackgroundColor3 = if canOrder then Ui.colors.panel else Ui.colors.disabled
+		button.TextTransparency = if canOrder then 0 else 0.45
+	end
+	refs.selText.Text = selectionText(squads)
+	refs.selText.TextColor3 = if canOrder then Ui.colors.text else Ui.colors.textDim
+	refs.selClear.Visible = any
+	refs.selClear.Text = "✕ " .. Lang.t("select.clear") .. keyHint("Esc")
+
 	local counts = { All = 0, Guard = 0, Ranger = 0, Rider = 0, Ram = 0 }
 	for _, squad in MatchStore.mySquads() do
 		counts.All += 1
 		counts[squad.unitType] = (counts[squad.unitType] or 0) + 1
 	end
+	local flash = os.clock() < cardsFlashUntil and math.floor(os.clock() * 6) % 2 == 0
 	for i, kind in CARD_TYPES do
 		local card = refs.cards[kind]
-		local selected = Controller.isTypeSelected(if kind == "All" then nil else kind)
+		local state = Controller.cardState(if kind == "All" then nil else kind)
 		card.title.Text = if kind == "All" then Lang.t("hud.all") else RulesConfig.units[kind].icon
 		card.count.Text = tostring(counts[kind]) .. (if showKeys() then " [" .. i .. "]" else "")
-		card.stroke.Transparency = if selected then 0 else 0.75
-		card.stroke.Thickness = if selected then 3 else 1
-		card.card.BackgroundColor3 = if counts[kind] > 0 then Ui.colors.panel else Ui.colors.disabled
+		card.mark.Text = if state == "partial" then "•" else "✔"
+		card.mark.Visible = state ~= nil
+		if flash and counts[kind] > 0 then
+			card.stroke.Color = Ui.colors.accent
+			card.stroke.Transparency = 0
+			card.stroke.Thickness = 3
+		else
+			card.stroke.Color = if state then Ui.colors.accent else Ui.colors.stroke
+			card.stroke.Transparency = if state == "full" then 0 elseif state == "partial" then 0.35 else 0.75
+			card.stroke.Thickness = if state == "full" then 3 elseif state == "partial" then 2 else 1
+		end
+		card.card.BackgroundColor3 = if state == "full"
+			then Ui.colors.panelLight
+			elseif counts[kind] > 0 then Ui.colors.panel
+			else Ui.colors.disabled
 	end
 end
 
@@ -1070,7 +1173,7 @@ local function updateHint(seat, tick: number)
 		elseif #MatchStore.myBuildings("Barracks") == 0 and tick > 600 and tick < 2400 then
 			key = "hint.barracks"
 		elseif not Controller.firstOrderDone and tick > 1200 and #MatchStore.mySquads() > 0 then
-			key = "hint.order"
+			key = if Controller.hasSelection() then "hint.order" else "hint.select"
 		end
 	end
 	if key then

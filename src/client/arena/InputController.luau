@@ -4,12 +4,15 @@
 --   enemy building     -> selected army attacks it;
 --   my building        -> open its panel;
 --   cargo              -> my carrier is selected, otherwise the army goes for it;
---   my squad           -> select it (a second tap selects its whole type);
+--   my squad           -> select it (a second tap selects its whole type; Shift adds/removes);
 --   beacon ring        -> the army goes to capture it;
 --   open ground        -> the army moves there (closes an open building panel first).
 -- UI, the thumbstick, drags and pinches never send orders.
---   PC: 1 all, 2-5 a unit type, F follow, R return, B build, H town hall, M map,
---       Space back to the commander, Esc cancel, LMB on the world, RMB drag to look around.
+-- With nothing selected, taps that would give an order only point at the army cards.
+--   PC: 1 all, 2-5 a unit type (pressing again deselects, several types combine), F follow,
+--       X stop, R return, B build, H town hall, M map, Space back to the commander,
+--       Esc cancel (placement, then an open panel, then the selection), LMB on the world,
+--       Shift+LMB on a squad to add it, RMB drag to look around.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -118,7 +121,9 @@ function InputController.tapPoint(point: Vector3)
 	end
 	local squad = mySquadAt(x, z)
 	if squad then
-		Controller.selectSquad(squad.id)
+		local shift = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+			or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+		Controller.selectSquad(squad.id, shift)
 		return
 	end
 	local beacon = beaconAt(x, z)
@@ -192,11 +197,13 @@ function InputController.start()
 			end
 			local unitType = TYPE_KEYS[key]
 			if unitType then
-				Controller.selectType(unitType)
+				Controller.toggleCard(unitType)
 			elseif key == Enum.KeyCode.One or key == Enum.KeyCode.KeypadOne then
-				Controller.selectAll()
+				Controller.toggleCard("All")
 			elseif key == Enum.KeyCode.F then
 				Controller.order("Follow")
+			elseif key == Enum.KeyCode.X then
+				Controller.order("Hold")
 			elseif key == Enum.KeyCode.R then
 				Controller.order("ReturnBase")
 			elseif key == Enum.KeyCode.B then
@@ -211,9 +218,11 @@ function InputController.start()
 			elseif key == Enum.KeyCode.Escape then
 				if BuildMode.isActive() then
 					BuildMode.cancel()
-				else
+				elseif Controller.selectedBuildingId or Hud.panelsOpen() then
 					Controller.selectBuilding(nil)
 					Hud.closePanels()
+				else
+					Controller.clearSelection()
 				end
 			end
 		elseif input.UserInputType == Enum.UserInputType.MouseButton1 then

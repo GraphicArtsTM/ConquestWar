@@ -2,7 +2,8 @@
 -- Player intent: army selection and every command (orders, construction, training,
 -- research, worker jobs). Used by the HUD, hotkeys, world taps, the map and the tutorial,
 -- so every input path sends exactly the same requests.
--- Selection: "All" (default), one unit type, or explicit squad ids (a tap on a squad).
+-- Selection: nothing, "All" (the default at match start), unit types, or explicit squad
+-- ids (taps on squads); see the Selection section.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -26,7 +27,8 @@ local RouteView = require(script.Parent.RouteView)
 
 local Controller = {}
 
--- { mode = "all" } | { mode = "type", unitType = string } | { mode = "ids", ids = { [number]: true } }
+-- { mode = "none" } | { mode = "all" } | { mode = "types", types = { [string]: true } }
+-- | { mode = "ids", ids = { [number]: true } }
 Controller.selection = { mode = "all" }
 Controller.selectedBuildingId = nil :: number?
 Controller.selectionChanged = Signal.new()
@@ -36,6 +38,7 @@ Controller.orderAccepted = Signal.new() -- (kind, target) used by the tutorial
 Controller.buildAccepted = Signal.new() -- (btype, id)
 Controller.trainAccepted = Signal.new() -- (kind)
 Controller.researchAccepted = Signal.new() -- (rid)
+Controller.needSelection = Signal.new() -- an order came with nothing selected
 Controller.firstOrderDone = false
 
 -- The tutorial runs its own local simulation: it installs a handler here that answers
@@ -76,14 +79,23 @@ function Controller.canCommand(): boolean
 end
 
 -- Selection ---------------------------------------------------------------------------------
+--   none  - nothing selected: taps on the ground do not move the army;
+--   all   - every squad, including ones trained later;
+--   types - one or more unit types ({ [unitType] = true }), new squads of them join;
+--   ids   - hand-picked squads (taps on squads), dead ones drop out.
+-- Cards and number keys toggle: a selected type is deselected by tapping it again, another
+-- type is added to it. ✕ / Esc clear the selection.
 
 function Controller.selectedSquads(): { any }
 	local selection = Controller.selection
 	local list = {}
+	if selection.mode == "none" then
+		return list
+	end
 	for _, squad in MatchStore.mySquads() do
 		if
 			selection.mode == "all"
-			or (selection.mode == "type" and squad.unitType == selection.unitType)
+			or (selection.mode == "types" and selection.types[squad.unitType])
 			or (selection.mode == "ids" and selection.ids[squad.id])
 		then
 			table.insert(list, squad)
@@ -92,7 +104,39 @@ function Controller.selectedSquads(): { any }
 	return list
 end
 
+function Controller.hasSelection(): boolean
+	return Controller.selection.mode ~= "none"
+end
+
+local function setSelection(selection)
+	Controller.selection = selection
+	local ids = {}
+	for _, squad in Controller.selectedSquads() do
+		ids[squad.id] = true
+	end
+	SquadView.setSelection(ids)
+	Controller.selectionChanged:fire(selection)
+end
+
+-- Keep the highlight in sync when squads spawn or fall; hand-picked squads that all fell
+-- leave nothing selected.
 local function syncSelection()
+	local selection = Controller.selection
+	if selection.mode == "ids" then
+		local alive, lost = {}, false
+		for id in selection.ids do
+			if MatchStore.squad(id) then
+				alive[id] = true
+			else
+				lost = true
+			end
+		end
+		if next(alive) == nil then
+			setSelection({ mode = "none" })
+		elseif lost then
+			setSelection({ mode = "ids", ids = alive })
+		end
+	end
 	local ids = {}
 	for _, squad in Controller.selectedSquads() do
 		ids[squad.id] = true
@@ -103,26 +147,65 @@ local function syncSelection()
 	end
 end
 
-local function setSelection(selection)
-	Controller.selection = selection
-	syncSelection()
-	Controller.selectionChanged:fire(selection)
+function Controller.clearSelection()
+	setSelection({ mode = "none" })
 end
 
 function Controller.selectAll()
 	setSelection({ mode = "all" })
 end
 
+-- Select exactly one unit type.
 function Controller.selectType(unitType: string)
-	setSelection({ mode = "type", unitType = unitType })
+	setSelection({ mode = "types", types = { [unitType] = true } })
+end
+
+-- A card or a number key: toggle. "All" switches between everything and nothing; a type is
+-- added to a type selection or removed from it; from "all" or hand-picked squads it becomes
+-- that type alone.
+function Controller.toggleCard(kind: string)
+	local selection = Controller.selection
+	if kind == "All" then
+		if selection.mode == "all" then
+			Controller.clearSelection()
+		else
+			Controller.selectAll()
+		end
+		return
+	end
+	if selection.mode == "types" then
+		local types = table.clone(selection.types)
+		types[kind] = if types[kind] then nil else true
+		if next(types) == nil then
+			Controller.clearSelection()
+		else
+			setSelection({ mode = "types", types = types })
+		end
+	else
+		Controller.selectType(kind)
+	end
 end
 
 -- A tap on one of my squads: select it alone; a second tap on the same squad selects
--- every squad of its type.
-function Controller.selectSquad(id: number)
+-- every squad of its type. `additive` (Shift on PC) adds the squad to the selection or
+-- takes it out.
+function Controller.selectSquad(id: number, additive: boolean?)
 	local selection = Controller.selection
 	local squad = MatchStore.squad(id)
 	if not squad then
+		return
+	end
+	if additive then
+		local ids = {}
+		for _, s in Controller.selectedSquads() do
+			ids[s.id] = true
+		end
+		ids[id] = if ids[id] then nil else true
+		if next(ids) == nil then
+			Controller.clearSelection()
+		else
+			setSelection({ mode = "ids", ids = ids })
+		end
 		return
 	end
 	if selection.mode == "ids" and selection.ids[id] and next(selection.ids, next(selection.ids)) == nil then
@@ -132,12 +215,28 @@ function Controller.selectSquad(id: number)
 	setSelection({ mode = "ids", ids = { [id] = true } })
 end
 
-function Controller.isTypeSelected(unitType: string?): boolean
+-- How a unit type (nil = the "All" card) is selected: "full", "partial" (some squads of it
+-- are hand-picked) or nil.
+function Controller.cardState(unitType: string?): string?
 	local selection = Controller.selection
 	if unitType == nil then
-		return selection.mode == "all"
+		return if selection.mode == "all" then "full" else nil
 	end
-	return selection.mode == "type" and selection.unitType == unitType
+	if selection.mode == "all" or (selection.mode == "types" and selection.types[unitType]) then
+		return "full"
+	end
+	if selection.mode == "ids" then
+		for _, squad in Controller.selectedSquads() do
+			if squad.unitType == unitType then
+				return "partial"
+			end
+		end
+	end
+	return nil
+end
+
+function Controller.isTypeSelected(unitType: string?): boolean
+	return Controller.cardState(unitType) == "full"
 end
 
 function Controller.selectBuilding(id: number?)
@@ -173,6 +272,8 @@ end
 local function targetName(kind: string, target): string
 	if kind == "Follow" then
 		return Lang.t("order.Follow")
+	elseif kind == "Hold" then
+		return Lang.t("order.Hold")
 	elseif kind == "ReturnBase" then
 		return Lang.t("order.ReturnBase")
 	elseif kind == "Attack" then
@@ -186,13 +287,28 @@ local function targetName(kind: string, target): string
 	return Lang.t("order.point")
 end
 
--- kind: "MoveTo" | "Follow" | "ReturnBase" | "Attack";
+-- Nothing selected and an order was asked for: say how to select (not too often) and let
+-- the HUD flash the army cards.
+local lastSelectHint = -math.huge
+local function needSelection()
+	Controller.needSelection:fire()
+	if os.clock() - lastSelectHint > 3 then
+		lastSelectHint = os.clock()
+		Controller.toast:fire(Lang.t("select.first"), "info")
+	end
+end
+
+-- kind: "MoveTo" | "Follow" | "ReturnBase" | "Attack" | "Hold";
 -- target: { targetId = beacon / "CARGO"?, x?, z?, buildingId? }
 function Controller.order(kind: string, target: { [string]: any }?)
 	if not Controller.canCommand() then
 		return
 	end
 	target = target or {}
+	if not Controller.hasSelection() then
+		needSelection()
+		return
+	end
 	local squads = Controller.selectedSquads()
 	if #squads == 0 then
 		fail("noSquads")

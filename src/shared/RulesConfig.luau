@@ -134,6 +134,8 @@ RulesConfig.counterMultiplier = 1.5
 RulesConfig.workerDamageMultiplier = 1.4 -- workers are soft targets
 RulesConfig.acquireRadius = 22 -- engage enemies this close (ranged: range + 8)
 RulesConfig.leashRadius = 45 -- holding squads do not chase further than this
+RulesConfig.retaliateTicks = 30 -- a squad remembers who hurt it for this long (3 s) ...
+RulesConfig.retaliateRadius = 48 -- ... and strikes back if the attacker is this close
 RulesConfig.repathTicks = 10
 RulesConfig.foundationHpShare = 0.15 -- a fresh foundation starts with this share of hp
 

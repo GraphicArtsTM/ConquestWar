@@ -585,6 +585,45 @@ test("orders: move to a point, ownership, bad kinds", function()
 	truthy(d < 12, "arrived near the point, distance " .. math.floor(d))
 end)
 
+test("orders: stop holds the spot; standing squads strike back, marching squads march on", function()
+	local sim = newSim(11)
+	local guard = unitsOf(sim, 1)[1]
+	local enemy = unitsOf(sim, 2)[1]
+	local function place(u, x, z)
+		u.x, u.z, u.path = x, z, {}
+		u.goalX, u.goalZ, u.arrived, u.moving = x, z, true, false
+		u.mode = "Hold"
+		u.hp = u.maxHp * 20
+	end
+	-- Stop: the squad halts where it is and stays there.
+	place(guard, 0, 0)
+	truthy(MatchSim.issueOrder(sim, 1, { guard.id }, "MoveTo", { x = -40, z = 0 }), "move")
+	stepN(sim, 8)
+	truthy(guard.x < -1, "on the way")
+	truthy(MatchSim.issueOrder(sim, 1, { guard.id }, "Hold", nil), "stop")
+	local sx, sz = guard.x, guard.z
+	stepN(sim, 30)
+	eq(guard.mode, "Hold")
+	truthy(math.abs(guard.x - sx) + math.abs(guard.z - sz) < 0.5, "stays where it stopped")
+
+	-- An archer out of the guard's sight shoots it: a standing guard strikes back.
+	place(guard, 0, 0)
+	enemy.unitType = "Ranger"
+	place(enemy, 25, 0)
+	stepN(sim, 40)
+	truthy(guard.hp < guard.maxHp * 20, "the archer hits the guard")
+	local d = math.sqrt((guard.x - enemy.x) ^ 2 + (guard.z - enemy.z) ^ 2)
+	truthy(d < 15, "the guard closed in on the archer, distance " .. math.floor(d))
+
+	-- A squad on the march does not turn back: a move order gets it out of fire.
+	place(guard, 0, 0)
+	place(enemy, 25, 0)
+	stepN(sim, 5)
+	truthy(MatchSim.issueOrder(sim, 1, { guard.id }, "MoveTo", { x = -45, z = 0 }), "retreat")
+	stepN(sim, 80)
+	truthy(guard.x < -25, "the guard got away, x = " .. math.floor(guard.x))
+end)
+
 -- Ranking and network ------------------------------------------------------------------------------
 
 test("ranking: survivors first, the eliminated by survival time", function()
