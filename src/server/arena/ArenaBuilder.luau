@@ -1,6 +1,7 @@
 --!nonstrict
--- Builds the fixed part of the arena with simple parts: ground, beacons, the center
--- crystal, boundary walls and the lobby platform. Forests, rocks, ponds, mines and all
+-- Builds the fixed part of the arena with simple parts: a safety ground plate (the
+-- clients cover it with terrain), beacons, the center crystal, invisible boundary walls
+-- and the lobby platform. Forests, rocks, ponds, mines and all
 -- buildings change every match: the clients draw them from the match seed (WorldView,
 -- BuildingView), so the server builds them never.
 
@@ -177,14 +178,6 @@ local function buildBoundary(arena: Folder)
 	for i, entry in sides do
 		local pos, size = entry[1], entry[2]
 		part({
-			Name = "Fence" .. i,
-			Size = Vector3.new(size.X, 3, size.Z),
-			CFrame = CFrame.new(pos + Vector3.new(0, 1.5, 0)),
-			Color = COLORS.wood,
-			Material = Enum.Material.WoodPlanks,
-			Parent = boundary,
-		})
-		part({
 			Name = "Wall" .. i,
 			Size = Vector3.new(size.X, 40, size.Z),
 			CFrame = CFrame.new(pos + Vector3.new(0, 20, 0)),
@@ -232,19 +225,43 @@ local function buildLobby(): SpawnLocation
 	return spawn
 end
 
+-- Warm afternoon light: long soft shadows that model the trees, a light haze that gives
+-- the mountains depth, gentle grading. (Lighting.Technology is set in Studio: Future or
+-- ShadowMap, see README.)
 local function setupLighting()
-	Lighting.ClockTime = 14.5
-	Lighting.Brightness = 2.2
-	Lighting.OutdoorAmbient = Color3.fromRGB(150, 150, 150)
-	Lighting.Ambient = Color3.fromRGB(90, 90, 90)
+	Lighting.ClockTime = 15.2
+	Lighting.GeographicLatitude = 35
+	Lighting.Brightness = 2.6
+	Lighting.OutdoorAmbient = Color3.fromRGB(128, 132, 140)
+	Lighting.Ambient = Color3.fromRGB(70, 72, 80)
+	Lighting.EnvironmentDiffuseScale = 0.6
+	Lighting.EnvironmentSpecularScale = 0.3
+	Lighting.ShadowSoftness = 0.35
 	Lighting.GlobalShadows = true
-	if not Lighting:FindFirstChildOfClass("Atmosphere") then
-		local atmosphere = Instance.new("Atmosphere")
-		atmosphere.Density = 0.25
-		atmosphere.Haze = 0.6
-		atmosphere.Color = Color3.fromRGB(200, 215, 230)
-		atmosphere.Parent = Lighting
+	local function effect(className: string, props: { [string]: any })
+		local existing = Lighting:FindFirstChildOfClass(className)
+		local instance = existing or Instance.new(className)
+		for key, value in props do
+			instance[key] = value
+		end
+		instance.Parent = Lighting
 	end
+	effect("Atmosphere", {
+		Density = 0.28,
+		Offset = 0.1,
+		Haze = 1.2,
+		Glare = 0.2,
+		Color = Color3.fromRGB(206, 218, 230),
+		Decay = Color3.fromRGB(110, 120, 140),
+	})
+	effect("ColorCorrectionEffect", {
+		Brightness = 0.02,
+		Contrast = 0.08,
+		Saturation = 0.06,
+		TintColor = Color3.fromRGB(255, 250, 240),
+	})
+	effect("BloomEffect", { Intensity = 0.35, Size = 24, Threshold = 1.6 })
+	effect("SunRaysEffect", { Intensity = 0.04, Spread = 0.6 })
 end
 
 function ArenaBuilder.build(): Folder

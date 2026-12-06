@@ -1,8 +1,14 @@
 --!nonstrict
--- Draws the generated terrain of the current match: forests (one tree per cell), rocks,
--- ponds and gold mines with their remaining gold. The world comes from the match seed
--- (Shared/Sim/WorldGen), so nothing of it travels over the network; cut trees arrive as
--- events and fall over here. Trees are created over several frames to avoid a hitch.
+-- Draws the generated world of the current match. The ground, water, roads and rocks are
+-- Roblox Terrain (TerrainView); this module adds what stands on it:
+--   * forests, one tree per cell, in three species that grow in stands (oak, fir, birch),
+--     with a few warm autumn clusters as colour accents;
+--   * gold mines: rocky mound, timber entrance, ore and a cart, with the gold left;
+--   * a skirt of trees outside the arena wall;
+--   * invisible walls where water and rock block the commander (merged into rows).
+-- Inner forest trees have no trunk (it is hidden under the canopy anyway) and cast no
+-- shadow; a trunk is added when a neighbour is cut and the tree becomes an edge tree.
+-- Everything comes from the match seed; cut trees arrive as events and fall over here.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,27 +23,64 @@ local Ui = require(Common:WaitForChild("Ui"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local DecorView = require(script.Parent.DecorView)
+local TerrainView = require(script.Parent.TerrainView)
 
 local WorldView = {}
 
 local CELL = MapConfig.cellSize
+local W = MapConfig.gridSize
+local HALF = MapConfig.halfSize
+local FLAT = CFrame.Angles(0, 0, math.rad(90)) -- a Cylinder standing upright
+
 local folder: Folder? = nil
+local currentWorld = nil
 local treeParts: { [number]: { BasePart } } = {}
+local treeTrunk: { [number]: boolean } = {}
+local treeFolder: Folder? = nil
 local falling: { { parts: { BasePart }, t: number, base: { CFrame }, dir: Vector3 } } = {}
 local mineVisuals: { [number]: any } = {}
 local buildToken = 0
 
-local LEAVES = {
-	Color3.fromRGB(62, 124, 64),
-	Color3.fromRGB(74, 140, 70),
-	Color3.fromRGB(52, 110, 58),
-	Color3.fromRGB(88, 150, 78),
+local OAK = {
+	Color3.fromRGB(70, 122, 58),
+	Color3.fromRGB(80, 132, 62),
+	Color3.fromRGB(62, 112, 54),
 }
+local FIR = {
+	Color3.fromRGB(44, 92, 66),
+	Color3.fromRGB(52, 100, 70),
+}
+local BIRCH = {
+	Color3.fromRGB(132, 166, 74),
+	Color3.fromRGB(146, 176, 82),
+}
+local AUTUMN = {
+	Color3.fromRGB(204, 128, 52),
+	Color3.fromRGB(214, 160, 60),
+	Color3.fromRGB(184, 92, 46),
+}
+local BARK = Color3.fromRGB(96, 70, 48)
 
 local function rand(i: number, salt: number): number
 	-- Small deterministic hash -> [0, 1) for visual variety per cell.
 	local x = math.sin(i * 12.9898 + salt * 78.233) * 43758.5453
 	return x - math.floor(x)
+end
+
+-- Smooth noise on a coarse lattice: species and colours come in stands, not per cell.
+local function noise(cx: number, cz: number, scale: number, salt: number): number
+	local gx, gz = cx / scale, cz / scale
+	local x0, z0 = math.floor(gx), math.floor(gz)
+	local fx, fz = gx - x0, gz - z0
+	fx, fz = fx * fx * (3 - 2 * fx), fz * fz * (3 - 2 * fz)
+	local function at(x: number, z: number): number
+		return rand(x * 157 + z * 311, salt)
+	end
+	local a, b = at(x0, z0), at(x0 + 1, z0)
+	local c, d = at(x0, z0 + 1), at(x0 + 1, z0 + 1)
+	local top = a + (b - a) * fx
+	local bottom = c + (d - c) * fx
+	return top + (bottom - top) * fz
 end
 
 local function newPart(props): Part
@@ -47,171 +90,210 @@ local function newPart(props): Part
 	p.BottomSurface = Enum.SurfaceType.Smooth
 	p.CanQuery = false
 	p.CanTouch = false
+	p.CastShadow = false
 	for key, value in props do
 		p[key] = value
 	end
 	return p
 end
 
-local BIRCH_LEAVES = {
-	Color3.fromRGB(132, 176, 78),
-	Color3.fromRGB(150, 186, 88),
-}
-local PINE = {
-	Color3.fromRGB(42, 94, 62),
-	Color3.fromRGB(50, 104, 70),
-	Color3.fromRGB(36, 84, 56),
-}
-local AUTUMN = {
-	Color3.fromRGB(210, 132, 54),
-	Color3.fromRGB(196, 92, 48),
-	Color3.fromRGB(226, 176, 64),
-}
+local function isTree(world, cx: number, cz: number): boolean
+	if cx < 0 or cz < 0 or cx >= W or cz >= W then
+		return true
+	end
+	return world.terrain[MapConfig.index(cx, cz)] == 1
+end
 
--- Species come in stands: the same kind over a few neighbouring cells.
-local function species(cx: number, cz: number): string
-	local region = (cx // 6) * 131 + (cz // 6)
-	local r = rand(region, 4)
-	if r < 0.32 then
-		return "Pine"
-	elseif r < 0.44 then
+local function isEdge(world, cx: number, cz: number): boolean
+	return not (
+		isTree(world, cx + 1, cz)
+		and isTree(world, cx - 1, cz)
+		and isTree(world, cx, cz + 1)
+		and isTree(world, cx, cz - 1)
+	)
+end
+
+local function species(cx: number, cz: number, edge: boolean): string
+	local fromWall = math.min(cx, cz, W - 1 - cx, W - 1 - cz)
+	if fromWall < 4 or noise(cx, cz, 12, 5) < 0.36 then
+		return "Fir"
+	elseif edge and noise(cx, cz, 7, 6) > 0.66 then
 		return "Birch"
 	end
 	return "Oak"
 end
 
-local function makePine(parent: Instance, i: number, x: number, z: number): { BasePart }
-	local r1, r2, r3 = rand(i, 1), rand(i, 2), rand(i, 3)
-	local ox, oz = (r1 - 0.5) * 1.4, (r2 - 0.5) * 1.4
-	local trunkH = 1.8 + r3
-	local trunk = newPart({
+local function pick(list: { Color3 }, r: number): Color3
+	return list[1 + math.floor(r * #list) % #list]
+end
+
+local function trunk(parent: Instance, x: number, z: number, height: number, width: number, color: Color3): Part
+	return newPart({
 		Name = "Trunk",
-		Size = Vector3.new(0.8, trunkH, 0.8),
-		CFrame = CFrame.new(x + ox, trunkH / 2, z + oz),
-		Color = Color3.fromRGB(92, 64, 42),
+		Size = Vector3.new(width, height, width),
+		CFrame = CFrame.new(x, height / 2, z),
+		Color = color,
 		Material = Enum.Material.Wood,
-		CastShadow = false,
 		Parent = parent,
 	})
-	local parts = { trunk }
-	local width = 4.6 + r1 * 1.4
-	local y = trunkH
-	local color = PINE[1 + math.floor(r2 * #PINE) % #PINE]
-	for k = 0, 1 do
-		local w = width * (1 - k * 0.42)
-		local h = 2.8 - k * 0.4 + r3 * 0.8
+end
+
+-- One tree; `y` lifts it onto hills outside the arena.
+local function makeTree(parent: Instance, i: number, x: number, z: number, kind: string, edge: boolean, y: number)
+	local r1, r2, r3 = rand(i, 1), rand(i, 2), rand(i, 3)
+	x += (r1 - 0.5) * 1.2
+	z += (r2 - 0.5) * 1.2
+	local parts = {}
+	local cx, cz = MapConfig.cellOf(x, z)
+	if kind == "Fir" then
+		local h = 1.6 + r3 * 0.8
+		if edge then
+			table.insert(parts, trunk(parent, x, z, h + 1, 0.8, BARK))
+		end
+		local color = pick(FIR, r2)
+		local width = 5.4 + r1 * 1.2
+		local level = h
+		for k = 0, 2 do
+			local d = width * (1 - k * 0.3)
+			local tier = 1.9 - k * 0.2
+			table.insert(
+				parts,
+				newPart({
+					Name = "Tier",
+					Shape = Enum.PartType.Cylinder,
+					Size = Vector3.new(tier, d, d),
+					CFrame = CFrame.new(x, level + tier / 2, z) * FLAT,
+					Color = color,
+					Material = Enum.Material.Grass,
+					CanCollide = false,
+					CastShadow = edge,
+					Parent = parent,
+				})
+			)
+			level += tier * 0.85
+		end
+	elseif kind == "Birch" then
+		local h = 3.2 + r3 * 1.2
+		table.insert(parts, trunk(parent, x, z, h + 0.6, 0.55, Color3.fromRGB(214, 208, 192)))
+		local s = 3.6 + r1 * 1.2
 		table.insert(
 			parts,
 			newPart({
-				Name = "Tier",
-				Size = Vector3.new(w, h, w),
-				CFrame = CFrame.new(x + ox, y + h / 2, z + oz) * CFrame.Angles(0, math.rad(45 * k + r1 * 30), 0),
-				Color = color,
+				Name = "Crown",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(s, s, s),
+				CFrame = CFrame.new(x, h + s * 0.42, z),
+				Color = pick(BIRCH, r2),
 				Material = Enum.Material.Grass,
 				CanCollide = false,
+				CastShadow = true,
 				Parent = parent,
 			})
 		)
-		y += h * 0.8
+	else
+		local h = 2.4 + r3 * 1.0
+		if edge then
+			table.insert(parts, trunk(parent, x, z, h + 0.6, 0.9, BARK))
+		end
+		local s = 5.2 + r1 * 1.4
+		local autumn = noise(cx, cz, 10, 8) > 0.8 and r3 > 0.35
+		table.insert(
+			parts,
+			newPart({
+				Name = "Crown",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(s, s, s),
+				CFrame = CFrame.new(x, h + s * 0.4, z),
+				Color = if autumn then pick(AUTUMN, r2) else pick(OAK, r2),
+				Material = Enum.Material.Grass,
+				CanCollide = false,
+				CastShadow = edge,
+				Parent = parent,
+			})
+		)
+	end
+	if y ~= 0 then
+		for _, p in parts do
+			p.CFrame += Vector3.new(0, y, 0)
+		end
 	end
 	return parts
 end
 
-local function makeBirch(parent: Instance, i: number, x: number, z: number): { BasePart }
-	local r1, r2, r3 = rand(i, 1), rand(i, 2), rand(i, 3)
-	local ox, oz = (r1 - 0.5) * 1.4, (r2 - 0.5) * 1.4
-	local height = 3.4 + r3 * 1.6
-	local trunk = newPart({
-		Name = "Trunk",
-		Size = Vector3.new(0.6, height, 0.6),
-		CFrame = CFrame.new(x + ox, height / 2, z + oz),
-		Color = Color3.fromRGB(226, 222, 210),
-		Material = Enum.Material.SmoothPlastic,
-		CastShadow = false,
-		Parent = parent,
-	})
-	local s = 3.4 + r1 * 1.6
-	local crown = newPart({
-		Name = "Crown",
-		Shape = Enum.PartType.Ball,
-		Size = Vector3.new(s, s * 1.4, s),
-		CFrame = CFrame.new(x + ox, height + s * 0.45, z + oz),
-		Color = BIRCH_LEAVES[1 + math.floor(r2 * #BIRCH_LEAVES) % #BIRCH_LEAVES],
-		Material = Enum.Material.Grass,
-		CanCollide = false,
-		Parent = parent,
-	})
-	return { trunk, crown }
-end
-
-local function makeTree(parent: Instance, i: number, x: number, z: number): { BasePart }
-	local cx, cz = MapConfig.cellOfIndex(i)
-	local kind = species(cx, cz)
-	if kind == "Pine" then
-		return makePine(parent, i, x, z)
-	elseif kind == "Birch" then
-		return makeBirch(parent, i, x, z)
+local function addTrunk(i: number)
+	local parts = treeParts[i]
+	if not parts or treeTrunk[i] or not treeFolder then
+		return
 	end
-	local r1, r2, r3 = rand(i, 1), rand(i, 2), rand(i, 3)
-	local ox, oz = (r1 - 0.5) * 1.4, (r2 - 0.5) * 1.4
-	local height = 2.6 + r3 * 1.4
-	local trunk = newPart({
-		Name = "Trunk",
-		Size = Vector3.new(0.9, height, 0.9),
-		CFrame = CFrame.new(x + ox, height / 2, z + oz),
-		Color = Color3.fromRGB(104, 74, 48),
-		Material = Enum.Material.Wood,
-		CastShadow = false,
-		Parent = parent,
-	})
-	local crownSize = 4.6 + r1 * 2.2
-	local crown = newPart({
-		Name = "Crown",
-		Shape = Enum.PartType.Ball,
-		Size = Vector3.new(crownSize, crownSize * (1.05 + r2 * 0.35), crownSize),
-		CFrame = CFrame.new(x + ox, height + crownSize * 0.42, z + oz),
-		Color = if rand(i, 8) > 0.93
-			then AUTUMN[1 + math.floor(r2 * #AUTUMN) % #AUTUMN]
-			else LEAVES[1 + math.floor(r3 * #LEAVES) % #LEAVES],
-		Material = Enum.Material.Grass,
-		CanCollide = false,
-		Parent = parent,
-	})
-	return { trunk, crown }
+	local top = parts[1]
+	local foot = top.Position
+	local t = trunk(treeFolder, foot.X, foot.Z, math.max(1.5, top.Position.Y - top.Size.Y * 0.3), 0.85, BARK)
+	table.insert(parts, 1, t)
+	treeTrunk[i] = true
 end
 
+-- Gold mine: rocky mound (terrain), a timber entrance facing the open side, ore and a cart.
 local function makeMine(parent: Instance, mine)
 	local model = Instance.new("Model")
 	model.Name = "Mine" .. mine.id
 	model.Parent = parent
-	local span = mine.size * CELL
-	newPart({
-		Name = "Rock",
-		Size = Vector3.new(span - 1, 5, span - 1),
-		CFrame = CFrame.new(mine.x, 2.5, mine.z) * CFrame.Angles(0, math.rad(12), 0),
-		Color = Color3.fromRGB(118, 110, 104),
-		Material = Enum.Material.Slate,
-		Parent = model,
-	})
-	local nuggets = {}
-	for k = 1, 4 do
-		local angle = k * 1.7
-		local nugget = newPart({
-			Name = "Gold",
-			Size = Vector3.new(2.2, 1.6, 2.2),
-			CFrame = CFrame.new(mine.x + math.cos(angle) * 3, 5.4, mine.z + math.sin(angle) * 3)
-				* CFrame.Angles(angle, angle * 0.5, 0),
-			Color = Color3.fromRGB(246, 200, 64),
-			Material = Enum.Material.Foil,
+	local yaw = math.atan2(mine.x, mine.z) -- the entrance (local -Z) looks towards the center
+	local base = CFrame.new(mine.x, 0, mine.z) * CFrame.Angles(0, yaw, 0)
+	local timber = Color3.fromRGB(110, 78, 50)
+	local function part(name, size, offset, color, material, shape)
+		return newPart({
+			Name = name,
+			Size = size,
+			CFrame = base * offset,
+			Color = color,
+			Material = material,
+			Shape = shape or Enum.PartType.Block,
 			CanCollide = false,
 			Parent = model,
 		})
-		table.insert(nuggets, nugget)
+	end
+	part(
+		"Opening",
+		Vector3.new(3.4, 3.4, 0.4),
+		CFrame.new(0, 2.4, -3.2),
+		Color3.fromRGB(28, 24, 22),
+		Enum.Material.Slate
+	)
+	part("PostL", Vector3.new(0.6, 4.4, 0.6), CFrame.new(-2, 2.2, -3.5), timber, Enum.Material.Wood)
+	part("PostR", Vector3.new(0.6, 4.4, 0.6), CFrame.new(2, 2.2, -3.5), timber, Enum.Material.Wood)
+	part("Beam", Vector3.new(5, 0.6, 0.8), CFrame.new(0, 4.5, -3.5), timber, Enum.Material.Wood)
+	part("Rails", Vector3.new(1.8, 0.15, 5), CFrame.new(0, 0.1, -6), Color3.fromRGB(90, 84, 78), Enum.Material.Metal)
+	part("Cart", Vector3.new(2, 1.2, 2.4), CFrame.new(0, 0.9, -6.6), timber, Enum.Material.WoodPlanks)
+	local nuggets = {}
+	table.insert(
+		nuggets,
+		part(
+			"CartGold",
+			Vector3.new(1.6, 0.6, 2),
+			CFrame.new(0, 1.7, -6.6),
+			Color3.fromRGB(240, 196, 70),
+			Enum.Material.Foil
+		)
+	)
+	for k = 1, 5 do
+		local a = k * 1.25 + 0.4
+		local s = 1.2 + rand(mine.id + k, 4) * 0.8
+		table.insert(
+			nuggets,
+			part(
+				"Gold",
+				Vector3.new(s, s * 0.7, s),
+				CFrame.new(math.cos(a) * 3.4, 2.6 + rand(k, 5) * 1.2, 1 + math.sin(a) * 2.6)
+					* CFrame.Angles(a, a * 0.5, 0),
+				Color3.fromRGB(246, 200, 64),
+				Enum.Material.Foil
+			)
+		)
 	end
 	local anchor = newPart({
 		Name = "Anchor",
 		Size = Vector3.new(0.2, 0.2, 0.2),
-		CFrame = CFrame.new(mine.x, 9, mine.z),
+		CFrame = CFrame.new(mine.x, 10, mine.z),
 		Transparency = 1,
 		CanCollide = false,
 		Parent = model,
@@ -239,6 +321,60 @@ local function makeMine(parent: Instance, mine)
 	mineVisuals[mine.id] = { nuggets = nuggets, label = label, billboard = billboard, last = -1 }
 end
 
+-- Invisible walls over water and rock, merged into runs along each row.
+local function buildWalls(parent: Instance, world)
+	local walls = Instance.new("Folder")
+	walls.Name = "Walls"
+	walls.Parent = parent
+	for cz = 0, W - 1 do
+		local start = nil
+		for cx = 0, W do
+			local t = if cx < W then world.terrain[MapConfig.index(cx, cz)] else 0
+			local blocked = t == 2 or t == 3
+			if blocked and not start then
+				start = cx
+			elseif not blocked and start then
+				local x0 = -HALF + start * CELL
+				local x1 = -HALF + cx * CELL
+				local _, z = MapConfig.cellCenter(0, cz)
+				newPart({
+					Name = "Wall",
+					Size = Vector3.new(x1 - x0, 8, CELL),
+					CFrame = CFrame.new((x0 + x1) / 2, 4, z),
+					Transparency = 1,
+					Parent = walls,
+				})
+				start = nil
+			end
+		end
+	end
+end
+
+-- Trees on the hills outside the arena wall, standing on the terrain.
+local function buildSkirt(parent: Instance)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { Workspace.Terrain }
+	local lobby = MapConfig.lobby
+	local made = 0
+	for k = 0, 259 do
+		local a = rand(k, 51) * math.pi * 2
+		local dx, dz = math.cos(a), math.sin(a)
+		local square = 1 / math.max(math.abs(dx), math.abs(dz))
+		local dist = HALF + 8 + rand(k, 52) * 70
+		local x, z = dx * square * dist, dz * square * dist
+		if not (math.abs(x - lobby.x) < 80 and math.abs(z - lobby.z) < 70) then
+			local hit = Workspace:Raycast(Vector3.new(x, 200, z), Vector3.new(0, -260, 0), params)
+			local y = if hit then hit.Position.Y else 0
+			if not hit or hit.Material == Enum.Material.Grass or hit.Material == Enum.Material.LeafyGrass then
+				makeTree(parent, 100000 + k, x, z, if rand(k, 53) < 0.6 then "Fir" else "Oak", true, y)
+				made += 1
+			end
+		end
+	end
+	return made
+end
+
 local function clear()
 	buildToken += 1
 	if folder then
@@ -249,12 +385,16 @@ local function clear()
 	end
 	mineVisuals = {}
 	treeParts = {}
+	treeTrunk = {}
+	treeFolder = nil
 	falling = {}
 	folder = nil
 end
 
 function WorldView.rebuild(world)
 	clear()
+	currentWorld = world
+	TerrainView.build(world)
 	local root = Instance.new("Folder")
 	root.Name = "FB_World"
 	root.Parent = Workspace
@@ -263,65 +403,36 @@ function WorldView.rebuild(world)
 	for _, mine in world.mines do
 		makeMine(root, mine)
 	end
-	-- Rocks and water are few: build at once. Trees in batches.
+	buildWalls(root, world)
 	local trees = Instance.new("Folder")
 	trees.Name = "Trees"
 	trees.Parent = root
-	local n = world.w * world.w
-	for i = 1, n do
-		local t = world.terrain[i]
-		if t == 2 or t == 3 then
-			local cx, cz = MapConfig.cellOfIndex(i)
-			local x, z = MapConfig.cellCenter(cx, cz)
-			if t == 2 then
-				local h = 3 + rand(i, 5) * 5
-				newPart({
-					Name = "Rock",
-					Size = Vector3.new(CELL + 0.6, h, CELL + 0.6),
-					CFrame = CFrame.new(x, h / 2 - 0.5, z) * CFrame.Angles(0, rand(i, 6) * 0.6, 0),
-					Color = Color3.fromRGB(128 + rand(i, 7) * 20, 124, 118),
-					Material = Enum.Material.Slate,
-					Parent = root,
-				})
-			else
-				newPart({
-					Name = "Water",
-					Size = Vector3.new(CELL, 0.3, CELL),
-					CFrame = CFrame.new(x, 0.12, z),
-					Color = Color3.fromRGB(64, 130, 190),
-					Material = Enum.Material.Glass,
-					Transparency = 0.15,
-					CanCollide = false,
-					CastShadow = false,
-					Parent = root,
-				})
-				newPart({
-					Name = "WaterWall",
-					Size = Vector3.new(CELL, 6, CELL),
-					CFrame = CFrame.new(x, 3, z),
-					Transparency = 1,
-					CastShadow = false,
-					Parent = root,
-				})
-			end
-		end
-	end
+	treeFolder = trees
 	task.spawn(function()
 		local made = 0
-		for i = 1, n do
+		for i = 1, W * W do
 			if token ~= buildToken then
 				return
 			end
 			if world.terrain[i] == 1 and not treeParts[i] then
 				local cx, cz = MapConfig.cellOfIndex(i)
 				local x, z = MapConfig.cellCenter(cx, cz)
-				treeParts[i] = makeTree(trees, i, x, z)
+				local edge = isEdge(world, cx, cz)
+				treeParts[i] = makeTree(trees, i, x, z, species(cx, cz, edge), edge, 0)
+				treeTrunk[i] = edge
 				made += 1
-				if made % 350 == 0 then
+				if made % 400 == 0 then
 					RunService.Heartbeat:Wait()
 				end
 			end
 		end
+		if token ~= buildToken then
+			return
+		end
+		local skirt = Instance.new("Folder")
+		skirt.Name = "Skirt"
+		skirt.Parent = root
+		buildSkirt(skirt)
 		DecorView.build(root, world, function()
 			return token == buildToken
 		end)
@@ -343,6 +454,16 @@ function WorldView.cutTrees(cells: { number })
 			end
 			table.insert(falling, { parts = parts, t = 0, base = base, dir = dir.Unit })
 		end
+		-- Neighbours become edge trees: give them a trunk.
+		if currentWorld then
+			local cx, cz = MapConfig.cellOfIndex(i)
+			for _, d in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
+				local nx, nz = cx + d[1], cz + d[2]
+				if MapConfig.inGrid(nx, nz) then
+					addTrunk(MapConfig.index(nx, nz))
+				end
+			end
+		end
 	end
 end
 
@@ -359,15 +480,15 @@ function WorldView.update(dt: number)
 			end
 			table.remove(falling, k)
 		else
-			-- Tip over around the trunk's foot, then sink.
+			-- Tip over around the foot, then sink.
 			local angle = math.min(f.t / 0.6, 1) * math.rad(85)
 			local sink = math.max(0, f.t - 0.7) * 6
 			local axis = Vector3.new(f.dir.Z, 0, -f.dir.X)
+			local rot = CFrame.fromAxisAngle(axis, angle)
+			local foot = Vector3.new(f.base[1].Position.X, 0, f.base[1].Position.Z)
 			for i, part in f.parts do
-				local foot = Vector3.new(f.base[1].Position.X, 0, f.base[1].Position.Z)
 				local rel = f.base[i].Position - foot
-				local rot = CFrame.fromAxisAngle(axis, angle)
-				part.CFrame = CFrame.new(foot + rot * rel - Vector3.new(0, sink, 0)) * rot
+				part.CFrame = CFrame.new(foot + rot * rel - Vector3.new(0, sink, 0)) * rot * f.base[i].Rotation
 			end
 		end
 	end
@@ -375,7 +496,7 @@ function WorldView.update(dt: number)
 		local gold = MatchStore.mineGold(id)
 		if gold and gold ~= visual.last then
 			visual.last = gold
-			visual.label.Text = if gold > 0 then "⛏ " .. gold else "⛏ 0"
+			visual.label.Text = "⛏ " .. math.max(0, gold)
 			for _, nugget in visual.nuggets do
 				nugget.Transparency = if gold > 0 then 0 else 1
 			end
@@ -385,6 +506,7 @@ function WorldView.update(dt: number)
 end
 
 function WorldView.start()
+	task.defer(TerrainView.prepare)
 	MatchStore.worldChanged:connect(WorldView.rebuild)
 	MatchStore.treesCut:connect(WorldView.cutTrees)
 end

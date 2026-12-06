@@ -171,6 +171,24 @@ test("world: creeks make water, every gold mine can be reached from a camp", fun
 	end
 end)
 
+test("world: bridges stand on roads over creeks, ruins in clearings", function()
+	for _, seed in { 5, 64, 2024 } do
+		local world = WorldGen.generate(seed)
+		local layout = WorldGen.layout(seed)
+		local crossings = WorldGen.crossings(layout)
+		truthy(#crossings >= 4 and #crossings % 4 == 0, string.format("seed %d: %d bridges", seed, #crossings))
+		for _, b in crossings do
+			local cx, cz = MapConfig.cellOf(b.x, b.z)
+			eq(world.terrain[MapConfig.index(cx, cz)], 0, "a bridge carries a walkable road")
+		end
+		eq(#layout.landmarks, 4, "one ruin per sector")
+		for _, lm in layout.landmarks do
+			local cx, cz = MapConfig.cellOf(lm.x, lm.z)
+			eq(world.terrain[MapConfig.index(cx, cz)], 0, "a ruin stands in a clearing")
+		end
+	end
+end)
+
 test("world: every camp reaches the center and every other camp", function()
 	for _, seed in { 3, 42, 999 } do
 		local world = WorldGen.generate(seed)

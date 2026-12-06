@@ -5,11 +5,10 @@
 --   * a clearing around the Town Hall with a gold mine, ringed by forest;
 --   * three exits (paths) through the ring: to the center and to both side beacons;
 --   * contested expansion mines in the corners next to the side beacons;
---   * a creek between each camp and the center, crossable only at fords (where roads
---     cross it) or after a detour;
+--   * a creek between each camp and the center, crossed by bridges where roads meet it;
 --   * a rich gold vein in the open field, far from home: worth a Storehouse;
---   * random groves, forest tongues, rock outcrops and a pond between camps; forest along
---     the edges.
+--   * an old ruin, groves, forest tongues, rock outcrops and a pond placed off the roads;
+--     a ring road around the center plaza; forest along the edges.
 -- Cut trees open new passages during the match.
 
 local Types = require("../Types")
@@ -25,7 +24,7 @@ local W = MapConfig.gridSize
 local HALF = MapConfig.halfSize
 
 export type Circle = { x: number, z: number, r: number }
-export type Path = { pts: { { x: number, z: number } }, width: number }
+export type Path = { pts: { { x: number, z: number } }, width: number, kind: string? }
 
 local function rotateCircle(c: Circle, k: number): Circle
 	local x, z = MapConfig.rotate(c.x, c.z, k)
@@ -38,7 +37,7 @@ local function rotatePath(p: Path, k: number): Path
 		local x, z = MapConfig.rotate(pt.x, pt.z, k)
 		table.insert(pts, { x = x, z = z })
 	end
-	return { pts = pts, width = p.width }
+	return { pts = pts, width = p.width, kind = p.kind }
 end
 
 local function segmentDistance(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number
@@ -85,6 +84,8 @@ local function inNorth(x: number, z: number): boolean
 	return z < 0 and x >= z and x < -z
 end
 
+export type Landmark = { x: number, z: number, yaw: number, kind: string }
+
 export type Layout = {
 	clear: { Circle },
 	paths: { Path },
@@ -96,9 +97,64 @@ export type Layout = {
 	ringThickness: number,
 	edgeBand: number,
 	mines: { { cx: number, cz: number, expansion: boolean, gold: number } },
+	landmarks: { Landmark },
 }
 
+-- Chaikin corner cutting: straight polylines become smooth curves (ends stay put).
+local function smooth(pts: { { x: number, z: number } }, rounds: number): { { x: number, z: number } }
+	for _ = 1, rounds do
+		if #pts < 3 then
+			return pts
+		end
+		local out = { pts[1] }
+		for i = 1, #pts - 1 do
+			local a, b = pts[i], pts[i + 1]
+			if i > 1 then
+				table.insert(out, { x = a.x * 0.75 + b.x * 0.25, z = a.z * 0.75 + b.z * 0.25 })
+			end
+			if i < #pts - 1 then
+				table.insert(out, { x = a.x * 0.25 + b.x * 0.75, z = a.z * 0.25 + b.z * 0.75 })
+			end
+		end
+		table.insert(out, pts[#pts])
+		pts = out
+	end
+	return pts
+end
+
+local function distanceToPaths(paths: { Path }, x: number, z: number): number
+	local best = math.huge
+	for _, p in paths do
+		local pts = p.pts
+		for i = 1, #pts - 1 do
+			local a, b = pts[i], pts[i + 1]
+			best = math.min(best, segmentDistance(x, z, a.x, a.z, b.x, b.z) - p.width)
+		end
+	end
+	return best
+end
+
+local function insideCircles(list: { Circle }, x: number, z: number, margin: number): boolean
+	for _, c in list do
+		if (x - c.x) ^ 2 + (z - c.z) ^ 2 <= (c.r + margin) ^ 2 then
+			return true
+		end
+	end
+	return false
+end
+
 -- Global (all four rotations) feature lists for a seed.
+--
+-- Level design of one sector (the northern one; the others are rotations):
+--   * the camp sits in a clearing ringed by forest; three roads leave it: the main road to
+--     the center and two side roads to the neighbouring side beacons;
+--   * a creek runs across the field between the camp and the center; the main road and the
+--     flank trails cross it on bridges, elsewhere it has to be walked around;
+--   * side beacons lie on the diagonals; a trail leads from each to its corner gold mine and
+--     another to the ring road around the center plaza;
+--   * the open field holds a rich gold vein on one side of the main road and an old ruin on
+--     the other; groves and rock outcrops are placed off the roads so they frame them;
+--   * dense forest along the arena edge, mountains beyond it (client terrain).
 function WorldGen.layout(seed: number): Layout
 	local rng = Rng.new(seed * 7919 + 13)
 	local function range(lo: number, hi: number): number
@@ -106,13 +162,7 @@ function WorldGen.layout(seed: number): Layout
 	end
 	local th = MapConfig.townHallCell
 	local tx, tz = MapConfig.rectCenter(th.cx, th.cz, MapConfig.townHallSize)
-
-	local clear: { Circle } = {}
-	local paths: { Path } = {}
-	local groves: { Circle } = {}
-	local rocks: { Circle } = {}
-	local ponds: { Circle } = {}
-	local streams: { Path } = {}
+	local ringRoad = MapConfig.centerRadius + 24
 
 	-- Canonical features of the northern quarter --------------------------------------
 	local baseMine = { cx = 54, cz = 7, expansion = false, gold = RulesConfig.mineGold }
@@ -120,12 +170,13 @@ function WorldGen.layout(seed: number): Layout
 	local bmx, bmz = MapConfig.rectCenter(baseMine.cx, baseMine.cz, 3)
 	local emx, emz = MapConfig.rectCenter(expMine.cx, expMine.cz, 3)
 	local ne = MapConfig.node("O_NE")
-	-- The rich vein: left or right of the front road, just outside the forest ring.
+	-- The rich vein on one side of the main road, the ruin on the other.
 	local veinSide = if rng:nextFloat() < 0.5 then -1 else 1
 	local vx, vz = veinSide * range(46, 58), range(-120, -110)
 	local veinCx, veinCz = MapConfig.cellOf(vx, vz)
 	local veinMine = { cx = veinCx - 1, cz = veinCz - 1, expansion = false, gold = RulesConfig.veinGold }
 	local vmx, vmz = MapConfig.rectCenter(veinMine.cx, veinMine.cz, 3)
+	local ruin = { x = -veinSide * range(58, 70), z = range(-140, -128), yaw = range(0, math.pi), kind = "Ruin" }
 
 	local cClear: { Circle } = {
 		{ x = tx, z = tz, r = 44 },
@@ -133,93 +184,155 @@ function WorldGen.layout(seed: number): Layout
 		{ x = emx, z = emz, r = 16 },
 		{ x = ne.x, z = ne.z, r = MapConfig.sideBeaconRadius + 10 },
 		{ x = vmx, z = vmz, r = 11 },
+		{ x = ruin.x, z = ruin.z, r = 10 },
 	}
-	local wiggle = range(-26, 26)
+	local wiggle = range(-18, 18)
+	local diag = math.sqrt(0.5) * ringRoad
 	local cPaths: { Path } = {
-		-- front exit to the center
+		-- main road: camp to the center plaza
 		{
-			pts = { { x = tx, z = tz + 20 }, { x = tx + wiggle, z = -105 }, { x = 0, z = -30 } },
-			width = range(7, 9),
+			pts = smooth({ { x = tx, z = tz + 20 }, { x = tx + wiggle, z = -112 }, { x = 0, z = -34 } }, 3),
+			width = range(6, 7),
+			kind = "main",
 		},
-		-- right exit to the NE beacon
+		-- side roads to both neighbouring beacons
 		{
-			pts = {
+			pts = smooth({
 				{ x = tx + 14, z = tz + 12 },
-				{ x = range(55, 85), z = range(-185, -150) },
+				{ x = range(62, 80), z = range(-180, -160) },
 				{ x = ne.x - 8, z = ne.z - 8 },
-			},
-			width = range(6, 8),
+			}, 3),
+			width = range(5, 5.8),
+			kind = "main",
 		},
-		-- left exit to the NW beacon
 		{
-			pts = {
+			pts = smooth({
 				{ x = tx - 14, z = tz + 12 },
-				{ x = range(-85, -55), z = range(-185, -150) },
+				{ x = -range(62, 80), z = range(-180, -160) },
 				{ x = -ne.x + 8, z = ne.z - 8 },
-			},
-			width = range(6, 8),
+			}, 3),
+			width = range(5, 5.8),
+			kind = "main",
 		},
-		-- NE beacon to the corner expansion mine
-		{ pts = { { x = ne.x, z = ne.z }, { x = emx, z = emz } }, width = 7 },
-		-- NE beacon towards the center (diagonal road)
+		-- trail: beacon to the corner mine
+		{ pts = { { x = ne.x, z = ne.z }, { x = emx, z = emz } }, width = 3.6, kind = "trail" },
+		-- flank trail: beacon to the ring road
 		{
-			pts = { { x = ne.x - 10, z = ne.z + 10 }, { x = range(45, 70), z = range(-70, -45) }, { x = 18, z = -18 } },
-			width = range(5, 7),
+			pts = smooth({
+				{ x = ne.x - 10, z = ne.z + 10 },
+				{ x = range(62, 72), z = -range(62, 72) },
+				{ x = diag, z = -diag },
+			}, 3),
+			width = 3.6,
+			kind = "trail",
 		},
 	}
-	-- The creek: crosses the sector between the camp and the center, from one diagonal
-	-- to the other; its four copies make a broken moat around the middle of the map.
-	local cz0 = -range(78, 96)
+	-- The creek: from one diagonal to the other between the camp and the center; its four
+	-- copies make a broken moat around the middle of the map.
+	-- A crescent (its ends bend towards the center) with two meanders.
+	local cz0 = -range(86, 98)
+	local phase = range(-0.4, 0.4)
+	local phase2 = range(0, math.pi * 2)
 	local creekPts = {}
-	for i = 0, 6 do
-		local t = i / 6
-		local x = -cz0 * 0.95 * (2 * t - 1)
-		local z = cz0 + math.sin(t * math.pi * 2 + range(-0.4, 0.4)) * 9 + range(-4, 4)
+	for i = 0, 10 do
+		local t = i / 10
+		local u = 2 * t - 1
+		local x = -cz0 * 0.9 * u
+		local z = cz0 + u * u * 16 + math.sin(t * math.pi * 2 + phase) * 10 + math.sin(t * math.pi * 4 + phase2) * 5
 		table.insert(creekPts, { x = x, z = z })
 	end
-	local cStreams: { Path } = { { pts = creekPts, width = range(3.2, 4.4) } }
+	local cStreams: { Path } = { { pts = smooth(creekPts, 2), width = range(3.4, 4.2), kind = "creek" } }
+
+	-- Rotations of what is fixed so far: groves and rocks keep away from roads and clearings.
+	local allPaths: { Path } = {}
+	local allClear: { Circle } = {}
+	for k = 0, 3 do
+		for _, p in cPaths do
+			table.insert(allPaths, rotatePath(p, k))
+		end
+		for _, p in cStreams do
+			table.insert(allPaths, rotatePath(p, k))
+		end
+		for _, c in cClear do
+			table.insert(allClear, rotateCircle(c, k))
+		end
+	end
+	local function freeSpot(r: number): (number?, number?)
+		for _ = 1, 30 do
+			local z = -range(45, 225)
+			local x = range(z * 0.95, -z * 0.95)
+			if
+				distanceToPaths(allPaths, x, z) > r * 0.8 + 5
+				and not insideCircles(allClear, x, z, r * 0.6 + 4)
+				and (x * x + z * z) > (ringRoad + r + 6) ^ 2
+			then
+				return x, z
+			end
+		end
+		return nil, nil
+	end
 
 	local cGroves: { Circle } = {}
-	for _ = 1, 12 do
-		local z = -range(40, 235)
-		local x = range(z, -z)
-		table.insert(cGroves, { x = x, z = z, r = range(8, 24) })
+	for _ = 1, 11 do
+		local r = range(9, 22)
+		local x, z = freeSpot(r)
+		if x and z then
+			table.insert(cGroves, { x = x, z = z, r = r })
+		end
 	end
 	-- Forest tongues: chains of overlapping circles that cut the field into lanes.
 	for _ = 1, 2 do
-		local z = -range(60, 200)
-		local x = range(z * 0.8, -z * 0.8)
-		local a = range(0, math.pi * 2)
-		for j = 0, 3 do
-			local r = range(7, 11)
-			table.insert(cGroves, { x = x + math.cos(a) * j * 12, z = z + math.sin(a) * j * 12, r = r })
+		local x, z = freeSpot(14)
+		if x and z then
+			local a = range(0, math.pi * 2)
+			for j = 0, 3 do
+				local px, pz = x + math.cos(a) * j * 11, z + math.sin(a) * j * 11
+				if distanceToPaths(allPaths, px, pz) > 12 then
+					table.insert(cGroves, { x = px, z = pz, r = range(7, 10) })
+				end
+			end
 		end
 	end
 	local cRocks: { Circle } = {}
 	for _ = 1, 4 do
-		local z = -range(50, 210)
-		local x = range(z, -z)
-		local r = range(4, 8)
-		table.insert(cRocks, { x = x, z = z, r = r })
-		-- a smaller boulder beside the big one: outcrops, not lone balls
-		table.insert(cRocks, { x = x + range(-r, r) * 1.3, z = z + range(-r, r) * 1.3, r = r * 0.6 })
+		local r = range(4, 7.5)
+		local x, z = freeSpot(r + 3)
+		if x and z then
+			table.insert(cRocks, { x = x, z = z, r = r })
+			-- a smaller boulder beside the big one: outcrops, not lone balls
+			local a = range(0, math.pi * 2)
+			table.insert(cRocks, { x = x + math.cos(a) * r * 1.1, z = z + math.sin(a) * r * 1.1, r = r * 0.6 })
+		end
 	end
-	local pz = -range(110, 160)
-	local cPonds: { Circle } = { { x = range(pz * 0.6, -pz * 0.6), z = pz, r = range(7, 12) } }
+	local cPonds: { Circle } = {}
+	do
+		local r = range(7, 11)
+		local x, z = freeSpot(r + 4)
+		if x and z then
+			table.insert(cPonds, { x = x, z = z, r = r })
+		end
+	end
 
 	local ringInner = range(54, 62)
 	local ringThickness = range(14, 22)
-	local edgeBand = range(8, 14)
+	local edgeBand = range(10, 16)
 
 	-- Rotate to all camps ---------------------------------------------------------------
+	local clear: { Circle } = allClear
+	local paths: { Path } = {}
+	local streams: { Path } = {}
+	local groves: { Circle } = {}
+	local rocks: { Circle } = {}
+	local ponds: { Circle } = {}
 	local mines = {}
 	local ringCenters: { Circle } = {}
+	local landmarks: { Landmark } = {}
 	for k = 0, 3 do
-		for _, c in cClear do
-			table.insert(clear, rotateCircle(c, k))
-		end
 		for _, p in cPaths do
 			table.insert(paths, rotatePath(p, k))
+		end
+		for _, p in cStreams do
+			table.insert(streams, rotatePath(p, k))
 		end
 		for _, c in cGroves do
 			table.insert(groves, rotateCircle(c, k))
@@ -230,16 +343,22 @@ function WorldGen.layout(seed: number): Layout
 		for _, c in cPonds do
 			table.insert(ponds, rotateCircle(c, k))
 		end
-		for _, p in cStreams do
-			table.insert(streams, rotatePath(p, k))
-		end
 		table.insert(ringCenters, rotateCircle({ x = tx, z = tz, r = ringInner }, k))
 		for _, m in { baseMine, expMine, veinMine } do
 			local cx, cz = MapConfig.rotateRect(m.cx, m.cz, 3, k)
 			table.insert(mines, { cx = cx, cz = cz, expansion = m.expansion, gold = m.gold })
 		end
+		local lx, lz = MapConfig.rotate(ruin.x, ruin.z, k)
+		table.insert(landmarks, { x = lx, z = lz, yaw = ruin.yaw + k * math.pi / 2, kind = ruin.kind })
 	end
-	table.insert(clear, { x = 0, z = 0, r = MapConfig.centerRadius + 14 })
+	-- The ring road around the center plaza (24 points: symmetric under the rotations).
+	local ring = {}
+	for i = 0, 24 do
+		local a = i / 24 * math.pi * 2
+		table.insert(ring, { x = math.cos(a) * ringRoad, z = math.sin(a) * ringRoad })
+	end
+	table.insert(paths, { pts = ring, width = 3.2, kind = "trail" })
+	table.insert(clear, { x = 0, z = 0, r = ringRoad + 8 })
 
 	return {
 		clear = clear,
@@ -252,6 +371,7 @@ function WorldGen.layout(seed: number): Layout
 		ringThickness = ringThickness,
 		edgeBand = edgeBand,
 		mines = mines,
+		landmarks = landmarks,
 	}
 end
 
@@ -292,6 +412,41 @@ function WorldGen.pathDistance(paths: { Path }, x: number, z: number): number
 	return best
 end
 
+export type Crossing = { x: number, z: number, dirX: number, dirZ: number, length: number, width: number }
+
+-- Where roads cross creeks: bridges. Same list on every client.
+function WorldGen.crossings(layout: Layout): { Crossing }
+	local out: { Crossing } = {}
+	for _, s in layout.streams do
+		for i = 1, #s.pts - 1 do
+			local s1, s2 = s.pts[i], s.pts[i + 1]
+			for _, p in layout.paths do
+				for j = 1, #p.pts - 1 do
+					local p1, p2 = p.pts[j], p.pts[j + 1]
+					local d = (p2.x - p1.x) * (s2.z - s1.z) - (p2.z - p1.z) * (s2.x - s1.x)
+					if math.abs(d) > 1e-6 then
+						local t = ((s1.x - p1.x) * (s2.z - s1.z) - (s1.z - p1.z) * (s2.x - s1.x)) / d
+						local u = ((s1.x - p1.x) * (p2.z - p1.z) - (s1.z - p1.z) * (p2.x - p1.x)) / d
+						if t >= 0 and t < 1 and u >= 0 and u < 1 then
+							local dx, dz = p2.x - p1.x, p2.z - p1.z
+							local len = math.sqrt(dx * dx + dz * dz)
+							table.insert(out, {
+								x = p1.x + dx * t,
+								z = p1.z + dz * t,
+								dirX = dx / len,
+								dirZ = dz / len,
+								length = s.width * 2 + 7,
+								width = math.min(p.width * 2 + 1, 14),
+							})
+						end
+					end
+				end
+			end
+		end
+	end
+	return out
+end
+
 -- Terrain of one canonical cell.
 local function terrainAt(layout: Layout, seed: number, cx: number, cz: number): number
 	local x, z = MapConfig.cellCenter(cx, cz)
@@ -305,7 +460,7 @@ local function terrainAt(layout: Layout, seed: number, cx: number, cz: number): 
 	if insideAny(layout.rocks, x, z, 0.85 + 0.3 * n) then
 		return 2
 	end
-	if insideAny(layout.ponds, x, z, 0.85 + 0.3 * n) or onPath(layout.streams, x, z, (n - 0.5) * 2) then
+	if insideAny(layout.ponds, x, z, 0.85 + 0.3 * n) or onPath(layout.streams, x, z, (n - 0.5) * 1.2) then
 		return 3
 	end
 	local edge = HALF - math.max(math.abs(x), math.abs(z))
@@ -322,7 +477,7 @@ local function terrainAt(layout: Layout, seed: number, cx: number, cz: number): 
 	if insideAny(layout.groves, x, z, 0.8 + 0.4 * n) then
 		return 1
 	end
-	if hash(cx, cz, seed + 77) > 0.985 then
+	if hash(cx, cz, seed + 77) > 0.994 then
 		return 1 -- a lone tree here and there
 	end
 	return 0

@@ -44,6 +44,32 @@ local function disc(radius: number, y: number, transparency: number): Part
 	return part
 end
 
+-- A thin glowing outline of the capture zone (one adornment, no fill).
+local function ringOutline(x: number, z: number, radius: number)
+	local anchor = Instance.new("Part")
+	anchor.Name = "RingAnchor"
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+	anchor.CFrame = CFrame.new(x, 0.35, z)
+	anchor.Parent = folder
+	local ring = Instance.new("CylinderHandleAdornment")
+	ring.Name = "Outline"
+	ring.Adornee = anchor
+	ring.Radius = radius
+	ring.InnerRadius = radius - 0.9
+	ring.Height = 0.15
+	ring.CFrame = CFrame.Angles(math.rad(90), 0, 0) -- the adornment's axis is its Z axis
+	ring.AlwaysOnTop = false
+	ring.ZIndex = 1
+	ring.Transparency = 0.2
+	ring.Parent = anchor
+	return ring
+end
+
 local function anchorOf(id: string): BasePart?
 	local arena = Workspace:FindFirstChild("Arena")
 	local anchors = arena and arena:FindFirstChild("Anchors")
@@ -142,13 +168,13 @@ function BeaconView.start(targetCallback: (string) -> ())
 		local entry = {
 			id = id,
 			node = node,
-			ring = disc(node.radius, 0.32, 0.55),
-			inner = disc(node.radius - 1, 0.3, 0.85),
+			ring = ringOutline(node.x, node.z, node.radius),
+			inner = disc(node.radius - 1, 0.3, 0.9),
 			progress = disc(1, 0.36, 0.35),
 			marker = makeMarker(id, true),
 		}
-		entry.ring.CFrame = CFrame.new(node.x, 0.32, node.z) * FLAT
 		entry.inner.CFrame = CFrame.new(node.x, 0.3, node.z) * FLAT
+		entry.inner.Material = Enum.Material.SmoothPlastic
 		entry.progress.CFrame = CFrame.new(node.x, -50, node.z) * FLAT
 		beacons[id] = entry
 	end
@@ -238,7 +264,7 @@ function BeaconView.update(dt: number)
 			if isCenter then RulesConfig.centerBeaconGold else RulesConfig.sideBeaconGold
 		)
 		if not beacon then
-			entry.ring.Color = Ui.colors.neutral
+			entry.ring.Color3 = Ui.colors.neutral
 			setFlag(id, CLOTH)
 			continue
 		end
@@ -267,9 +293,10 @@ function BeaconView.update(dt: number)
 		marker.status.TextColor3 = if status == "Contested" then Ui.colors.contested else Ui.colors.textDim
 		marker.stroke.Color = ringColor
 		marker.stroke.Transparency = if status == "Owned" or status == "Contested" then 0 else 0.6
-		entry.ring.Color = ringColor
+		entry.ring.Color3 = ringColor
 		entry.inner.Color = ringColor
-		entry.ring.Transparency = if status == "Owned" then 0.45 else 0.6
+		entry.ring.Transparency = if status == "Owned" or status == "Contested" then 0.1 else 0.45
+		entry.inner.Transparency = if status == "Owned" then 0.88 else 0.95
 		setFlag(id, if ownerSeat then ownerColor else CLOTH)
 
 		-- Capture progress: growing disc and bar in the challenger's colour.
