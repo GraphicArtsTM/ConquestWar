@@ -304,7 +304,7 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 	end
 	local function nearLandmark(x: number, z: number): boolean
 		for _, lm in layout.landmarks do
-			if (x - lm.x) ^ 2 + (z - lm.z) ^ 2 < 12 * 12 then
+			if (x - lm.x) ^ 2 + (z - lm.z) ^ 2 < 18 * 18 then
 				return true
 			end
 		end

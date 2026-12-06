@@ -307,7 +307,8 @@ local function updateCommanders(match: Match, dt: number)
 				end
 				local accepted = Vector3.new(last.X + delta.X, 0, last.Z + delta.Z)
 				match.lastCommander[seatId] = accepted
-				MatchSim.setCommander(match.sim, seatId, accepted.X, accepted.Z)
+				local look = root.CFrame.LookVector
+				MatchSim.setCommander(match.sim, seatId, accepted.X, accepted.Z, look.X, look.Z)
 			end
 		end
 	end

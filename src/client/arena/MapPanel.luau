@@ -43,6 +43,7 @@ local terrainBuiltAt = 0
 local terrainSize = 0
 local terrainForward = ""
 local beaconDots: { [string]: any } = {}
+local campDots: { [number]: any } = {} -- bandit camps: ⚔ with the reward, or the return timer
 local alertRing: Frame? = nil
 local buildingDots: { [number]: Frame } = {}
 local squadDots: { [number]: Frame } = {}
@@ -215,6 +216,14 @@ local function tapAt(px: number, py: number)
 		local bx, by = toMap(node.x, node.z)
 		if math.sqrt((bx - px) ^ 2 + (by - py) ^ 2) < 18 then
 			Controller.orderTo(id)
+			return
+		end
+	end
+	-- Bandit camps: the selected army goes to clear them.
+	for _, camp in (MatchStore.state and MatchStore.state.camps) or {} do
+		local cx, cy = toMap(camp.x, camp.z)
+		if camp.alive and math.sqrt((cx - px) ^ 2 + (cy - py) ^ 2) < 16 then
+			Controller.orderAttackCamp(camp.id)
 			return
 		end
 	end
@@ -482,6 +491,44 @@ function MapPanel.update()
 	end
 	syncDots(squadDots, seenS)
 
+	-- Bandit camps
+	for _, camp in state.camps or {} do
+		local entry = campDots[camp.id]
+		if not entry then
+			local frame = dot(22, 6, true)
+			frame.BackgroundColor3 = Color3.fromRGB(70, 45, 35)
+			local stroke = Ui.stroke(Color3.fromRGB(220, 160, 90), 2, 0.1)
+			stroke.Parent = frame
+			local label = Ui.label({
+				Size = UDim2.fromScale(1, 1),
+				TextSize = 11,
+				FontFace = Ui.fontBold,
+				ZIndex = 7,
+				Parent = frame,
+			})
+			local sub = Ui.label({
+				AnchorPoint = Vector2.new(0.5, 0),
+				Position = UDim2.new(0.5, 0, 1, 1),
+				Size = UDim2.fromOffset(60, 12),
+				TextSize = 10,
+				TextStrokeTransparency = 0.4,
+				ZIndex = 7,
+				Parent = frame,
+			})
+			entry = { frame = frame, label = label, sub = sub }
+			campDots[camp.id] = entry
+		end
+		placeAt(entry.frame, camp.x, camp.z)
+		entry.frame.BackgroundTransparency = if camp.alive then 0 else 0.6
+		entry.label.Text = if not camp.alive then "⏳" elseif camp.kind == "Gold" then "💰" else "⭐"
+		if camp.alive then
+			entry.sub.Text = ""
+		else
+			local left = math.max(0, (camp.respawnTick - MatchStore.estimateTick()) * RulesConfig.tickSeconds)
+			entry.sub.Text = Lang.formatTime(left)
+		end
+	end
+
 	-- Cargo, commander and the camera view
 	local cargo = state.cargo
 	refs.cargo.Visible = cargo ~= nil
@@ -506,6 +553,10 @@ function MapPanel.update()
 end
 
 function MapPanel.clear()
+	for _, entry in campDots do
+		entry.frame:Destroy()
+	end
+	campDots = {}
 	syncDots(squadDots, {})
 	syncDots(buildingDots, {})
 	syncDots(mineDots, {})

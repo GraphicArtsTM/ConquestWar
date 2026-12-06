@@ -117,6 +117,7 @@ export type Camp = {
 	respawnTick: number,
 	lastHitTick: number,
 	round: number, -- how many times it has come back (stronger each time)
+	damageBy: { [number]: number }, -- damage dealt by each seat since the camp was last whole
 }
 
 export type Worker = {
@@ -209,6 +210,9 @@ export type Hero = {
 	engage: number?, -- what it hits this tick
 	respawnTick: number,
 	lastHurtTick: number,
+	combo: number, -- blows in the current combo (every comboHits-th one is a heavy blow)
+	lastSwingTick: number,
+	lastTarget: number?, -- the hero keeps hitting the same foe while it stays in reach
 }
 
 export type Seat = {
@@ -229,6 +233,8 @@ export type Seat = {
 	upgrades: { [string]: boolean },
 	commanderX: number,
 	commanderZ: number,
+	commanderFaceX: number, -- where the avatar looks (unit vector): the hero hits what it faces
+	commanderFaceZ: number,
 	hero: Hero,
 	stats: SeatStats,
 	replies: { [string]: CommandReply },

@@ -1200,6 +1200,118 @@ test("paths: long order paths are cached and reused from the same area", functio
 	eq(sim.pathCacheRev, sim.blockRev, "cache follows the walls")
 end)
 
+test("hero: hits the foe in front, sticks to it, every third blow is heavy and cleaves", function()
+	local sim = newSim(27)
+	MatchSim.setSeatMode(sim, 1, "Human")
+	local hero = sim.seats[1].hero
+	local seat2 = sim.seats[2]
+	-- open ground in the middle: the hero at the origin looks east (+X)
+	local ahead = MatchSim.spawnUnit(sim, seat2, "Guard", 4, 0)
+	local behind = MatchSim.spawnUnit(sim, seat2, "Guard", -4, 0)
+	local beside = MatchSim.spawnUnit(sim, seat2, "Guard", 5.5, 2.5)
+	for _, u in { ahead, behind, beside } do
+		u.maxHp *= 30
+		u.hp = u.maxHp
+		u.path = {}
+		u.arrived = true
+		u.goalX, u.goalZ = u.x, u.z
+	end
+	hero.maxHp *= 50
+	hero.hp = hero.maxHp
+	MatchSim.setCommander(sim, 1, 0, 0, 1, 0)
+	local blows: { Types.SimEvent } = {}
+	local cleaved = false
+	for _ = 1, 45 do
+		MatchSim.setCommander(sim, 1, 0, 0, 1, 0)
+		-- keep the squads in place: this test is about the hero's choice
+		for _, u in { ahead, behind, beside } do
+			u.path = {}
+		end
+		MatchSim.step(sim)
+		local heavyNow = false
+		for _, event in MatchSim.drainEvents(sim) do
+			if event.kind == "attack" and event.a == hero.id then
+				if event.b == ahead.id then
+					table.insert(blows, event)
+					heavyNow = heavyNow or event.text == "heavy"
+				elseif event.b == beside.id then
+					cleaved = true
+				elseif event.b == behind.id then
+					error("the hero turned to the foe behind it")
+				end
+			end
+		end
+		if heavyNow then
+			break
+		end
+	end
+	truthy(#blows >= RulesConfig.hero.comboHits, "blows on the foe ahead: " .. #blows)
+	eq(blows[1].text, nil, "first blow is a plain one")
+	eq(blows[RulesConfig.hero.comboHits].text, "heavy", "third blow is heavy")
+	truthy(blows[RulesConfig.hero.comboHits].amount > blows[1].amount * 1.5, "heavy blow is stronger")
+	truthy(cleaved, "the heavy blow cleaves the squad next to the target")
+end)
+
+test("camps: workers flee from bandits and the reward follows the damage dealt", function()
+	local sim = newSim(28)
+	local camp = sim.camps[1]
+	local worker = workersOf(sim, 1)[1]
+	worker.x, worker.z = openSpot(sim, camp.x, camp.z, 10)
+	worker.path = {}
+	stepN(sim, 6)
+	truthy(worker.fleeUntil > sim.tick, "the worker runs from the camp")
+	-- seat 1 did nearly all the work; seat 2 only lands the last blow
+	camp.damageBy = { [1] = camp.maxHp - 5 }
+	camp.hp = 5
+	camp.lastHitTick = sim.tick
+	local guard = unitsOf(sim, 2)[1]
+	guard.x, guard.z = openSpot(sim, camp.x, camp.z, 6)
+	guard.path = {}
+	guard.maxHp *= 20
+	guard.hp = guard.maxHp
+	truthy(MatchSim.issueOrder(sim, 2, { guard.id }, "Attack", { camp = camp.id }), "seat 2 attacks")
+	local reward: Types.SimEvent? = nil
+	for _ = 1, 300 do
+		MatchSim.step(sim)
+		for _, event in MatchSim.drainEvents(sim) do
+			if event.kind == "campCleared" and event.a == camp.id then
+				reward = event
+			end
+		end
+		if reward then
+			break
+		end
+	end
+	truthy(reward, "cleared")
+	eq(reward and reward.seat, 1, "the seat that did the most damage is rewarded")
+end)
+
+test("repair: nobody is sent while enemy soldiers stand by the building", function()
+	local sim = newSim(29)
+	local house = buildNear(sim, 1, "House")
+	house.hp = math.floor(house.maxHp * 0.5)
+	sim.seats[1].wood = 500
+	truthy(MatchSim.setRepair(sim, 1, house.id, true), "repair on")
+	local enemy = MatchSim.spawnUnit(sim, sim.seats[2], "Guard", openSpot(sim, house.x, house.z, 14))
+	for _ = 1, 40 do
+		enemy.hp = enemy.maxHp -- the town hall shoots it; it has to stay for the test
+		enemy.path = {}
+		MatchSim.step(sim)
+	end
+	for _, w in workersOf(sim, 1) do
+		truthy(w.state ~= "Repair", "no repairer under threat")
+	end
+	enemy.hp = 0
+	stepN(sim, 90) -- the hit pause and the workers' own fright pass first
+	local repairing = 0
+	for _, w in workersOf(sim, 1) do
+		if w.state == "Repair" then
+			repairing += 1
+		end
+	end
+	truthy(repairing > 0, "repairers come once the enemy is gone")
+end)
+
 test("net: delta packets rebuild the same state as full packets", function()
 	local sim = newSim(26)
 	local enc = NetCodec.newEncodeStream()

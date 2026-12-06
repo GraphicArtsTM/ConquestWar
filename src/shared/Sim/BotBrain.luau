@@ -90,6 +90,11 @@ local function strengthOf(units: { Unit }): number
 	return s
 end
 
+-- A camp in the units of strengthOf: about one full squad per 300 health, more each round.
+function BotBrain.campStrength(camp: Types.Camp): number
+	return camp.hp / 300 * (1 + 0.15 * camp.round)
+end
+
 local function myUnits(sim: Sim, seatId: number): { Unit }
 	local list = {}
 	for _, u in sim.units do
@@ -590,8 +595,25 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 	if #wounded > 0 then
 		order(brain, sim, wounded, "ReturnBase", nil)
 	end
-	-- A strong enough idle group clears the nearest neutral camp for its reward.
-	if #idle >= 3 then
+	-- A strong enough idle group clears the nearest neutral camp for its reward. Squads that
+	-- hold one of our beacons stay there; the camp's strength grows each time it comes back.
+	local free: { Unit } = {}
+	for _, u in idle do
+		local guarding = false
+		for _, beacon in sim.beaconList do
+			if beacon.owner == brain.seatId then
+				local node = MapConfig.node(beacon.id)
+				if dist(u.x, u.z, node.x, node.z) <= beacon.radius + 6 then
+					guarding = true
+					break
+				end
+			end
+		end
+		if not guarding then
+			table.insert(free, u)
+		end
+	end
+	if #free >= 3 then
 		local camp: Types.Camp? = nil
 		local campD = 200
 		for _, c in sim.camps do
@@ -602,8 +624,8 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 				end
 			end
 		end
-		if camp then
-			order(brain, sim, idle, "Attack", { camp = camp.id })
+		if camp and strengthOf(free) >= BotBrain.campStrength(camp) * RulesConfig.camp.botMargin then
+			order(brain, sim, free, "Attack", { camp = camp.id })
 			return
 		end
 	end

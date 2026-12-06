@@ -593,6 +593,8 @@ function MatchSim.new(params: Types.SimParams): Sim
 			upgrades = {},
 			commanderX = base.x,
 			commanderZ = base.z,
+			commanderFaceX = 0,
+			commanderFaceZ = 0,
 			hero = {
 				id = 0,
 				seat = i,
@@ -603,6 +605,9 @@ function MatchSim.new(params: Types.SimParams): Sim
 				engage = nil,
 				respawnTick = 0,
 				lastHurtTick = 0,
+				combo = 0,
+				lastSwingTick = -1000,
+				lastTarget = nil,
 			},
 			stats = newStats(),
 			replies = {},
@@ -676,6 +681,7 @@ function MatchSim.new(params: Types.SimParams): Sim
 			respawnTick = 0,
 			lastHitTick = -math.huge,
 			round = 0,
+			damageBy = {},
 		}
 		table.insert(sim.camps, camp)
 		sim.campById[id] = camp
@@ -1335,10 +1341,20 @@ function MatchSim.rebalanceJobs(sim: Sim, seatId: number)
 end
 
 -- The arena server feeds the validated avatar position here before every step.
-function MatchSim.setCommander(sim: Sim, seatId: number, x: number, z: number)
+-- fx, fz: where the avatar looks; without them the direction of the last step is used.
+function MatchSim.setCommander(sim: Sim, seatId: number, x: number, z: number, fx: number?, fz: number?)
 	local seat = sim.seats[seatId]
 	if seat then
+		local ox, oz = seat.commanderX, seat.commanderZ
 		seat.commanderX, seat.commanderZ = clampToArena(x, z)
+		local dx, dz = fx, fz
+		if dx == nil or dz == nil or dx ~= dx or dz ~= dz then
+			dx, dz = seat.commanderX - ox, seat.commanderZ - oz
+		end
+		local len = math.sqrt(dx * dx + dz * dz)
+		if len > 0.05 then
+			seat.commanderFaceX, seat.commanderFaceZ = dx / len, dz / len
+		end
 	end
 end
 
@@ -1422,6 +1438,16 @@ end
 
 local ORTHO = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
 
+-- A living bandit camp within `radius` of a point.
+local function campNear(sim: Sim, x: number, z: number, radius: number): boolean
+	for _, camp in sim.camps do
+		if camp.alive and dist(camp.x, camp.z, x, z) < radius then
+			return true
+		end
+	end
+	return false
+end
+
 local function findTree(sim: Sim, w: Worker): boolean
 	local world = sim.world
 	local found: number? = nil
@@ -1432,8 +1458,11 @@ local function findTree(sim: Sim, w: Worker): boolean
 			if MapConfig.inGrid(x, z) then
 				local i = MapConfig.index(x, z)
 				if world.terrain[i] == 1 and (sim.treeReserve[i] or 0) < 2 then
-					found = i
-					return true
+					local tx, tz = MapConfig.cellCenter(x, z)
+					if not campNear(sim, tx, tz, RulesConfig.camp.workerAvoid) then
+						found = i
+						return true
+					end
 				end
 			end
 		end
@@ -1455,7 +1484,7 @@ end
 local function findMine(sim: Sim, w: Worker): boolean
 	local candidates = {}
 	for _, mine in sim.world.mines do
-		if mine.gold > 0 then
+		if mine.gold > 0 and not campNear(sim, mine.x, mine.z, RulesConfig.camp.workerAvoid) then
 			table.insert(candidates, mine)
 		end
 	end
@@ -1543,6 +1572,9 @@ end
 
 -- Is an enemy squad close enough to scare this worker away?
 local function enemyNear(sim: Sim, w: Worker, radius: number): boolean
+	if campNear(sim, w.x, w.z, RulesConfig.camp.aggroRadius + 2) then
+		return true -- bandits: run like from soldiers
+	end
 	for _, u in near(sim.space.units, w.x, w.z, radius, nearUnits) do
 		if u.seat ~= w.seat and math.abs(u.x - w.x) < radius and math.abs(u.z - w.z) < radius then
 			if dist(u.x, u.z, w.x, w.z) < radius then
@@ -2065,7 +2097,7 @@ end
 -- Combat --------------------------------------------------------------------------------------
 
 -- seat / node: set for arrows from a beacon (attacker 0 then).
-type Hit = { attacker: number, target: number, damage: number, seat: number?, node: string? }
+type Hit = { attacker: number, target: number, damage: number, seat: number?, node: string?, heavy: boolean? }
 
 local function hitSeat(sim: Sim, hit: Hit): number?
 	return hit.seat or sim.owner[hit.attacker]
@@ -2161,58 +2193,86 @@ local function dropCargo(sim: Sim, u: Unit)
 end
 
 -- What a hero swings at: the nearest enemy squad, hero or worker in reach, else a building.
+-- What the hero hits: its last foe while that one stays in reach; otherwise the best foe in
+-- reach, where a foe in front of the hero (where the avatar looks or walks) counts as closer.
+-- Squads first, then heroes, workers and camps; buildings only when nothing else is near.
 local function heroTarget(sim: Sim, hero: Types.Hero, hx: number, hz: number): number?
-	local range = RulesConfig.hero.range
+	local cfg = RulesConfig.hero
+	local range = cfg.range
+	local seat = sim.seats[hero.seat]
+	local fx, fz = seat.commanderFaceX, seat.commanderFaceZ
+	local function score(x: number, z: number): number?
+		local d = dist(hx, hz, x, z)
+		if d > range + 2 then
+			return nil
+		end
+		if d > 1e-6 then
+			local facing = ((x - hx) * fx + (z - hz) * fz) / d -- -1 behind .. 1 straight ahead
+			return d - facing * cfg.facingBonus
+		end
+		return d - cfg.facingBonus
+	end
+	-- stick to the current foe
+	local last = hero.lastTarget
+	if last then
+		local o = sim.unitById[last]
+		local w = sim.workerById[last]
+		local other = sim.heroById[last]
+		local camp = sim.campById[last]
+		local x, z = nil, nil
+		if o and o.hp > 0 then
+			x, z = o.x, o.z
+		elseif w and w.hp > 0 then
+			x, z = w.x, w.z
+		elseif other and heroActive(sim, other) then
+			x, z = heroPos(sim, other)
+		elseif camp and camp.alive then
+			x, z = camp.x, camp.z
+		end
+		if x and z and dist(hx, hz, x, z) <= range + 2 then
+			return last
+		end
+	end
 	local best: number? = nil
-	local bestD = range + 2
-	for _, o in sim.units do
-		if o.seat ~= hero.seat then
-			local d = dist(hx, hz, o.x, o.z)
-			if d <= bestD then
-				best, bestD = o.id, d
-			end
+	local bestS = math.huge
+	local function consider(id: number, x: number, z: number)
+		local sc = score(x, z)
+		if sc and sc < bestS then
+			best, bestS = id, sc
+		end
+	end
+	for _, o in near(sim.space.units, hx, hz, range + 2, nearUnits2) do
+		if o.seat ~= hero.seat and o.hp > 0 then
+			consider(o.id, o.x, o.z)
 		end
 	end
 	if best then
 		return best
 	end
-	for _, seat in sim.seats do
-		local other = seat.hero
-		if other.seat ~= hero.seat and heroActive(sim, other) then
-			local d = dist(hx, hz, seat.commanderX, seat.commanderZ)
-			if d <= bestD then
-				best, bestD = other.id, d
-			end
+	for _, other in sim.seats do
+		if other.seatId ~= hero.seat and heroActive(sim, other.hero) then
+			consider(other.hero.id, other.commanderX, other.commanderZ)
 		end
 	end
 	if best then
 		return best
 	end
-	for _, w in sim.workers do
-		if w.seat ~= hero.seat then
-			local d = dist(hx, hz, w.x, w.z)
-			if d <= bestD then
-				best, bestD = w.id, d
-			end
+	for _, w in near(sim.space.workers, hx, hz, range + 2, nearWorkers) do
+		if w.seat ~= hero.seat and w.hp > 0 then
+			consider(w.id, w.x, w.z)
 		end
-	end
-	if best then
-		return best
 	end
 	for _, camp in sim.camps do
 		if camp.alive then
-			local d = dist(hx, hz, camp.x, camp.z)
-			if d <= bestD then
-				best, bestD = camp.id, d
-			end
+			consider(camp.id, camp.x, camp.z)
 		end
 	end
 	if best then
 		return best
 	end
-	bestD = range
-	for _, b in sim.buildings do
-		if b.seat ~= hero.seat then
+	local bestD = range
+	for _, b in near(sim.space.buildings, hx, hz, range + BUILDING_REACH, nearBuildings) do
+		if b.seat ~= hero.seat and b.alive then
 			local d = Grid.distanceToRect(hx, hz, b.cx, b.cz, b.size)
 			if d <= bestD then
 				best, bestD = b.id, d
@@ -2278,16 +2338,47 @@ local function stepCombat(sim: Sim)
 			end
 		end
 	end
-	-- Heroes swing at whatever is next to them.
+	-- Heroes swing at the foe in front of them, also on the move. Blows in a row make a combo:
+	-- every third one is a heavy blow that also cleaves the enemy squads around the target.
+	local heroCfg = RulesConfig.hero
 	for _, seat in sim.seats do
 		local h = seat.hero
 		h.engage = nil
 		if heroActive(sim, h) then
 			local target = heroTarget(sim, h, seat.commanderX, seat.commanderZ)
 			h.engage = target
+			h.lastTarget = target
 			if target and h.cooldown <= 0 then
-				table.insert(hits, { attacker = h.id, target = target, damage = heroHitDamage(sim, seat, target) })
-				h.cooldown = RulesConfig.hero.cooldown
+				if sim.tick - h.lastSwingTick > heroCfg.cooldown + heroCfg.comboWindowTicks then
+					h.combo = 0
+				end
+				h.combo += 1
+				h.lastSwingTick = sim.tick
+				local heavy = h.combo >= heroCfg.comboHits
+				local damage = heroHitDamage(sim, seat, target)
+				if heavy then
+					h.combo = 0
+					damage *= heroCfg.heavyMultiplier
+					local tx, tz = targetPosition(sim, target)
+					if tx and tz then
+						for _, o in near(sim.space.units, tx, tz, heroCfg.cleaveRadius, nearUnits2) do
+							if
+								o.id ~= target
+								and o.seat ~= seat.seatId
+								and o.hp > 0
+								and dist(tx, tz, o.x, o.z) <= heroCfg.cleaveRadius
+							then
+								table.insert(hits, {
+									attacker = h.id,
+									target = o.id,
+									damage = heroHitDamage(sim, seat, o.id) * heroCfg.cleaveShare,
+								})
+							end
+						end
+					end
+				end
+				table.insert(hits, { attacker = h.id, target = target, damage = damage, heavy = heavy })
+				h.cooldown = heroCfg.cooldown
 			end
 		end
 	end
@@ -2482,8 +2573,13 @@ local function stepCombat(sim: Sim)
 					b.lastHitTick = sim.tick
 					kind = "hitBuilding"
 				elseif camp and camp.alive then
+					local dealt = math.min(camp.hp, hit.damage)
 					camp.hp = math.max(0, camp.hp - hit.damage)
 					camp.lastHitTick = sim.tick
+					local by = hitSeat(sim, hit)
+					if by then
+						camp.damageBy[by] = (camp.damageBy[by] or 0) + dealt
+					end
 				end
 			end
 		end
@@ -2494,6 +2590,7 @@ local function stepCombat(sim: Sim)
 			amount = hit.damage,
 			node = hit.node,
 			seat = hit.seat,
+			text = if hit.heavy then "heavy" else nil,
 			tick = sim.tick,
 		})
 	end
@@ -2533,12 +2630,20 @@ local function stepCombat(sim: Sim)
 		if camp.alive and camp.hp <= 0 then
 			camp.alive = false
 			camp.respawnTick = sim.tick + campCfg.respawnTicks
+			-- The reward goes to whoever did the most of the work, not to the last arrow.
 			local winner: number? = nil
 			for _, hit in hits do
 				if hit.target == camp.id then
 					winner = hitSeat(sim, hit) or winner
 				end
 			end
+			local most = 0
+			for seatId, amount in camp.damageBy do
+				if amount > most or (amount == most and seatId == winner) then
+					winner, most = seatId, amount
+				end
+			end
+			camp.damageBy = {}
 			local seat = if winner then sim.seats[winner] else nil
 			if seat and seat.alive then
 				local gold = if camp.kind == "Gold"
@@ -3037,10 +3142,14 @@ local function stepCamps(sim: Sim)
 				camp.alive = true
 				camp.cooldown = 0
 				camp.lastHitTick = -math.huge
+				camp.damageBy = {}
 				emit(sim, { kind = "campBack", a = camp.id, text = camp.kind, tick = sim.tick })
 			end
 		elseif camp.hp < camp.maxHp and sim.tick - camp.lastHitTick >= cfg.regenDelayTicks then
 			camp.hp = math.min(camp.maxHp, camp.hp + camp.maxHp * cfg.regenPerSecond / RulesConfig.ticksPerSecond)
+			if camp.hp >= camp.maxHp then
+				camp.damageBy = {} -- healed up: an old attempt no longer counts
+			end
 		end
 	end
 end
@@ -3070,6 +3179,21 @@ local function stepRepairs(sim: Sim)
 			end
 		end
 		if assigned >= cfg.workers or seat.wood < 1 then
+			continue
+		end
+		-- Under attack or with enemy soldiers around: nobody is sent yet (they would only run
+		-- back and forth). Repairers already there wait for the fight to end.
+		if sim.tick - b.lastHitTick < cfg.delayTicks then
+			continue
+		end
+		local threatened = false
+		for _, u in near(sim.space.units, b.x, b.z, RulesConfig.workerFleeRadius + 8, nearUnits) do
+			if u.seat ~= b.seat and dist(u.x, u.z, b.x, b.z) < RulesConfig.workerFleeRadius + 8 then
+				threatened = true
+				break
+			end
+		end
+		if threatened or campNear(sim, b.x, b.z, RulesConfig.camp.aggroRadius + 2) then
 			continue
 		end
 		-- the nearest free workers (not hiding from soldiers, not already repairing)

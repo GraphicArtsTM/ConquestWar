@@ -314,6 +314,8 @@ local function targetName(kind: string, target): string
 		return Lang.t("order.Hold")
 	elseif kind == "ReturnBase" then
 		return Lang.t("order.ReturnBase")
+	elseif kind == "Attack" and target.campId then
+		return Lang.t("order.attack", Lang.t("camp.title"))
 	elseif kind == "Attack" then
 		local b = MatchStore.building(target.buildingId)
 		return Lang.t("order.attack", if b then Lang.t("building." .. b.btype) else "?")
@@ -402,7 +404,23 @@ function Controller.order(kind: string, target: { [string]: any }?)
 			tx, tz = node.x, node.z
 			BeaconView.pulse(target.targetId, myColor())
 		end
-		if tx and tz then
+		-- Shift-queued waypoints are remembered here to draw numbered flags (QueueView); the
+		-- server keeps the real queue. A squad that stood idle goes at once (no flag).
+		for _, squad in squads do
+			if not target.queued then
+				Controller.queuedPoints[squad.id] = nil
+			elseif tx and tz then
+				local list = Controller.queuedPoints[squad.id]
+				if (list and #list > 0) or squad.moving then
+					list = list or {}
+					if #list < 8 then
+						table.insert(list, { x = tx, z = tz })
+					end
+					Controller.queuedPoints[squad.id] = list
+				end
+			end
+		end
+		if tx and tz and not target.queued then
 			showRoutes(squads, tx, tz)
 		end
 		if target.queued then
@@ -435,6 +453,41 @@ end
 
 -- Control groups (PC): Ctrl+1..5 remembers the selected squads, the key alone selects them.
 Controller.groups = {} :: { [number]: { number } }
+-- Queued waypoints of my squads (for the flags) and the phone's "queue" toggle (= Shift).
+Controller.queuedPoints = {} :: { [number]: { { x: number, z: number } } }
+Controller.queueMode = false
+
+-- The group (1..5) whose squads are exactly the current selection, if any.
+function Controller.selectionGroup(): number?
+	local selected = {}
+	local count = 0
+	for _, squad in Controller.selectedSquads() do
+		selected[squad.id] = true
+		count += 1
+	end
+	if count == 0 then
+		return nil
+	end
+	for n = 1, 5 do
+		local ids = Controller.groups[n]
+		if ids then
+			local alive = 0
+			local all = true
+			for _, id in ids do
+				if MatchStore.squad(id) then
+					alive += 1
+					if not selected[id] then
+						all = false
+					end
+				end
+			end
+			if all and alive == count then
+				return n
+			end
+		end
+	end
+	return nil
+end
 
 function Controller.saveGroup(n: number)
 	local ids = {}
@@ -775,6 +828,8 @@ function Controller.resetForMatch()
 	pendingGold = nil
 	Controller.rallyPick = nil
 	Controller.groups = {}
+	Controller.queuedPoints = {}
+	Controller.queueMode = false
 	Controller.selection = { mode = "all" }
 	Controller.selectBeacon(nil)
 	syncSelection()

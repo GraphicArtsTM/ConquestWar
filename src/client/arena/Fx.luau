@@ -246,6 +246,15 @@ function Fx.onEvents(events)
 				end
 			end
 		end
+		if kind == "attack" and event.text == "heavy" and HeroView.isHero(event.a) then
+			-- The hero's heavy blow: sparks and dust where it lands.
+			local to = positionOf(event.b)
+			if to then
+				Fx.burst(to + Vector3.new(0, 1, 0), Color3.fromRGB(255, 225, 140), 18)
+				Fx.spark(to + Vector3.new(0, 2, 0))
+				Fx.dust(to - Vector3.new(0, 1.5, 0), 6)
+			end
+		end
 		if kind == "upgraded" then
 			local pos = if event.node
 				then Vector3.new(MapConfig.node(event.node).x, 6, MapConfig.node(event.node).z)

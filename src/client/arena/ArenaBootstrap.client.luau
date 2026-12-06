@@ -30,6 +30,7 @@ local BeaconView = require(Arena:WaitForChild("BeaconView"))
 local RouteView = require(Arena:WaitForChild("RouteView"))
 local CargoView = require(Arena:WaitForChild("CargoView"))
 local CampView = require(Arena:WaitForChild("CampView"))
+local QueueView = require(Arena:WaitForChild("QueueView"))
 local Fx = require(Arena:WaitForChild("Fx"))
 local HeroView = require(Arena:WaitForChild("HeroView"))
 local MapPanel = require(Arena:WaitForChild("MapPanel"))
@@ -63,6 +64,7 @@ local function resetViews()
 	RouteView.clear()
 	MapPanel.clear()
 	CampView.clear()
+	QueueView.clear()
 	Hud.reset()
 	Controller.resetForMatch()
 end
@@ -86,6 +88,7 @@ BeaconView.start(Controller.orderTo)
 RouteView.start()
 CargoView.start(onCargoTap)
 CampView.start(Controller.orderAttackCamp)
+QueueView.start()
 Fx.start()
 HeroView.start()
 MapPanel.start()
@@ -240,6 +243,7 @@ local VIEWS = {
 	{ "RouteView", RouteView.update },
 	{ "CargoView", CargoView.update },
 	{ "CampView", CampView.update },
+	{ "QueueView", QueueView.update },
 	{ "MapPanel", MapPanel.update },
 	{ "Hud", Hud.update },
 	{ "TutorialRunner", TutorialRunner.update },

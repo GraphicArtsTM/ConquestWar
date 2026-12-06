@@ -63,7 +63,7 @@ export type SideInfo = {
 
 local RulesConfig = {}
 
-RulesConfig.rulesVersion = "strategy-1.2"
+RulesConfig.rulesVersion = "strategy-1.3"
 
 -- Time
 RulesConfig.tickSeconds = 0.1
@@ -225,6 +225,8 @@ RulesConfig.camp = {
 	gold = 200, -- Gold camp reward
 	bannerGoldShare = 0.4, -- a Banner camp gives this share of the gold too
 	rewardRadius = 30, -- squads this close to a Banner camp get the star and full health
+	workerAvoid = 26, -- workers keep this far from a living camp (trees, fleeing)
+	botMargin = 1.3, -- a bot attacks a camp with this much strength over the camp's
 }
 RulesConfig.lastMinuteMultiplier = 2 -- beacons give double influence in the last minute
 RulesConfig.captureDecayPerTick = 2 -- an abandoned capture fades back this fast (ticks of progress)
@@ -265,6 +267,15 @@ RulesConfig.hero = {
 	homeRegenPerTick = 1.5, -- 15 hp/s next to the own Town Hall
 	homeRadius = 30,
 	bountyGold = 40, -- paid to whoever kills a hero
+	-- Swordplay: the hero strikes while walking; the foe in front of it is preferred, and
+	-- it sticks to its foe. Every third blow in a row is a heavy blow that also cleaves the
+	-- enemy squads standing next to the target.
+	facingBonus = 5, -- studs: a foe straight ahead counts as this much closer
+	comboHits = 3,
+	comboWindowTicks = 25, -- a pause longer than this (after the cooldown) breaks the combo
+	heavyMultiplier = 1.8,
+	cleaveRadius = 6,
+	cleaveShare = 0.5,
 }
 
 RulesConfig.protocolVersion = 3

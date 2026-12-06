@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
+local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -88,35 +89,62 @@ local function bandit(model: Model, at: CFrame)
 	return { model = figure, parts = parts, bases = bases, at = at, phase = math.random() * 6 }
 end
 
+-- The ruin the camp sits in (WorldGen landmark): its centre and turn, so the camp is pitched
+-- around the old temple and not inside its columns.
+local layoutSeed: number? = nil
+local landmarks = {}
+
+local function ruinFor(x: number, z: number)
+	local world = MatchStore.world
+	if world and world.seed ~= layoutSeed then
+		layoutSeed = world.seed
+		landmarks = WorldGen.layout(world.seed).landmarks
+	end
+	local best, bestD = nil, math.huge
+	for _, lm in landmarks do
+		local d = (lm.x - x) ^ 2 + (lm.z - z) ^ 2
+		if d < bestD then
+			best, bestD = lm, d
+		end
+	end
+	if best and bestD < 20 * 20 then
+		return best.x, best.z, best.yaw
+	end
+	return x, z, 0
+end
+
+-- Temple footprint (DecorView): an 18 x 13 platform along local X, columns in two rows at
+-- z = +-3.6, a back wall at x = -8.6. The camp uses the open east end and the south side.
 local function build(camp)
 	local model = Instance.new("Model")
 	model.Name = "Camp" .. camp.id
 	model.Parent = folder
-	local origin = CFrame.new(camp.x, 0, camp.z)
+	local rx, rz, yaw = ruinFor(camp.x, camp.z)
+	local origin = CFrame.new(rx, 0, rz) * CFrame.Angles(0, yaw, 0)
 	local burnt = {}
-	-- trodden ground
+	-- trodden ground around the fire, east of the temple steps
 	local ground = piece(
 		model,
-		Vector3.new(0.2, 22, 22),
-		origin * CFrame.new(0, 0.1, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		Vector3.new(0.2, 11, 11),
+		origin * CFrame.new(12, 0.08, 0) * CFrame.Angles(0, 0, math.rad(90)),
 		Color3.fromRGB(122, 104, 78),
 		Enum.Material.Ground,
 		"Part"
 	)
 	ground.Shape = Enum.PartType.Cylinder
 	ground.CastShadow = false
-	-- tents around the fire
-	for i, angle in { 0.3, 2.4, 4.3 } do
-		local cf = origin * CFrame.Angles(0, angle, 0) * CFrame.new(0, 0, 7) * CFrame.Angles(0, math.pi / 2, 0)
-		tent(model, cf, if i == 2 then HIDE else CANVAS)
-	end
+	-- tents: two by the fire, one along the south side of the temple
+	tent(model, origin * CFrame.new(13, 0, 6.2), CANVAS)
+	tent(model, origin * CFrame.new(13, 0, -6.2), HIDE)
+	tent(model, origin * CFrame.new(1.5, 0, 9) * CFrame.Angles(0, math.pi / 2, 0), CANVAS)
 	-- campfire
-	local fireBase = piece(model, Vector3.new(2, 0.4, 2), origin * CFrame.new(0, 0.2, 0), Color3.fromRGB(60, 56, 52))
+	local fireCf = origin * CFrame.new(11.5, 0, 0)
+	local fireBase = piece(model, Vector3.new(2, 0.4, 2), fireCf * CFrame.new(0, 0.2, 0), Color3.fromRGB(60, 56, 52))
 	for k = 0, 2 do
 		piece(
 			model,
 			Vector3.new(0.3, 0.3, 1.8),
-			origin * CFrame.new(0, 0.5, 0) * CFrame.Angles(0, k * math.pi / 3, math.rad(10)),
+			fireCf * CFrame.new(0, 0.5, 0) * CFrame.Angles(0, k * math.pi / 3, math.rad(10)),
 			DARKWOOD
 		)
 	end
@@ -128,27 +156,35 @@ local function build(camp)
 	light.Color = Color3.fromRGB(255, 160, 80)
 	light.Range = 16
 	light.Parent = fireBase
-	-- a low stockade on two sides
-	for i = 0, 9 do
-		local angle = math.pi * 0.9 + i * 0.16
+	-- a short stockade closing the east end
+	for i = 0, 7 do
+		local angle = -0.42 + i * 0.12
 		local stake = piece(
 			model,
 			Vector3.new(0.5, 2.2 + (i % 3) * 0.3, 0.5),
-			origin * CFrame.Angles(0, angle, 0) * CFrame.new(0, 1.1, 10.5),
+			origin * CFrame.Angles(0, angle, 0) * CFrame.new(16.5, 1.1, 0),
 			DARKWOOD,
 			Enum.Material.Wood
 		)
 		table.insert(burnt, stake)
 	end
-	-- bandits
+	-- bandits: two in the temple aisle, two at the fire, all on guard facing out
 	local figures = {}
-	for k = 0, 3 do
-		local angle = k * math.pi / 2 + 0.6
-		local at = origin * CFrame.Angles(0, angle, 0) * CFrame.new(0, 0, 4) * CFrame.Angles(0, math.pi, 0)
-		table.insert(figures, bandit(model, at)) -- facing outwards, on guard
+	local spots = {
+		{ x = 3, y = 0.9, z = 0, face = Vector3.new(0, 0, -1) },
+		{ x = -3, y = 0.9, z = 0, face = Vector3.new(0, 0, 1) },
+		{ x = 10, y = 0, z = 2.8, face = Vector3.new(1, 0, 1) },
+		{ x = 10, y = 0, z = -2.8, face = Vector3.new(1, 0, -1) },
+	}
+	for _, spot in spots do
+		local pos = origin * Vector3.new(spot.x, spot.y, spot.z)
+		local look = origin:VectorToWorldSpace(spot.face.Unit)
+		-- bandit() builds its figure facing -Z of `at`
+		local at = CFrame.lookAt(pos, pos + look)
+		table.insert(figures, bandit(model, at))
 	end
 	-- marker
-	local anchor = piece(model, Vector3.new(0.2, 0.2, 0.2), origin * CFrame.new(0, 9, 0), Color3.new(), nil)
+	local anchor = piece(model, Vector3.new(0.2, 0.2, 0.2), origin * CFrame.new(4, 13, 0), Color3.new(), nil)
 	anchor.Transparency = 1
 	local billboard = Ui.make("BillboardGui", {
 		Name = "Camp" .. camp.id,

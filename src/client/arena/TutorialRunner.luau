@@ -342,7 +342,8 @@ end
 local function onStep()
 	local character = rootPart()
 	if character then
-		MatchSim.setCommander(sim, MY_SEAT, character.Position.X, character.Position.Z)
+		local look = character.CFrame.LookVector
+		MatchSim.setCommander(sim, MY_SEAT, character.Position.X, character.Position.Z, look.X, look.Z)
 	end
 	MatchSim.step(sim)
 	publish()

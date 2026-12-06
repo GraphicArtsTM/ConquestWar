@@ -428,6 +428,18 @@ local function buildCluster()
 	refs.selClear.Activated:Connect(function()
 		Controller.clearSelection()
 	end)
+	-- Phones have no Shift: this toggle makes taps on the ground / beacons queue up instead.
+	refs.queueToggle = Ui.button({
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -114, 0.5, 0),
+		Size = UDim2.fromOffset(92, STRIP_H - 6),
+		TextSize = 13,
+		Visible = false,
+		Parent = strip,
+	})
+	refs.queueToggle.Activated:Connect(function()
+		Controller.queueMode = not Controller.queueMode
+	end)
 	refs.selStrip = strip
 
 	local orderY = STRIP_H + GAP
@@ -687,6 +699,16 @@ local function addPanelButton(
 	button.Activated:Connect(onClick)
 	if tip then
 		button.MouseEnter:Connect(function()
+			-- Mouse only: a tap on a phone also "enters" the button and the tip would stay.
+			local last = UserInputService:GetLastInputType()
+			if
+				last ~= Enum.UserInputType.MouseMovement
+				and last ~= Enum.UserInputType.MouseButton1
+				and last ~= Enum.UserInputType.MouseButton2
+				and last ~= Enum.UserInputType.MouseWheel
+			then
+				return
+			end
 			tipFor = button
 			tipText = tip
 		end)
@@ -1364,8 +1386,17 @@ local function updateCluster()
 		button.BackgroundColor3 = if canOrder then Ui.colors.panel else Ui.colors.disabled
 		button.TextTransparency = if canOrder then 0 else 0.45
 	end
-	refs.selText.Text = selectionText(squads)
+	local group = Controller.selectionGroup()
+	refs.selText.Text = (if group then "[" .. group .. "] " else "") .. selectionText(squads)
 	refs.selText.TextColor3 = if canOrder then Ui.colors.text else Ui.colors.textDim
+	local touch = UserInputService.TouchEnabled
+	refs.queueToggle.Visible = touch and any
+	if not any then
+		Controller.queueMode = false
+	end
+	refs.queueToggle.Text = (if Controller.queueMode then "✔ " else "➕ ") .. Lang.t("queue.toggle")
+	refs.queueToggle.BackgroundColor3 = if Controller.queueMode then Color3.fromRGB(70, 110, 60) else Ui.colors.panel
+	refs.selText.Size = UDim2.new(1, if refs.queueToggle.Visible then -214 else -120, 1, 0)
 	refs.selClear.Visible = any
 	refs.selClear.Text = "✕ " .. Lang.t("select.clear") .. keyHint("Esc")
 

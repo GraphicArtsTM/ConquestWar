@@ -97,6 +97,7 @@ end
 
 local DOUBLE_TAP = 0.35 -- seconds between two taps on squads that select the whole army
 local lastSquadTap: number? = nil
+local lastSquadTapId: number? = nil -- the double tap counts on the same squad only
 
 local function beaconAt(x: number, z: number): string?
 	for _, id in MapConfig.beaconIds do
@@ -121,6 +122,7 @@ function InputController.tapPoint(point: Vector3)
 	local mine = MatchStore.mySeat()
 	local shift = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
 		or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+	local queue = shift or Controller.queueMode -- phones: the "queue" toggle
 	local building = buildingAt(x, z)
 	if building then
 		if building.seat ~= mine then
@@ -144,12 +146,13 @@ function InputController.tapPoint(point: Vector3)
 	if squad then
 		-- A double tap on a squad selects the whole army.
 		local now = os.clock()
-		if not shift and lastSquadTap and now - lastSquadTap < DOUBLE_TAP then
+		if not shift and lastSquadTap and lastSquadTapId == squad.id and now - lastSquadTap < DOUBLE_TAP then
 			lastSquadTap = nil
 			Controller.selectAll()
 			return
 		end
 		lastSquadTap = now
+		lastSquadTapId = squad.id
 		Controller.selectSquad(squad.id, shift)
 		return
 	end
@@ -166,7 +169,7 @@ function InputController.tapPoint(point: Vector3)
 			Controller.selectBeacon(beacon)
 		end
 		if not own or Controller.hasSelection() then
-			Controller.orderTo(beacon, shift)
+			Controller.orderTo(beacon, queue)
 		end
 		return
 	end
@@ -175,7 +178,7 @@ function InputController.tapPoint(point: Vector3)
 		return
 	end
 	if math.abs(x) < MapConfig.halfSize and math.abs(z) < MapConfig.halfSize then
-		Controller.orderToPoint(x, z, shift) -- Shift: after the current order
+		Controller.orderToPoint(x, z, queue) -- Shift / queue toggle: after the current order
 	end
 end
 

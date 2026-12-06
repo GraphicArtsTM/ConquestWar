@@ -185,7 +185,7 @@ function WorldGen.layout(seed: number): Layout
 		{ x = emx, z = emz, r = 16 },
 		{ x = ne.x, z = ne.z, r = MapConfig.sideBeaconRadius + 10 },
 		{ x = vmx, z = vmz, r = 11 },
-		{ x = ruin.x, z = ruin.z, r = 10 },
+		{ x = ruin.x, z = ruin.z, r = 16 }, -- the temple and the bandit camp around it
 	}
 	local wiggle = range(-18, 18)
 	local diag = math.sqrt(0.5) * plazaEdge
