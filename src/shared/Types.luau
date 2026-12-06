@@ -6,7 +6,20 @@
 export type UnitType = "Guard" | "Ranger" | "Rider" | "Ram"
 export type TrainType = UnitType | "Worker"
 export type BuildingType = "TownHall" | "House" | "Storehouse" | "Barracks" | "Stable" | "Forge" | "Tower" | "Palisade"
-export type ResearchId = "Axes" | "Picks" | "Weapons1" | "Weapons2" | "Armor1" | "Armor2" | "Masonry"
+export type ResearchId =
+	"Axes"
+	| "Picks"
+	| "Weapons1"
+	| "Weapons2"
+	| "Armor1"
+	| "Armor2"
+	| "Masonry"
+	| "HeroSword1"
+	| "HeroSword2"
+	| "HeroArmor1"
+	| "HeroArmor2"
+	| "HeroVitality1"
+	| "HeroVitality2"
 export type Resource = "Gold" | "Wood"
 export type OrderKind = "MoveTo" | "Follow" | "ReturnBase" | "Attack"
 export type SquadMode = "Hold" | "MoveTo" | "Follow" | "ReturnBase" | "Attack"
@@ -153,6 +166,20 @@ export type SeatStats = {
 	controlTicks: number, -- ticks this seat was driven by its human
 }
 
+-- The commander's own fighter: the player's avatar. Its position is the seat's commander
+-- position; it only fights while a human drives the seat.
+export type Hero = {
+	id: number,
+	seat: number,
+	hp: number,
+	maxHp: number,
+	alive: boolean,
+	cooldown: number,
+	engage: number?, -- what it hits this tick
+	respawnTick: number,
+	lastHurtTick: number,
+}
+
 export type Seat = {
 	seatId: number,
 	mode: SeatMode,
@@ -171,6 +198,7 @@ export type Seat = {
 	upgrades: { [string]: boolean },
 	commanderX: number,
 	commanderZ: number,
+	hero: Hero,
 	stats: SeatStats,
 	replies: { [string]: CommandReply },
 	replyOrder: { string },
@@ -211,7 +239,7 @@ export type CommandReply = {
 export type SimEvent = {
 	-- "attack" | "hitBuilding" | "death" | "workerDeath" | "spawn" | "worker" | "capture" | "centerOpen"
 	-- | "payout" | "lastMinute" | "placed" | "built" | "razed" | "research" | "trees" | "mineEmpty"
-	-- | "eliminated" | "cargoWarning" | "cargoSpawn" | "cargoPickup" | "cargoDrop" | "cargoDelivered"
+	-- | "eliminated" | "heroDeath" | "heroRespawn" | "cargoWarning" | "cargoSpawn" | "cargoPickup" | "cargoDrop" | "cargoDelivered"
 	-- | "cargoExpired" | "finished"
 	kind: string,
 	a: number?,
@@ -334,6 +362,17 @@ export type NetSeat = {
 	workers: number,
 	alive: boolean,
 	upgrades: { string },
+	hero: NetHero?, -- only while a human drives the seat
+}
+
+export type NetHero = {
+	id: number,
+	hp: number,
+	maxHp: number,
+	alive: boolean,
+	respawnTick: number,
+	x: number,
+	z: number,
 }
 
 export type NetCargo = {

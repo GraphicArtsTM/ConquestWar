@@ -203,9 +203,35 @@ local function backend(name: string, payload)
 	return { ok = false, err = "badRequest" }
 end
 
+-- The local avatar freezes while the hero is down and rises again at home.
+local function heroEvent(event)
+	if event.seat ~= MY_SEAT then
+		return
+	end
+	local character = player().Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if event.kind == "heroDeath" and humanoid then
+		humanoid.WalkSpeed = 0
+	elseif event.kind == "heroRespawn" and character then
+		local base = MapConfig.node(MapConfig.baseIdBySeat[MY_SEAT])
+		local fx, fz = MapConfig.forwardOfSeat(MY_SEAT)
+		local pos = Vector3.new(base.x + fx * 18, 4, base.z + fz * 18)
+		character:PivotTo(CFrame.lookAt(pos, pos + Vector3.new(fx, 0, fz)))
+		MatchSim.setCommander(sim, MY_SEAT, pos.X, pos.Z)
+		if humanoid then
+			humanoid.WalkSpeed = RulesConfig.commanderWalkSpeed
+		end
+	end
+end
+
 local function publish()
 	MatchStore.applyState(MatchSim.toNetState(sim))
 	local events = MatchSim.drainEvents(sim)
+	for _, event in events do
+		if event.kind == "heroDeath" or event.kind == "heroRespawn" then
+			heroEvent(event)
+		end
+	end
 	if #events > 0 then
 		MatchStore.applyEvents(events)
 	end
@@ -413,6 +439,11 @@ function TutorialRunner.stop(outcome: string)
 	TutorialRunner.seen = true
 	sim = nil
 	step = -1
+	local character = player().Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid.WalkSpeed = RulesConfig.commanderWalkSpeed
+	end
 	if heartbeat then
 		heartbeat:Disconnect()
 		heartbeat = nil

@@ -63,7 +63,7 @@ export type SideInfo = {
 
 local RulesConfig = {}
 
-RulesConfig.rulesVersion = "strategy-1.0"
+RulesConfig.rulesVersion = "strategy-1.1"
 
 -- Time
 RulesConfig.tickSeconds = 0.1
@@ -141,6 +141,7 @@ RulesConfig.foundationHpShare = 0.15 -- a fresh foundation starts with this shar
 RulesConfig.followRepathTicks = 15
 RulesConfig.followFanRadius = 8
 RulesConfig.commanderMaxSpeed = 26
+RulesConfig.commanderWalkSpeed = 20
 
 -- Bots
 RulesConfig.botThinkTicks = 10
@@ -151,7 +152,25 @@ RulesConfig.queueWaitSeconds = 22
 RulesConfig.rejoinWindowSeconds = 75
 
 -- Network
-RulesConfig.protocolVersion = 2
+-- Hero: the player's avatar fights too, about as well as one squad. Towers and Town Halls
+-- shoot squads first and the hero only when no squad is in reach, but then very hard: a
+-- hero walking alone into an enemy base dies, a hero coming with an army survives.
+RulesConfig.hero = {
+	maxHp = 300,
+	damage = 13,
+	range = 8,
+	cooldown = 10,
+	vsBuildings = 0.3,
+	towerMultiplier = 4, -- tower and Town Hall arrows against the hero
+	respawnTicks = 120,
+	regenPerTick = 0.1, -- 1 hp/s after 5 s without damage
+	regenDelayTicks = 50,
+	homeRegenPerTick = 1.5, -- 15 hp/s next to the own Town Hall
+	homeRadius = 30,
+	bountyGold = 40, -- paid to whoever kills a hero
+}
+
+RulesConfig.protocolVersion = 3
 RulesConfig.orderRatePerSecond = 8
 RulesConfig.orderBurst = 14
 
@@ -251,7 +270,16 @@ RulesConfig.buildings = {
 		zone = 48,
 		attack = { damage = 18, range = 30, cooldown = 10 },
 		trains = { "Worker" },
-		research = { "Axes", "Picks" },
+		research = {
+			"Axes",
+			"Picks",
+			"HeroSword1",
+			"HeroSword2",
+			"HeroArmor1",
+			"HeroArmor2",
+			"HeroVitality1",
+			"HeroVitality2",
+		},
 		requires = nil,
 		limit = 1,
 		buildable = false,
@@ -401,7 +429,70 @@ RulesConfig.researches = {
 	Armor1 = { id = "Armor1", gold = 100, wood = 60, ticks = 350, at = "Forge", requires = nil, icon = "🛡" },
 	Armor2 = { id = "Armor2", gold = 160, wood = 100, ticks = 450, at = "Forge", requires = "Armor1", icon = "🛡" },
 	Masonry = { id = "Masonry", gold = 80, wood = 120, ticks = 350, at = "Forge", requires = nil, icon = "🧱" },
+	HeroSword1 = { id = "HeroSword1", gold = 80, wood = 40, ticks = 250, at = "TownHall", requires = nil, icon = "⚔" },
+	HeroSword2 = {
+		id = "HeroSword2",
+		gold = 150,
+		wood = 80,
+		ticks = 350,
+		at = "TownHall",
+		requires = "HeroSword1",
+		icon = "⚔",
+	},
+	HeroArmor1 = {
+		id = "HeroArmor1",
+		gold = 70,
+		wood = 50,
+		ticks = 250,
+		at = "TownHall",
+		requires = nil,
+		icon = "🛡",
+	},
+	HeroArmor2 = {
+		id = "HeroArmor2",
+		gold = 130,
+		wood = 90,
+		ticks = 350,
+		at = "TownHall",
+		requires = "HeroArmor1",
+		icon = "🛡",
+	},
+	HeroVitality1 = {
+		id = "HeroVitality1",
+		gold = 70,
+		wood = 30,
+		ticks = 250,
+		at = "TownHall",
+		requires = nil,
+		icon = "❤",
+	},
+	HeroVitality2 = {
+		id = "HeroVitality2",
+		gold = 130,
+		wood = 60,
+		ticks = 350,
+		at = "TownHall",
+		requires = "HeroVitality1",
+		icon = "❤",
+	},
 } :: { [Types.ResearchId]: ResearchStats }
+
+-- Every research id in a fixed order (network, HUD).
+RulesConfig.researchOrder = {
+	"Axes",
+	"Picks",
+	"Weapons1",
+	"Weapons2",
+	"Armor1",
+	"Armor2",
+	"Masonry",
+	"HeroSword1",
+	"HeroSword2",
+	"HeroArmor1",
+	"HeroArmor2",
+	"HeroVitality1",
+	"HeroVitality2",
+} :: { Types.ResearchId }
 
 -- Effects of researches (multipliers).
 RulesConfig.effects = {
@@ -413,6 +504,12 @@ RulesConfig.effects = {
 	armor2 = 0.75,
 	masonryHp = 1.3,
 	masonryTower = 1.25,
+	heroSword1 = 1.3,
+	heroSword2 = 1.65, -- total, replaces heroSword1
+	heroArmor1 = 0.8,
+	heroArmor2 = 0.62,
+	heroVitality1 = 1.35,
+	heroVitality2 = 1.75,
 }
 
 -- Which unit type beats the given one (used by bots and the HUD).

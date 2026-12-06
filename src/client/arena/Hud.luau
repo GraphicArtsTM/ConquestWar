@@ -35,6 +35,7 @@ local toastUntil = 0
 local buildOpen = false
 local leaveOpen = false
 local lastAlarm = 0
+local lastTowerWarn = -100
 local panelFor: number? = nil -- building id the panel was built for
 local panelType: string? = nil
 
@@ -154,7 +155,7 @@ local function buildTop()
 		Name = "Economy",
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 54),
-		Size = UDim2.fromOffset(470, 40),
+		Size = UDim2.fromOffset(560, 40),
 		BackgroundColor3 = Ui.colors.panel,
 		BackgroundTransparency = 0.15,
 		Parent = gui,
@@ -208,6 +209,15 @@ local function buildTop()
 	plus.Activated:Connect(function()
 		Controller.setGoldWorkers(Controller.goldWorkers() + 1)
 	end)
+	refs.hero = Ui.label({
+		Position = UDim2.fromOffset(468, 0),
+		Size = UDim2.fromOffset(88, 40),
+		FontFace = Ui.fontBold,
+		TextSize = 15,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextWrapped = false,
+		Parent = eco,
+	})
 	refs.eco = eco
 
 	refs.notice = Ui.label({
@@ -740,6 +750,11 @@ function Hud.toast(text: string, kind: string?)
 	toastUntil = os.clock() + 2.5
 end
 
+local function myHeroId(): number?
+	local seat = MatchStore.mySeatInfo()
+	return seat and seat.hero and seat.hero.id
+end
+
 local function isMyWorker(id: number?): boolean
 	local state = MatchStore.state
 	if id and state then
@@ -761,6 +776,14 @@ function Hud.onEvents(events)
 			if event.node then
 				Hud.toast(Lang.t("hud.captured", seatLabel(event.seat), Lang.t(MapConfig.node(event.node).nameKey)))
 			end
+		elseif
+			kind == "attack"
+			and MatchStore.building(event.a)
+			and myHeroId() == event.b
+			and now - lastTowerWarn > 12
+		then
+			lastTowerWarn = now
+			Hud.toast("🏹 " .. Lang.t("hero.towerWarn"), "error")
 		elseif kind == "hitBuilding" or kind == "attack" then
 			-- Alarm only for my buildings and workers (not my army fighting abroad).
 			local target = if kind == "hitBuilding" then MatchStore.building(event.b) else nil
@@ -769,6 +792,21 @@ function Hud.onEvents(events)
 				lastAlarm = now
 				Hud.toast("⚠ " .. Lang.t("toast.underAttack"), "error")
 			end
+		elseif kind == "heroDeath" then
+			if event.seat == mine then
+				Hud.toast(
+					"💀 "
+						.. Lang.t(
+							"toast.heroDown",
+							math.floor(RulesConfig.hero.respawnTicks / RulesConfig.ticksPerSecond)
+						),
+					"error"
+				)
+			else
+				Hud.toast("⚔ " .. Lang.t("toast.heroKilled", seatLabel(event.seat)))
+			end
+		elseif kind == "heroRespawn" and event.seat == mine then
+			Hud.toast("⚔ " .. Lang.t("toast.heroBack"), "good")
 		elseif kind == "built" and event.seat == mine and event.text then
 			Hud.toast(Lang.t("toast.built", Lang.t("building." .. event.text)), "good")
 		elseif kind == "razed" and event.text then
@@ -878,7 +916,28 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 	refs.notice.Text = notice
 end
 
+local function updateHero(seat)
+	local hero = seat.hero
+	if not hero then
+		refs.hero.Text = ""
+		return
+	end
+	if hero.alive then
+		refs.hero.Text = string.format("⚔ %d", hero.hp)
+		local share = hero.hp / math.max(1, hero.maxHp)
+		refs.hero.TextColor3 = if share < 0.35
+			then Ui.colors.bad
+			elseif share < 0.7 then Color3.fromRGB(240, 200, 90)
+			else Ui.colors.text
+	else
+		local left = math.max(0, math.ceil((hero.respawnTick - MatchStore.estimateTick()) / RulesConfig.ticksPerSecond))
+		refs.hero.Text = "💀 " .. left
+		refs.hero.TextColor3 = Ui.colors.bad
+	end
+end
+
 local function updateEconomy(seat)
+	updateHero(seat)
 	refs.gold.Text = "💰 " .. seat.gold
 	refs.wood.Text = "🌲 " .. seat.wood
 	refs.pop.Text = string.format("👥 %d/%d", seat.pop, seat.popCap)

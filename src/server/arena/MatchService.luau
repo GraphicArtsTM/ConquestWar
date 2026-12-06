@@ -218,6 +218,73 @@ local function pivotToLobby(player: Player)
 	character:PivotTo(CFrame.lookAt(pos, pos - Vector3.new(0, 0, 1)))
 end
 
+local function setWalkSpeed(player: Player, speed: number)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid.WalkSpeed = speed
+	end
+end
+
+-- The hero fell: the avatar freezes until it rises again at home.
+local function onHeroEvent(match: Match, event)
+	local player = match.playerBySeat[event.seat]
+	if not player then
+		return
+	end
+	if event.kind == "heroDeath" then
+		setWalkSpeed(player, 0)
+	elseif event.kind == "heroRespawn" then
+		pivotToBase(player, event.seat)
+		setWalkSpeed(player, RulesConfig.commanderWalkSpeed)
+	end
+end
+
+-- A simple sword in the avatar's right hand (R15 and R6).
+local function giveSword(character: Model)
+	local hand = (character:WaitForChild("RightHand", 5) or character:FindFirstChild("Right Arm")) :: BasePart?
+	if not hand or character:FindFirstChild("HeroSword") then
+		return
+	end
+	local sword = Instance.new("Model")
+	sword.Name = "HeroSword"
+	local function piece(name: string, size: Vector3, offset: CFrame, color: Color3, material: Enum.Material)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = size
+		p.Color = color
+		p.Material = material
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.Massless = true
+		p.CastShadow = false
+		p.CFrame = hand.CFrame * offset
+		p.Parent = sword
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = hand
+		weld.Part1 = p
+		weld.Parent = p
+	end
+	local down = -hand.Size.Y / 2
+	piece("Grip", Vector3.new(0.3, 0.9, 0.3), CFrame.new(0, down, 0), Color3.fromRGB(92, 60, 38), Enum.Material.Wood)
+	piece(
+		"Guard",
+		Vector3.new(1.2, 0.2, 0.3),
+		CFrame.new(0, down, -0.3),
+		Color3.fromRGB(200, 170, 80),
+		Enum.Material.Metal
+	)
+	piece(
+		"Blade",
+		Vector3.new(0.25, 0.12, 3.2),
+		CFrame.new(0, down, -1.95),
+		Color3.fromRGB(215, 220, 230),
+		Enum.Material.Metal
+	)
+	sword.Parent = character
+end
+
 -- Validated commander position: inside the arena, at a plausible speed. The army
 -- never jumps after a teleported avatar: it only re-plans towards the accepted point.
 local function updateCommanders(match: Match, dt: number)
@@ -363,6 +430,9 @@ local function stepMatch(match: Match, dt: number)
 		MatchSim.step(match.sim)
 		for _, event in MatchSim.drainEvents(match.sim) do
 			table.insert(match.pendingEvents, event)
+			if event.kind == "heroDeath" or event.kind == "heroRespawn" then
+				onHeroEvent(match, event)
+			end
 		end
 		if match.sim.phase == "Finished" then
 			break
@@ -682,12 +752,16 @@ local function onCharacterAdded(player: Player, character: Model)
 	if humanoid then
 		humanoid.UseJumpPower = true
 		humanoid.JumpPower = 0 -- the commander does not need to jump; frees Space and the mobile jump button
-		humanoid.WalkSpeed = 20
+		humanoid.WalkSpeed = RulesConfig.commanderWalkSpeed
 	end
+	task.spawn(giveSword, character)
 	task.defer(function()
 		local seatId = controlledSeat(player)
 		if seatId then
 			pivotToBase(player, seatId)
+			if active and not active.sim.seats[seatId].hero.alive then
+				setWalkSpeed(player, 0)
+			end
 		end
 	end)
 end

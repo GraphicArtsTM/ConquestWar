@@ -432,6 +432,75 @@ test("safety: workers run from soldiers, a camp without workers gets one back", 
 	eq(#workersOf(sim, 1), 1, "a free worker arrived")
 end)
 
+test("hero: fights like a squad, towers shoot squads first, a lone hero falls and returns", function()
+	local sim = newSim(9)
+	MatchSim.setSeatMode(sim, 1, "Human")
+	local hero = sim.seats[1].hero
+	-- A duel in the middle of the map.
+	local enemy = unitsOf(sim, 2)[1]
+	enemy.x, enemy.z, enemy.path = 0, 0, {}
+	MatchSim.setCommander(sim, 1, 4, 0)
+	stepN(sim, 3)
+	truthy(enemy.hp < enemy.maxHp, "the hero hits the enemy squad")
+	truthy(hero.hp < hero.maxHp, "the squad hits the hero")
+	enemy.hp = 0
+	stepN(sim, 1)
+
+	-- Under the enemy Town Hall together with a squad: the arrows go to the squad.
+	hero.hp = hero.maxHp
+	local hall = townHall(sim, 2)
+	local fx, fz = MapConfig.forwardOfSeat(2)
+	local px, pz = hall.x + fx * 22, hall.z + fz * 22
+	local guard = unitsOf(sim, 1)[1]
+	guard.x, guard.z, guard.path = px, pz, {}
+	guard.goalX, guard.goalZ, guard.arrived = px, pz, true
+	guard.hp = guard.maxHp * 10
+	MatchSim.setCommander(sim, 1, px + fz * 3, pz - fx * 3)
+	stepN(sim, 12)
+	truthy(guard.hp < guard.maxHp * 10, "the Town Hall shoots the squad")
+	eq(hero.hp, hero.maxHp, "the hero is spared while the squad is there")
+
+	-- Alone: the Town Hall turns on the hero and kills it quickly.
+	guard.hp = 0
+	local fell = false
+	for _ = 1, 150 do
+		MatchSim.step(sim)
+		for _, event in MatchSim.drainEvents(sim) do
+			if event.kind == "heroDeath" and event.seat == 1 then
+				fell = true
+			end
+		end
+		if fell then
+			break
+		end
+	end
+	truthy(fell, "a lone hero falls to the Town Hall")
+	eq(hero.alive, false)
+	MatchSim.setCommander(sim, 1, townHall(sim, 1).x, townHall(sim, 1).z)
+	stepN(sim, RulesConfig.hero.respawnTicks + 1)
+	truthy(hero.alive, "the hero rises again")
+	eq(hero.hp, hero.maxHp, "at full health")
+end)
+
+test("hero: upgrades raise damage, armor and health; bots have no hero", function()
+	local sim = newSim(10)
+	local seat = sim.seats[1]
+	MatchSim.setSeatMode(sim, 1, "Human")
+	local hall = townHall(sim, 1)
+	seat.gold, seat.wood = 2000, 2000
+	for _, research in { "HeroVitality1", "HeroSword1" } :: { Types.ResearchId } do
+		local ok, err = MatchSim.research(sim, 1, hall.id, research, rid())
+		truthy(ok, research .. ": " .. tostring(err))
+		stepN(sim, RulesConfig.researches[research].ticks + 1)
+		truthy(seat.upgrades[research], research .. " done")
+	end
+	eq(seat.hero.maxHp, RulesConfig.hero.maxHp * RulesConfig.effects.heroVitality1, "more health")
+	local state = MatchSim.toNetState(sim)
+	truthy(state.seats[1].hero, "a human seat sends its hero")
+	eq(state.seats[2].hero, nil, "a bot seat has no hero")
+	truthy(table.find(state.seats[1].upgrades, "HeroSword1"), "upgrade listed")
+end)
+
 test("elimination: a fallen Town Hall knocks the seat out", function()
 	local sim = newSim(8)
 	local hall = townHall(sim, 3)

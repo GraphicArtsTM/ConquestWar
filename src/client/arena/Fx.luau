@@ -18,6 +18,7 @@ local MatchStore = require(script.Parent.MatchStore)
 local SquadView = require(script.Parent.SquadView)
 local BuildingView = require(script.Parent.BuildingView)
 local WorkerView = require(script.Parent.WorkerView)
+local HeroView = require(script.Parent.HeroView)
 
 local Fx = {}
 
@@ -98,7 +99,7 @@ local function positionOf(id: number?): Vector3?
 	if visual then
 		return Vector3.new(visual.x, 2.5, visual.z)
 	end
-	return WorkerView.position(id) or BuildingView.position(id)
+	return WorkerView.position(id) or BuildingView.position(id) or HeroView.position(id)
 end
 
 local function shoot(from: Vector3, to: Vector3, big: boolean)
@@ -201,6 +202,16 @@ function Fx.onEvents(events)
 			end
 		elseif kind == "eliminated" then
 			Fx.sound("alarm")
+		elseif kind == "heroDeath" and event.a then
+			local pos = HeroView.position(event.a)
+			if pos then
+				Fx.burst(pos, Color3.fromRGB(230, 60, 60), 40)
+			end
+			if event.seat == MatchStore.mySeat() then
+				Fx.sound("alarm")
+			end
+		elseif kind == "heroRespawn" and event.seat == MatchStore.mySeat() then
+			Fx.sound("built")
 		elseif kind == "death" and event.a then
 			local visual = SquadView.visual(event.a)
 			if visual then

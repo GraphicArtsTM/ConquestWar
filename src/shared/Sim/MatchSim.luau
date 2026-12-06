@@ -45,6 +45,7 @@ export type Sim = {
 	workerById: { [number]: Worker },
 	buildings: { Building },
 	buildingById: { [number]: Building },
+	heroById: { [number]: Types.Hero },
 	owner: { [number]: number }, -- every entity id ever issued -> seat
 	nextId: number,
 	beacons: { [string]: Beacon },
@@ -140,6 +141,31 @@ local function armorMult(seat: Seat): number
 		return RulesConfig.effects.armor1
 	end
 	return 1
+end
+
+local function heroDamage(seat: Seat): number
+	local mult = if seat.upgrades.HeroSword2
+		then RulesConfig.effects.heroSword2
+		elseif seat.upgrades.HeroSword1 then RulesConfig.effects.heroSword1
+		else 1
+	return RulesConfig.hero.damage * mult
+end
+
+local function heroArmor(seat: Seat): number
+	if seat.upgrades.HeroArmor2 then
+		return RulesConfig.effects.heroArmor2
+	elseif seat.upgrades.HeroArmor1 then
+		return RulesConfig.effects.heroArmor1
+	end
+	return 1
+end
+
+local function heroMaxHp(seat: Seat): number
+	local mult = if seat.upgrades.HeroVitality2
+		then RulesConfig.effects.heroVitality2
+		elseif seat.upgrades.HeroVitality1 then RulesConfig.effects.heroVitality1
+		else 1
+	return RulesConfig.hero.maxHp * mult
 end
 
 -- Grid occupancy -------------------------------------------------------------------------
@@ -374,6 +400,7 @@ function MatchSim.new(params: Types.SimParams): Sim
 		workerById = {},
 		buildings = {},
 		buildingById = {},
+		heroById = {},
 		owner = {},
 		nextId = 101,
 		beacons = {},
@@ -414,6 +441,17 @@ function MatchSim.new(params: Types.SimParams): Sim
 			upgrades = {},
 			commanderX = base.x,
 			commanderZ = base.z,
+			hero = {
+				id = 0,
+				seat = i,
+				hp = RulesConfig.hero.maxHp,
+				maxHp = RulesConfig.hero.maxHp,
+				alive = true,
+				cooldown = 0,
+				engage = nil,
+				respawnTick = 0,
+				lastHurtTick = 0,
+			},
 			stats = newStats(),
 			replies = {},
 			replyOrder = {},
@@ -455,6 +493,10 @@ function MatchSim.new(params: Types.SimParams): Sim
 		end
 		local gx, gz = exitPoint(sim, hall, hall.rallyX, hall.rallyZ)
 		spawnUnit(sim, seat, "Guard", gx, gz)
+	end
+	for _, seat in sim.seats do
+		seat.hero.id = newId(sim, seat.seatId)
+		sim.heroById[seat.hero.id] = seat.hero
 	end
 	MatchSim.updatePopulation(sim)
 	sim.events = {}
@@ -1247,6 +1289,18 @@ end
 
 -- Squads -------------------------------------------------------------------------------------
 
+-- A hero fights only while its seat is alive and driven by a human.
+local function heroActive(sim: Sim, hero: Types.Hero): boolean
+	local seat = sim.seats[hero.seat]
+	return hero.alive and seat.alive and seat.mode == "Human"
+end
+MatchSim.heroActive = heroActive
+
+local function heroPos(sim: Sim, hero: Types.Hero): (number, number)
+	local seat = sim.seats[hero.seat]
+	return seat.commanderX, seat.commanderZ
+end
+
 local function acquireRadius(stats: RulesConfig.UnitStats): number
 	return math.max(RulesConfig.acquireRadius, stats.range + 8)
 end
@@ -1265,6 +1319,11 @@ local function targetDistance(sim: Sim, u: Unit, id: number): number?
 	if b then
 		return Grid.distanceToRect(u.x, u.z, b.cx, b.cz, b.size)
 	end
+	local h = sim.heroById[id]
+	if h and heroActive(sim, h) then
+		local hx, hz = heroPos(sim, h)
+		return dist(u.x, u.z, hx, hz)
+	end
 	return nil
 end
 
@@ -1280,6 +1339,10 @@ local function targetPosition(sim: Sim, id: number): (number?, number?)
 	local b = sim.buildingById[id]
 	if b then
 		return b.x, b.z
+	end
+	local h = sim.heroById[id]
+	if h and heroActive(sim, h) then
+		return heroPos(sim, h)
 	end
 	return nil, nil
 end
@@ -1312,6 +1375,18 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 				local d = dist(u.x, u.z, o.x, o.z)
 				if d <= bestD and leashOk(o.x, o.z) then
 					best, bestD = o.id, d
+				end
+			end
+		end
+		if best then
+			return best
+		end
+		for _, seat in sim.seats do
+			local h = seat.hero
+			if seat.seatId ~= u.seat and heroActive(sim, h) then
+				local d = dist(u.x, u.z, seat.commanderX, seat.commanderZ)
+				if d <= bestD and leashOk(seat.commanderX, seat.commanderZ) then
+					best, bestD = h.id, d
 				end
 			end
 		end
@@ -1456,6 +1531,10 @@ local function damageAgainst(
 	if w then
 		return base * weaponsMult(attackerSeat) * RulesConfig.workerDamageMultiplier
 	end
+	local h = sim.heroById[targetId]
+	if h then
+		return base * weaponsMult(attackerSeat) * heroArmor(sim.seats[h.seat])
+	end
 	return base * weaponsMult(attackerSeat) * vsBuildings
 end
 
@@ -1509,6 +1588,73 @@ local function dropCargo(sim: Sim, u: Unit)
 	end
 end
 
+-- What a hero swings at: the nearest enemy squad, hero or worker in reach, else a building.
+local function heroTarget(sim: Sim, hero: Types.Hero, hx: number, hz: number): number?
+	local range = RulesConfig.hero.range
+	local best: number? = nil
+	local bestD = range + 2
+	for _, o in sim.units do
+		if o.seat ~= hero.seat then
+			local d = dist(hx, hz, o.x, o.z)
+			if d <= bestD then
+				best, bestD = o.id, d
+			end
+		end
+	end
+	if best then
+		return best
+	end
+	for _, seat in sim.seats do
+		local other = seat.hero
+		if other.seat ~= hero.seat and heroActive(sim, other) then
+			local d = dist(hx, hz, seat.commanderX, seat.commanderZ)
+			if d <= bestD then
+				best, bestD = other.id, d
+			end
+		end
+	end
+	if best then
+		return best
+	end
+	for _, w in sim.workers do
+		if w.seat ~= hero.seat then
+			local d = dist(hx, hz, w.x, w.z)
+			if d <= bestD then
+				best, bestD = w.id, d
+			end
+		end
+	end
+	if best then
+		return best
+	end
+	bestD = range
+	for _, b in sim.buildings do
+		if b.seat ~= hero.seat then
+			local d = Grid.distanceToRect(hx, hz, b.cx, b.cz, b.size)
+			if d <= bestD then
+				best, bestD = b.id, d
+			end
+		end
+	end
+	return best
+end
+
+local function heroHitDamage(sim: Sim, seat: Seat, targetId: number): number
+	local base = heroDamage(seat)
+	local o = sim.unitById[targetId]
+	if o then
+		return base * armorMult(sim.seats[o.seat])
+	end
+	if sim.workerById[targetId] then
+		return base * RulesConfig.workerDamageMultiplier
+	end
+	local h = sim.heroById[targetId]
+	if h then
+		return base * heroArmor(sim.seats[h.seat])
+	end
+	return base * RulesConfig.hero.vsBuildings
+end
+
 local function stepCombat(sim: Sim)
 	local hits: { Hit } = {}
 	for _, u in sim.units do
@@ -1524,7 +1670,20 @@ local function stepCombat(sim: Sim)
 			end
 		end
 	end
-	-- Towers and Town Halls shoot the nearest enemy: squads first, then workers.
+	-- Heroes swing at whatever is next to them.
+	for _, seat in sim.seats do
+		local h = seat.hero
+		h.engage = nil
+		if heroActive(sim, h) then
+			local target = heroTarget(sim, h, seat.commanderX, seat.commanderZ)
+			h.engage = target
+			if target and h.cooldown <= 0 then
+				table.insert(hits, { attacker = h.id, target = target, damage = heroHitDamage(sim, seat, target) })
+				h.cooldown = RulesConfig.hero.cooldown
+			end
+		end
+	end
+	-- Towers and Town Halls shoot the nearest enemy: squads first, then a hero, then workers.
 	for _, b in sim.buildings do
 		local attack = RulesConfig.buildings[b.btype].attack
 		if attack and b.built and b.alive then
@@ -1539,6 +1698,16 @@ local function stepCombat(sim: Sim)
 						local d = dist(b.x, b.z, u.x, u.z)
 						if d <= reach and d < bestD then
 							best, bestD = u.id, d
+						end
+					end
+				end
+				if not best then
+					for _, seat in sim.seats do
+						if seat.seatId ~= b.seat and heroActive(sim, seat.hero) then
+							local d = dist(b.x, b.z, seat.commanderX, seat.commanderZ)
+							if d <= reach and d < bestD then
+								best, bestD = seat.hero.id, d
+							end
 						end
 					end
 				end
@@ -1559,8 +1728,11 @@ local function stepCombat(sim: Sim)
 						dmg *= RulesConfig.effects.masonryTower
 					end
 					local o = sim.unitById[best]
+					local h = sim.heroById[best]
 					if o then
 						dmg *= armorMult(sim.seats[o.seat])
+					elseif h then
+						dmg *= RulesConfig.hero.towerMultiplier * heroArmor(sim.seats[h.seat])
 					else
 						dmg *= RulesConfig.workerDamageMultiplier
 					end
@@ -1578,8 +1750,14 @@ local function stepCombat(sim: Sim)
 			o.hp = math.max(0, o.hp - hit.damage)
 		else
 			local w = sim.workerById[hit.target]
+			local h = sim.heroById[hit.target]
 			if w then
 				w.hp = math.max(0, w.hp - hit.damage)
+			elseif h then
+				if h.alive then
+					h.hp = math.max(0, h.hp - hit.damage)
+					h.lastHurtTick = sim.tick
+				end
 			else
 				local b = sim.buildingById[hit.target]
 				if b then
@@ -1650,6 +1828,60 @@ local function stepCombat(sim: Sim)
 		end
 	end
 	sim.workers = liveWorkers
+	for _, seat in sim.seats do
+		local h = seat.hero
+		if h.alive and h.hp <= 0 then
+			h.alive = false
+			h.engage = nil
+			h.respawnTick = sim.tick + RulesConfig.hero.respawnTicks
+			for _, hit in hits do
+				if hit.target == h.id then
+					local killer = sim.owner[hit.attacker]
+					if killer and killer ~= seat.seatId then
+						local ks = sim.seats[killer]
+						ks.stats.kills += 1
+						ks.gold = math.min(RulesConfig.maxResource, ks.gold + RulesConfig.hero.bountyGold)
+						break
+					end
+				end
+			end
+			emit(sim, { kind = "heroDeath", a = h.id, seat = seat.seatId, tick = sim.tick })
+		end
+	end
+end
+
+-- Heroes: cooldowns, healing, respawn at home.
+local function stepHeroes(sim: Sim)
+	for _, seat in sim.seats do
+		local h = seat.hero
+		local maxHp = heroMaxHp(seat)
+		if maxHp ~= h.maxHp then
+			h.hp = h.hp * maxHp / h.maxHp
+			h.maxHp = maxHp
+		end
+		if not h.alive then
+			if seat.alive and sim.tick >= h.respawnTick then
+				h.alive = true
+				h.hp = h.maxHp
+				h.cooldown = 0
+				emit(sim, { kind = "heroRespawn", a = h.id, seat = seat.seatId, tick = sim.tick })
+			end
+			continue
+		end
+		if h.cooldown > 0 then
+			h.cooldown -= 1
+		end
+		if h.hp < h.maxHp then
+			local hall = townHallOf(sim, seat.seatId)
+			local regen = 0
+			if hall and dist(hall.x, hall.z, seat.commanderX, seat.commanderZ) <= RulesConfig.hero.homeRadius then
+				regen = RulesConfig.hero.homeRegenPerTick
+			elseif sim.tick - h.lastHurtTick >= RulesConfig.hero.regenDelayTicks then
+				regen = RulesConfig.hero.regenPerTick
+			end
+			h.hp = math.min(h.maxHp, h.hp + regen)
+		end
+	end
 end
 
 -- Production -----------------------------------------------------------------------------------
@@ -1932,6 +2164,7 @@ function MatchSim.step(sim: Sim)
 	end
 	sim.tick += 1
 	stepBuildings(sim)
+	stepHeroes(sim)
 	for _, w in sim.workers do
 		stepWorker(sim, w)
 	end
@@ -1991,11 +2224,23 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 	local seats: { Types.NetSeat } = {}
 	for i, seat in sim.seats do
 		local upgrades = {}
-		for _, rid in { "Axes", "Picks", "Weapons1", "Weapons2", "Armor1", "Armor2", "Masonry" } do
+		for _, rid in RulesConfig.researchOrder do
 			if seat.upgrades[rid] then
 				table.insert(upgrades, rid)
 			end
 		end
+		local h = seat.hero
+		local hero: Types.NetHero? = if seat.mode == "Human" and seat.alive
+			then {
+				id = h.id,
+				hp = math.ceil(h.hp),
+				maxHp = math.ceil(h.maxHp),
+				alive = h.alive,
+				respawnTick = h.respawnTick,
+				x = round1(seat.commanderX),
+				z = round1(seat.commanderZ),
+			}
+			else nil
 		table.insert(seats, {
 			seatId = seat.seatId,
 			mode = seat.mode,
@@ -2011,6 +2256,7 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			workers = workerCount[i],
 			alive = seat.alive,
 			upgrades = upgrades,
+			hero = hero,
 		})
 	end
 	local squads: { Types.NetSquad } = {}
