@@ -19,6 +19,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
 
+local GroundHeight = require(script.Parent.GroundHeight)
+
 local TerrainView = {}
 
 local W = MapConfig.gridSize
@@ -64,6 +66,8 @@ local function setLook(terrain: Terrain)
 		terrain.WaterReflectance = 0.35
 		terrain.WaterWaveSize = 0.06
 		terrain.WaterWaveSpeed = 6
+		-- short blades: tall decoration grass hid the figures' legs
+		terrain.GrassLength = 0.35
 	end)
 end
 
@@ -295,6 +299,7 @@ function TerrainView.paintFootprint(cx: number, cz: number, size: number)
 	pcall(function()
 		Workspace.Terrain:FillBlock(CFrame.new(x, -2, z), Vector3.new(side, 4, side), M.Ground)
 	end)
+	GroundHeight.invalidate(x, z, side)
 end
 
 -- Mountains and hills around the arena, built once at start so the lobby looks finished.

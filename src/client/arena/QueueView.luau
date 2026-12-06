@@ -10,6 +10,7 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 
 local MatchStore = require(script.Parent.MatchStore)
+local GroundHeight = require(script.Parent.GroundHeight)
 local Controller = require(script.Parent.Controller)
 
 local QueueView = {}
@@ -107,7 +108,7 @@ function QueueView.update(_dt: number)
 			end
 			n += 1
 			local entry = flag(n)
-			entry.pole.CFrame = CFrame.new(p.x, 2, p.z)
+			entry.pole.CFrame = CFrame.new(p.x, GroundHeight.at(p.x, p.z) + 2, p.z)
 			entry.pole.Color = color
 			entry.pole.Transparency = if selected[id] then 0.1 else 0.6
 			entry.billboard.Enabled = selected[id] == true

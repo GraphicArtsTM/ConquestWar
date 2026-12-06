@@ -21,6 +21,7 @@ local WorkerView = require(script.Parent.WorkerView)
 local HeroView = require(script.Parent.HeroView)
 local BeaconView = require(script.Parent.BeaconView)
 local CampView = require(script.Parent.CampView)
+local GroundHeight = require(script.Parent.GroundHeight)
 
 local Fx = {}
 
@@ -163,7 +164,7 @@ local function positionOf(id: number?): Vector3?
 	end
 	local visual = SquadView.visual(id)
 	if visual then
-		return Vector3.new(visual.x, 2.5, visual.z)
+		return Vector3.new(visual.x, GroundHeight.at(visual.x, visual.z) + 3, visual.z)
 	end
 	return WorkerView.position(id) or BuildingView.position(id) or HeroView.position(id) or CampView.position(id)
 end

@@ -9,6 +9,7 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 
 local MatchStore = require(script.Parent.MatchStore)
+local GroundHeight = require(script.Parent.GroundHeight)
 
 local WorkerView = {}
 
@@ -82,7 +83,7 @@ end
 function WorkerView.position(id: number): Vector3?
 	local visual = visuals[id]
 	if visual then
-		return Vector3.new(visual.x, 1.5, visual.z)
+		return Vector3.new(visual.x, GroundHeight.at(visual.x, visual.z) + 1.5, visual.z)
 	end
 	return nil
 end
@@ -126,7 +127,7 @@ function WorkerView.update(dt: number)
 		local rise = math.clamp((now - visual.born) / 0.4, 0, 1)
 		local phase = now * 10 + w.id
 		local bob = if w.moving then math.abs(math.sin(phase)) * 0.25 else 0
-		local base = CFrame.new(x, bob + (rise - 1) * 3, z) * CFrame.Angles(0, visual.yaw, 0)
+		local base = CFrame.new(x, GroundHeight.at(x, z) + bob + (rise - 1) * 3, z) * CFrame.Angles(0, visual.yaw, 0)
 		local swing = 0
 		if w.state == "Gather" then
 			swing = math.sin(now * (if w.job == "Wood" then 9 else 11) + w.id) * 0.9
@@ -164,7 +165,7 @@ function WorkerView.update(dt: number)
 				release(visual.figure)
 				visuals[id] = nil
 			else
-				local base = CFrame.new(visual.x, -t * 2, visual.z)
+				local base = CFrame.new(visual.x, GroundHeight.at(visual.x, visual.z) - t * 2, visual.z)
 					* CFrame.Angles(0, visual.yaw, 0)
 					* CFrame.Angles(math.min(t * 4, 1.5), 0, 0)
 				for i, part in visual.figure.parts do

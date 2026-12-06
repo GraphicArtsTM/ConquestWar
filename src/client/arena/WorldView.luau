@@ -24,6 +24,7 @@ local Ui = require(Common:WaitForChild("Ui"))
 local MatchStore = require(script.Parent.MatchStore)
 local DecorView = require(script.Parent.DecorView)
 local TerrainView = require(script.Parent.TerrainView)
+local GroundHeight = require(script.Parent.GroundHeight)
 
 local WorldView = {}
 
@@ -252,7 +253,8 @@ local function addTrunk(i: number)
 	treeTrunk[i] = true
 end
 
--- Gold mine: rocky mound (terrain), a timber entrance facing the open side, ore and a cart.
+-- Gold mine: rocky mound (terrain), a timber entrance at its foot facing the open side,
+-- ore on its top and a cart on rails outside.
 local function makeMine(parent: Instance, mine)
 	local model = Instance.new("Model")
 	model.Name = "Mine" .. mine.id
@@ -272,39 +274,84 @@ local function makeMine(parent: Instance, mine)
 			Parent = model,
 		})
 	end
+	-- The mound (terrain) covers the whole footprint: find its foot along the entrance
+	-- side so the timber portal stands at the foot, not buried inside the rock.
+	local function onGround(lx: number, lz: number): number
+		local p = base * CFrame.new(lx, 0, lz)
+		return GroundHeight.at(p.X, p.Z)
+	end
+	local foot = 6
+	while foot < 10 and onGround(0, -foot) > 0.7 do
+		foot += 0.5
+	end
+	local gz = -foot
+	local floor = onGround(0, gz - 1)
+	-- tunnel mouth set into the slope, a timber frame with a lintel and a little roof
 	part(
 		"Opening",
-		Vector3.new(3.4, 3.4, 0.4),
-		CFrame.new(0, 2.4, -3.2),
-		Color3.fromRGB(28, 24, 22),
+		Vector3.new(3.2, 3.4, 1.6),
+		CFrame.new(0, floor + 1.7, gz + 0.7),
+		Color3.fromRGB(24, 20, 18),
 		Enum.Material.Slate
 	)
-	part("PostL", Vector3.new(0.6, 4.4, 0.6), CFrame.new(-2, 2.2, -3.5), timber, Enum.Material.Wood)
-	part("PostR", Vector3.new(0.6, 4.4, 0.6), CFrame.new(2, 2.2, -3.5), timber, Enum.Material.Wood)
-	part("Beam", Vector3.new(5, 0.6, 0.8), CFrame.new(0, 4.5, -3.5), timber, Enum.Material.Wood)
-	part("Rails", Vector3.new(1.8, 0.15, 5), CFrame.new(0, 0.1, -6), Color3.fromRGB(90, 84, 78), Enum.Material.Metal)
-	part("Cart", Vector3.new(2, 1.2, 2.4), CFrame.new(0, 0.9, -6.6), timber, Enum.Material.WoodPlanks)
+	part("PostL", Vector3.new(0.6, 4.4, 0.6), CFrame.new(-2, floor + 2.2, gz), timber, Enum.Material.Wood)
+	part("PostR", Vector3.new(0.6, 4.4, 0.6), CFrame.new(2, floor + 2.2, gz), timber, Enum.Material.Wood)
+	part("Beam", Vector3.new(5, 0.6, 0.8), CFrame.new(0, floor + 4.5, gz), timber, Enum.Material.Wood)
+	part(
+		"Roof",
+		Vector3.new(5.4, 0.3, 2.4),
+		CFrame.new(0, floor + 5, gz + 0.6) * CFrame.Angles(-0.25, 0, 0),
+		Color3.fromRGB(92, 64, 40),
+		Enum.Material.WoodPlanks
+	)
+	part(
+		"Brace",
+		Vector3.new(0.35, 0.35, 2.2),
+		CFrame.new(-2, floor + 3.6, gz - 0.6) * CFrame.Angles(0.7, 0, 0),
+		timber,
+		Enum.Material.Wood
+	)
+	-- rails run out of the tunnel, the cart waits on them outside
+	part(
+		"Rails",
+		Vector3.new(1.8, 0.15, 5.5),
+		CFrame.new(0, floor + 0.1, gz - 2.2),
+		Color3.fromRGB(90, 84, 78),
+		Enum.Material.Metal
+	)
+	for k = 0, 3 do
+		part(
+			"Sleeper",
+			Vector3.new(2.4, 0.18, 0.4),
+			CFrame.new(0, floor + 0.06, gz - 0.4 - k * 1.3),
+			timber,
+			Enum.Material.Wood
+		)
+	end
+	local cartY = onGround(0, gz - 3.6)
+	part("Cart", Vector3.new(2, 1.2, 2.4), CFrame.new(0, cartY + 0.9, gz - 3.6), timber, Enum.Material.WoodPlanks)
 	local nuggets = {}
 	table.insert(
 		nuggets,
 		part(
 			"CartGold",
 			Vector3.new(1.6, 0.6, 2),
-			CFrame.new(0, 1.7, -6.6),
+			CFrame.new(0, cartY + 1.7, gz - 3.6),
 			Color3.fromRGB(240, 196, 70),
 			Enum.Material.Foil
 		)
 	)
+	-- ore crops out of the mound's top
 	for k = 1, 5 do
 		local a = k * 1.25 + 0.4
 		local s = 1.2 + rand(mine.id + k, 4) * 0.8
+		local lx, lz = math.cos(a) * 2.8, 0.8 + math.sin(a) * 2.4
 		table.insert(
 			nuggets,
 			part(
 				"Gold",
 				Vector3.new(s, s * 0.7, s),
-				CFrame.new(math.cos(a) * 3.4, 2.6 + rand(k, 5) * 1.2, 1 + math.sin(a) * 2.6)
-					* CFrame.Angles(a, a * 0.5, 0),
+				CFrame.new(lx, onGround(lx, lz) + s * 0.2, lz) * CFrame.Angles(a, a * 0.5, 0),
 				Color3.fromRGB(246, 200, 64),
 				Enum.Material.Foil
 			)
@@ -313,7 +360,7 @@ local function makeMine(parent: Instance, mine)
 	local anchor = newPart({
 		Name = "Anchor",
 		Size = Vector3.new(0.2, 0.2, 0.2),
-		CFrame = CFrame.new(mine.x, 10, mine.z),
+		CFrame = CFrame.new(mine.x, GroundHeight.peak(mine.x, mine.z, 4) + 8, mine.z),
 		Transparency = 1,
 		CanCollide = false,
 		Parent = model,
@@ -415,6 +462,7 @@ function WorldView.rebuild(world)
 	clear()
 	currentWorld = world
 	TerrainView.build(world)
+	GroundHeight.reset()
 	local root = Instance.new("Folder")
 	root.Name = "FB_World"
 	root.Parent = Workspace

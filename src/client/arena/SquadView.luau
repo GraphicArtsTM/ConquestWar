@@ -23,6 +23,7 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 
 local MatchStore = require(script.Parent.MatchStore)
+local GroundHeight = require(script.Parent.GroundHeight)
 
 local SquadView = {}
 
@@ -54,7 +55,7 @@ local LOD_FIGURES = 2 -- figures kept by a far squad (the rest are hidden, not f
 local LEASH = 15 -- a figure never strays further than this from its squad centre
 local FIGHT_MEMORY = 2.2 -- seconds a squad keeps fighting after its last attack event
 local RUN = { Guard = 14, Ranger = 14, Rider = 22, Ram = 10 }
-local DUEL = { Guard = 1.9, Rider = 2.6 } -- how close a melee figure stands to its foe
+local DUEL = { Guard = 2.2, Rider = 3.0 } -- how close a melee figure stands to its foe
 local SWING_TIME = { Guard = 0.55, Rider = 0.5, Ranger = 1.0, Ram = 0.6 }
 local SWING_PERIOD = { Guard = 1.05, Rider = 1.5, Ranger = 1.6, Ram = 1.2 }
 local IMPACT = { Guard = 0.56, Rider = 0.45, Ranger = 0.6, Ram = 0.5 } -- share of the swing
@@ -77,6 +78,14 @@ local FORMATION = {
 		Vector3.new(2.7, 0, 0.6),
 	},
 }
+-- Figures are drawn 20% larger than their designs below; the ranks open up to match.
+local FIGURE_SCALE = 1.2
+local FORMATION_SPACING = 1.15
+for _, slots in FORMATION do
+	for k, v in slots do
+		slots[k] = v * FORMATION_SPACING
+	end
+end
 
 type PartSpec = {
 	size: Vector3,
@@ -104,7 +113,8 @@ local function spec(size: Vector3, offset: CFrame, extra: { [string]: any }?): P
 	return out
 end
 
--- Figures face -Z, +X is their right hand. Height about 4 studs (riders 5).
+-- Figures face -Z, +X is their right hand. Height about 4 studs (riders 5) as designed;
+-- drawn with longer legs and FIGURE_SCALE larger (see below the table).
 -- tint: nil = fixed colour; a number = side colour darkened/lightened by that factor.
 local DESIGNS: { [string]: { PartSpec } } = {
 	-- Swordsman: kite shield on the left arm, sword in the right hand, crested helmet.
@@ -289,6 +299,39 @@ local DESIGNS: { [string]: { PartSpec } } = {
 	},
 }
 
+-- Foot soldiers get longer legs (everything above the hips moves up), then every
+-- figure but the ram is scaled up: sizes, offsets and limb joints together, so the
+-- animations still pivot where they should.
+local LEG_STRETCH = { Guard = 0.25, Ranger = 0.25 } -- extra leg length (legs were 1 stud)
+for unitType, specs in DESIGNS do
+	if unitType == "Ram" then
+		continue
+	end
+	local lift = LEG_STRETCH[unitType] or 0
+	local k = FIGURE_SCALE
+	for _, s in specs do
+		local pos = s.offset.Position
+		local rot = s.offset - pos
+		local size = s.size
+		local y = pos.Y
+		local joint = s.joint
+		local jy = if joint then joint.Y else 0
+		if s.role == "legL" or s.role == "legR" then
+			size = Vector3.new(size.X, size.Y * (1 + lift), size.Z)
+			y *= 1 + lift
+			jy *= 1 + lift
+		else
+			y += lift
+			jy += lift
+		end
+		s.size = size * k
+		s.offset = CFrame.new(pos.X * k, y * k, pos.Z * k) * rot
+		if joint then
+			s.joint = Vector3.new(joint.X * k, jy * k, joint.Z * k)
+		end
+	end
+end
+
 type Figure = {
 	unitType: string,
 	parts: { BasePart },
@@ -451,14 +494,14 @@ local function createVisual(squad)
 	anchor.Transparency = 1
 	anchor.Parent = folder
 	visual.anchor = anchor
-	-- Selection ring: drawn over the terrain's grass, hangs under the anchor (y 7.5).
+	-- Selection ring: drawn over the terrain's grass, hangs under the anchor (8.5 above ground).
 	local radius = if squad.unitType == "Ram" then 5 else 4.5
 	local ring = Instance.new("CylinderHandleAdornment")
 	ring.Adornee = anchor
 	ring.Radius = radius
 	ring.InnerRadius = radius - 0.55
 	ring.Height = 0.1
-	ring.CFrame = CFrame.new(0, -7.3, 0) * CFrame.Angles(math.rad(90), 0, 0)
+	ring.CFrame = CFrame.new(0, -8.3, 0) * CFrame.Angles(math.rad(90), 0, 0)
 	ring.AlwaysOnTop = true
 	ring.ZIndex = 2
 	ring.Color3 = Color3.new(1, 1, 1)
@@ -721,12 +764,14 @@ local function deathRoot(f, now: number): CFrame?
 	if not f.dustDone then
 		f.dustDone = true
 		if SquadView.onDust then
-			SquadView.onDust(Vector3.new(f.x, 0.6, f.z), 5)
+			SquadView.onDust(Vector3.new(f.x, GroundHeight.at(f.x, f.z) + 0.6, f.z), 5)
 		end
 	end
 	local fall = ease(t / DEATH_FALL) * 1.45
-	local sink = math.max(0, t - DEATH_FALL - DEATH_LIE) / DEATH_SINK * 2.2
-	return CFrame.new(f.x, -sink, f.z) * CFrame.Angles(0, f.yaw, 0) * CFrame.Angles(fall, 0, 0)
+	local sink = math.max(0, t - DEATH_FALL - DEATH_LIE) / DEATH_SINK * 2.8
+	return CFrame.new(f.x, GroundHeight.at(f.x, f.z) - sink, f.z)
+		* CFrame.Angles(0, f.yaw, 0)
+		* CFrame.Angles(fall, 0, 0)
 end
 
 local function animFor(unitType: string, f, now: number, fighting: boolean, lunge: number)
@@ -832,7 +877,7 @@ function SquadView.update(dt: number)
 		end
 		if visible > before and now - visual.bornAt > 1 and SquadView.onHeal then
 			-- Healed at the camp: a fallen comrade is back in the ranks.
-			SquadView.onHeal(Vector3.new(x, 2, z))
+			SquadView.onHeal(Vector3.new(x, GroundHeight.at(x, z) + 2.5, z))
 		end
 		visual.prevVisible = visible
 		visual.visible = visible
@@ -1060,6 +1105,7 @@ function SquadView.update(dt: number)
 				wantFace = math.atan2(-mx, -mz)
 			end
 			f.yaw = lerpAngle(f.yaw, wantFace, math.clamp(dt * 10, 0, 1))
+			local ground = GroundHeight.at(f.x, f.z)
 
 			-- Strikes on the figure's own rhythm while its squad fights.
 			if fighting and canStrike and f.swingAt < 0 and now >= f.nextSwing then
@@ -1075,19 +1121,22 @@ function SquadView.update(dt: number)
 				if impacts < 24 then
 					impacts += 1
 					if unitType == "Ranger" then
-						local to = if foeFig then Vector3.new(foeFig.x, 2.2, foeFig.z) else foePos
+						local to = if foeFig
+							then Vector3.new(foeFig.x, GroundHeight.at(foeFig.x, foeFig.z) + 2.8, foeFig.z)
+							else foePos
 						if foeFig then
 							foeFig.hitAt = now
 						end
 						if to and SquadView.onArrow then
 							local yawCF = CFrame.Angles(0, f.yaw, 0)
 							SquadView.onArrow(
-								Vector3.new(f.x, 2.4, f.z) + yawCF:VectorToWorldSpace(Vector3.new(-0.6, 0, -1.2)),
+								Vector3.new(f.x, ground + 3.1, f.z)
+									+ yawCF:VectorToWorldSpace(Vector3.new(-0.75, 0, -1.4)),
 								to
 							)
 						end
 					elseif foeFig then
-						local mid = Vector3.new((f.x + foeFig.x) / 2, 2.4, (f.z + foeFig.z) / 2)
+						local mid = Vector3.new((f.x + foeFig.x) / 2, ground + 3, (f.z + foeFig.z) / 2)
 						if unitType == "Rider" and f.chargeX then
 							-- The lance strikes home: the foe is thrown back along the charge.
 							foeFig.flinch = 0.45
@@ -1095,7 +1144,7 @@ function SquadView.update(dt: number)
 							foeFig.x += f.chargeX * 0.6
 							foeFig.z += f.chargeZ * 0.6
 							if SquadView.onDust then
-								SquadView.onDust(Vector3.new(foeFig.x, 0.6, foeFig.z), 3)
+								SquadView.onDust(Vector3.new(foeFig.x, ground + 0.6, foeFig.z), 3)
 							end
 						elseif math.random() < 0.3 then
 							-- Parried on the shield: a clang of sparks, no stagger.
@@ -1110,7 +1159,7 @@ function SquadView.update(dt: number)
 					elseif foePos and SquadView.onSpark then
 						local to = Vector3.new(foePos.X - f.x, 0, foePos.Z - f.z)
 						local reach = math.min(to.Magnitude, 2.2)
-						local at = Vector3.new(f.x, 2.2, f.z)
+						local at = Vector3.new(f.x, ground + 2.8, f.z)
 							+ (if to.Magnitude > 0.01 then to.Unit * reach else Vector3.zero)
 						SquadView.onSpark(at)
 						if visual.foeIsBuilding and SquadView.onDust then
@@ -1120,7 +1169,7 @@ function SquadView.update(dt: number)
 				end
 			end
 			if unitType == "Rider" and moved > 0.15 and SquadView.onDust and math.random() < dt * 3 then
-				SquadView.onDust(Vector3.new(f.x, 0.4, f.z), 1) -- hooves kick up dust
+				SquadView.onDust(Vector3.new(f.x, ground + 0.4, f.z), 1) -- hooves kick up dust
 			end
 			f.flinch = math.max(0, f.flinch - dt)
 
@@ -1144,14 +1193,14 @@ function SquadView.update(dt: number)
 			if unitType == "Guard" and swing >= 0.35 and swing < 0.8 then
 				step = math.sin((swing - 0.35) / 0.45 * math.pi) * 0.4
 			end
-			local root = CFrame.new(f.x, (rise - 1) * 4 + bob, f.z)
+			local root = CFrame.new(f.x, ground + (rise - 1) * 5 + bob, f.z)
 				* CFrame.Angles(0, f.yaw, 0)
 				* CFrame.new(0, 0, 0.3 * stagger - step)
 				* CFrame.Angles(lean + 0.16 * stagger, 0, 0)
 			placeFigure(figure, root, anim, parts, cframes)
 		end
 		table.insert(parts, visual.anchor)
-		table.insert(cframes, CFrame.new(x, 7.5, z))
+		table.insert(cframes, CFrame.new(x, GroundHeight.at(x, z) + 8.5, z))
 		visual.ring.Visible = selected[squad.id] == true
 		if visual.tagLabel then
 			local carrying = state.cargo ~= nil and state.cargo.carrier == squad.id

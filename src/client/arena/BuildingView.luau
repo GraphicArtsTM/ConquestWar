@@ -3,6 +3,8 @@
 -- banners in the owner's colour. A foundation rises out of the ground while it is being built
 -- (with a scaffold frame), every building has a small health bar, a damaged one smokes and
 -- then burns, the selected one gets a frame on the ground, and a razed one breaks apart.
+-- A finished building (palisades too) gets an invisible solid block over its footprint, so
+-- the commander walks around it instead of through it.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -672,6 +674,31 @@ local function createVisual(b)
 	return visual
 end
 
+-- Invisible solid block over the footprint of a finished building. Not made while the
+-- local commander stands on the footprint (it would be thrown on the roof); retried later.
+local function ensureCollider(visual)
+	if visual.collider then
+		return
+	end
+	local character = Players.LocalPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") then
+		local reach = visual.span / 2 + 1.5
+		local pos = root.Position
+		if math.abs(pos.X - visual.x) < reach and math.abs(pos.Z - visual.z) < reach then
+			return
+		end
+	end
+	local block = newPart(visual.model)
+	block.Name = "Collider"
+	block.Size = Vector3.new(visual.span - 0.2, 8, visual.span - 0.2)
+	block.CFrame = CFrame.new(visual.x, 4, visual.z)
+	block.Transparency = 1
+	block.CastShadow = false
+	block.CanCollide = true
+	visual.collider = block
+end
+
 local function destroyVisual(visual)
 	visual.model:Destroy()
 	if visual.billboard then
@@ -814,6 +841,9 @@ function BuildingView.update(dt: number)
 		end
 		visual = visual or createVisual(b)
 		visual.hit = math.max(0, visual.hit - dt)
+		if b.built and not visual.collider then
+			ensureCollider(visual)
+		end
 		local progress = if b.built then 1 else b.progress
 		local shake = if visual.hit > 0 then math.sin(now * 70) * 0.12 else 0
 		if math.abs(progress - visual.shownProgress) > 0.004 or visual.hit > 0 or visual.wasHit then
@@ -893,6 +923,10 @@ function BuildingView.update(dt: number)
 				end
 				if not visual.collapsing then
 					visual.collapsing = true
+					if visual.collider then
+						visual.collider:Destroy()
+						visual.collider = nil
+					end
 					for _, post in visual.scaffold do
 						post.Transparency = 1
 					end
