@@ -360,6 +360,8 @@ function Controller.order(kind: string, target: { [string]: any }?)
 		x = target.x,
 		z = target.z,
 		buildingId = target.buildingId,
+		campId = target.campId,
+		queued = if target.queued then true else nil,
 	}, function(reply)
 		if not reply.ok then
 			fail(reply.err)
@@ -379,6 +381,12 @@ function Controller.order(kind: string, target: { [string]: any }?)
 			if th then
 				tx, tz = MatchStore.buildingCenter(th)
 			end
+		elseif kind == "Attack" and target.campId then
+			for _, camp in (MatchStore.state and MatchStore.state.camps) or {} do
+				if camp.id == target.campId then
+					tx, tz = camp.x, camp.z
+				end
+			end
 		elseif kind == "Attack" then
 			local b = MatchStore.building(target.buildingId)
 			if b then
@@ -397,22 +405,85 @@ function Controller.order(kind: string, target: { [string]: any }?)
 		if tx and tz then
 			showRoutes(squads, tx, tz)
 		end
-		Controller.toast:fire(Lang.t("order.sent", targetName(kind, target)), "info")
+		if target.queued then
+			Controller.toast:fire(Lang.t("order.queued"), "info")
+		else
+			Controller.toast:fire(Lang.t("order.sent", targetName(kind, target)), "info")
+		end
 	end)
 end
 
 -- Beacon marker / map: send the selection to a beacon (or the cargo).
-function Controller.orderTo(targetId: string)
-	Controller.order("MoveTo", { targetId = targetId })
+-- queued (Shift): squads busy with an order go there afterwards.
+function Controller.orderTo(targetId: string, queued: boolean?)
+	Controller.order("MoveTo", { targetId = targetId, queued = queued })
 end
 
-function Controller.orderToPoint(x: number, z: number)
+function Controller.orderToPoint(x: number, z: number, queued: boolean?)
 	local limit = MapConfig.halfSize - 2
-	Controller.order("MoveTo", { x = math.clamp(x, -limit, limit), z = math.clamp(z, -limit, limit) })
+	Controller.order("MoveTo", { x = math.clamp(x, -limit, limit), z = math.clamp(z, -limit, limit), queued = queued })
 end
 
 function Controller.orderAttack(buildingId: number)
 	Controller.order("Attack", { buildingId = buildingId })
+end
+
+-- A neutral camp: the selected army clears it.
+function Controller.orderAttackCamp(campId: number)
+	Controller.order("Attack", { campId = campId })
+end
+
+-- Control groups (PC): Ctrl+1..5 remembers the selected squads, the key alone selects them.
+Controller.groups = {} :: { [number]: { number } }
+
+function Controller.saveGroup(n: number)
+	local ids = {}
+	for _, squad in Controller.selectedSquads() do
+		table.insert(ids, squad.id)
+	end
+	if #ids == 0 then
+		Controller.groups[n] = nil
+		Controller.toast:fire(Lang.t("group.cleared", n), "info")
+		return
+	end
+	Controller.groups[n] = ids
+	Controller.toast:fire(Lang.t("group.saved", n, #ids), "info")
+end
+
+-- Selects group n (its squads still alive). false when the group is empty.
+function Controller.recallGroup(n: number): boolean
+	local ids = Controller.groups[n]
+	if not ids then
+		return false
+	end
+	local alive = {}
+	for _, id in ids do
+		if MatchStore.squad(id) then
+			table.insert(alive, id)
+		end
+	end
+	Controller.groups[n] = if #alive > 0 then alive else nil
+	if #alive == 0 then
+		return false
+	end
+	Controller.selectIds(alive, false)
+	return true
+end
+
+-- Repair on / off: the nearest workers come and mend the building for wood.
+function Controller.setRepair(buildingId: number, on: boolean)
+	if not Controller.canCommand() then
+		return
+	end
+	send(ClientNet.C2S.Repair, {
+		matchId = MatchStore.matchId(),
+		buildingId = buildingId,
+		on = on,
+	}, function(reply)
+		if not reply.ok then
+			fail(reply.err)
+		end
+	end)
 end
 
 -- Economy and construction ----------------------------------------------------------------------
@@ -703,6 +774,7 @@ end
 function Controller.resetForMatch()
 	pendingGold = nil
 	Controller.rallyPick = nil
+	Controller.groups = {}
 	Controller.selection = { mode = "all" }
 	Controller.selectBeacon(nil)
 	syncSelection()

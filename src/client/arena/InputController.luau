@@ -4,13 +4,17 @@
 --   enemy building     -> selected army attacks it;
 --   my building        -> open its panel;
 --   cargo              -> my carrier is selected, otherwise the army goes for it;
---   my squad           -> select it (a second tap selects its whole type; Shift adds/removes);
+--   my squad           -> select it (a second tap selects its whole type, a quick double tap
+--                         the whole army; Shift adds/removes);
+--   bandit camp        -> the selected army clears it;
 --   beacon ring        -> the army goes to capture it; my own beacon also opens its panel
 --                         (fortify it); with nothing selected only the panel opens;
 --   open ground        -> the army moves there (closes an open building panel first).
+--   Shift + ground/beacon: the order is queued after the current one (waypoints).
 -- UI, the thumbstick, drags and pinches never send orders.
 -- With nothing selected, taps that would give an order only point at the army cards.
---   PC: 1 all, 2-5 a unit type (pressing again deselects, several types combine), F follow,
+--   PC: 1 all, 2-5 a unit type (pressing again deselects, several types combine),
+--       Ctrl+1..5 saves the selection as a group, then 1..5 selects that group, F follow,
 --       X stop, R return, B build, H town hall, G to the last attack on the camp, M map,
 --       Space back to the commander,
 --       Esc cancel (placement, then an open panel, then the selection), LMB on the world,
@@ -31,6 +35,7 @@ local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
 local CameraController = require(script.Parent.CameraController)
 local CargoView = require(script.Parent.CargoView)
+local CampView = require(script.Parent.CampView)
 local MapPanel = require(script.Parent.MapPanel)
 local BuildMode = require(script.Parent.BuildMode)
 local Hud = require(script.Parent.Hud)
@@ -90,6 +95,9 @@ local function mySquadAt(x: number, z: number)
 	return best
 end
 
+local DOUBLE_TAP = 0.35 -- seconds between two taps on squads that select the whole army
+local lastSquadTap: number? = nil
+
 local function beaconAt(x: number, z: number): string?
 	for _, id in MapConfig.beaconIds do
 		local node = MapConfig.node(id)
@@ -111,6 +119,8 @@ function InputController.tapPoint(point: Vector3)
 		return
 	end
 	local mine = MatchStore.mySeat()
+	local shift = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+		or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
 	local building = buildingAt(x, z)
 	if building then
 		if building.seat ~= mine then
@@ -132,9 +142,20 @@ function InputController.tapPoint(point: Vector3)
 	end
 	local squad = mySquadAt(x, z)
 	if squad then
-		local shift = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
-			or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+		-- A double tap on a squad selects the whole army.
+		local now = os.clock()
+		if not shift and lastSquadTap and now - lastSquadTap < DOUBLE_TAP then
+			lastSquadTap = nil
+			Controller.selectAll()
+			return
+		end
+		lastSquadTap = now
 		Controller.selectSquad(squad.id, shift)
+		return
+	end
+	local campId = CampView.at(x, z)
+	if campId then
+		Controller.orderAttackCamp(campId)
 		return
 	end
 	local beacon = beaconAt(x, z)
@@ -145,7 +166,7 @@ function InputController.tapPoint(point: Vector3)
 			Controller.selectBeacon(beacon)
 		end
 		if not own or Controller.hasSelection() then
-			Controller.orderTo(beacon)
+			Controller.orderTo(beacon, shift)
 		end
 		return
 	end
@@ -154,7 +175,7 @@ function InputController.tapPoint(point: Vector3)
 		return
 	end
 	if math.abs(x) < MapConfig.halfSize and math.abs(z) < MapConfig.halfSize then
-		Controller.orderToPoint(x, z)
+		Controller.orderToPoint(x, z, shift) -- Shift: after the current order
 	end
 end
 
@@ -239,6 +260,19 @@ local function endBox(pos: Vector2)
 	Controller.selectIds(squadsInBox(lo, hi), shiftDown())
 end
 
+local GROUP_KEYS = {
+	[Enum.KeyCode.One] = 1,
+	[Enum.KeyCode.Two] = 2,
+	[Enum.KeyCode.Three] = 3,
+	[Enum.KeyCode.Four] = 4,
+	[Enum.KeyCode.Five] = 5,
+	[Enum.KeyCode.KeypadOne] = 1,
+	[Enum.KeyCode.KeypadTwo] = 2,
+	[Enum.KeyCode.KeypadThree] = 3,
+	[Enum.KeyCode.KeypadFour] = 4,
+	[Enum.KeyCode.KeypadFive] = 5,
+}
+
 local TYPE_KEYS = {
 	[Enum.KeyCode.Two] = "Guard",
 	[Enum.KeyCode.Three] = "Ranger",
@@ -281,6 +315,17 @@ function InputController.start()
 				return
 			end
 			if not inMatch() then
+				return
+			end
+			-- Control groups: Ctrl+1..5 saves, the key alone selects a saved group (else as before).
+			local group = GROUP_KEYS[key]
+			local ctrl = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+				or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+			if group and ctrl then
+				Controller.saveGroup(group)
+				return
+			end
+			if group and Controller.recallGroup(group) then
 				return
 			end
 			local unitType = TYPE_KEYS[key]

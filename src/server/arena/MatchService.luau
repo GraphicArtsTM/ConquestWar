@@ -48,7 +48,11 @@ type Match = {
 	leftForGood: { [number]: boolean },
 	pendingEvents: { any },
 	results: any?,
+	stream: NetCodec.EncodeStream, -- delta packets of the state
+	forceKeyframe: boolean, -- someone just took a snapshot: next packet is a keyframe
 }
+
+local KEYFRAME_EVERY = 20 -- packets (2 s): late joiners pick up the stream at the next one
 
 local queue: { Player } = {}
 local queueSince: number? = nil
@@ -162,6 +166,7 @@ local function broadcastLobbyState()
 end
 
 local function snapshotFor(match: Match, player: Player)
+	match.forceKeyframe = true
 	return {
 		matchId = match.id,
 		protocol = Protocol.version,
@@ -352,6 +357,8 @@ local function startMatch(players: { Player })
 		rejoinDeadline = {},
 		leftForGood = {},
 		pendingEvents = {},
+		stream = NetCodec.newEncodeStream(),
+		forceKeyframe = true,
 		results = nil,
 	}
 	match.sim.matchId = match.id
@@ -403,7 +410,9 @@ local function finishMatch(match: Match)
 end
 
 local function flushState(match: Match)
-	Net.broadcast(S2C.State, NetCodec.encode(MatchSim.toNetState(match.sim)))
+	local keyframe = match.forceKeyframe or match.stream.seq % KEYFRAME_EVERY == 0
+	match.forceKeyframe = false
+	Net.broadcast(S2C.State, NetCodec.encodeDelta(match.stream, MatchSim.toNetState(match.sim), keyframe))
 	if #match.pendingEvents > 0 then
 		Net.broadcast(S2C.Events, { matchId = match.id, events = match.pendingEvents })
 		match.pendingEvents = {}
@@ -613,12 +622,14 @@ local function onIssueOrder(player: Player, payload)
 	local x = Net.num(payload.x, -MapConfig.halfSize, MapConfig.halfSize)
 	local z = Net.num(payload.z, -MapConfig.halfSize, MapConfig.halfSize)
 	local buildingId = Net.num(payload.buildingId, 0, 1e9)
+	local campId = Net.num(payload.campId, 0, 1e9)
 	if
 		not kind
 		or not squadIds
 		or (payload.targetId ~= nil and not targetId)
 		or ((payload.x ~= nil or payload.z ~= nil) and (not x or not z))
 		or (payload.buildingId ~= nil and not buildingId)
+		or (payload.campId ~= nil and not campId)
 	then
 		reply(player, requestId, false, "badRequest", { kind = "order" })
 		return
@@ -628,6 +639,8 @@ local function onIssueOrder(player: Player, payload)
 		x = x,
 		z = z,
 		building = buildingId,
+		camp = campId,
+		queued = payload.queued == true,
 	})
 	reply(player, requestId, ok, err, { kind = "order", orderKind = kind, squadIds = squadIds, targetId = targetId })
 end
@@ -730,6 +743,20 @@ local function onUpgrade(player: Player, payload)
 	reply(player, requestId, ok, err, { kind = "upgrade" })
 end
 
+local function onRepair(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "repair")
+	if not requestId or not match or not seatId then
+		return
+	end
+	local buildingId = Net.int(payload.buildingId, 0, 1e9)
+	if not buildingId or type(payload.on) ~= "boolean" then
+		reply(player, requestId, false, "badRequest", { kind = "repair" })
+		return
+	end
+	local ok, err = MatchSim.setRepair(match.sim, seatId, buildingId, payload.on)
+	reply(player, requestId, ok, err, { kind = "repair" })
+end
+
 local function onSetGoldWorkers(player: Player, payload)
 	local requestId, match, seatId = commandContext(player, payload, "jobs")
 	if not requestId or not match or not seatId then
@@ -817,6 +844,7 @@ function MatchService.start()
 	Net.on(C2S.SetRally, onSetRally)
 	Net.on(C2S.Research, onResearch)
 	Net.on(C2S.Upgrade, onUpgrade)
+	Net.on(C2S.Repair, onRepair)
 	Net.on(C2S.SetGoldWorkers, onSetGoldWorkers)
 	Net.on(C2S.LeaveMatch, onLeaveMatch)
 	Net.on(C2S.RequestSnapshot, onRequestSnapshot)

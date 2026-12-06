@@ -29,6 +29,7 @@ local BuildMode = require(Arena:WaitForChild("BuildMode"))
 local BeaconView = require(Arena:WaitForChild("BeaconView"))
 local RouteView = require(Arena:WaitForChild("RouteView"))
 local CargoView = require(Arena:WaitForChild("CargoView"))
+local CampView = require(Arena:WaitForChild("CampView"))
 local Fx = require(Arena:WaitForChild("Fx"))
 local HeroView = require(Arena:WaitForChild("HeroView"))
 local MapPanel = require(Arena:WaitForChild("MapPanel"))
@@ -61,6 +62,7 @@ local function resetViews()
 	HeroView.clear()
 	RouteView.clear()
 	MapPanel.clear()
+	CampView.clear()
 	Hud.reset()
 	Controller.resetForMatch()
 end
@@ -83,6 +85,7 @@ SquadView.start()
 BeaconView.start(Controller.orderTo)
 RouteView.start()
 CargoView.start(onCargoTap)
+CampView.start(Controller.orderAttackCamp)
 Fx.start()
 HeroView.start()
 MapPanel.start()
@@ -106,6 +109,7 @@ MatchStore.eventsReceived:connect(function(events)
 	SquadView.onEvents(events)
 	BuildingView.onEvents(events)
 	BeaconView.onEvents(events)
+	CampView.onEvents(events)
 	Hud.onEvents(events)
 	Fx.onEvents(events)
 	HeroView.onEvents(events)
@@ -155,11 +159,15 @@ local function decodeSnapshot(snapshot)
 	return snapshot
 end
 
+-- Delta packets of the state build on the previous one (see NetCodec.decodeDelta).
+local stateStream = NetCodec.newDecodeStream()
+
 ClientNet.on(S2C.Snapshot, function(snapshot)
 	if MatchStore.localMode or typeof(snapshot) ~= "table" then
 		return
 	end
 	snapshot = decodeSnapshot(snapshot)
+	stateStream = NetCodec.newDecodeStream() -- the server sends a keyframe next
 	local isNew = MatchStore.matchId() ~= snapshot.matchId
 	MatchStore.applySnapshot(snapshot)
 	if isNew then
@@ -182,7 +190,10 @@ ClientNet.on(S2C.State, function(state)
 			ClientNet.send(C2S.RequestSnapshot, { matchId = state.matchId })
 			return
 		end
-		MatchStore.applyState(NetCodec.decode(state))
+		local decoded = NetCodec.decodeDelta(stateStream, state)
+		if decoded then
+			MatchStore.applyState(decoded)
+		end -- else: waiting for the next keyframe (the snapshot is shown meanwhile)
 	end
 end)
 
@@ -228,6 +239,7 @@ local VIEWS = {
 	{ "BeaconView", BeaconView.update },
 	{ "RouteView", RouteView.update },
 	{ "CargoView", CargoView.update },
+	{ "CampView", CampView.update },
 	{ "MapPanel", MapPanel.update },
 	{ "Hud", Hud.update },
 	{ "TutorialRunner", TutorialRunner.update },

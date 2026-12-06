@@ -202,6 +202,30 @@ RulesConfig.beaconLevelGold = { 0, 2, 4 } -- extra gold per payout
 -- A fortified beacon is taken only with troops: a hero alone does not capture it, and the
 -- capture takes longer (index = level).
 RulesConfig.beaconCaptureFactor = { 1, 1.5, 2 }
+-- Repair: workers fix a damaged building for wood, but not while it is under attack.
+RulesConfig.repair = {
+	workers = 2, -- sent per building
+	perTick = 0.0015, -- share of max health per worker per tick (1.5% a second)
+	woodPerHp = 0.1, -- 1 wood mends 10 health
+	delayTicks = 30, -- no repair for 3 s after a hit
+	reach = 4, -- studs from the wall
+}
+-- Neutral camps: bandits at the old ruin of each sector. Clear them with an army for a reward;
+-- they come back stronger after a while.
+RulesConfig.camp = {
+	maxHp = 900,
+	hpPerRound = 300, -- each return adds this much health
+	damage = 14,
+	range = 12,
+	cooldown = 10,
+	aggroRadius = 20, -- squads, heroes and workers this close are attacked
+	respawnTicks = 2400, -- 4 minutes
+	regenPerSecond = 0.03, -- heals when nobody hits it for regenDelayTicks
+	regenDelayTicks = 60,
+	gold = 200, -- Gold camp reward
+	bannerGoldShare = 0.4, -- a Banner camp gives this share of the gold too
+	rewardRadius = 30, -- squads this close to a Banner camp get the star and full health
+}
 RulesConfig.lastMinuteMultiplier = 2 -- beacons give double influence in the last minute
 RulesConfig.captureDecayPerTick = 2 -- an abandoned capture fades back this fast (ticks of progress)
 RulesConfig.repathTicks = 10
@@ -233,7 +257,7 @@ RulesConfig.hero = {
 	damage = 13,
 	range = 8,
 	cooldown = 10,
-	vsBuildings = 0.3,
+	vsBuildings = 0.5,
 	towerMultiplier = 4, -- tower and Town Hall arrows against the hero
 	respawnTicks = 120,
 	regenPerTick = 0.1, -- 1 hp/s after 5 s without damage
@@ -262,7 +286,7 @@ RulesConfig.units = {
 		range = 8,
 		speed = 13,
 		counters = "Rider",
-		vsBuildings = 0.4,
+		vsBuildings = 0.8, -- 14 a blow: a Town Hall falls to an army, not to a raid
 		buildingsOnly = false,
 		figures = 5,
 		icon = "🛡",
@@ -279,7 +303,7 @@ RulesConfig.units = {
 		range = 26,
 		speed = 13,
 		counters = "Guard",
-		vsBuildings = 0.25,
+		vsBuildings = 0.45,
 		buildingsOnly = false,
 		figures = 5,
 		icon = "🏹",
@@ -296,7 +320,7 @@ RulesConfig.units = {
 		range = 8,
 		speed = 19,
 		counters = "Ranger",
-		vsBuildings = 0.35,
+		vsBuildings = 0.65,
 		buildingsOnly = false,
 		figures = 3,
 		icon = "🐎",

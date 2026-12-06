@@ -20,6 +20,7 @@ local BuildingView = require(script.Parent.BuildingView)
 local WorkerView = require(script.Parent.WorkerView)
 local HeroView = require(script.Parent.HeroView)
 local BeaconView = require(script.Parent.BeaconView)
+local CampView = require(script.Parent.CampView)
 
 local Fx = {}
 
@@ -100,21 +101,45 @@ function Fx.start()
 	end
 end
 
+-- Particles come from three shared emitters (a pool: no instance per effect). A budget per
+-- frame keeps a huge battle cheap on phones: past it, effects shrink, then are skipped.
+local PARTICLE_BUDGET = 160
+local MAX_ARROWS = 70
+local particlesLeft = PARTICLE_BUDGET
+
+local function take(count: number): number
+	local n = math.min(count, particlesLeft)
+	particlesLeft -= n
+	return n
+end
+
 function Fx.burst(position: Vector3, color: Color3, count: number?)
+	local n = take(count or 24)
+	if n <= 0 then
+		return
+	end
 	holder.CFrame = CFrame.new(position)
 	emitter.Color = ColorSequence.new(color)
-	emitter:Emit(count or 24)
+	emitter:Emit(n)
 end
 
 -- Sparks of a blow (a handful, at the point of contact).
 function Fx.spark(position: Vector3)
+	local n = take(7)
+	if n <= 0 then
+		return
+	end
 	holder.CFrame = CFrame.new(position)
-	sparkEmitter:Emit(7)
+	sparkEmitter:Emit(n)
 end
 
 function Fx.dust(position: Vector3, count: number?)
+	local n = take(count or 4)
+	if n <= 0 then
+		return
+	end
 	holder.CFrame = CFrame.new(position)
-	dustEmitter:Emit(count or 4)
+	dustEmitter:Emit(n)
 end
 
 function Fx.sound(name: string)
@@ -140,10 +165,13 @@ local function positionOf(id: number?): Vector3?
 	if visual then
 		return Vector3.new(visual.x, 2.5, visual.z)
 	end
-	return WorkerView.position(id) or BuildingView.position(id) or HeroView.position(id)
+	return WorkerView.position(id) or BuildingView.position(id) or HeroView.position(id) or CampView.position(id)
 end
 
 local function shoot(from: Vector3, to: Vector3, big: boolean)
+	if #arrows >= MAX_ARROWS then
+		return -- the volley is already thick enough to read
+	end
 	local part = table.remove(arrowPool)
 	if not part then
 		part = Instance.new("Part")
@@ -162,6 +190,7 @@ local function shoot(from: Vector3, to: Vector3, big: boolean)
 end
 
 function Fx.update(dt: number)
+	particlesLeft = PARTICLE_BUDGET
 	local parts, cframes = {}, {}
 	local landed = 0
 	for i = #arrows, 1, -1 do
@@ -203,7 +232,7 @@ function Fx.onEvents(events)
 			-- Ranged attackers: rangers, towers and town halls.
 			-- (Archers loose their own arrows from SquadView, figure by figure.)
 			local squad = SquadView.visual(event.a)
-			local building = if squad then nil else BuildingView.position(event.a)
+			local building = if squad then nil else BuildingView.position(event.a) or CampView.position(event.a)
 			if event.node then
 				-- Arrows from a fortified beacon's tower.
 				local node = MapConfig.node(event.node)

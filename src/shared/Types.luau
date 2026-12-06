@@ -23,7 +23,7 @@ export type ResearchId =
 export type Resource = "Gold" | "Wood"
 export type OrderKind = "MoveTo" | "Follow" | "ReturnBase" | "Attack" | "Hold"
 export type SquadMode = "Hold" | "MoveTo" | "Follow" | "ReturnBase" | "Attack"
-export type WorkerState = "Idle" | "ToRes" | "Gather" | "ToDrop"
+export type WorkerState = "Idle" | "ToRes" | "Gather" | "ToDrop" | "Repair"
 export type SeatMode = "Human" | "Bot" | "TakeoverBot"
 export type BotStyle = "Rush" | "Boom" | "Control"
 export type SimPhase = "Running" | "Finished"
@@ -68,6 +68,8 @@ export type World = {
 	treeCount: number,
 }
 
+export type QueuedOrder = { x: number, z: number, tag: string }
+
 export type Unit = {
 	id: number,
 	seat: number,
@@ -84,7 +86,8 @@ export type Unit = {
 	goalX: number,
 	goalZ: number,
 	targetTag: string, -- beacon id, "BASE", "CARGO", "POINT", "FOLLOW", "B" (attack building)
-	attackBuilding: number?, -- building id for the Attack order
+	attackBuilding: number?, -- building (or neutral camp) id for the Attack order
+	orders: { QueuedOrder }, -- Shift-queued waypoints, walked after the current order
 	engage: number?, -- unit/worker/building being fought (entity id)
 	repathTick: number,
 	pathRev: number,
@@ -97,6 +100,23 @@ export type Unit = {
 	kills: number, -- enemy squads, heroes and workers it finished
 	rank: number, -- veterancy: 0, 1 or 2 stars
 	tier: number, -- 0, 1 or 2: trained in a level 1 / 2 / 3 building (more health and damage)
+}
+
+-- A neutral camp of guards (bandits at the old ruin of each sector). It attacks squads,
+-- heroes and workers that come close; whoever clears it gets its reward. It returns later.
+export type CampKind = "Gold" | "Banner"
+export type Camp = {
+	id: number,
+	x: number,
+	z: number,
+	kind: CampKind, -- Gold: gold for the seat; Banner: a veteran star and full health for its squads
+	hp: number,
+	maxHp: number,
+	alive: boolean,
+	cooldown: number,
+	respawnTick: number,
+	lastHitTick: number,
+	round: number, -- how many times it has come back (stronger each time)
 }
 
 export type Worker = {
@@ -118,6 +138,7 @@ export type Worker = {
 	timer: number,
 	retryTick: number,
 	fleeUntil: number, -- the worker hides at a dropoff until this tick
+	repairId: number?, -- building it is repairing (state "Repair")
 	pathRev: number,
 	moving: boolean,
 }
@@ -154,6 +175,8 @@ export type Building = {
 	level: number, -- 1..3
 	upgradeLeft: number, -- ticks until the next level (0 = not upgrading)
 	upgradeTotal: number,
+	repair: boolean, -- workers come and repair it for wood
+	lastHitTick: number,
 }
 
 export type SeatStats = {
@@ -256,6 +279,8 @@ export type SimEvent = {
 	-- | "trophy" (seat: who earned it, amount: influence, text: building type or "Hero")
 	-- | "upgraded" (a: building id or nil, node: beacon id or nil, seat, amount: new level)
 	-- "attack" from a beacon: a = 0, node = beacon id
+	-- | "campCleared" (a: camp, seat: who cleared it, text: kind, amount: gold)
+	-- | "campBack" (a: camp) | "repaired" (a: building, seat)
 	kind: string,
 	a: number?,
 	b: number?,
@@ -357,6 +382,18 @@ export type NetBuilding = {
 	rallyZ: number,
 	level: number,
 	upgradeProgress: number, -- 0..1 while upgrading, else 0
+	repair: boolean,
+}
+
+export type NetCamp = {
+	id: number,
+	x: number,
+	z: number,
+	kind: CampKind,
+	hp: number,
+	maxHp: number,
+	alive: boolean,
+	respawnTick: number,
 }
 
 export type NetBeacon = {
@@ -425,6 +462,7 @@ export type NetState = {
 	beacons: { NetBeacon },
 	mines: { NetMine },
 	cargo: NetCargo?,
+	camps: { NetCamp },
 }
 
 export type NetSnapshot = {

@@ -130,6 +130,8 @@ function WorkerView.update(dt: number)
 		local swing = 0
 		if w.state == "Gather" then
 			swing = math.sin(now * (if w.job == "Wood" then 9 else 11) + w.id) * 0.9
+		elseif w.state == "Repair" and not w.moving then
+			swing = math.abs(math.sin(now * 8 + w.id)) * 1.1 -- hammering
 		end
 		local isGold = w.job == "Gold"
 		local p = visual.figure.parts

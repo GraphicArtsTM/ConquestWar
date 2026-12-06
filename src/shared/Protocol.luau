@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 5
+Protocol.version = 6
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -15,13 +15,14 @@ Protocol.C2S = {
 	CancelQueue = "CancelQueue", -- { requestId }
 	RequestRejoin = "RequestRejoin", -- { requestId }
 	ReturnToMenu = "ReturnToMenu", -- { }
-	IssueOrder = "IssueOrder", -- { matchId, requestId, kind, squadIds, targetId?, x?, z?, buildingId? }
+	IssueOrder = "IssueOrder", -- { matchId, requestId, kind, squadIds, targetId?, x?, z?, buildingId?, campId?, queued? }
 	Build = "Build", -- { matchId, requestId, btype, cx, cz }
 	Train = "Train", -- { matchId, requestId, buildingId, kind }
 	CancelTrain = "CancelTrain", -- { matchId, requestId, buildingId }
 	SetRally = "SetRally", -- { matchId, requestId, buildingId, x, z }
 	Research = "Research", -- { matchId, requestId, buildingId, research }
 	Upgrade = "Upgrade", -- { matchId, requestId, buildingId? | beaconId? }
+	Repair = "Repair", -- { matchId, requestId, buildingId, on }
 	SetGoldWorkers = "SetGoldWorkers", -- { matchId, requestId, count }
 	LeaveMatch = "LeaveMatch", -- { matchId, confirmed = true }
 }

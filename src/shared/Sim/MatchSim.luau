@@ -31,6 +31,7 @@ type Point = Types.Point
 type UnitType = Types.UnitType
 type World = Types.World
 type CommandReply = Types.CommandReply
+type Camp = Types.Camp
 
 export type Sim = {
 	matchId: string,
@@ -63,6 +64,11 @@ export type Sim = {
 	blockRev: number, -- grows whenever a building appears or disappears
 	searches: number, -- path searches left this tick (spread over ticks, see takeSearch)
 	space: Space, -- squads, workers and buildings by bucket, rebuilt every tick
+	camps: { Camp },
+	campById: { [number]: Camp },
+	pathCache: { [number]: { Point } }, -- long order paths by (coarse start, goal cell)
+	pathCacheRev: number, -- blockRev the cache was made for
+	pathCacheSize: number,
 }
 
 -- Spatial buckets (RulesConfig.bucketSize studs): a search for targets near a point looks at
@@ -78,6 +84,8 @@ export type OrderTarget = {
 	x: number?,
 	z: number?,
 	building: number?,
+	camp: number?, -- neutral camp id (Attack)
+	queued: boolean?, -- Shift: walk there after the current order (MoveTo only)
 }
 
 local MatchSim = {}
@@ -367,6 +375,8 @@ local function addBuilding(
 		level = 1,
 		upgradeLeft = 0,
 		upgradeTotal = 0,
+		repair = false,
+		lastHitTick = -math.huge,
 	}
 	table.insert(sim.buildings, b)
 	sim.buildingById[b.id] = b
@@ -426,12 +436,14 @@ local function spawnUnit(sim: Sim, seat: Seat, unitType: UnitType, x: number, z:
 		kills = 0,
 		rank = 0,
 		tier = t,
+		orders = {},
 	}
 	table.insert(sim.units, u)
 	sim.unitById[u.id] = u
 	emit(sim, { kind = "spawn", a = u.id, seat = seat.seatId, tick = sim.tick })
 	return u
 end
+MatchSim.spawnUnit = spawnUnit -- tests and tools
 
 local function countGoldJobs(sim: Sim, seatId: number): (number, number)
 	local gold, total = 0, 0
@@ -467,6 +479,7 @@ local function spawnWorker(sim: Sim, seat: Seat, x: number, z: number): Worker
 		timer = 0,
 		retryTick = 0,
 		fleeUntil = 0,
+		repairId = nil,
 		pathRev = sim.blockRev,
 		moving = false,
 	}
@@ -488,6 +501,19 @@ local function releaseWork(sim: Sim, w: Worker)
 		local n = sim.mineWorkers[w.mineId] or 0
 		sim.mineWorkers[w.mineId] = math.max(0, n - 1)
 		w.mineId = nil
+	end
+	w.repairId = nil
+end
+
+-- Workers mending a building go back to their work.
+local function releaseRepairers(sim: Sim, b: Building)
+	for _, w in sim.workers do
+		if w.repairId == b.id then
+			w.repairId = nil
+			w.state = "Idle"
+			w.path = {}
+			w.moving = false
+		end
 	end
 end
 
@@ -537,6 +563,11 @@ function MatchSim.new(params: Types.SimParams): Sim
 		blockRev = 0,
 		searches = RulesConfig.searchesPerTick,
 		space = newSpace(),
+		camps = {},
+		campById = {},
+		pathCache = {},
+		pathCacheRev = -1,
+		pathCacheSize = 0,
 	}
 	for _, mine in world.mines do
 		sim.mineById[mine.id] = mine
@@ -623,6 +654,32 @@ function MatchSim.new(params: Types.SimParams): Sim
 		seat.hero.id = newId(sim, seat.seatId)
 		sim.heroById[seat.hero.id] = seat.hero
 	end
+	-- Neutral camps at the old ruin of every sector (no owner: sim.owner stays empty for them).
+	for _, lm in WorldGen.layout(params.seed).landmarks do
+		local x, z = lm.x, lm.z
+		local cx, cz = MapConfig.cellOf(x, z)
+		local nx, nz = Grid.nearestWalkable(world, cx, cz, 6)
+		if nx and nz then
+			x, z = MapConfig.cellCenter(nx, nz)
+		end
+		local id = sim.nextId
+		sim.nextId += 1
+		local camp: Camp = {
+			id = id,
+			x = x,
+			z = z,
+			kind = "Gold",
+			hp = RulesConfig.camp.maxHp,
+			maxHp = RulesConfig.camp.maxHp,
+			alive = true,
+			cooldown = 0,
+			respawnTick = 0,
+			lastHitTick = -math.huge,
+			round = 0,
+		}
+		table.insert(sim.camps, camp)
+		sim.campById[id] = camp
+	end
 	MatchSim.updatePopulation(sim)
 	sim.events = {}
 	return sim
@@ -699,10 +756,39 @@ local function groupOffset(index: number, count: number): (number, number)
 	return math.cos(angle) * r, math.sin(angle) * r
 end
 
+-- Long order paths are kept until a building appears or disappears: waves from a camp to the
+-- same beacon (or back home) reuse the first squad's route when it starts in plain view.
+local PATH_CACHE_LIMIT = 512
+local PATH_CACHE_MIN_CELLS = 20
+
+local function orderPath(sim: Sim, sx: number, sz: number, gx: number, gz: number): { Point }
+	if sim.pathCacheRev ~= sim.blockRev then
+		table.clear(sim.pathCache)
+		sim.pathCacheSize = 0
+		sim.pathCacheRev = sim.blockRev
+	end
+	local scx, scz = MapConfig.cellOf(sx, sz)
+	local gcx, gcz = MapConfig.cellOf(gx, gz)
+	if math.abs(scx - gcx) + math.abs(scz - gcz) < PATH_CACHE_MIN_CELLS then
+		return Grid.findPath(sim.world, sx, sz, gx, gz)
+	end
+	local key = ((scx // 3) * 64 + scz // 3) * 16384 + gcz * MapConfig.gridSize + gcx
+	local hit = sim.pathCache[key]
+	if hit and #hit > 0 and Grid.lineClear(sim.world, sx, sz, hit[1].x, hit[1].z) then
+		return table.clone(hit)
+	end
+	local path = Grid.findPath(sim.world, sx, sz, gx, gz)
+	if #path > 0 and sim.pathCacheSize < PATH_CACHE_LIMIT then
+		sim.pathCache[key] = table.clone(path)
+		sim.pathCacheSize += 1
+	end
+	return path
+end
+
 local function setPath(sim: Sim, u: Unit, gx: number, gz: number)
 	gx, gz = clampToArena(gx, gz)
 	u.goalX, u.goalZ = gx, gz
-	local path = Grid.findPath(sim.world, u.x, u.z, gx, gz)
+	local path = orderPath(sim, u.x, u.z, gx, gz)
 	u.path = path
 	u.pathRev = sim.blockRev
 	u.moving = #path > 0
@@ -815,19 +901,50 @@ function MatchSim.issueOrder(
 			return false, "badTarget"
 		end
 	elseif kind == "Attack" then
-		local b = if t.building then sim.buildingById[t.building] else nil
-		if not b or b.seat == seatId then
-			return false, "badTarget"
+		if t.camp then
+			local camp = sim.campById[t.camp]
+			if not camp or not camp.alive then
+				return false, "badTarget"
+			end
+			gx, gz = camp.x, camp.z
+			tag = "N"
+			attackId = camp.id
+		else
+			local b = if t.building then sim.buildingById[t.building] else nil
+			if not b or b.seat == seatId then
+				return false, "badTarget"
+			end
+			gx, gz = b.x, b.z
+			tag = "B"
+			attackId = b.id
 		end
-		gx, gz = b.x, b.z
-		tag = "B"
-		attackId = b.id
 	end
 	local count = #list
+	-- Shift: squads busy with an order walk there afterwards; idle ones go at once.
+	if t.queued and kind == "MoveTo" and tag ~= "CARGO" then
+		local now: { Unit } = {}
+		for index, u in list do
+			local busy = not u.arrived or #u.orders > 0
+			if busy then
+				if #u.orders < 8 then
+					local ox, oz = groupOffset(index, count)
+					local qx, qz = clampToArena(gx + ox, gz + oz)
+					table.insert(u.orders, { x = qx, z = qz, tag = tag })
+				end
+			else
+				table.insert(now, u)
+			end
+		end
+		list = now
+		count = #list
+	end
 	local lead: Unit? = nil
 	for index, u in list do
 		u.engage = nil
 		u.attackBuilding = nil
+		if not t.queued then
+			u.orders = {}
+		end
 		if kind == "ReturnBase" then
 			local bx, bz = baseGoal(sim, seat, index, count)
 			u.mode = "ReturnBase"
@@ -1146,6 +1263,31 @@ function MatchSim.upgrade(sim: Sim, seatId: number, target: any, requestId: stri
 	return reply.ok, reply.err
 end
 
+-- Repair on / off: the nearest workers come and mend the building for wood.
+function MatchSim.setRepair(sim: Sim, seatId: number, buildingId: any, on: any): (boolean, string?)
+	local seat, err = commandSeat(sim, seatId)
+	if not seat then
+		return false, err
+	end
+	local b = if type(buildingId) == "number" then sim.buildingById[buildingId] else nil
+	if not b or b.seat ~= seatId then
+		return false, "notOwner"
+	elseif not b.built then
+		return false, "notBuilt"
+	end
+	if on == true then
+		if b.hp >= b.maxHp then
+			return false, "full"
+		end
+		b.repair = true
+		markUseful(sim, seat)
+	else
+		b.repair = false
+		releaseRepairers(sim, b)
+	end
+	return true, nil
+end
+
 -- Desired number of workers on gold; the rest cut wood. Workers switch at once.
 function MatchSim.setGoldWorkers(sim: Sim, seatId: number, count: any): (boolean, string?)
 	local seat, err = commandSeat(sim, seatId)
@@ -1428,9 +1570,51 @@ local function stepWorker(sim: Sim, w: Worker)
 	if w.pathRev ~= sim.blockRev and #w.path > 0 then
 		w.pathRev = sim.blockRev
 		if pathBlocked(sim, w) then
+			if w.state ~= "Repair" then
+				w.state = "Idle"
+			end
+			w.path = {} -- (a repairer plans again below)
+		end
+	end
+	if w.state == "Repair" then
+		local cfg = RulesConfig.repair
+		local b = if w.repairId then sim.buildingById[w.repairId] else nil
+		if not b or not b.repair or b.hp >= b.maxHp then
+			w.repairId = nil
 			w.state = "Idle"
 			w.path = {}
+			w.moving = false
+			return
 		end
+		if Grid.distanceToRect(w.x, w.z, b.cx, b.cz, b.size) > cfg.reach then
+			if #w.path > 0 then
+				moveAlong(w :: any, RulesConfig.workerSpeed)
+			elseif sim.tick >= w.retryTick and takeSearch(sim) then
+				w.retryTick = sim.tick + RulesConfig.workerRetryTicks
+				w.path = Grid.findPath(sim.world, w.x, w.z, b.x, b.z, 4000)
+				w.pathRev = sim.blockRev
+			else
+				w.moving = false
+			end
+			return
+		end
+		w.moving = false
+		w.path = {}
+		local d = dist(w.x, w.z, b.x, b.z)
+		if d > 1e-6 then
+			w.faceX, w.faceZ = (b.x - w.x) / d, (b.z - w.z) / d
+		end
+		if sim.tick - b.lastHitTick < cfg.delayTicks then
+			return -- no mending under fire
+		end
+		local gain = math.min(b.maxHp - b.hp, b.maxHp * cfg.perTick)
+		local cost = gain * cfg.woodPerHp
+		if seat.wood < cost then
+			return -- waits for wood
+		end
+		seat.wood -= cost
+		b.hp += gain
+		return
 	end
 	if w.state == "Idle" then
 		w.moving = false
@@ -1600,6 +1784,10 @@ local function targetDistance(sim: Sim, u: Unit, id: number): number?
 		local hx, hz = heroPos(sim, h)
 		return dist(u.x, u.z, hx, hz)
 	end
+	local camp = sim.campById[id]
+	if camp and camp.alive then
+		return dist(u.x, u.z, camp.x, camp.z)
+	end
 	return nil
 end
 
@@ -1620,6 +1808,10 @@ local function targetPosition(sim: Sim, id: number): (number?, number?)
 	if h and heroActive(sim, h) then
 		return heroPos(sim, h)
 	end
+	local camp = sim.campById[id]
+	if camp and camp.alive then
+		return camp.x, camp.z
+	end
 	return nil, nil
 end
 
@@ -1632,6 +1824,10 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 		local b = sim.buildingById[u.attackBuilding]
 		if b then
 			return b.id
+		end
+		local camp = sim.campById[u.attackBuilding]
+		if camp and camp.alive then
+			return camp.id
 		end
 		u.attackBuilding = nil
 		u.mode = "MoveTo"
@@ -1718,6 +1914,22 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 	return nil
 end
 
+-- The nearest enemy building within reach (used by a squad that cannot get closer to its
+-- real target: walls and houses around a Town Hall are broken through, not stared at).
+local function blockingBuilding(sim: Sim, u: Unit, reach: number): Building?
+	local best: Building? = nil
+	local bestD = reach
+	for _, b in near(sim.space.buildings, u.x, u.z, reach + BUILDING_REACH, nearBuildings) do
+		if b.seat ~= u.seat and b.alive then
+			local d = Grid.distanceToRect(u.x, u.z, b.cx, b.cz, b.size)
+			if d <= bestD then
+				best, bestD = b, d
+			end
+		end
+	end
+	return best
+end
+
 local function carrierOf(sim: Sim, u: Unit): boolean
 	local cargo = sim.cargo
 	return cargo ~= nil and cargo.carrier == u.id
@@ -1797,6 +2009,19 @@ local function stepUnit(sim: Sim, u: Unit, index: number)
 				u.repathTick = sim.tick + RulesConfig.repathTicks
 				u.path = Grid.findPath(sim.world, u.x, u.z, tx, tz, 4000)
 			end
+			if isBuilding and #u.path == 0 then
+				-- No way closer (houses or a palisade around it): break what stands in the way.
+				local blocker = blockingBuilding(sim, u, stats.range)
+				if blocker then
+					u.engage = blocker.id
+					u.moving = false
+					local dd = dist(u.x, u.z, blocker.x, blocker.z)
+					if dd > 1e-6 then
+						u.faceX, u.faceZ = (blocker.x - u.x) / dd, (blocker.z - u.z) / dd
+					end
+					return
+				end
+			end
 			u.pathRev = -1 -- the order path is re-planned after the fight
 			moveAlong(u :: any, speed)
 		end
@@ -1824,6 +2049,15 @@ local function stepUnit(sim: Sim, u: Unit, index: number)
 		u.arrived = true
 		if u.mode == "ReturnBase" then
 			u.mode = "Hold"
+		end
+		-- Shift-queued waypoints: on to the next one.
+		local nextOrder = u.orders[1]
+		if nextOrder and takeSearch(sim) then
+			table.remove(u.orders, 1)
+			u.mode = "MoveTo"
+			u.targetTag = nextOrder.tag
+			u.attackBuilding = nil
+			setPath(sim, u, nextOrder.x, nextOrder.z)
 		end
 	end
 end
@@ -1860,6 +2094,9 @@ local function damageAgainst(
 	local h = sim.heroById[targetId]
 	if h then
 		return base * weaponsMult(attackerSeat) * heroArmor(sim.seats[h.seat])
+	end
+	if sim.campById[targetId] then
+		return base * weaponsMult(attackerSeat)
 	end
 	return base * weaponsMult(attackerSeat) * vsBuildings
 end
@@ -1962,6 +2199,17 @@ local function heroTarget(sim: Sim, hero: Types.Hero, hx: number, hz: number): n
 	if best then
 		return best
 	end
+	for _, camp in sim.camps do
+		if camp.alive then
+			local d = dist(hx, hz, camp.x, camp.z)
+			if d <= bestD then
+				best, bestD = camp.id, d
+			end
+		end
+	end
+	if best then
+		return best
+	end
 	bestD = range
 	for _, b in sim.buildings do
 		if b.seat ~= hero.seat then
@@ -1986,6 +2234,9 @@ local function heroHitDamage(sim: Sim, seat: Seat, targetId: number): number
 	local h = sim.heroById[targetId]
 	if h then
 		return base * heroArmor(sim.seats[h.seat])
+	end
+	if sim.campById[targetId] then
+		return base
 	end
 	return base * RulesConfig.hero.vsBuildings
 end
@@ -2146,6 +2397,62 @@ local function stepCombat(sim: Sim)
 			beacon.cooldown = attack.cooldown
 		end
 	end
+	-- Neutral camps strike whoever comes close: squads first, then a hero, then workers.
+	local campCfg = RulesConfig.camp
+	for _, camp in sim.camps do
+		if not camp.alive then
+			continue
+		end
+		if camp.cooldown > 0 then
+			camp.cooldown -= 1
+			continue
+		end
+		local reach = campCfg.aggroRadius
+		local best: number? = nil
+		local bestD = reach
+		for _, u in near(sim.space.units, camp.x, camp.z, reach, nearUnits2) do
+			if u.hp > 0 then
+				local d = dist(camp.x, camp.z, u.x, u.z)
+				if d <= bestD then
+					best, bestD = u.id, d
+				end
+			end
+		end
+		if not best then
+			for _, seat in sim.seats do
+				if heroActive(sim, seat.hero) then
+					local d = dist(camp.x, camp.z, seat.commanderX, seat.commanderZ)
+					if d <= bestD then
+						best, bestD = seat.hero.id, d
+					end
+				end
+			end
+		end
+		if not best then
+			for _, w in near(sim.space.workers, camp.x, camp.z, reach, nearWorkers) do
+				if w.hp > 0 then
+					local d = dist(camp.x, camp.z, w.x, w.z)
+					if d <= bestD then
+						best, bestD = w.id, d
+					end
+				end
+			end
+		end
+		if best then
+			local dmg = campCfg.damage * (1 + 0.15 * camp.round)
+			local o = sim.unitById[best]
+			local h = sim.heroById[best]
+			if o then
+				dmg *= armorMult(sim.seats[o.seat])
+			elseif h then
+				dmg *= heroArmor(sim.seats[h.seat])
+			else
+				dmg *= RulesConfig.workerDamageMultiplier
+			end
+			table.insert(hits, { attacker = camp.id, target = best, damage = dmg })
+			camp.cooldown = campCfg.cooldown
+		end
+	end
 	-- Apply simultaneously.
 	for _, hit in hits do
 		local kind = "attack"
@@ -2169,9 +2476,14 @@ local function stepCombat(sim: Sim)
 				end
 			else
 				local b = sim.buildingById[hit.target]
+				local camp = sim.campById[hit.target]
 				if b then
 					b.hp = math.max(0, b.hp - hit.damage)
+					b.lastHitTick = sim.tick
 					kind = "hitBuilding"
+				elseif camp and camp.alive then
+					camp.hp = math.max(0, camp.hp - hit.damage)
+					camp.lastHitTick = sim.tick
 				end
 			end
 		end
@@ -2217,6 +2529,54 @@ local function stepCombat(sim: Sim)
 		end
 	end
 	sim.buildings = liveBuildings
+	for _, camp in sim.camps do
+		if camp.alive and camp.hp <= 0 then
+			camp.alive = false
+			camp.respawnTick = sim.tick + campCfg.respawnTicks
+			local winner: number? = nil
+			for _, hit in hits do
+				if hit.target == camp.id then
+					winner = hitSeat(sim, hit) or winner
+				end
+			end
+			local seat = if winner then sim.seats[winner] else nil
+			if seat and seat.alive then
+				local gold = if camp.kind == "Gold"
+					then campCfg.gold
+					else math.floor(campCfg.gold * campCfg.bannerGoldShare)
+				seat.gold = math.min(RulesConfig.maxResource, seat.gold + gold)
+				if camp.kind == "Banner" then
+					-- the banner of the camp: a star and full health for the squads that took it
+					for _, u in sim.units do
+						if
+							u.seat == seat.seatId
+							and u.hp > 0
+							and dist(u.x, u.z, camp.x, camp.z) <= campCfg.rewardRadius
+						then
+							u.hp = u.maxHp
+							if u.rank < #RulesConfig.veterancy.killsForRank then
+								u.rank += 1
+								emit(
+									sim,
+									{ kind = "rankUp", a = u.id, seat = u.seat, amount = u.rank, tick = sim.tick }
+								)
+							end
+						end
+					end
+				end
+				emit(sim, {
+					kind = "campCleared",
+					a = camp.id,
+					seat = seat.seatId,
+					text = camp.kind,
+					amount = gold,
+					tick = sim.tick,
+				})
+			else
+				emit(sim, { kind = "campCleared", a = camp.id, text = camp.kind, amount = 0, tick = sim.tick })
+			end
+		end
+	end
 
 	local liveUnits: { Unit } = {}
 	for _, u in sim.units do
@@ -2664,6 +3024,80 @@ local function stepHealing(sim: Sim)
 	end
 end
 
+-- Neutral camps heal when left alone and come back (stronger, the other reward) after a while.
+local function stepCamps(sim: Sim)
+	local cfg = RulesConfig.camp
+	for _, camp in sim.camps do
+		if not camp.alive then
+			if sim.tick >= camp.respawnTick then
+				camp.round += 1
+				camp.kind = if camp.kind == "Gold" then "Banner" else "Gold"
+				camp.maxHp = cfg.maxHp + camp.round * cfg.hpPerRound
+				camp.hp = camp.maxHp
+				camp.alive = true
+				camp.cooldown = 0
+				camp.lastHitTick = -math.huge
+				emit(sim, { kind = "campBack", a = camp.id, text = camp.kind, tick = sim.tick })
+			end
+		elseif camp.hp < camp.maxHp and sim.tick - camp.lastHitTick >= cfg.regenDelayTicks then
+			camp.hp = math.min(camp.maxHp, camp.hp + camp.maxHp * cfg.regenPerSecond / RulesConfig.ticksPerSecond)
+		end
+	end
+end
+
+-- Repair: once a second, buildings marked for repair call their nearest workers.
+
+local function stepRepairs(sim: Sim)
+	if sim.tick % RulesConfig.ticksPerSecond ~= 0 then
+		return
+	end
+	local cfg = RulesConfig.repair
+	for _, b in sim.buildings do
+		if not b.repair then
+			continue
+		end
+		if not b.alive or b.hp >= b.maxHp then
+			b.repair = false
+			releaseRepairers(sim, b)
+			emit(sim, { kind = "repaired", a = b.id, seat = b.seat, tick = sim.tick })
+			continue
+		end
+		local seat = sim.seats[b.seat]
+		local assigned = 0
+		for _, w in sim.workers do
+			if w.repairId == b.id then
+				assigned += 1
+			end
+		end
+		if assigned >= cfg.workers or seat.wood < 1 then
+			continue
+		end
+		-- the nearest free workers (not hiding from soldiers, not already repairing)
+		local candidates: { { w: Worker, d: number } } = {}
+		for _, w in sim.workers do
+			if w.seat == b.seat and w.state ~= "Repair" and sim.tick >= w.fleeUntil then
+				table.insert(candidates, { w = w, d = dist(w.x, w.z, b.x, b.z) })
+			end
+		end
+		table.sort(candidates, function(p, q)
+			if p.d ~= q.d then
+				return p.d < q.d
+			end
+			return p.w.id < q.w.id
+		end)
+		for i = 1, math.min(cfg.workers - assigned, #candidates) do
+			local w = candidates[i].w
+			releaseWork(sim, w)
+			w.repairId = b.id
+			w.state = "Repair"
+			w.path = Grid.findPath(sim.world, w.x, w.z, b.x, b.z, 4000)
+			w.pathRev = sim.blockRev
+			w.moving = #w.path > 0
+			w.retryTick = sim.tick + RulesConfig.workerRetryTicks
+		end
+	end
+end
+
 -- A camp that lost every worker gets one back for free, so a raid can hurt but never softlock.
 local function grantFreeWorkers(sim: Sim)
 	local has = { false, false, false, false }
@@ -2705,6 +3139,8 @@ function MatchSim.step(sim: Sim)
 	end
 	stepCombat(sim)
 	stepHealing(sim)
+	stepCamps(sim)
+	stepRepairs(sim)
 	if sim.tick % RulesConfig.freeWorkerTicks == 0 then
 		grantFreeWorkers(sim)
 	end
@@ -2803,7 +3239,9 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			fx = round1(u.faceX),
 			fz = round1(u.faceZ),
 			mode = u.mode,
-			target = if u.targetTag == "B" and u.attackBuilding then "B" .. u.attackBuilding else u.targetTag,
+			target = if (u.targetTag == "B" or u.targetTag == "N") and u.attackBuilding
+				then u.targetTag .. u.attackBuilding
+				else u.targetTag,
 			moving = u.moving,
 			rank = u.rank,
 			tier = u.tier,
@@ -2845,6 +3283,7 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			rallyX = b.rallyX,
 			rallyZ = b.rallyZ,
 			level = b.level,
+			repair = b.repair,
 			upgradeProgress = if b.upgradeTotal > 0 then math.max(0.01, 1 - b.upgradeLeft / b.upgradeTotal) else 0,
 		})
 	end
@@ -2863,6 +3302,19 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 				else 0,
 		})
 	end
+	local camps: { Types.NetCamp } = {}
+	for _, camp in sim.camps do
+		table.insert(camps, {
+			id = camp.id,
+			x = round1(camp.x),
+			z = round1(camp.z),
+			kind = camp.kind,
+			hp = math.ceil(camp.hp),
+			maxHp = math.ceil(camp.maxHp),
+			alive = camp.alive,
+			respawnTick = camp.respawnTick,
+		})
+	end
 	local mines: { Types.NetMine } = {}
 	for _, mine in sim.world.mines do
 		table.insert(mines, { id = mine.id, gold = mine.gold })
@@ -2877,6 +3329,7 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 		buildings = buildings,
 		beacons = beacons,
 		mines = mines,
+		camps = camps,
 		cargo = if sim.cargo
 			then {
 				index = sim.cargo.index,

@@ -47,6 +47,10 @@ local SPAWN_TIME = 0.5
 
 -- Battle choreography (client only: the server fights squad against squad).
 local MELEE_ENGAGE = 16 -- squad centres closer than this: melee figures break ranks
+-- Level of detail: far from the camera a squad draws fewer figures (hysteresis in studs).
+local LOD_FAR_ON = 190
+local LOD_FAR_OFF = 165
+local LOD_FIGURES = 2 -- figures kept by a far squad (the rest are hidden, not fallen)
 local LEASH = 15 -- a figure never strays further than this from its squad centre
 local FIGHT_MEMORY = 2.2 -- seconds a squad keeps fighting after its last attack event
 local RUN = { Guard = 14, Ranger = 14, Rider = 22, Ram = 10 }
@@ -765,6 +769,7 @@ function SquadView.update(dt: number)
 		return
 	end
 	local now = os.clock()
+	local camera = Workspace.CurrentCamera
 	local parts, cframes = {}, {}
 	local seen = {}
 	local impacts = 0
@@ -800,6 +805,15 @@ function SquadView.update(dt: number)
 		local visible = math.clamp(math.ceil(squad.hp / squad.maxHp * stats.figures - 1e-6), 1, stats.figures)
 		-- Who falls: the figure that was struck last, not simply the last one in the list.
 		-- Its state and its body swap places with the last living index, which then falls.
+		-- Far away: draw only a couple of figures (the health tag still tells the strength).
+		local camPos = camera.CFrame.Position
+		local camDist = math.sqrt((camPos.X - x) ^ 2 + camPos.Y ^ 2 + (camPos.Z - z) ^ 2)
+		if visual.far then
+			visual.far = camDist > LOD_FAR_OFF
+		else
+			visual.far = camDist > LOD_FAR_ON
+		end
+		local drawCap = if visual.far and unitType ~= "Ram" then LOD_FIGURES else stats.figures
 		local before = visual.prevVisible or visible
 		if visible < before and visual.fs then
 			for k = before, visible + 1, -1 do
@@ -943,6 +957,19 @@ function SquadView.update(dt: number)
 			end
 			f.lostAt = nil
 			f.dustDone = false
+			if i > drawCap then
+				-- LOD: hidden while far, kept at its slot so it reappears in formation.
+				f.x, f.z = slot.X, slot.Z
+				if not figure.lodHidden then
+					figure.lodHidden = true
+					for _, part in figure.parts do
+						table.insert(parts, part)
+						table.insert(cframes, HIDDEN)
+					end
+				end
+				continue
+			end
+			figure.lodHidden = false
 
 			-- Where to go and what to face.
 			local gx, gz = slot.X, slot.Z

@@ -551,6 +551,11 @@ local function makeTag(visual, mine: boolean)
 	visual.hpFill = fill
 end
 
+local LOD_DETAIL_SIZE = 1.6 -- parts smaller than this (diagonal, studs) are trim
+local LOD_FAR_ON = 200
+local LOD_FAR_OFF = 175
+local nextLodCheck = 0
+
 local function createVisual(b)
 	local stats = RulesConfig.buildings[b.btype]
 	local x, z = MapConfig.rectCenter(b.cx, b.cz, stats.size)
@@ -570,6 +575,7 @@ local function createVisual(b)
 		yaw = 0
 	end
 	local origin = CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0)
+	local details = {}
 	for _, spec in specs do
 		local p = newPart(model, if spec.wedge then "WedgePart" else "Part")
 		p.Size = spec.size
@@ -586,6 +592,9 @@ local function createVisual(b)
 		end
 		local cf = origin * CFrame.new(spec.pos) * (spec.rot or CFrame.identity)
 		p.CFrame = cf
+		if spec.size.Magnitude < LOD_DETAIL_SIZE then
+			table.insert(details, p) -- small trim: hidden when the camera is far
+		end
 		table.insert(parts, p)
 		table.insert(bases, cf)
 	end
@@ -641,6 +650,8 @@ local function createVisual(b)
 		model = model,
 		parts = parts,
 		bases = bases,
+		details = details,
+		far = false,
 		scaffold = scaffold,
 		anchor = anchor,
 		burn = burn,
@@ -763,12 +774,33 @@ function BuildingView.clear()
 	placeRally(nil, nil)
 end
 
+-- Level of detail: a few times a second, buildings far from the camera hide their small trim
+-- (window frames, posts, banners): many fewer parts to draw at a wide zoom, same silhouette.
+local function updateLod(now: number)
+	if now < nextLodCheck then
+		return
+	end
+	nextLodCheck = now + 0.25
+	local camPos = Workspace.CurrentCamera.CFrame.Position
+	for _, visual in visuals do
+		local dist = math.sqrt((camPos.X - visual.x) ^ 2 + camPos.Y ^ 2 + (camPos.Z - visual.z) ^ 2)
+		local far = if visual.far then dist > LOD_FAR_OFF else dist > LOD_FAR_ON
+		if far ~= visual.far then
+			visual.far = far
+			for _, part in visual.details do
+				part.LocalTransparencyModifier = if far then 1 else 0
+			end
+		end
+	end
+end
+
 function BuildingView.update(dt: number)
 	local state = MatchStore.state
 	if not state then
 		return
 	end
 	local now = os.clock()
+	updateLod(now)
 	local seen = {}
 	local framed = false
 	local rallied = false
@@ -821,7 +853,7 @@ function BuildingView.update(dt: number)
 			elseif upgrading then "⬆" .. math.floor(b.upgradeProgress * 100) .. "%"
 			else RulesConfig.buildings[b.btype].icon .. (if visual.level > 1
 				then " " .. ROMAN[visual.level]
-				else "")
+				else "") .. (if b.repair then " 🔧" else "")
 		if iconText ~= visual.shownIcon then
 			visual.shownIcon = iconText
 			visual.icon.Text = iconText

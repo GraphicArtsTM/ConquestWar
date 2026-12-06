@@ -1031,6 +1031,225 @@ test("net: packed state decodes to the same squads, workers and buildings", func
 	end
 end)
 
+-- Camps, repair, order queue, network deltas, path cache -----------------------------------------
+
+-- A walkable spot about `offset` studs east of (x, z).
+local function openSpot(sim: Sim, x: number, z: number, offset: number): (number, number)
+	local cx, cz = MapConfig.cellOf(x + offset, z)
+	local wx, wz = Grid.nearestWalkable(sim.world, cx, cz, 12)
+	truthy(wx and wz, "open ground")
+	return MapConfig.cellCenter(wx :: number, wz :: number)
+end
+
+test("camps: one per sector, cleared for gold, back later stronger with the other reward", function()
+	local sim = newSim(21)
+	eq(#sim.camps, 4, "camps")
+	local camp = sim.camps[1]
+	eq(camp.kind, "Gold")
+	eq(sim.owner[camp.id], nil, "camps belong to nobody")
+	local guard = unitsOf(sim, 1)[1]
+	guard.x, guard.z = openSpot(sim, camp.x, camp.z, 8)
+	guard.path = {}
+	guard.maxHp *= 40
+	guard.hp = guard.maxHp
+	truthy(MatchSim.issueOrder(sim, 1, { guard.id }, "Attack", { camp = camp.id }), "attack the camp")
+	local reward: Types.SimEvent? = nil
+	local struck = false
+	for _ = 1, 6000 do
+		MatchSim.step(sim)
+		for _, event in MatchSim.drainEvents(sim) do
+			if event.kind == "campCleared" and event.a == camp.id then
+				reward = event
+			elseif event.kind == "attack" and event.a == camp.id then
+				struck = true
+			end
+		end
+		if reward or not guard.alive then
+			break
+		end
+	end
+	truthy(struck, "the camp fights back")
+	truthy(reward, "camp cleared")
+	eq(reward and reward.seat, 1, "reward seat")
+	eq(reward and reward.amount, RulesConfig.camp.gold, "gold")
+	eq(camp.alive, false)
+	local oldMax = camp.maxHp
+	stepN(sim, RulesConfig.camp.respawnTicks + 2)
+	eq(camp.alive, true, "back")
+	eq(camp.round, 1, "round")
+	eq(camp.kind, "Banner", "the other reward")
+	truthy(camp.maxHp > oldMax, "stronger")
+end)
+
+test("repair: workers mend a damaged building for wood, not while it is hit", function()
+	local sim = newSim(22)
+	local house = buildNear(sim, 1, "House")
+	local seat = sim.seats[1]
+	MatchSim.setGoldWorkers(sim, 1, #workersOf(sim, 1)) -- little wood income meanwhile
+	stepN(sim, 5)
+	local ok, err = MatchSim.setRepair(sim, 1, house.id, true)
+	eq(ok, false)
+	eq(err, "full")
+	house.hp = math.floor(house.maxHp * 0.4)
+	truthy(MatchSim.setRepair(sim, 1, house.id, true), "repair on")
+	local okEnemy, errEnemy = MatchSim.setRepair(sim, 2, house.id, true)
+	eq(okEnemy, false)
+	eq(errEnemy, "notOwner")
+	seat.wood = 400
+	-- under fire: nothing is mended
+	local hpBefore = house.hp
+	for _ = 1, 150 do
+		house.lastHitTick = sim.tick
+		MatchSim.step(sim)
+	end
+	eq(house.hp, hpBefore, "no repair under fire")
+	-- no wood: nothing is mended either
+	for _ = 1, 200 do
+		seat.wood = 0
+		MatchSim.step(sim)
+	end
+	eq(house.hp, hpBefore, "no repair without wood")
+	seat.wood = 400
+	local woodBefore = seat.wood
+	local repaired = false
+	for _ = 1, 4000 do
+		MatchSim.step(sim)
+		for _, event in MatchSim.drainEvents(sim) do
+			if event.kind == "repaired" and event.a == house.id then
+				repaired = true
+			end
+		end
+		if repaired then
+			break
+		end
+	end
+	truthy(repaired, "repaired event")
+	eq(house.hp, house.maxHp, "full health")
+	eq(house.repair, false, "repair switched off")
+	truthy(seat.wood < woodBefore + 60, "wood spent (deliveries aside)")
+	for _, w in workersOf(sim, 1) do
+		truthy(w.state ~= "Repair", "workers back to work")
+	end
+end)
+
+test("orders: Shift queues waypoints that are walked one after another", function()
+	local sim = newSim(23)
+	local guard = unitsOf(sim, 1)[1]
+	local hall = townHall(sim, 1)
+	local fx, fz = MapConfig.forwardOfSeat(1)
+	local ax, az = openSpot(sim, hall.x + fx * 40, hall.z + fz * 40, 0)
+	local bx, bz = openSpot(sim, hall.x + fx * 40, hall.z + fz * 40, 30)
+	truthy(MatchSim.issueOrder(sim, 1, { guard.id }, "MoveTo", { x = ax, z = az }), "first")
+	truthy(MatchSim.issueOrder(sim, 1, { guard.id }, "MoveTo", { x = bx, z = bz, queued = true }), "queued")
+	eq(#guard.orders, 1, "one waypoint waiting")
+	local nearA = false
+	for _ = 1, 600 do
+		MatchSim.step(sim)
+		if math.sqrt((guard.x - ax) ^ 2 + (guard.z - az) ^ 2) < 10 then
+			nearA = true
+		end
+		if nearA and #guard.orders == 0 and guard.arrived then
+			break
+		end
+	end
+	truthy(nearA, "passed the first point")
+	eq(#guard.orders, 0, "queue used up")
+	local d = math.sqrt((guard.x - bx) ^ 2 + (guard.z - bz) ^ 2)
+	truthy(d < 12, "ended at the second point, distance " .. math.floor(d))
+	-- a plain order drops the queue
+	MatchSim.issueOrder(sim, 1, { guard.id }, "MoveTo", { x = ax, z = az })
+	MatchSim.issueOrder(sim, 1, { guard.id }, "MoveTo", { x = bx, z = bz, queued = true })
+	MatchSim.issueOrder(sim, 1, { guard.id }, "MoveTo", { x = ax, z = az })
+	eq(#guard.orders, 0, "queue cleared")
+end)
+
+test("combat: squads at an enemy Town Hall wear it down", function()
+	local sim = newSim(24)
+	local hall = townHall(sim, 2)
+	for _, u in unitsOf(sim, 2) do
+		u.hp = 0
+	end
+	local ids = {}
+	for i, kind in { "Guard", "Ranger", "Rider" } do
+		local x, z = openSpot(sim, hall.x, hall.z, 14 + i * 3)
+		local u = MatchSim.spawnUnit(sim, sim.seats[1], kind :: any, x, z)
+		u.maxHp *= 20 -- the hall shoots back; this test is about the damage dealt
+		u.hp = u.maxHp
+		table.insert(ids, u.id)
+	end
+	local before = hall.hp
+	truthy(MatchSim.issueOrder(sim, 1, ids, "Attack", { building = hall.id }), "attack the hall")
+	stepN(sim, 400)
+	truthy(hall.hp < before - 150, string.format("hall lost health: %d -> %d", before, hall.hp))
+end)
+
+test("paths: long order paths are cached and reused from the same area", function()
+	local sim = newSim(25)
+	local guard = unitsOf(sim, 1)[1]
+	local tx, tz = openSpot(sim, 0, 0, 0)
+	truthy(MatchSim.issueOrder(sim, 1, { guard.id }, "MoveTo", { x = tx, z = tz }), "first")
+	local size = sim.pathCacheSize
+	truthy(size >= 1, "cached")
+	local firstPath = table.clone(guard.path)
+	MatchSim.issueOrder(sim, 1, { guard.id }, "MoveTo", { x = tx, z = tz })
+	eq(sim.pathCacheSize, size, "reused, not searched again")
+	eq(#guard.path, #firstPath, "same route")
+	-- a new building changes the walls: the cache is dropped
+	buildNear(sim, 1, "House")
+	MatchSim.issueOrder(sim, 1, { guard.id }, "MoveTo", { x = tx, z = tz })
+	eq(sim.pathCacheRev, sim.blockRev, "cache follows the walls")
+end)
+
+test("net: delta packets rebuild the same state as full packets", function()
+	local sim = newSim(26)
+	local enc = NetCodec.newEncodeStream()
+	local dec = NetCodec.newDecodeStream()
+	-- before a keyframe the client cannot decode deltas
+	stepN(sim, 5)
+	local early = NetCodec.encodeDelta(NetCodec.newEncodeStream(), MatchSim.toNetState(sim), false)
+	eq(NetCodec.decodeDelta(NetCodec.newDecodeStream(), early), nil, "delta without base")
+	local first = NetCodec.encodeDelta(enc, MatchSim.toNetState(sim), true)
+	truthy(NetCodec.decodeDelta(dec, first), "keyframe decodes")
+	local saved = 0
+	for round = 1, 30 do
+		stepN(sim, 3)
+		if round == 10 then
+			sim.units[1].hp = 0 -- a squad is gone
+		end
+		local state = MatchSim.toNetState(sim)
+		local packet = NetCodec.encodeDelta(enc, state, false)
+		local got = NetCodec.decodeDelta(dec, packet)
+		truthy(got, "delta decodes, round " .. round)
+		local full = NetCodec.decode(NetCodec.encode(state))
+		local g = got :: Types.NetState
+		eq(#g.squads, #full.squads, "squads")
+		eq(#g.workers, #full.workers, "workers")
+		eq(#g.buildings, #full.buildings, "buildings")
+		for i, sq in full.squads do
+			eq(g.squads[i].id, sq.id, "squad id")
+			eq(g.squads[i].hp, sq.hp, "squad hp")
+			eq(g.squads[i].x, sq.x, "squad x")
+		end
+		for i, w in full.workers do
+			eq(g.workers[i].id, w.id, "worker id")
+			eq(g.workers[i].x, w.x, "worker x")
+		end
+		for i, b in full.buildings do
+			eq(g.buildings[i].hp, b.hp, "building hp")
+		end
+		eq(#(g.beacons or {}), #(full.beacons or {}), "beacons")
+		eq(#(g.camps or {}), #(full.camps or {}), "camps")
+		if packet.beacons == nil then
+			saved += 1
+		end
+	end
+	truthy(saved > 0, "unchanged beacons are not sent again")
+	-- a skipped packet breaks the chain: wait for the next keyframe
+	NetCodec.encodeDelta(enc, MatchSim.toNetState(sim), false)
+	local after = NetCodec.encodeDelta(enc, MatchSim.toNetState(sim), false)
+	eq(NetCodec.decodeDelta(dec, after), nil, "gap -> wait for a keyframe")
+end)
+
 -- Full matches -------------------------------------------------------------------------------------
 
 local function runBotMatch(seed: number): (Sim, { [string]: number })

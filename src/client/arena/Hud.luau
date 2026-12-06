@@ -599,15 +599,70 @@ local function buildPanel()
 	}
 end
 
+-- Hover tooltip (PC): numbers behind a panel button, shown to the left of the panel.
+local tipFor: GuiObject? = nil
+local tipText: (() -> string)? = nil
+
+local function buildTip()
+	refs.tip = Ui.label({
+		Name = "Tooltip",
+		AnchorPoint = Vector2.new(1, 0),
+		Size = UDim2.fromOffset(260, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = Color3.fromRGB(18, 20, 26),
+		BackgroundTransparency = 0.05,
+		TextSize = 14,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 20,
+		Visible = false,
+		Parent = gui,
+	})
+	Ui.corner(8).Parent = refs.tip
+	Ui.padding(8).Parent = refs.tip
+end
+
+local function hideTip()
+	tipFor = nil
+	tipText = nil
+	refs.tip.Visible = false
+end
+
+local function updateTip()
+	local target = tipFor
+	if not target or not tipText or not target.Parent or not refs.panel.frame.Visible then
+		if refs.tip.Visible then
+			hideTip()
+		end
+		return
+	end
+	local text = tipText()
+	if text == "" then
+		refs.tip.Visible = false
+		return
+	end
+	refs.tip.Text = text
+	local origin = gui.AbsolutePosition
+	refs.tip.Position = UDim2.fromOffset(target.AbsolutePosition.X - origin.X - 8, target.AbsolutePosition.Y - origin.Y)
+	refs.tip.Visible = true
+end
+
 local function clearPanelButtons()
 	for _, entry in refs.panel.buttons do
 		entry.button:Destroy()
 	end
 	refs.panel.buttons = {}
+	hideTip()
 end
 
 -- A two-line action button in the panel grid. `update()` returns (title, subtitle, blocked?).
-local function addPanelButton(order: number, onClick: () -> (), update: () -> (string, string, boolean))
+-- `tip()` (optional) gives the hover text: health, damage, what a level or research does.
+local function addPanelButton(
+	order: number,
+	onClick: () -> (),
+	update: () -> (string, string, boolean),
+	tip: (() -> string)?
+)
 	local button = Ui.button({
 		LayoutOrder = order,
 		BackgroundColor3 = Ui.colors.panelLight,
@@ -630,7 +685,126 @@ local function addPanelButton(order: number, onClick: () -> (), update: () -> (s
 		Parent = button,
 	})
 	button.Activated:Connect(onClick)
+	if tip then
+		button.MouseEnter:Connect(function()
+			tipFor = button
+			tipText = tip
+		end)
+		button.MouseLeave:Connect(function()
+			if tipFor == button then
+				hideTip()
+			end
+		end)
+	end
 	table.insert(refs.panel.buttons, { button = button, name = name, sub = sub, update = update })
+end
+
+-- Tooltip texts -----------------------------------------------------------------------------
+local function pct(multiplier: number): number
+	return math.floor(math.abs(multiplier - 1) * 100 + 0.5)
+end
+
+local function unitTip(kind: string, trainerLevel: number): string
+	if kind == "Worker" then
+		return Lang.t("tip.worker")
+	end
+	local stats = RulesConfig.units[kind]
+	local bonus = 1 + RulesConfig.levelEffects.unitBonus * (trainerLevel - 1)
+	local hp = math.floor(stats.maxHp * bonus + 0.5)
+	local damage = math.floor(stats.damage * bonus + 0.5)
+	if stats.buildingsOnly then
+		return Lang.t("tip.ram", hp, damage)
+	end
+	local beats = if stats.counters then Lang.t("unit." .. stats.counters) else "-"
+	return Lang.t("tip.unit", hp, damage, stats.range, stats.vsBuildings, beats)
+end
+
+local function buildingTip(btype: string): string
+	local stats = RulesConfig.buildings[btype]
+	if stats.attack then
+		return Lang.t("tip.buildingShoots", stats.maxHp, stats.attack.damage, stats.attack.range)
+	end
+	return Lang.t("tip.building", stats.maxHp)
+end
+
+local RESEARCH_TIP = {
+	Axes = { "axesWood" },
+	Picks = { "picksGold" },
+	Weapons1 = { "weapons1" },
+	Weapons2 = { "weapons2" },
+	Armor1 = { "armor1" },
+	Armor2 = { "armor2" },
+	Masonry = { "masonryHp", "masonryTower" },
+	HeroSword1 = { "heroSword1" },
+	HeroSword2 = { "heroSword2" },
+	HeroArmor1 = { "heroArmor1" },
+	HeroArmor2 = { "heroArmor2" },
+	HeroVitality1 = { "heroVitality1" },
+	HeroVitality2 = { "heroVitality2" },
+}
+
+local function researchTip(rid: string): string
+	local keys = RESEARCH_TIP[rid]
+	if not keys then
+		return ""
+	end
+	local values = {}
+	for i, key in keys do
+		values[i] = pct(RulesConfig.effects[key] or 1)
+	end
+	return Lang.t("tip.research." .. rid, table.unpack(values))
+end
+
+-- What the next level of a building (number id) or an own beacon (string id) gives.
+local function upgradeTip(target: number | string): string
+	local effects = RulesConfig.levelEffects
+	if type(target) == "string" then
+		local beacon = MatchStore.beacon(target)
+		local nextLevel = ((beacon and beacon.level) or 1) + 1
+		local attack = RulesConfig.beaconAttack[nextLevel]
+		if not attack then
+			return ""
+		end
+		return Lang.t("tip.beaconLevel", attack.damage, attack.range, RulesConfig.beaconLevelGold[nextLevel] or 0)
+	end
+	local b = MatchStore.building(target)
+	if not b then
+		return ""
+	end
+	local level = b.level or 1
+	local nextLevel = level + 1
+	if nextLevel > RulesConfig.maxLevel then
+		return ""
+	end
+	local stats = RulesConfig.buildings[b.btype]
+	local lines = {
+		Lang.t(
+			"tip.levelNext",
+			nextLevel,
+			math.floor(stats.maxHp * effects.hp[level] + 0.5),
+			math.floor(stats.maxHp * effects.hp[nextLevel] + 0.5)
+		),
+	}
+	if stats.attack then
+		table.insert(
+			lines,
+			Lang.t(
+				"tip.levelArrows",
+				math.floor(stats.attack.damage * effects.attack[level] + 0.5),
+				math.floor(stats.attack.damage * effects.attack[nextLevel] + 0.5),
+				effects.range[nextLevel]
+			)
+		)
+	end
+	if #stats.trains > 0 and b.btype ~= "TownHall" then
+		table.insert(lines, Lang.t("tip.levelSquads", math.floor(effects.unitBonus * 100 * (nextLevel - 1) + 0.5)))
+	end
+	if b.btype == "House" then
+		table.insert(lines, Lang.t("tip.levelPop", effects.housePop))
+	elseif b.btype == "TownHall" then
+		table.insert(lines, Lang.t("tip.levelPop", effects.hallPop))
+	end
+	return table.concat(lines, "\n")
 end
 
 local function buildMenuButtons()
@@ -654,6 +828,8 @@ local function buildMenuButtons()
 				sub = Lang.t("err.limit")
 			end
 			return stats.icon .. " " .. Lang.t("building." .. btype), sub, reason ~= nil
+		end, function()
+			return Lang.t("buildingDesc." .. btype) .. "\n" .. buildingTip(btype)
 		end)
 	end
 end
@@ -683,6 +859,8 @@ local function addUpgradeButton(order: number, target: number | string, hintKey:
 			sub = sub .. "  " .. Lang.t(hintKey)
 		end
 		return "⬆ " .. Lang.t("upgrade.button", level + 1), sub, reason ~= nil
+	end, function()
+		return upgradeTip(target)
 	end)
 end
 
@@ -703,6 +881,9 @@ local function buildBuildingButtons(b)
 				sub = Lang.t("err.pop")
 			end
 			return icon .. " " .. Lang.t("unit." .. kind), sub, reason ~= nil
+		end, function()
+			local current = MatchStore.building(b.id)
+			return unitTip(kind, (current and current.level) or 1)
 		end)
 	end
 	for _, rid in stats.research do
@@ -721,6 +902,8 @@ local function buildBuildingButtons(b)
 				sub = Lang.t("panel.inProgress")
 			end
 			return rs.icon .. " " .. Lang.t("research." .. rid), sub, reason ~= nil
+		end, function()
+			return researchTip(rid)
 		end)
 	end
 	-- Rally point: the next tap on the ground sets where new squads gather.
@@ -733,6 +916,8 @@ local function buildBuildingButtons(b)
 			return "🚩 " .. Lang.t("rally.button"),
 				if picking then Lang.t("rally.picking") else Lang.t("rally.sub"),
 				false
+		end, function()
+			return Lang.t("tip.rally")
 		end)
 	end
 	-- Cancel the last queued item (refund).
@@ -744,6 +929,8 @@ local function buildBuildingButtons(b)
 			local current = MatchStore.building(b.id)
 			local empty = not current or current.queueLength == 0
 			return "✖ " .. Lang.t("panel.cancel"), Lang.t("panel.refund"), empty
+		end, function()
+			return Lang.t("tip.cancel")
 		end)
 	end
 	-- Next level (better model, stronger building / squads).
@@ -751,6 +938,28 @@ local function buildBuildingButtons(b)
 		order += 1
 		addUpgradeButton(order, b.id, "upgrade.hint." .. b.btype)
 	end
+	-- Repair: the nearest workers come and mend the building for wood.
+	order += 1
+	addPanelButton(order, function()
+		local current = MatchStore.building(b.id)
+		if not current then
+			return
+		end
+		if not current.repair and current.hp >= current.maxHp then
+			Controller.toast:fire(Controller.errorText("full"), "error")
+			return
+		end
+		Controller.setRepair(b.id, not current.repair)
+	end, function()
+		local current = MatchStore.building(b.id)
+		if current and current.repair then
+			return Lang.t("repair.off"), Lang.t("repair.active"), false
+		end
+		local full = not current or current.hp >= current.maxHp
+		return Lang.t("repair.on"), if full then Lang.t("repair.full") else Lang.t("repair.sub"), full
+	end, function()
+		return Lang.t("repair.tip", RulesConfig.repair.workers)
+	end)
 end
 
 local function beaconGold(beacon): number
@@ -980,6 +1189,21 @@ function Hud.onEvents(events)
 				Hud.toast(Lang.t("elim.title"), "error")
 			else
 				Hud.toast(Lang.t("toast.eliminated", seatLabel(event.seat)))
+			end
+		elseif kind == "campCleared" then
+			if event.seat == mine and event.text == "Banner" then
+				Hud.toast("⭐ " .. Lang.t("camp.clearedBanner"), "good")
+			elseif event.seat == mine then
+				Hud.toast("💰 " .. Lang.t("camp.cleared", event.amount or 0), "good")
+			elseif event.seat then
+				Hud.toast("⚔ " .. Lang.t("camp.clearedOther", seatLabel(event.seat)))
+			end
+		elseif kind == "campBack" then
+			Hud.toast("⚔ " .. Lang.t("camp.back"))
+		elseif kind == "repaired" and event.seat == mine then
+			local b = MatchStore.building(event.a)
+			if b then
+				Hud.toast("🔧 " .. Lang.t("repair.done", Lang.t("building." .. b.btype)), "good")
 			end
 		elseif kind == "mineEmpty" then
 			Hud.toast("⛏ " .. Lang.t("toast.mineEmpty"))
@@ -1373,11 +1597,13 @@ function Hud.update(_dt: number)
 		refs.hint.Visible = false
 		refs.panel.frame.Visible = false
 		refs.placeBar.frame.Visible = false
+		hideTip()
 		return
 	end
 	updateEconomy(seat)
 	updateCluster()
 	updatePanel()
+	updateTip()
 	updatePlaceBar()
 	updateHint(seat, tick)
 end
@@ -1392,6 +1618,7 @@ function Hud.start()
 	buildPanel()
 	buildPlaceBar()
 	buildEliminated()
+	buildTip()
 	Controller.toast:connect(Hud.toast)
 	Controller.buildingSelected:connect(function(id)
 		if id then

@@ -311,6 +311,25 @@ local function manageUpgrades(brain: Brain, sim: Sim)
 	end
 end
 
+-- Damaged Town Hall and towers get mended when there is wood to spare.
+local function manageRepairs(brain: Brain, sim: Sim)
+	local seat = sim.seats[brain.seatId]
+	if seat.wood < 120 then
+		return
+	end
+	for _, b in sim.buildings do
+		if
+			b.seat == brain.seatId
+			and b.built
+			and not b.repair
+			and (b.btype == "TownHall" or b.btype == "Tower")
+			and b.hp < b.maxHp * 0.6
+		then
+			MatchSim.setRepair(sim, brain.seatId, b.id, true)
+		end
+	end
+end
+
 -- What to train: counter the most common enemy type nearby, else the style's taste.
 local function pickUnit(brain: Brain, sim: Sim, choices: { Types.TrainType }): Types.TrainType?
 	local hall = MatchSim.townHallOf(sim, brain.seatId)
@@ -571,6 +590,23 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 	if #wounded > 0 then
 		order(brain, sim, wounded, "ReturnBase", nil)
 	end
+	-- A strong enough idle group clears the nearest neutral camp for its reward.
+	if #idle >= 3 then
+		local camp: Types.Camp? = nil
+		local campD = 200
+		for _, c in sim.camps do
+			if c.alive then
+				local d = dist(c.x, c.z, hall.x, hall.z)
+				if d < campD then
+					camp, campD = c, d
+				end
+			end
+		end
+		if camp then
+			order(brain, sim, idle, "Attack", { camp = camp.id })
+			return
+		end
+	end
 	-- Control keeps one squad at home.
 	if brain.style == "Control" and #idle > 1 then
 		table.remove(idle, 1)
@@ -597,6 +633,7 @@ function BotBrain.think(brain: Brain, sim: Sim)
 	manageBuildings(brain, sim, hall)
 	manageResearch(brain, sim, hall)
 	manageUpgrades(brain, sim)
+	manageRepairs(brain, sim)
 	manageArmy(brain, sim)
 	manageMilitary(brain, sim, hall)
 end

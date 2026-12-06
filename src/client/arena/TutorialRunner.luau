@@ -182,6 +182,8 @@ local function backend(name: string, payload)
 			x = payload.x,
 			z = payload.z,
 			building = payload.buildingId,
+			camp = payload.campId,
+			queued = payload.queued == true,
 		})
 		return { ok = ok, err = err }
 	elseif name == C2S.Build then
@@ -198,6 +200,9 @@ local function backend(name: string, payload)
 		return { ok = ok, err = err }
 	elseif name == C2S.Research then
 		local ok, err = MatchSim.research(sim, MY_SEAT, payload.buildingId, payload.research, payload.requestId)
+		return { ok = ok, err = err }
+	elseif name == C2S.Repair then
+		local ok, err = MatchSim.setRepair(sim, MY_SEAT, payload.buildingId, payload.on)
 		return { ok = ok, err = err }
 	elseif name == C2S.Upgrade then
 		local ok, err = MatchSim.upgrade(sim, MY_SEAT, payload.buildingId or payload.beaconId, payload.requestId)
