@@ -144,6 +144,7 @@ RulesConfig.veterancy = {
 	armorPerRank = 0.12,
 }
 RulesConfig.repathTicks = 10
+RulesConfig.searchesPerTick = 10 -- automatic path searches per tick (the rest wait a tick)
 RulesConfig.foundationHpShare = 0.15 -- a fresh foundation starts with this share of hp
 
 -- Commander / follow

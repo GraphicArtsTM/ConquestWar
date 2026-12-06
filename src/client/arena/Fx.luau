@@ -283,5 +283,11 @@ SquadView.onDust = function(position: Vector3, count: number)
 		Fx.dust(position, count)
 	end
 end
+BuildingView.onCollapse = function(position: Vector3, span: number)
+	if holder then
+		Fx.dust(position, math.floor(math.clamp(span * 1.5, 6, 30)))
+		Fx.dust(position + Vector3.new(0, span * 0.3, 0), math.floor(math.clamp(span, 4, 18)))
+	end
+end
 
 return Fx

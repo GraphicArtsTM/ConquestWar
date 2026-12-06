@@ -61,6 +61,7 @@ export type Sim = {
 	cargoCount: number,
 	speed: number, -- construction / training speed (tutorial: faster)
 	blockRev: number, -- grows whenever a building appears or disappears
+	searches: number, -- path searches left this tick (spread over ticks, see takeSearch)
 }
 
 export type OrderTarget = {
@@ -177,6 +178,18 @@ local function setOcc(sim: Sim, b: Building, value: number)
 		end
 	end
 	sim.blockRev += 1
+end
+
+-- Path searches are the heaviest work of a tick. When many squads or workers need a new
+-- path at the same moment (a camp razed, a faction eliminated, a big fight over), the
+-- searches are spread over the next ticks instead of stalling the server for seconds.
+-- Player and bot orders are never delayed: only the automatic re-planning is.
+local function takeSearch(sim: Sim): boolean
+	if sim.searches > 0 then
+		sim.searches -= 1
+		return true
+	end
+	return false
 end
 
 -- Moves an entity standing on a blocked cell to the nearest free one.
@@ -420,6 +433,7 @@ function MatchSim.new(params: Types.SimParams): Sim
 		cargoCount = 0,
 		speed = 1,
 		blockRev = 0,
+		searches = RulesConfig.searchesPerTick,
 	}
 	for _, mine in world.mines do
 		sim.mineById[mine.id] = mine
@@ -583,6 +597,39 @@ local function setPath(sim: Sim, u: Unit, gx: number, gz: number)
 	u.arrived = #path == 0
 end
 
+-- A group order needs one search, not one per squad: a squad standing near the group's
+-- leader takes the leader's route and leaves it only for its own spot at the end, when that
+-- spot is in plain view of the last turn. Otherwise it plans its own path.
+local function setGroupPath(sim: Sim, u: Unit, gx: number, gz: number, lead: Unit?)
+	if lead and lead ~= u and #lead.path > 1 and dist(u.x, u.z, lead.x, lead.z) <= 24 then
+		local cgx, cgz = clampToArena(gx, gz)
+		local route = lead.path
+		local n = #route
+		local turn, last = route[n - 1], route[n]
+		local ex, ez = cgx, cgz
+		if not Grid.lineClear(sim.world, turn.x, turn.z, cgx, cgz) and dist(last.x, last.z, cgx, cgz) < 12 then
+			ex, ez = last.x, last.z -- the goal is a building: the leader's end point is as good
+		end
+		if
+			Grid.lineClear(sim.world, u.x, u.z, route[1].x, route[1].z)
+			and Grid.lineClear(sim.world, turn.x, turn.z, ex, ez)
+		then
+			local path = table.create(n)
+			for i = 1, n - 1 do
+				path[i] = { x = route[i].x, z = route[i].z }
+			end
+			path[n] = { x = ex, z = ez }
+			u.goalX, u.goalZ = cgx, cgz
+			u.path = path
+			u.pathRev = sim.blockRev
+			u.moving = true
+			u.arrived = false
+			return
+		end
+	end
+	setPath(sim, u, gx, gz)
+end
+
 local function baseGoal(sim: Sim, seat: Seat, index: number, count: number): (number, number)
 	local hall = townHallOf(sim, seat.seatId)
 	local base = MapConfig.node(seat.baseId)
@@ -665,6 +712,7 @@ function MatchSim.issueOrder(
 		attackId = b.id
 	end
 	local count = #list
+	local lead: Unit? = nil
 	for index, u in list do
 		u.engage = nil
 		u.attackBuilding = nil
@@ -672,7 +720,8 @@ function MatchSim.issueOrder(
 			local bx, bz = baseGoal(sim, seat, index, count)
 			u.mode = "ReturnBase"
 			u.targetTag = "BASE"
-			setPath(sim, u, bx, bz)
+			setGroupPath(sim, u, bx, bz, lead)
+			lead = lead or u
 		elseif kind == "Follow" then
 			u.mode = "Follow"
 			u.targetTag = "FOLLOW"
@@ -681,7 +730,8 @@ function MatchSim.issueOrder(
 			u.mode = "Attack"
 			u.targetTag = tag
 			u.attackBuilding = attackId
-			setPath(sim, u, gx, gz)
+			setGroupPath(sim, u, gx, gz, lead)
+			lead = lead or u
 		elseif kind == "Hold" then
 			-- Stop: stand here and defend this spot (the leash keeps the squad near it).
 			u.mode = "Hold"
@@ -698,7 +748,8 @@ function MatchSim.issueOrder(
 			end
 			u.mode = "MoveTo"
 			u.targetTag = tag
-			setPath(sim, u, gx + ox, gz + oz)
+			setGroupPath(sim, u, gx + ox, gz + oz, lead)
+			lead = lead or u
 		end
 	end
 	markUseful(sim, seat)
@@ -1199,7 +1250,7 @@ local function stepWorker(sim: Sim, w: Worker)
 	end
 	if w.state == "Idle" then
 		w.moving = false
-		if sim.tick >= w.retryTick and sim.tick >= w.fleeUntil then
+		if sim.tick >= w.retryTick and sim.tick >= w.fleeUntil and takeSearch(sim) then
 			findWork(sim, w)
 		end
 		return
@@ -1506,14 +1557,18 @@ local function stepUnit(sim: Sim, u: Unit, index: number)
 		u.cooldown -= 1
 	end
 	if u.mode == "Follow" and sim.tick >= u.repathTick then
-		u.repathTick = sim.tick + RulesConfig.followRepathTicks
 		local gx, gz = followGoal(sim, u, index)
 		if
 			dist(gx, gz, u.goalX, u.goalZ) > 5
 			or u.pathRev ~= sim.blockRev
 			or (#u.path == 0 and dist(u.x, u.z, gx, gz) > 6)
 		then
-			setPath(sim, u, gx, gz)
+			if takeSearch(sim) then
+				u.repathTick = sim.tick + RulesConfig.followRepathTicks
+				setPath(sim, u, gx, gz)
+			end -- else: planned on one of the next ticks
+		else
+			u.repathTick = sim.tick + RulesConfig.followRepathTicks
 		end
 	end
 	local targetId = chooseTarget(sim, u)
@@ -1537,7 +1592,7 @@ local function stepUnit(sim: Sim, u: Unit, index: number)
 			local isBuilding = sim.buildingById[targetId] ~= nil
 			if not isBuilding and Grid.lineClear(sim.world, u.x, u.z, tx, tz) then
 				u.path = { { x = tx, z = tz } }
-			elseif sim.tick >= u.repathTick or #u.path == 0 then
+			elseif (sim.tick >= u.repathTick or #u.path == 0) and takeSearch(sim) then
 				u.repathTick = sim.tick + RulesConfig.repathTicks
 				u.path = Grid.findPath(sim.world, u.x, u.z, tx, tz, 4000)
 			end
@@ -1551,6 +1606,10 @@ local function stepUnit(sim: Sim, u: Unit, index: number)
 		if #u.path > 0 and u.pathRev ~= -1 and not pathBlocked(sim, u) then
 			u.pathRev = sim.blockRev
 		elseif dist(u.x, u.z, u.goalX, u.goalZ) > 4 then
+			if not takeSearch(sim) then
+				u.moving = false
+				return -- re-planned on one of the next ticks; not "arrived" meanwhile
+			end
 			setPath(sim, u, u.goalX, u.goalZ)
 		else
 			u.pathRev = sim.blockRev
@@ -2258,6 +2317,7 @@ function MatchSim.step(sim: Sim)
 		return
 	end
 	sim.tick += 1
+	sim.searches = RulesConfig.searchesPerTick
 	stepBuildings(sim)
 	stepHeroes(sim)
 	for _, w in sim.workers do

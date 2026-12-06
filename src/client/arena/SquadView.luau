@@ -428,12 +428,10 @@ local function createVisual(squad)
 		side = side,
 		unitType = squad.unitType,
 		figures = {},
-		lostAt = {},
 		yaw = math.atan2(-squad.fx, -squad.fz),
 		lunge = 0,
 		spacing = 1,
 		bornAt = os.clock(),
-		hit = 0,
 		dyingSince = nil,
 		x = squad.x,
 		z = squad.z,
@@ -541,6 +539,9 @@ function SquadView.onEvents(events)
 				if #alive > 0 then
 					local f = target.fs[alive[math.random(1, #alive)]]
 					f.flinch = math.max(f.flinch, 0.3)
+					if not f.hitAt or now - f.hitAt > 1.5 then
+						f.hitAt = now -- unless a figure's own blow already marked someone
+					end
 				end
 			end
 		end
@@ -654,18 +655,50 @@ local function figState(visual, i: number, x: number, z: number, yaw: number)
 	return f
 end
 
--- Living figures of a squad visual (their states), for picking duel partners.
+-- Living figures of a squad visual (their states) as a list and as a set, for picking duel
+-- partners. Built once per frame per squad (rangers and melee of many squads ask for them).
+local livingCache = {}
 local function livingFigures(visual)
-	local list = {}
-	if visual.fs then
+	local cached = livingCache[visual]
+	if cached then
+		return cached.list, cached.set
+	end
+	local list, set = {}, {}
+	if visual.fs and not visual.dyingSince then
 		for i = 1, visual.visible or 0 do
 			local f = visual.fs[i]
 			if f and not f.lostAt then
 				table.insert(list, f)
+				set[f] = true
 			end
 		end
 	end
-	return list
+	livingCache[visual] = { list = list, set = set }
+	return list, set
+end
+
+-- A duel partner. A figure keeps its foe while that one stands (pairs stay stable through
+-- the whole fight instead of swapping every time someone falls); otherwise it takes the
+-- nearest enemy figure that is not already crowded, so nobody is left fighting the air.
+local function pickFoe(f, enemies, living, load, crowd: number)
+	local current = f.duel
+	if current and living[current] and (load[current] or 0) < crowd then
+		load[current] = (load[current] or 0) + 1
+		return current
+	end
+	local best, bestScore = nil, math.huge
+	for _, e in enemies do
+		local score = math.sqrt((e.x - f.x) ^ 2 + (e.z - f.z) ^ 2) + (load[e] or 0) * 5
+		if score < bestScore then
+			best, bestScore = e, score
+		end
+	end
+	f.duel = best
+	f.chargeX, f.chargeZ = nil, nil -- a new foe: a new charge line
+	if best then
+		load[best] = (load[best] or 0) + 1
+	end
+	return best
 end
 
 -- A fallen figure: topples backwards, lies a moment, sinks into the ground.
@@ -699,7 +732,11 @@ local function animFor(unitType: string, f, now: number, fighting: boolean, lung
 		},
 		swing = if unitType == "Guard" then swing else -1,
 		armRest = if fighting then 0.9 else 0.35 + math.sin(p + math.pi) * 0.35 * walk,
-		block = math.max(f.flinch / 0.3, if swing >= 0 and swing < 0.45 then 0.4 else 0, if fighting then 0.35 else 0),
+		block = math.max(
+			math.min(1, f.flinch / 0.3),
+			if swing >= 0 and swing < 0.45 then 0.4 else 0,
+			if fighting then 0.35 else 0
+		),
 		aim = if fighting then 1 else 0,
 		draw = -1,
 		thrust = 0,
@@ -724,9 +761,18 @@ function SquadView.update(dt: number)
 	local parts, cframes = {}, {}
 	local seen = {}
 	local impacts = 0
+	local duelLoad = {}
+	livingCache = {}
 	for _, squad in state.squads do
 		seen[squad.id] = true
 		local visual = visuals[squad.id] or createVisual(squad)
+		if visual.dyingSince then
+			-- Back in the state after a gap: not dead after all.
+			visual.dyingSince = nil
+			if visual.billboard then
+				visual.billboard.Enabled = true
+			end
+		end
 		local x, z, fx, fz = MatchStore.squadPose(squad.id)
 		x, z = x or squad.x, z or squad.z
 		visual.x, visual.z = x, z
@@ -745,6 +791,25 @@ function SquadView.update(dt: number)
 		local unitType = squad.unitType
 		local stats = RulesConfig.units[unitType]
 		local visible = math.clamp(math.ceil(squad.hp / squad.maxHp * stats.figures - 1e-6), 1, stats.figures)
+		-- Who falls: the figure that was struck last, not simply the last one in the list.
+		-- Its state and its body swap places with the last living index, which then falls.
+		local before = visual.prevVisible or visible
+		if visible < before and visual.fs then
+			for k = before, visible + 1, -1 do
+				local best, bestAt = nil, now - 1.5
+				for j = 1, k do
+					local f = visual.fs[j]
+					if f and not f.lostAt and f.hitAt and f.hitAt > bestAt then
+						best, bestAt = j, f.hitAt
+					end
+				end
+				if best and best ~= k and visual.fs[k] then
+					visual.fs[best], visual.fs[k] = visual.fs[k], visual.fs[best]
+					visual.figures[best], visual.figures[k] = visual.figures[k], visual.figures[best]
+				end
+			end
+		end
+		visual.prevVisible = visible
 		visual.visible = visible
 		-- Marching formations close up on the road and open again when they stop.
 		local wantSpacing = if squad.moving then 0.7 else 1
@@ -757,18 +822,30 @@ function SquadView.update(dt: number)
 		local fighting = visual.foeUntil ~= nil and now < visual.foeUntil
 		local foeVisual = if fighting then visuals[visual.foe] else nil
 		local foePos: Vector3? = nil
-		if fighting then
+		if foeVisual and foeVisual.dyingSince then
+			foeVisual = nil -- the foe squad is gone: the fight is over, nobody swings at the dead
+			fighting = false
+		elseif fighting then
 			if foeVisual then
 				foePos = Vector3.new(foeVisual.x, 2, foeVisual.z)
 			elseif SquadView.positionOf then
 				foePos = SquadView.positionOf(visual.foe)
 			end
+			if not foePos then
+				fighting = false -- a worker, hero or building that is no longer there
+			end
+		end
+		if not fighting then
+			visual.foeUntil = nil
 		end
 		local melee = unitType == "Guard" or unitType == "Rider"
 		local skirmish = melee
 			and foeVisual ~= nil
 			and math.sqrt((foeVisual.x - x) ^ 2 + (foeVisual.z - z) ^ 2) < MELEE_ENGAGE
-		local enemies = if skirmish then livingFigures(foeVisual) else {}
+		local enemies, living = {}, {}
+		if foeVisual then
+			enemies, living = livingFigures(foeVisual)
+		end
 		-- A hero or a worker: melee figures close in around it.
 		local surround = melee
 			and fighting
@@ -806,7 +883,7 @@ function SquadView.update(dt: number)
 				f.x, f.z = slot.X, slot.Z
 				canStrike = fighting
 			elseif skirmish and #enemies > 0 then
-				foeFig = enemies[(i - 1) % #enemies + 1]
+				foeFig = pickFoe(f, enemies, living, duelLoad, if unitType == "Rider" then 2 else 3)
 				local dx, dz = f.x - foeFig.x, f.z - foeFig.z
 				local d = math.max(0.01, math.sqrt(dx * dx + dz * dz))
 				if unitType == "Rider" then
@@ -839,11 +916,8 @@ function SquadView.update(dt: number)
 				-- Rangers, fights at walls and buildings, distant foes: hold the line, face it.
 				faceX, faceZ = foePos.X, foePos.Z
 				canStrike = unitType == "Ranger" or visual.foeIsBuilding == true
-				if unitType == "Ranger" and foeVisual then
-					local list = livingFigures(foeVisual)
-					if #list > 0 then
-						foeFig = list[(i - 1) % #list + 1]
-					end
+				if unitType == "Ranger" and #enemies > 0 then
+					foeFig = pickFoe(f, enemies, living, duelLoad, 4)
 				end
 			end
 			-- Stay near the squad: the server's squad position is the truth.
@@ -897,6 +971,9 @@ function SquadView.update(dt: number)
 					impacts += 1
 					if unitType == "Ranger" then
 						local to = if foeFig then Vector3.new(foeFig.x, 2.2, foeFig.z) else foePos
+						if foeFig then
+							foeFig.hitAt = now
+						end
 						if to and SquadView.onArrow then
 							local yawCF = CFrame.Angles(0, f.yaw, 0)
 							SquadView.onArrow(
@@ -905,9 +982,25 @@ function SquadView.update(dt: number)
 							)
 						end
 					elseif foeFig then
-						foeFig.flinch = math.max(foeFig.flinch, 0.3)
+						local mid = Vector3.new((f.x + foeFig.x) / 2, 2.4, (f.z + foeFig.z) / 2)
+						if unitType == "Rider" and f.chargeX then
+							-- The lance strikes home: the foe is thrown back along the charge.
+							foeFig.flinch = 0.45
+							foeFig.hitAt = now
+							foeFig.x += f.chargeX * 0.9
+							foeFig.z += f.chargeZ * 0.9
+							if SquadView.onDust then
+								SquadView.onDust(Vector3.new(foeFig.x, 0.6, foeFig.z), 3)
+							end
+						elseif math.random() < 0.3 then
+							-- Parried on the shield: a clang of sparks, no stagger.
+							mid += Vector3.new(0, -0.5, 0)
+						else
+							foeFig.flinch = math.max(foeFig.flinch, 0.3)
+							foeFig.hitAt = now
+						end
 						if SquadView.onSpark then
-							SquadView.onSpark(Vector3.new((f.x + foeFig.x) / 2, 2.4, (f.z + foeFig.z) / 2))
+							SquadView.onSpark(mid)
 						end
 					elseif foePos and SquadView.onSpark then
 						local to = Vector3.new(foePos.X - f.x, 0, foePos.Z - f.z)
@@ -939,7 +1032,7 @@ function SquadView.update(dt: number)
 			if swing >= 0.45 and swing < 0.75 and unitType == "Guard" then
 				lean -= 0.18
 			end
-			local stagger = f.flinch / 0.3
+			local stagger = math.min(1.4, f.flinch / 0.3)
 			local root = CFrame.new(f.x, (rise - 1) * 4 + bob, f.z)
 				* CFrame.Angles(0, f.yaw, 0)
 				* CFrame.new(0, 0, 0.45 * stagger)

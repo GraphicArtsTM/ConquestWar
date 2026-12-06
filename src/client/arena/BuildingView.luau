@@ -1,7 +1,8 @@
 --!nonstrict
--- Buildings as simple block models tinted in the owner's colour. A foundation rises out
--- of the ground while it is being built (with a scaffold frame), every building has a
--- small health bar, the selected one gets an outline, and a razed one collapses.
+-- Buildings as block models (gable roofs, timber frames, towers, yards) with roofs, flags and
+-- banners in the owner's colour. A foundation rises out of the ground while it is being built
+-- (with a scaffold frame), every building has a small health bar, a damaged one smokes and
+-- then burns, the selected one gets a frame on the ground, and a razed one breaks apart.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -19,6 +20,9 @@ local GroundMarks = require(script.Parent.GroundMarks)
 
 local BuildingView = {}
 
+-- Set by Fx: dust and debris when a building collapses (position, footprint span).
+BuildingView.onCollapse = nil :: ((Vector3, number) -> ())?
+
 local STONE = Color3.fromRGB(150, 146, 138)
 local DARKSTONE = Color3.fromRGB(110, 106, 100)
 local WOOD = Color3.fromRGB(128, 92, 58)
@@ -29,114 +33,303 @@ type Spec = {
 	size: Vector3,
 	pos: Vector3, -- center relative to the footprint center at ground level
 	color: Color3?,
-	tint: number?,
+	tint: number?, -- owner's colour, scaled
 	material: Enum.Material?,
 	shape: Enum.PartType?,
 	rot: CFrame?,
+	wedge: boolean?, -- a WedgePart: tall at +Z, sloping down towards -Z
 }
 
 local function v(x: number, y: number, z: number): Vector3
 	return Vector3.new(x, y, z)
 end
 
+local GLASS = Color3.fromRGB(44, 40, 38) -- dark window openings
+local PLASTER = Color3.fromRGB(226, 214, 190)
+local BRICK = Color3.fromRGB(176, 160, 134)
+local SOOT = Color3.fromRGB(80, 74, 70)
+local IRON = Color3.fromRGB(70, 70, 76)
+local EMBER = Color3.fromRGB(255, 140, 40)
+local BLADE = Color3.fromRGB(196, 200, 208)
+local WATER = Color3.fromRGB(70, 130, 180)
+
+-- Small builders, so every design reads as a list of named pieces.
+local function box(
+	size: Vector3,
+	pos: Vector3,
+	color: Color3?,
+	material: Enum.Material?,
+	extra: { [string]: any }?
+): Spec
+	local spec: Spec = { size = size, pos = pos, color = color, material = material }
+	if extra then
+		for key, value in extra do
+			(spec :: any)[key] = value
+		end
+	end
+	return spec
+end
+
+local function team(size: Vector3, pos: Vector3, tint: number, material: Enum.Material?, rot: CFrame?): Spec
+	return { size = size, pos = pos, tint = tint, material = material, rot = rot }
+end
+
+-- A gable roof of two wedges: ridge along X, eaves at height `y`, centred on depth `z`.
+local function gable(list: { Spec }, width: number, height: number, depth: number, y: number, z: number, tint: number)
+	local half = depth / 2
+	table.insert(list, {
+		size = v(width, height, half),
+		pos = v(0, y + height / 2, z - half / 2),
+		tint = tint,
+		material = Enum.Material.Slate,
+		wedge = true,
+	})
+	table.insert(list, {
+		size = v(width, height, half),
+		pos = v(0, y + height / 2, z + half / 2),
+		tint = tint,
+		material = Enum.Material.Slate,
+		wedge = true,
+		rot = CFrame.Angles(0, math.pi, 0),
+	})
+end
+
+-- A standing barrel / post: a cylinder turned upright.
+local UPRIGHT = CFrame.Angles(0, 0, math.rad(90))
+
+local function design(build: ({ Spec }) -> ()): { Spec }
+	local list: { Spec } = {}
+	build(list)
+	return list
+end
+
+local COBBLE = Enum.Material.Cobblestone
+local PLANKS = Enum.Material.WoodPlanks
+local CLOTH = Enum.Material.Fabric
+
 local DESIGNS: { [string]: { Spec } } = {
-	TownHall = {
-		{ size = v(18.5, 5, 18.5), pos = v(0, 2.5, 0), color = STONE, material = Enum.Material.Cobblestone },
-		{
-			size = v(14, 6, 14),
-			pos = v(0, 8, 0),
-			color = Color3.fromRGB(226, 214, 190),
-			material = Enum.Material.Plaster,
-		},
-		{ size = v(15.5, 1.4, 15.5), pos = v(0, 11.7, 0), tint = 0.8 },
-		{ size = v(10, 3, 10), pos = v(0, 13.8, 0), tint = 1.0 },
-		{ size = v(4, 16, 4), pos = v(7.5, 8, 7.5), color = DARKSTONE, material = Enum.Material.Cobblestone },
-		{ size = v(4, 16, 4), pos = v(-7.5, 8, 7.5), color = DARKSTONE, material = Enum.Material.Cobblestone },
-		{ size = v(4.8, 1.2, 4.8), pos = v(7.5, 16.6, 7.5), tint = 0.9 },
-		{ size = v(4.8, 1.2, 4.8), pos = v(-7.5, 16.6, 7.5), tint = 0.9 },
-		{ size = v(3.6, 4.4, 0.6), pos = v(0, 2.2, -9.3), color = DARKWOOD, material = Enum.Material.Wood },
-		{ size = v(0.4, 10, 0.4), pos = v(0, 20, 0), color = DARKWOOD },
-		{ size = v(0.15, 3, 4.5), pos = v(0, 23, 2.3), tint = 1.1 },
-	},
-	House = {
-		{
-			size = v(6.6, 3.6, 6.6),
-			pos = v(0, 1.8, 0),
-			color = Color3.fromRGB(222, 206, 176),
-			material = Enum.Material.Plaster,
-		},
-		{ size = v(7.4, 1.6, 7.4), pos = v(0, 4.4, 0), color = STRAW, material = Enum.Material.Fabric },
-		{ size = v(4.6, 1.4, 4.6), pos = v(0, 5.8, 0), tint = 0.9 },
-		{ size = v(1.6, 2.6, 0.4), pos = v(0, 1.3, -3.35), color = DARKWOOD },
-	},
-	Storehouse = {
-		{ size = v(10.5, 4, 8), pos = v(0, 2, 1), color = WOOD, material = Enum.Material.WoodPlanks },
-		{ size = v(11.4, 1.4, 9), pos = v(0, 4.7, 1), tint = 0.85 },
-		{ size = v(2, 2, 2), pos = v(-3.6, 1, -4), color = DARKWOOD, material = Enum.Material.WoodPlanks },
-		{ size = v(2, 2, 2), pos = v(-1.2, 1, -4.2), color = DARKWOOD, material = Enum.Material.WoodPlanks },
-		{
-			size = v(1.6, 1.6, 4),
-			pos = v(3, 0.8, -4),
-			color = Color3.fromRGB(150, 110, 72),
-			shape = Enum.PartType.Cylinder,
-			rot = CFrame.Angles(0, math.rad(90), 0),
-		},
-	},
-	Barracks = {
-		{
-			size = v(14.5, 5, 11),
-			pos = v(0, 2.5, 1.5),
-			color = Color3.fromRGB(176, 160, 134),
-			material = Enum.Material.Brick,
-		},
-		{ size = v(15.4, 1.6, 12), pos = v(0, 5.8, 1.5), tint = 0.75 },
-		{ size = v(10, 1.6, 8), pos = v(0, 7.3, 1.5), tint = 0.9 },
-		{ size = v(0.4, 6, 0.4), pos = v(-6.5, 3, -6), color = DARKWOOD },
-		{ size = v(0.4, 6, 0.4), pos = v(6.5, 3, -6), color = DARKWOOD },
-		{ size = v(0.2, 2.6, 1.8), pos = v(-6.5, 4.6, -5.1), tint = 1.1 },
-		{ size = v(0.2, 2.6, 1.8), pos = v(6.5, 4.6, -5.1), tint = 1.1 },
-		{ size = v(0.8, 3, 0.8), pos = v(-2, 1.5, -6), color = STRAW },
-		{ size = v(0.8, 3, 0.8), pos = v(2, 1.5, -6), color = STRAW },
-	},
-	Stable = {
-		{ size = v(14.5, 4, 8), pos = v(0, 2, 3), color = WOOD, material = Enum.Material.WoodPlanks },
-		{ size = v(15.4, 1.4, 9), pos = v(0, 4.7, 3), tint = 0.8 },
-		{ size = v(14.5, 1, 0.4), pos = v(0, 1.6, -7), color = DARKWOOD },
-		{ size = v(0.4, 1, 6), pos = v(-7, 1.6, -4), color = DARKWOOD },
-		{ size = v(0.4, 1, 6), pos = v(7, 1.6, -4), color = DARKWOOD },
-		{ size = v(3, 1, 1.4), pos = v(0, 0.5, -4), color = STRAW, material = Enum.Material.Fabric },
-	},
-	Forge = {
-		{ size = v(10.5, 4.5, 10.5), pos = v(0, 2.25, 0), color = DARKSTONE, material = Enum.Material.Cobblestone },
-		{ size = v(11.2, 1.4, 11.2), pos = v(0, 5.2, 0), tint = 0.7 },
-		{
-			size = v(2.4, 6, 2.4),
-			pos = v(3.6, 8, 3.6),
-			color = Color3.fromRGB(80, 74, 70),
-			material = Enum.Material.Brick,
-		},
-		{
-			size = v(3, 1.4, 1.6),
-			pos = v(-2, 1.9, -6),
-			color = Color3.fromRGB(70, 70, 76),
-			material = Enum.Material.Metal,
-		},
-		{
-			size = v(1.4, 0.6, 1.4),
-			pos = v(-2, 0.3, -6),
-			color = Color3.fromRGB(255, 140, 40),
-			material = Enum.Material.Neon,
-		},
-	},
-	Tower = {
-		{ size = v(6.6, 11, 6.6), pos = v(0, 5.5, 0), color = STONE, material = Enum.Material.Cobblestone },
-		{ size = v(7.8, 1.4, 7.8), pos = v(0, 11.7, 0), tint = 0.85 },
-		{ size = v(1.4, 1.6, 1.4), pos = v(-3.2, 13.2, -3.2), color = STONE },
-		{ size = v(1.4, 1.6, 1.4), pos = v(3.2, 13.2, -3.2), color = STONE },
-		{ size = v(1.4, 1.6, 1.4), pos = v(-3.2, 13.2, 3.2), color = STONE },
-		{ size = v(1.4, 1.6, 1.4), pos = v(3.2, 13.2, 3.2), color = STONE },
-		{ size = v(0.15, 2.2, 2.6), pos = v(0, 9, -3.4), tint = 1.1, rot = CFrame.Angles(0, math.rad(90), 0) },
-	},
+	-- 20 x 20: a stone keep with a timbered hall, two front towers, a gate and banners.
+	TownHall = design(function(d)
+		table.insert(d, box(v(19, 1.2, 19), v(0, 0.6, 0), STONE, COBBLE))
+		table.insert(d, box(v(15, 6, 12), v(0, 4.2, 1.5), STONE, COBBLE))
+		table.insert(d, box(v(14, 5, 11), v(0, 9.7, 1.5), PLASTER, Enum.Material.Plaster))
+		table.insert(d, box(v(14.4, 0.5, 11.4), v(0, 7.3, 1.5), DARKWOOD, PLANKS))
+		table.insert(d, box(v(14.4, 0.5, 11.4), v(0, 12.2, 1.5), DARKWOOD, PLANKS))
+		for _, x in { -7, -2.4, 2.4, 7 } do
+			table.insert(d, box(v(0.6, 5, 0.6), v(x, 9.7, -4.05), DARKWOOD))
+		end
+		gable(d, 15.6, 5, 12.6, 12.45, 1.5, 0.8)
+		table.insert(d, box(v(15.8, 0.5, 0.5), v(0, 17.5, 1.5), DARKWOOD))
+		-- front towers with crenels and pointed caps
+		for _, x in { -7.8, 7.8 } do
+			table.insert(d, box(v(4.4, 14, 4.4), v(x, 8.2, -5.8), DARKSTONE, COBBLE))
+			table.insert(d, team(v(5.2, 1, 5.2), v(x, 15.7, -5.8), 0.9))
+			d[#d + 1] = {
+				size = v(5.2, 3, 2.6),
+				pos = v(x, 17.7, -7.1),
+				tint = 0.75,
+				material = Enum.Material.Slate,
+				wedge = true,
+			}
+			d[#d + 1] = {
+				size = v(5.2, 3, 2.6),
+				pos = v(x, 17.7, -4.5),
+				tint = 0.75,
+				material = Enum.Material.Slate,
+				wedge = true,
+				rot = CFrame.Angles(0, math.pi, 0),
+			}
+			table.insert(d, box(v(1, 1.6, 0.2), v(x, 11, -8.05), GLASS))
+		end
+		-- gate, steps, torches, windows, banners
+		table.insert(d, box(v(4.8, 5.6, 0.4), v(0, 4, -4.4), DARKSTONE, COBBLE))
+		table.insert(d, box(v(3.6, 4.6, 0.3), v(0, 3.5, -4.7), DARKWOOD, PLANKS))
+		table.insert(d, box(v(6, 0.6, 1.8), v(0, 1.5, -5.6), STONE, COBBLE))
+		for _, x in { -2.8, 2.8 } do
+			table.insert(d, box(v(0.4, 0.7, 0.4), v(x, 5, -4.85), EMBER, Enum.Material.Neon))
+		end
+		for _, x in { -4.6, 0, 4.6 } do
+			table.insert(d, box(v(1.4, 1.8, 0.2), v(x, 10, -4.05), GLASS))
+		end
+		for _, x in { -4.2, 4.2 } do
+			table.insert(d, team(v(1.8, 3.6, 0.15), v(x, 4.6, -4.75), 1.05, CLOTH))
+		end
+		-- flag on the roof
+		table.insert(d, box(v(0.35, 7, 0.35), v(0, 20.5, 1.5), DARKWOOD))
+		table.insert(d, team(v(0.15, 2.4, 3.6), v(0, 22.6, 3.3), 1.1, CLOTH))
+	end),
+
+	-- 8 x 8: a timber-framed cottage with a chimney.
+	House = design(function(d)
+		table.insert(d, box(v(6, 3.4, 5.6), v(0, 1.7, 0.2), PLASTER, Enum.Material.Plaster))
+		table.insert(d, box(v(6.2, 0.4, 5.8), v(0, 0.2, 0.2), DARKWOOD, PLANKS))
+		table.insert(d, box(v(6.3, 0.35, 5.9), v(0, 3.4, 0.2), DARKWOOD, PLANKS))
+		for _, x in { -3, 3 } do
+			for _, z in { -2.6, 3 } do
+				table.insert(d, box(v(0.4, 3.4, 0.4), v(x, 1.7, z), DARKWOOD))
+			end
+		end
+		gable(d, 7, 2.6, 6.8, 3.4, 0.2, 0.85)
+		table.insert(d, box(v(0.9, 3, 0.9), v(1.8, 5.2, 1.4), SOOT, Enum.Material.Brick))
+		table.insert(d, box(v(1.3, 2.2, 0.2), v(-0.9, 1.1, -2.65), DARKWOOD, PLANKS))
+		table.insert(d, box(v(1, 1, 0.2), v(1.5, 2, -2.65), GLASS))
+		table.insert(d, box(v(1.4, 0.3, 0.4), v(1.5, 1.4, -2.85), DARKWOOD))
+		table.insert(d, box(v(1.6, 0.8, 0.8), v(-2.6, 0.4, -3.3), WOOD, PLANKS, { shape = Enum.PartType.Cylinder }))
+	end),
+
+	-- 12 x 12: a plank warehouse with an open front shed full of crates, barrels and sacks.
+	Storehouse = design(function(d)
+		table.insert(d, box(v(10.5, 0.6, 9.5), v(0, 0.3, 0.8), DARKWOOD, PLANKS))
+		table.insert(d, box(v(9.6, 3.8, 6), v(0, 2.5, 2.4), WOOD, PLANKS))
+		for _, x in { -4.6, 4.6 } do
+			table.insert(d, box(v(0.5, 3.8, 0.5), v(x, 2.5, -3), DARKWOOD))
+		end
+		table.insert(d, box(v(10, 0.4, 0.5), v(0, 4.2, -3), DARKWOOD))
+		gable(d, 10.6, 2.6, 9.4, 4.4, 1.2, 0.8)
+		table.insert(d, box(v(2.6, 3, 0.2), v(0, 2.1, -0.65), DARKWOOD, PLANKS))
+		for _, c in { { -3.2, 1.4, -1.6 }, { -1.5, 1.4, -2 }, { -2.4, 3, -1.8 } } do
+			table.insert(d, box(v(1.6, 1.6, 1.6), v(c[1], c[2], c[3]), WOOD, PLANKS))
+		end
+		for _, c in { { 2.4, -1.8 }, { 3.7, -1 } } do
+			table.insert(
+				d,
+				box(v(1.5, 1.3, 1.3), v(c[1], 1.35, c[2]), Color3.fromRGB(150, 110, 72), PLANKS, {
+					shape = Enum.PartType.Cylinder,
+					rot = UPRIGHT,
+				})
+			)
+		end
+		table.insert(d, box(v(1.1, 1.1, 1.1), v(1.1, 1.15, -2.6), STRAW, CLOTH, { shape = Enum.PartType.Ball }))
+		table.insert(d, team(v(1.6, 2.2, 0.15), v(3.4, 3, -3.3), 1.05, CLOTH))
+	end),
+
+	-- 16 x 16: a long brick hall with a fenced training yard and straw dummies.
+	Barracks = design(function(d)
+		table.insert(d, box(v(15, 0.6, 9.8), v(0, 0.3, 2.6), STONE, COBBLE))
+		table.insert(d, box(v(14, 4.6, 9), v(0, 2.9, 2.6), BRICK, Enum.Material.Brick))
+		table.insert(d, box(v(14.4, 0.4, 9.4), v(0, 5.2, 2.6), DARKWOOD, PLANKS))
+		gable(d, 15, 3, 10, 5.4, 2.6, 0.75)
+		table.insert(d, box(v(15.2, 0.4, 0.4), v(0, 8.5, 2.6), DARKWOOD))
+		table.insert(d, box(v(2.4, 3.4, 0.3), v(0, 2.3, -2), DARKWOOD, PLANKS))
+		for _, x in { -4.4, 4.4 } do
+			table.insert(d, box(v(1.2, 1.2, 0.2), v(x, 3.4, -1.95), GLASS))
+		end
+		-- yard fence
+		table.insert(d, box(v(14.6, 0.3, 0.3), v(0, 1.2, -7.4), WOOD))
+		for _, x in { -7.2, -3.6, 3.6, 7.2 } do
+			table.insert(d, box(v(0.4, 1.8, 0.4), v(x, 0.9, -7.4), DARKWOOD))
+		end
+		-- training dummies
+		for _, x in { -4.2, 4.2 } do
+			table.insert(d, box(v(0.4, 2.6, 0.4), v(x, 1.3, -4.8), DARKWOOD))
+			table.insert(d, box(v(1.9, 0.35, 0.35), v(x, 2.2, -4.8), STRAW, CLOTH))
+			table.insert(d, box(v(0.9, 1.3, 0.6), v(x, 2.3, -4.8), STRAW, CLOTH))
+			table.insert(d, box(v(0.75, 0.75, 0.75), v(x, 3.3, -4.8), STRAW, CLOTH, { shape = Enum.PartType.Ball }))
+		end
+		-- banners at the door
+		for _, x in { -7.3, 7.3 } do
+			table.insert(d, box(v(0.3, 6.6, 0.3), v(x, 3.3, -2.4), DARKWOOD))
+			table.insert(d, team(v(0.15, 2.4, 1.8), v(x, 5.3, -1.45), 1.1, CLOTH))
+		end
+		-- a rack of spears
+		table.insert(d, box(v(2.4, 0.25, 0.3), v(2.5, 2.4, -2.35), DARKWOOD))
+		for k = 0, 3 do
+			table.insert(d, box(v(0.12, 3.2, 0.12), v(1.6 + k * 0.6, 1.6, -2.4), DARKWOOD))
+		end
+	end),
+
+	-- 16 x 16: an open-front stable with stalls, a paddock, hay and a water trough.
+	Stable = design(function(d)
+		table.insert(d, box(v(14, 4, 6.6), v(0, 2, 4), WOOD, PLANKS))
+		for _, x in { -6.8, -2.3, 2.3, 6.8 } do
+			table.insert(d, box(v(0.5, 4, 0.5), v(x, 2, -0.9), DARKWOOD))
+		end
+		for _, x in { -4.5, 0, 4.5 } do
+			table.insert(d, box(v(0.3, 2, 3.6), v(x, 1, 1.2), DARKWOOD, PLANKS))
+		end
+		table.insert(d, box(v(14.2, 0.4, 0.4), v(0, 4, -0.9), DARKWOOD))
+		gable(d, 15, 2.8, 9.4, 4.2, 2.6, 0.8)
+		-- paddock
+		for _, y in { 0.9, 1.7 } do
+			table.insert(d, box(v(14.4, 0.25, 0.25), v(0, y, -7.2), WOOD))
+			for _, x in { -7.1, 7.1 } do
+				table.insert(d, box(v(0.25, 0.25, 6), v(x, y, -4.2), WOOD))
+			end
+		end
+		for _, x in { -7.1, -3.5, 3.5, 7.1 } do
+			table.insert(d, box(v(0.4, 2.2, 0.4), v(x, 1.1, -7.2), DARKWOOD))
+		end
+		-- hay and water
+		table.insert(d, box(v(1.8, 1.1, 1.1), v(-4.6, 0.55, -3.4), STRAW, CLOTH))
+		table.insert(d, box(v(1.8, 1.1, 1.1), v(-4.3, 1.65, -3.3), STRAW, CLOTH))
+		table.insert(d, box(v(1.8, 1.1, 1.1), v(-2.6, 0.55, -3.6), STRAW, CLOTH))
+		table.insert(d, box(v(3, 0.8, 1), v(2.4, 0.4, -3.8), DARKWOOD, PLANKS))
+		table.insert(d, box(v(2.6, 0.1, 0.7), v(2.4, 0.82, -3.8), WATER, Enum.Material.Glass))
+		table.insert(d, team(v(1.6, 2, 0.15), v(0, 3, 0.65), 1.05, CLOTH))
+	end),
+
+	-- 12 x 12: a stone smithy with a tall chimney, an open workshop, anvil and glowing hearth.
+	Forge = design(function(d)
+		table.insert(d, box(v(10, 4, 7.6), v(0, 2, 2), DARKSTONE, COBBLE))
+		gable(d, 10.6, 2.2, 8.4, 4, 2, 0.7)
+		table.insert(d, box(v(2.4, 8, 2.4), v(3.3, 6, 3.2), SOOT, Enum.Material.Brick))
+		table.insert(d, box(v(3, 0.5, 3), v(3.3, 10.25, 3.2), DARKSTONE, COBBLE))
+		table.insert(d, box(v(1.6, 0.2, 1.6), v(3.3, 10.55, 3.2), EMBER, Enum.Material.Neon))
+		-- workshop lean-to
+		for _, x in { -4.6, 4.6 } do
+			table.insert(d, box(v(0.4, 3.4, 0.4), v(x, 1.7, -5.2), DARKWOOD))
+		end
+		table.insert(d, team(v(10, 0.35, 3.8), v(0, 3.6, -3.6), 0.6, PLANKS, CFrame.Angles(math.rad(-10), 0, 0)))
+		-- anvil, hearth, quench barrel, a rack of blades
+		table.insert(d, box(v(0.8, 1, 0.8), v(-1.6, 0.5, -3.8), DARKSTONE))
+		table.insert(d, box(v(1.8, 0.45, 0.8), v(-1.6, 1.2, -3.8), IRON, Enum.Material.Metal))
+		table.insert(d, box(v(2.2, 1.4, 1.6), v(2, 0.7, -3.4), SOOT, Enum.Material.Brick))
+		table.insert(d, box(v(1.6, 0.3, 1.1), v(2, 1.45, -3.4), EMBER, Enum.Material.Neon))
+		table.insert(
+			d,
+			box(v(1.3, 1.2, 1.2), v(-3.7, 0.65, -4.4), DARKWOOD, PLANKS, {
+				shape = Enum.PartType.Cylinder,
+				rot = UPRIGHT,
+			})
+		)
+		table.insert(
+			d,
+			box(v(0.06, 1.05, 1.05), v(-3.7, 1.28, -4.4), WATER, Enum.Material.Glass, {
+				shape = Enum.PartType.Cylinder,
+				rot = UPRIGHT,
+			})
+		)
+		for k = 0, 2 do
+			table.insert(d, box(v(0.12, 1.6, 0.35), v(-2.6 + k * 0.5, 2.2, -1.95), BLADE, Enum.Material.Metal))
+		end
+	end),
+
+	-- 8 x 8: a round-cornered stone tower with merlons, arrow slits and a pointed roof.
+	Tower = design(function(d)
+		table.insert(d, box(v(7, 2, 7), v(0, 1, 0), DARKSTONE, COBBLE))
+		table.insert(d, box(v(6, 10.5, 6), v(0, 7.25, 0), STONE, COBBLE))
+		table.insert(d, box(v(7.6, 1, 7.6), v(0, 12.9, 0), DARKSTONE, COBBLE))
+		for _, x in { -3.15, 0, 3.15 } do
+			for _, z in { -3.15, 0, 3.15 } do
+				if x ~= 0 or z ~= 0 then
+					table.insert(d, box(v(1.3, 1.4, 1.3), v(x, 14.1, z), STONE, COBBLE))
+				end
+			end
+		end
+		for _, x in { -2.4, 2.4 } do
+			for _, z in { -2.4, 2.4 } do
+				table.insert(d, box(v(0.4, 2.2, 0.4), v(x, 14.5, z), DARKWOOD))
+			end
+		end
+		gable(d, 6, 3.2, 6, 15.6, 0, 0.85)
+		table.insert(d, box(v(0.5, 1.6, 0.2), v(0, 5.5, -3.05), GLASS))
+		table.insert(d, box(v(0.2, 1.6, 0.5), v(-3.05, 8.5, 0), GLASS))
+		table.insert(d, box(v(0.2, 1.6, 0.5), v(3.05, 8.5, 0), GLASS))
+		table.insert(d, team(v(2.2, 3, 0.15), v(0, 9.6, -3.12), 1.1, CLOTH))
+		table.insert(d, box(v(0.25, 3, 0.25), v(0, 20, 0), DARKWOOD))
+		table.insert(d, team(v(0.12, 1.4, 2), v(0, 20.8, 1.05), 1.1, CLOTH))
+	end),
+
 	Palisade = {
 		{
 			size = v(5.4, 1.3, 1.3),
@@ -220,8 +413,8 @@ local function scaleColor(color: Color3, factor: number): Color3
 	)
 end
 
-local function newPart(parent: Instance): Part
-	local p = Instance.new("Part")
+local function newPart(parent: Instance, className: string?): BasePart
+	local p = Instance.new(className or "Part") :: BasePart
 	p.Anchored = true
 	p.CanCollide = false
 	p.CanQuery = false
@@ -290,10 +483,13 @@ local function createVisual(b)
 	end
 	local origin = CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0)
 	for _, spec in DESIGNS[b.btype] do
-		local p = newPart(model)
+		local p = newPart(model, if spec.wedge then "WedgePart" else "Part")
 		p.Size = spec.size
 		if spec.shape then
-			p.Shape = spec.shape
+			(p :: Part).Shape = spec.shape
+		end
+		if spec.material == Enum.Material.Neon or spec.size.Magnitude < 1.2 then
+			p.CastShadow = false
 		end
 		p.Material = spec.material or Enum.Material.SmoothPlastic
 		p.Color = if spec.tint then scaleColor(color, spec.tint) else spec.color or STONE
@@ -328,6 +524,24 @@ local function createVisual(b)
 		top = math.max(top, spec.pos.Y + spec.size.Y / 2)
 	end
 	anchor.CFrame = CFrame.new(x, top + 3, z)
+	-- Fire and smoke of a badly damaged building rise from here (made when first needed).
+	local burn = newPart(model)
+	burn.Size = Vector3.new(span * 0.5, 0.2, span * 0.5)
+	burn.Transparency = 1
+	burn.CFrame = CFrame.new(x, top * 0.55, z)
+	-- How each piece flies when the building collapses: outwards, spinning, top pieces first.
+	local debris = {}
+	for i, base in bases do
+		local rel = base.Position - Vector3.new(x, 0, z)
+		local flat = Vector3.new(rel.X, 0, rel.Z)
+		local out = if flat.Magnitude > 0.1 then flat.Unit else Vector3.new(math.random() - 0.5, 0, math.random() - 0.5)
+		debris[i] = {
+			out = out * (0.6 + math.random() * 1.6),
+			spinX = (math.random() - 0.5) * 2.4,
+			spinZ = (math.random() - 0.5) * 2.4,
+			delay = (1 - math.clamp(rel.Y / math.max(1, top), 0, 1)) * 0.35,
+		}
+	end
 	local visual = {
 		id = b.id,
 		seat = b.seat,
@@ -341,6 +555,10 @@ local function createVisual(b)
 		bases = bases,
 		scaffold = scaffold,
 		anchor = anchor,
+		burn = burn,
+		debris = debris,
+		fire = nil,
+		smoke = nil,
 		span = span,
 		shownProgress = -1,
 		hit = 0,
@@ -357,6 +575,55 @@ local function destroyVisual(visual)
 		visual.billboard:Destroy()
 	end
 	visuals[visual.id] = nil
+end
+
+-- A building under attack smokes, a badly damaged one burns.
+local function setDamage(visual, ratio: number)
+	if visual.btype == "Palisade" then
+		return
+	end
+	local smoking = ratio < 0.7
+	local burning = ratio < 0.4
+	if smoking and not visual.smoke then
+		local smoke = Instance.new("Smoke")
+		smoke.Color = Color3.fromRGB(60, 56, 52)
+		smoke.Opacity = 0.35
+		smoke.RiseVelocity = 5
+		smoke.Size = math.clamp(visual.span * 0.35, 2, 6)
+		smoke.Parent = visual.burn
+		visual.smoke = smoke
+	end
+	if burning and not visual.fire then
+		local fire = Instance.new("Fire")
+		fire.Heat = 7
+		fire.Size = math.clamp(visual.span * 0.4, 3, 8)
+		fire.Parent = visual.burn
+		visual.fire = fire
+	end
+	if visual.smoke then
+		visual.smoke.Enabled = smoking
+	end
+	if visual.fire then
+		visual.fire.Enabled = burning
+	end
+end
+
+-- The collapse of a razed building: pieces tip, fly a little outwards and drop into the dust.
+local function collapse(visual, t: number)
+	local list, cframes = {}, {}
+	local k = t / 1.4
+	for i, part in visual.parts do
+		local d = visual.debris[i]
+		local tt = math.max(0, k - d.delay)
+		local drop = tt * tt * (visual.top + 4)
+		local base = visual.bases[i]
+		local cf = CFrame.new(base.Position + d.out * tt * 3 - Vector3.new(0, drop, 0))
+			* CFrame.Angles(d.spinX * tt, 0, d.spinZ * tt)
+			* base.Rotation
+		table.insert(list, part)
+		table.insert(cframes, cf)
+	end
+	Workspace:BulkMoveTo(list, cframes, Enum.BulkMoveMode.FireCFrameChanged)
 end
 
 local function placeParts(visual, sink: number, shake: number)
@@ -430,6 +697,7 @@ function BuildingView.update(dt: number)
 		end
 		visual.wasHit = visual.hit > 0
 		local ratio = math.clamp(b.hp / math.max(1, b.maxHp), 0, 1)
+		setDamage(visual, if b.built then ratio else 1)
 		visual.hpFill.Size = UDim2.fromScale(ratio, 1)
 		if b.seat == MatchStore.mySeat() then
 			visual.hpFill.BackgroundColor3 = if ratio > 0.5
@@ -472,11 +740,22 @@ function BuildingView.update(dt: number)
 				destroyVisual(visual)
 			else
 				visual.billboard.Enabled = false
-				visual.outline.Visible = false
 				for _, part in visual.parts do
 					part.Color = part.Color:Lerp(Color3.fromRGB(50, 44, 40), math.clamp(dt * 3, 0, 1))
 				end
-				placeParts(visual, t * visual.top * 0.6, math.sin(now * 40) * 0.2)
+				if not visual.collapsing then
+					visual.collapsing = true
+					for _, post in visual.scaffold do
+						post.Transparency = 1
+					end
+					if visual.fire then
+						visual.fire.Size *= 1.5
+					end
+					if BuildingView.onCollapse then
+						BuildingView.onCollapse(Vector3.new(visual.x, 1, visual.z), visual.span)
+					end
+				end
+				collapse(visual, t)
 			end
 		end
 	end

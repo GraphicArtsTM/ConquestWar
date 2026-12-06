@@ -214,22 +214,39 @@ end)
 ClientNet.send(C2S.ClientReady, { protocol = Protocol.version })
 
 -- Frame loop -------------------------------------------------------------------------------
+-- Every view runs on its own: an error in one of them is reported (at most once every few
+-- seconds per view) but never stops the others, so the battlefield cannot freeze because a
+-- single view tripped over something.
+local VIEWS = {
+	{ "WorldView", WorldView.update },
+	{ "BuildingView", BuildingView.update },
+	{ "WorkerView", WorkerView.update },
+	{ "SquadView", SquadView.update },
+	{ "Fx", Fx.update },
+	{ "HeroView", HeroView.update },
+	{ "BuildMode", BuildMode.update },
+	{ "BeaconView", BeaconView.update },
+	{ "RouteView", RouteView.update },
+	{ "CargoView", CargoView.update },
+	{ "MapPanel", MapPanel.update },
+	{ "Hud", Hud.update },
+	{ "TutorialRunner", TutorialRunner.update },
+	{ "MenuScreen", MenuScreen.update },
+	{ "ResultsScreen", ResultsScreen.update },
+}
+local lastReport: { [string]: number } = {}
+
 RunService.RenderStepped:Connect(function(dt)
-	WorldView.update(dt)
-	BuildingView.update(dt)
-	WorkerView.update(dt)
-	SquadView.update(dt)
-	Fx.update(dt)
-	HeroView.update(dt)
-	BuildMode.update()
-	BeaconView.update(dt)
-	RouteView.update()
-	CargoView.update(dt)
-	MapPanel.update()
-	Hud.update(dt)
-	TutorialRunner.update()
-	MenuScreen.update()
-	ResultsScreen.update()
+	for _, view in VIEWS do
+		local ok, err = pcall(view[2], dt)
+		if not ok then
+			local t = os.clock()
+			if not lastReport[view[1]] or t - lastReport[view[1]] > 5 then
+				lastReport[view[1]] = t
+				warn("[FourBanners] " .. view[1] .. ".update: " .. tostring(err))
+			end
+		end
+	end
 
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")

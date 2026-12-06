@@ -563,6 +563,40 @@ test("elimination: a fallen Town Hall knocks the seat out", function()
 	eq(err, "eliminated")
 end)
 
+test("paths: automatic re-planning is spread over ticks; a group shares one route", function()
+	local sim = newSim(21)
+	local units = unitsOf(sim, 1)
+	truthy(#units >= 1, "seat 1 has squads")
+	-- Everyone needs a new path at once (as after a camp is razed): at most the budget per tick.
+	local hall = townHall(sim, 3)
+	for _, u in sim.units do
+		u.goalX, u.goalZ = hall.x * 0.5, hall.z * 0.5
+		u.path = {}
+		u.pathRev = -1
+		u.engage = nil
+	end
+	MatchSim.step(sim)
+	truthy(sim.searches >= 0, "never over the budget")
+	eq(sim.searches <= RulesConfig.searchesPerTick, true)
+	stepN(sim, 20)
+	for _, u in sim.units do
+		truthy(u.pathRev ~= -1 or u.engage ~= nil, "squad " .. u.id .. " re-planned within a few ticks")
+	end
+	-- A group order: every squad gets its own end point.
+	local ids = {}
+	for _, u in units do
+		table.insert(ids, u.id)
+	end
+	truthy(MatchSim.issueOrder(sim, 1, ids, "MoveTo", { x = 0, z = 0 }), "group order")
+	local ends: { [string]: boolean } = {}
+	for _, u in unitsOf(sim, 1) do
+		truthy(u.engage ~= nil or #u.path > 0 or u.arrived, "path for " .. u.id)
+		local key = string.format("%d:%d", math.floor(u.goalX), math.floor(u.goalZ))
+		truthy(not ends[key], "own spot in the group")
+		ends[key] = true
+	end
+end)
+
 test("orders: move to a point, ownership, bad kinds", function()
 	local sim = newSim(10)
 	local guard = unitsOf(sim, 1)[1]
