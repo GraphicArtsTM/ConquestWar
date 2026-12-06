@@ -1924,8 +1924,14 @@ local function stepCombat(sim: Sim)
 					killer = sim.owner[hit.attacker]
 				end
 			end
-			if killer then
-				sim.seats[killer].stats.razed += 1
+			if killer and killer ~= b.seat then
+				local ks = sim.seats[killer]
+				ks.stats.razed += 1
+				local trophy = RulesConfig.trophies[b.btype] or 0
+				if trophy > 0 and ks.alive then
+					ks.score += trophy
+					emit(sim, { kind = "trophy", seat = killer, amount = trophy, text = b.btype, tick = sim.tick })
+				end
 			end
 			emit(sim, { kind = "razed", a = b.id, seat = b.seat, text = b.btype, tick = sim.tick })
 			if b.btype == "TownHall" then
@@ -1995,6 +2001,9 @@ local function stepCombat(sim: Sim)
 						local ks = sim.seats[killer]
 						ks.stats.kills += 1
 						ks.gold = math.min(RulesConfig.maxResource, ks.gold + RulesConfig.hero.bountyGold)
+						local trophy = RulesConfig.trophies.Hero
+						ks.score += trophy
+						emit(sim, { kind = "trophy", seat = killer, amount = trophy, text = "Hero", tick = sim.tick })
 						break
 					end
 				end
@@ -2159,7 +2168,12 @@ local function stepCargo(sim: Sim)
 	local only: number? = nil
 	local seen: { [number]: boolean } = {}
 	for _, u in sim.units do
-		if not seen[u.seat] and dist(u.x, u.z, cargo.x, cargo.z) <= RulesConfig.cargoPickupRadius then
+		-- a ram cannot carry the crystal, so it does not count as being there
+		if
+			u.unitType ~= "Ram"
+			and not seen[u.seat]
+			and dist(u.x, u.z, cargo.x, cargo.z) <= RulesConfig.cargoPickupRadius
+		then
 			seen[u.seat] = true
 			sides += 1
 			only = u.seat
@@ -2220,10 +2234,21 @@ local function stepBeacons(sim: Sim)
 				only = u.seat
 			end
 		end
+		-- A hero standing on the beacon counts like a squad of its side.
+		for _, seat in sim.seats do
+			if
+				not present[seat.seatId]
+				and heroActive(sim, seat.hero)
+				and dist(seat.commanderX, seat.commanderZ, node.x, node.z) <= beacon.radius
+			then
+				present[seat.seatId] = true
+				sides += 1
+				only = seat.seatId
+			end
+		end
 		if sides >= 2 then
+			-- A fight on the beacon freezes the capture where it is (no reset to zero).
 			beacon.status = "Contested"
-			beacon.progress = 0
-			beacon.progressSeat = nil
 			beacon.scoring = false
 		elseif sides == 1 and only ~= beacon.owner then
 			local challenger = only :: number
@@ -2244,8 +2269,11 @@ local function stepBeacons(sim: Sim)
 				emit(sim, { kind = "capture", seat = challenger, node = beacon.id, tick = sim.tick })
 			end
 		else
-			beacon.progress = 0
-			beacon.progressSeat = nil
+			-- Nobody there, or the owner: an unfinished capture fades back, it is not lost at once.
+			beacon.progress = math.max(0, beacon.progress - RulesConfig.captureDecayPerTick)
+			if beacon.progress == 0 then
+				beacon.progressSeat = nil
+			end
 			beacon.status = if beacon.owner then "Owned" else "Neutral"
 			beacon.scoring = beacon.owner ~= nil
 		end
@@ -2257,17 +2285,19 @@ local function stepPayout(sim: Sim)
 		return
 	end
 	local sideCount = { 0, 0, 0, 0 }
+	local mult = if sim.tick > RulesConfig.lastMinuteTick then RulesConfig.lastMinuteMultiplier else 1
 	for _, beacon in sim.beaconList do
 		local owner = beacon.owner
 		if owner and beacon.scoring then
 			local seat = sim.seats[owner]
-			seat.score += beacon.points
+			local points = beacon.points * mult
+			seat.score += points
 			seat.gold = math.min(RulesConfig.maxResource, seat.gold + beacon.gold)
 			if beacon.isCenter then
 				seat.stats.centerPayouts += 1
-				seat.stats.centerPoints += beacon.points
+				seat.stats.centerPoints += points
 			else
-				seat.stats.sidePoints += beacon.points
+				seat.stats.sidePoints += points
 				sideCount[owner] += 1
 			end
 		end
@@ -2288,6 +2318,34 @@ function MatchSim.aliveCount(sim: Sim): number
 		end
 	end
 	return n
+end
+
+-- Squads heal at home: out of combat for a while, near their Town Hall or a Barracks / Stable.
+local function stepHealing(sim: Sim)
+	if sim.tick % RulesConfig.ticksPerSecond ~= 0 then
+		return
+	end
+	local heal = RulesConfig.heal
+	for _, u in sim.units do
+		if u.hp < u.maxHp and u.engage == nil and sim.tick - u.lastHitTick >= heal.delayTicks then
+			local home = false
+			for _, b in sim.buildings do
+				if b.seat == u.seat and b.built then
+					local radius = if b.btype == "TownHall"
+						then heal.hallRadius
+						elseif b.btype == "Barracks" or b.btype == "Stable" then heal.barracksRadius
+						else 0
+					if radius > 0 and dist(u.x, u.z, b.x, b.z) <= radius then
+						home = true
+						break
+					end
+				end
+			end
+			if home then
+				u.hp = math.min(u.maxHp, u.hp + u.maxHp * heal.perSecond)
+			end
+		end
+	end
 end
 
 -- A camp that lost every worker gets one back for free, so a raid can hurt but never softlock.
@@ -2329,6 +2387,7 @@ function MatchSim.step(sim: Sim)
 		stepUnit(sim, u, perSeat[u.seat])
 	end
 	stepCombat(sim)
+	stepHealing(sim)
 	if sim.tick % RulesConfig.freeWorkerTicks == 0 then
 		grantFreeWorkers(sim)
 	end

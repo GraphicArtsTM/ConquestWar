@@ -300,7 +300,8 @@ function BeaconView.update(dt: number)
 		setFlag(id, if ownerSeat then ownerColor else CLOTH)
 
 		-- Capture progress: growing disc and bar in the challenger's colour.
-		if status == "Capturing" and beacon.progressSeat then
+		-- (also while contested or fading back: a started capture is not lost at once)
+		if beacon.progressSeat and (beacon.progress or 0) > 0 and status ~= "Locked" then
 			local challenger = MatchStore.seat(beacon.progressSeat)
 			local color = Ui.sideColor(challenger and challenger.side)
 			local radius = math.max(0.5, node.radius * beacon.progress)

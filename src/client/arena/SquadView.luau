@@ -26,6 +26,9 @@ local MatchStore = require(script.Parent.MatchStore)
 
 local SquadView = {}
 
+-- Hooks set by Fx: positions of other things, arrows, sparks, dust, healing.
+SquadView.onHeal = nil :: ((Vector3) -> ())?
+
 -- Set by Fx (which knows every view): world position of any entity id, and effects.
 SquadView.positionOf = nil :: ((number) -> Vector3?)?
 SquadView.onArrow = nil :: ((Vector3, Vector3) -> ())?
@@ -812,6 +815,10 @@ function SquadView.update(dt: number)
 					visual.figures[best], visual.figures[k] = visual.figures[k], visual.figures[best]
 				end
 			end
+		end
+		if visible > before and now - visual.bornAt > 1 and SquadView.onHeal then
+			-- Healed at the camp: a fallen comrade is back in the ranks.
+			SquadView.onHeal(Vector3.new(x, 2, z))
 		end
 		visual.prevVisible = visible
 		visual.visible = visible

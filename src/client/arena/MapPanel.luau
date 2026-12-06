@@ -43,6 +43,7 @@ local terrainBuiltAt = 0
 local terrainSize = 0
 local terrainForward = ""
 local beaconDots: { [string]: any } = {}
+local alertRing: Frame? = nil
 local buildingDots: { [number]: Frame } = {}
 local squadDots: { [number]: Frame } = {}
 local mineDots: { [number]: Frame } = {}
@@ -403,6 +404,23 @@ function MapPanel.update()
 			then (if math.sin(os.clock() * 10) > 0 then Ui.colors.contested else Color3.new(1, 1, 1))
 			elseif beacon and beacon.status == "Capturing" then Ui.colors.accent
 			else Color3.new(0, 0, 0)
+	end
+
+	-- A pulsing ring where my camp was attacked last (for 20 s).
+	if not alertRing or not alertRing.Parent then
+		alertRing = dot(18, 9, true)
+		alertRing.BackgroundTransparency = 1
+		local stroke = Ui.stroke(Ui.colors.bad, 3, 0)
+		stroke.Parent = alertRing
+	end
+	local alertAge = os.clock() - MatchStore.alertTime
+	if MatchStore.alertAt and alertAge <= 20 then
+		local pulse = 14 + (math.sin(os.clock() * 8) + 1) * 6
+		alertRing.Size = UDim2.fromOffset(pulse, pulse)
+		placeAt(alertRing, MatchStore.alertAt.X, MatchStore.alertAt.Z)
+		alertRing.Visible = true
+	else
+		alertRing.Visible = false
 	end
 
 	-- Mines

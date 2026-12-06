@@ -10,7 +10,8 @@
 -- UI, the thumbstick, drags and pinches never send orders.
 -- With nothing selected, taps that would give an order only point at the army cards.
 --   PC: 1 all, 2-5 a unit type (pressing again deselects, several types combine), F follow,
---       X stop, R return, B build, H town hall, M map, Space back to the commander,
+--       X stop, R return, B build, H town hall, G to the last attack on the camp, M map,
+--       Space back to the commander,
 --       Esc cancel (placement, then an open panel, then the selection), LMB on the world,
 --       LMB drag: a selection box (Shift adds), Shift+LMB on a squad to add it,
 --       RMB click: clear the selection (or cancel the placement), RMB drag to look around.
@@ -287,6 +288,8 @@ function InputController.start()
 				Controller.order("ReturnBase")
 			elseif key == Enum.KeyCode.B then
 				Hud.toggleBuildMenu()
+			elseif key == Enum.KeyCode.G then
+				Hud.goToAlert()
 			elseif key == Enum.KeyCode.H then
 				local th = MatchStore.myTownHall()
 				if th then

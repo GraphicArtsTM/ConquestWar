@@ -283,6 +283,11 @@ SquadView.onDust = function(position: Vector3, count: number)
 		Fx.dust(position, count)
 	end
 end
+SquadView.onHeal = function(position: Vector3)
+	if holder then
+		Fx.burst(position, Color3.fromRGB(140, 240, 150), 14)
+	end
+end
 BuildingView.onCollapse = function(position: Vector3, span: number)
 	if holder then
 		Fx.dust(position, math.floor(math.clamp(span * 1.5, 6, 30)))

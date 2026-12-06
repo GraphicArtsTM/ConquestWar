@@ -83,11 +83,14 @@ function MenuScreen.start(options)
 	})
 	refs.subtitle = Ui.label({
 		Position = UDim2.fromOffset(0, 66),
-		Size = UDim2.new(1, 0, 0, 40),
+		Size = UDim2.new(1, 0, 0, 42),
 		TextSize = 15,
+		TextScaled = true, -- the rules line is long: shrink it to fit (at most 15 px)
+		TextWrapped = true,
 		TextColor3 = Ui.colors.textDim,
 		Parent = panel,
 	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = refs.subtitle })
 	refs.play = Ui.button({
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 112),

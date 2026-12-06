@@ -550,6 +550,7 @@ test("elimination: a fallen Town Hall knocks the seat out", function()
 		end
 	end
 	truthy(out, "eliminated event")
+	truthy(sim.seats[1].score >= RulesConfig.trophies.TownHall, "a trophy for the Town Hall")
 	local seat = sim.seats[3]
 	eq(seat.alive, false)
 	truthy(seat.eliminatedTick, "tick stored")
@@ -595,6 +596,95 @@ test("paths: automatic re-planning is spread over ticks; a group shares one rout
 		truthy(not ends[key], "own spot in the group")
 		ends[key] = true
 	end
+end)
+
+test("beacons: a fight freezes the capture, an abandoned one fades slowly, a hero captures", function()
+	local sim = newSim(31)
+	MatchSim.setSeatMode(sim, 1, "Human")
+	local beacon = nil
+	for _, b in sim.beaconList do
+		if not b.isCenter then
+			beacon = b
+			break
+		end
+	end
+	truthy(beacon, "a side beacon")
+	local node = MapConfig.node(beacon.id)
+	local a, b = unitsOf(sim, 1)[1], unitsOf(sim, 2)[1]
+	for _, u in sim.units do
+		if u ~= a and u ~= b then
+			u.hp = 0
+		end
+	end
+	MatchSim.step(sim)
+	local function put(u, x: number, z: number)
+		u.x, u.z, u.goalX, u.goalZ, u.path, u.arrived = x, z, x, z, {}, true
+		u.hp, u.maxHp = 100000, 100000
+	end
+	local hall1, hall2 = townHall(sim, 1), townHall(sim, 2)
+	MatchSim.setCommander(sim, 1, hall1.x, hall1.z)
+	put(a, node.x, node.z)
+	put(b, hall2.x, hall2.z)
+	stepN(sim, 20)
+	eq(beacon.progressSeat, 1, "seat 1 captures")
+	local progress = beacon.progress
+	truthy(progress >= 18, "progress grows")
+	put(b, node.x + 1, node.z)
+	stepN(sim, 10)
+	eq(beacon.status, "Contested")
+	eq(beacon.progress, progress, "a fight freezes the capture")
+	put(a, hall1.x, hall1.z)
+	put(b, hall2.x, hall2.z)
+	stepN(sim, 3)
+	eq(beacon.progress, progress - 3 * RulesConfig.captureDecayPerTick, "fades back slowly")
+	eq(beacon.progressSeat, 1, "still seat 1's capture")
+	MatchSim.setCommander(sim, 1, node.x, node.z)
+	stepN(sim, beacon.captureTicks + 2)
+	eq(beacon.owner, 1, "the hero alone captured the beacon")
+end)
+
+test("healing: a squad heals at its camp after a pause, not in the field", function()
+	local sim = newSim(32)
+	local u = unitsOf(sim, 1)[1]
+	local hall = townHall(sim, 1)
+	local d = math.sqrt((u.x - hall.x) ^ 2 + (u.z - hall.z) ^ 2)
+	truthy(d <= RulesConfig.heal.hallRadius, "the first squad starts at home")
+	u.hp = u.maxHp * 0.5
+	u.lastHitTick = sim.tick
+	stepN(sim, 30)
+	eq(u.hp, u.maxHp * 0.5, "no healing right after a hit")
+	stepN(sim, RulesConfig.heal.delayTicks + 20)
+	truthy(u.hp > u.maxHp * 0.5, "heals at home")
+	local fx, fz = MapConfig.forwardOfSeat(1)
+	local x, z = hall.x + fx * 120, hall.z + fz * 120
+	u.x, u.z, u.goalX, u.goalZ, u.path = x, z, x, z, {}
+	u.hp = u.maxHp * 0.5
+	u.lastHitTick = -1000
+	stepN(sim, 30)
+	eq(u.hp, u.maxHp * 0.5, "no healing in the field")
+end)
+
+test("influence: beacons pay double in the last minute", function()
+	local sim = newSim(33)
+	local beacon = nil
+	for _, b in sim.beaconList do
+		if not b.isCenter then
+			beacon = b
+			break
+		end
+	end
+	beacon.owner = 1
+	beacon.status = "Owned"
+	beacon.scoring = true
+	for _, u in sim.units do
+		u.hp = 0
+	end
+	MatchSim.step(sim)
+	local interval = RulesConfig.payoutIntervalTicks
+	sim.tick = (math.floor(RulesConfig.lastMinuteTick / interval) + 1) * interval
+	local before = sim.seats[1].score
+	stepN(sim, interval)
+	eq(sim.seats[1].score - before, beacon.points * RulesConfig.lastMinuteMultiplier, "double influence")
 end)
 
 test("orders: move to a point, ownership, bad kinds", function()

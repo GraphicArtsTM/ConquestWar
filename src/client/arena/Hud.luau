@@ -32,6 +32,8 @@ local Hud = {}
 local gui: ScreenGui
 local refs = {}
 local toastUntil = 0
+local ALERT_SECONDS = 20
+
 local buildOpen = false
 local leaveOpen = false
 local lastAlarm = 0
@@ -360,6 +362,28 @@ local function buildMapButtons()
 	refs.toCommander.Activated:Connect(function()
 		CameraController.recenter()
 	end)
+	-- Appears for a while after an attack on my camp: one tap shows where.
+	refs.alert = Ui.button({
+		Name = "AlertButton",
+		Position = UDim2.fromOffset(112, 120),
+		Size = UDim2.fromOffset(150, 48),
+		TextSize = 15,
+		BackgroundColor3 = Color3.fromRGB(170, 60, 50),
+		Visible = false,
+		Parent = gui,
+	})
+	refs.alert.Activated:Connect(function()
+		Hud.goToAlert()
+	end)
+end
+
+-- The camera jumps to the last attack on my camp (G / the alert button).
+function Hud.goToAlert(): boolean
+	if MatchStore.alertAt and os.clock() - MatchStore.alertTime <= ALERT_SECONDS then
+		CameraController.inspect(MatchStore.alertAt)
+		return true
+	end
+	return false
 end
 
 -- Bottom cluster: orders and army cards ---------------------------------------------------------
@@ -856,10 +880,27 @@ function Hud.onEvents(events)
 			-- Alarm only for my buildings and workers (not my army fighting abroad).
 			local target = if kind == "hitBuilding" then MatchStore.building(event.b) else nil
 			local underAttack = (target ~= nil and target.seat == mine) or (kind == "attack" and isMyWorker(event.b))
+			if underAttack then
+				local x, z
+				if target then
+					x, z = MatchStore.buildingCenter(target)
+				else
+					x, z = MatchStore.workerPose(event.b)
+				end
+				if x and z then
+					MatchStore.alertAt = Vector3.new(x, 0, z)
+					MatchStore.alertTime = now
+				end
+			end
 			if underAttack and now - lastAlarm > 10 then
 				lastAlarm = now
-				Hud.toast("⚠ " .. Lang.t("toast.underAttack"), "error")
+				Hud.toast("⚠ " .. Lang.t("toast.underAttack") .. keyHint("G"), "error")
 			end
+		elseif kind == "trophy" and event.seat == mine and event.amount then
+			local what = if event.text == "Hero"
+				then Lang.t("trophy.hero")
+				else Lang.t("building." .. tostring(event.text))
+			Hud.toast("🏆 " .. Lang.t("toast.trophy", event.amount, what), "good")
 		elseif kind == "heroDeath" then
 			if event.seat == mine then
 				Hud.toast(
@@ -976,7 +1017,7 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 	end
 	if tutorial then
 		notice = ""
-	elseif tick >= RulesConfig.lastMinuteTick and tick < RulesConfig.lastMinuteTick + 50 then
+	elseif tick >= RulesConfig.lastMinuteTick and tick < RulesConfig.lastMinuteTick + 80 then
 		notice = Lang.t("hud.lastMinute")
 	elseif cargoIn then
 		notice = "💎 " .. Lang.t("cargo.warning", Lang.formatTime(cargoIn))
@@ -1223,6 +1264,8 @@ function Hud.update(_dt: number)
 	refs.home.Text = "🏰" .. keyHint("H")
 	refs.toCommander.Visible = running and CameraController.isInspecting()
 	refs.toCommander.Text = Lang.t("hud.toCommander") .. keyHint("Space")
+	refs.alert.Visible = visible and MatchStore.alertAt ~= nil and os.clock() - MatchStore.alertTime <= ALERT_SECONDS
+	refs.alert.Text = "⚠ " .. Lang.t("hud.toAlert") .. keyHint("G")
 	-- The training card sits under the top bar: move toasts below it.
 	refs.toast.Position = UDim2.new(0.5, 0, 0, if tutorial then 196 else 122)
 	if not state then
@@ -1284,6 +1327,7 @@ function Hud.reset()
 	panelFor = nil
 	panelType = nil
 	refs.toast.Visible = false
+	MatchStore.alertAt = nil
 	refs.elim.dismissed = false
 	BuildMode.cancel()
 end

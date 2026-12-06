@@ -31,6 +31,11 @@ MatchStore.lobbyChanged = Signal.new() -- (lobby)
 MatchStore.worldChanged = Signal.new() -- (world) a new world was generated
 MatchStore.treesCut = Signal.new() -- (cells)
 
+-- Where my camp was last attacked (a building or a worker): the HUD's "To the attack" button
+-- and the map's warning ping. Set by the HUD from the events.
+MatchStore.alertAt = nil :: Vector3?
+MatchStore.alertTime = -math.huge
+
 local BUFFER = 24
 local RENDER_DELAY_TICKS = 1.5
 local buffer: { { tick: number, squads: { [number]: any }, workers: { [number]: any } } } = {}

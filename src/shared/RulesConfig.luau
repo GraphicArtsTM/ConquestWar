@@ -143,6 +143,29 @@ RulesConfig.veterancy = {
 	damagePerRank = 0.15,
 	armorPerRank = 0.12,
 }
+-- Squads heal in their own camp: out of combat for a while and close to the Town Hall
+-- (or a Barracks / Stable), they win back health, and fallen figures return to the ranks.
+RulesConfig.heal = {
+	delayTicks = 60, -- 6 s without being hit
+	perSecond = 0.04, -- share of max health per second (full in ~25 s)
+	hallRadius = 52,
+	barracksRadius = 30,
+}
+-- Trophies: influence for razing enemy buildings and felling enemy heroes, so an attack can
+-- win the match on points too, not only by beacons.
+RulesConfig.trophies = {
+	TownHall = 15,
+	Tower = 3,
+	Barracks = 3,
+	Stable = 3,
+	Forge = 3,
+	Storehouse = 2,
+	House = 1,
+	Palisade = 0,
+	Hero = 3,
+} :: { [string]: number }
+RulesConfig.lastMinuteMultiplier = 2 -- beacons give double influence in the last minute
+RulesConfig.captureDecayPerTick = 2 -- an abandoned capture fades back this fast (ticks of progress)
 RulesConfig.repathTicks = 10
 RulesConfig.searchesPerTick = 10 -- automatic path searches per tick (the rest wait a tick)
 RulesConfig.foundationHpShare = 0.15 -- a fresh foundation starts with this share of hp

@@ -515,11 +515,20 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 			end
 		end
 	end
-	local idle = {}
+	-- Badly wounded squads go home to heal first; healing ones stay until they are fit.
+	local wounded, idle = {}, {}
 	for _, u in fighters do
+		local atHome = dist(u.x, u.z, hall.x, hall.z) <= RulesConfig.heal.hallRadius
 		if u.arrived and u.unitType ~= "Ram" then
-			table.insert(idle, u)
+			if u.hp < u.maxHp * 0.4 and not atHome then
+				table.insert(wounded, u)
+			elseif not atHome or u.hp >= u.maxHp * 0.75 then
+				table.insert(idle, u)
+			end
 		end
+	end
+	if #wounded > 0 then
+		order(brain, sim, wounded, "ReturnBase", nil)
 	end
 	-- Control keeps one squad at home.
 	if brain.style == "Control" and #idle > 1 then

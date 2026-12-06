@@ -245,6 +245,7 @@ export type SimEvent = {
 	-- | "payout" | "lastMinute" | "placed" | "built" | "razed" | "research" | "trees" | "mineEmpty"
 	-- | "eliminated" | "heroDeath" | "heroRespawn" | "cargoWarning" | "cargoSpawn" | "cargoPickup" | "cargoDrop" | "cargoDelivered"
 	-- | "cargoExpired" | "finished" | "rankUp" (a: squad, amount: new rank)
+	-- | "trophy" (seat: who earned it, amount: influence, text: building type or "Hero")
 	kind: string,
 	a: number?,
 	b: number?,
