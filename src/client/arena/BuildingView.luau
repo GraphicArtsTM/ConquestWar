@@ -387,6 +387,71 @@ local selectedId: number? = nil
 local selectionFrame = nil
 local rallyMarks = nil -- flag + ground ring at the selected building's rally point
 
+-- Levels: each level adds pieces to the base design, so an upgraded building is seen at once.
+-- Level 2: stone corner pillars with pennants at the front, a gilded finial on the roof.
+-- Level 3: pillars at all four corners with gold caps, banners, and a second gilded finial.
+-- Towers also get a timber hoarding (level 2) and stone buttresses and a crown (level 3).
+local GOLD = Color3.fromRGB(214, 176, 72)
+local BALL = Enum.PartType.Ball
+local ROMAN = { "", "II", "III" }
+
+local function topOf(specs: { Spec }): number
+	local top = 0
+	for _, spec in specs do
+		top = math.max(top, spec.pos.Y + spec.size.Y / 2)
+	end
+	return top
+end
+
+local function levelExtras(btype: string, level: number, span: number, top: number): { Spec }
+	local list: { Spec } = {}
+	if level <= 1 or not RulesConfig.levels[btype] then
+		return list
+	end
+	local half = span / 2 - 0.55
+	local pillar = math.clamp(top * 0.55, 3.5, 9) + (level - 2) * 1.5
+	local corners = { { -1, -1 }, { 1, -1 } } -- the front (-Z) first
+	if level >= 3 then
+		table.insert(corners, { -1, 1 })
+		table.insert(corners, { 1, 1 })
+	end
+	for _, c in corners do
+		local x, z = c[1] * half, c[2] * half
+		table.insert(list, box(v(1, pillar, 1), v(x, pillar / 2, z), DARKSTONE, COBBLE))
+		table.insert(list, box(v(1.3, 0.35, 1.3), v(x, pillar + 0.17, z), if level >= 3 then GOLD else STONE))
+		table.insert(list, box(v(0.18, 2.6, 0.18), v(x, pillar + 1.6, z), DARKWOOD))
+		table.insert(list, team(v(0.1, 1.1, 1.5), v(x, pillar + 2.3, z + 0.8), 1.15, CLOTH))
+		if level >= 3 then
+			table.insert(
+				list,
+				box(v(0.5, 0.5, 0.5), v(x, pillar + 3.05, z), GOLD, Enum.Material.Metal, { shape = BALL })
+			)
+		end
+	end
+	-- gilded finial on the ridge
+	table.insert(list, box(v(0.3, 1.6, 0.3), v(0, top + 0.8, 0), GOLD, Enum.Material.Metal))
+	table.insert(list, box(v(0.8, 0.8, 0.8), v(0, top + 1.8, 0), GOLD, Enum.Material.Metal, { shape = BALL }))
+	if level >= 3 then
+		-- a banner on the front between the pillars
+		table.insert(list, team(v(span * 0.32, 2.6, 0.12), v(0, math.min(pillar, top) * 0.6, -half - 0.1), 1.1, CLOTH))
+		table.insert(list, box(v(span * 0.34, 0.25, 0.2), v(0, math.min(pillar, top) * 0.6 + 1.35, -half - 0.1), GOLD))
+	end
+	if btype == "Tower" then
+		-- timber hoarding under the crenels
+		table.insert(list, box(v(8.4, 1.3, 8.4), v(0, 11.6, 0), WOOD, PLANKS))
+		table.insert(list, box(v(8.6, 0.25, 8.6), v(0, 12.35, 0), if level >= 3 then GOLD else DARKWOOD))
+		if level >= 3 then
+			for _, x in { -3.4, 3.4 } do
+				for _, z in { -3.4, 3.4 } do
+					table.insert(list, box(v(1.5, 7, 1.5), v(x, 3.5, z), DARKSTONE, COBBLE))
+				end
+			end
+			table.insert(list, team(v(2.6, 4, 0.15), v(0, 9, 3.12), 1.1, CLOTH))
+		end
+	end
+	return list
+end
+
 local function placeRally(x: number?, z: number?, color: Color3?)
 	if not x or not z then
 		if rallyMarks then
@@ -489,6 +554,11 @@ end
 local function createVisual(b)
 	local stats = RulesConfig.buildings[b.btype]
 	local x, z = MapConfig.rectCenter(b.cx, b.cz, stats.size)
+	local level = b.level or 1
+	local specs = table.clone(DESIGNS[b.btype])
+	for _, spec in levelExtras(b.btype, level, stats.size * MapConfig.cellSize, topOf(specs)) do
+		table.insert(specs, spec)
+	end
 	local color = sideColorOf(b.seat)
 	local model = Instance.new("Model")
 	model.Name = b.btype .. b.id
@@ -500,7 +570,7 @@ local function createVisual(b)
 		yaw = 0
 	end
 	local origin = CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0)
-	for _, spec in DESIGNS[b.btype] do
+	for _, spec in specs do
 		local p = newPart(model, if spec.wedge then "WedgePart" else "Part")
 		p.Size = spec.size
 		if spec.shape then
@@ -540,10 +610,7 @@ local function createVisual(b)
 	local anchor = newPart(model)
 	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
 	anchor.Transparency = 1
-	local top = 0
-	for _, spec in DESIGNS[b.btype] do
-		top = math.max(top, spec.pos.Y + spec.size.Y / 2)
-	end
+	local top = topOf(specs)
 	anchor.CFrame = CFrame.new(x, top + 3, z)
 	-- Fire and smoke of a badly damaged building rise from here (made when first needed).
 	local burn = newPart(model)
@@ -581,6 +648,8 @@ local function createVisual(b)
 		fire = nil,
 		smoke = nil,
 		span = span,
+		level = level,
+		scaffoldShown = true,
 		shownProgress = -1,
 		hit = 0,
 		dyingSince = nil,
@@ -703,7 +772,13 @@ function BuildingView.update(dt: number)
 	local rallied = false
 	for _, b in state.buildings do
 		seen[b.id] = true
-		local visual = visuals[b.id] or createVisual(b)
+		local visual = visuals[b.id]
+		if visual and visual.level ~= (b.level or 1) then
+			-- A new level: rebuild the model with its extra pieces.
+			destroyVisual(visual)
+			visual = nil
+		end
+		visual = visual or createVisual(b)
 		visual.hit = math.max(0, visual.hit - dt)
 		local progress = if b.built then 1 else b.progress
 		local shake = if visual.hit > 0 then math.sin(now * 70) * 0.12 else 0
@@ -712,8 +787,14 @@ function BuildingView.update(dt: number)
 			-- A foundation rises out of the ground; at least a stub is always visible.
 			local sink = (1 - progress) * (visual.top * 0.85)
 			placeParts(visual, sink, shake)
+		end
+		-- Scaffold while building and while upgrading.
+		local upgrading = (b.upgradeProgress or 0) > 0
+		local scaffold = not b.built or upgrading
+		if scaffold ~= visual.scaffoldShown then
+			visual.scaffoldShown = scaffold
 			for _, post in visual.scaffold do
-				post.Transparency = if b.built then 1 else 0
+				post.Transparency = if scaffold then 0 else 1
 			end
 		end
 		visual.wasHit = visual.hit > 0
@@ -728,9 +809,12 @@ function BuildingView.update(dt: number)
 		end
 		-- Palisades show their bar only when damaged, to keep walls readable.
 		visual.billboard.Enabled = visual.btype ~= "Palisade" or ratio < 0.999
-		visual.icon.Text = if b.built
-			then RulesConfig.buildings[b.btype].icon
-			else "🔨" .. math.floor(progress * 100) .. "%"
+		visual.icon.Text = if not b.built
+			then "🔨" .. math.floor(progress * 100) .. "%"
+			elseif upgrading then "⬆" .. math.floor(b.upgradeProgress * 100) .. "%"
+			else RulesConfig.buildings[b.btype].icon .. (if visual.level > 1
+				then " " .. ROMAN[visual.level]
+				else "")
 		if selectedId == b.id then
 			-- the selection frame is painted over the grass, a little outside the footprint
 			selectionFrame = selectionFrame or GroundMarks.square(Color3.new(1, 1, 1), 0.1, 2)

@@ -164,6 +164,39 @@ RulesConfig.trophies = {
 	Palisade = 0,
 	Hero = 3,
 } :: { [string]: number }
+-- Building levels 1 -> 2 -> 3. The cost of reaching level 2 and level 3 (index 1 and 2).
+-- No building may rise above its Town Hall's level: the Town Hall opens the next level.
+export type LevelCost = { gold: number, wood: number, ticks: number }
+RulesConfig.maxLevel = 3
+RulesConfig.levels = {
+	TownHall = { { gold = 150, wood = 150, ticks = 300 }, { gold = 300, wood = 250, ticks = 450 } },
+	Tower = { { gold = 80, wood = 60, ticks = 200 }, { gold = 150, wood = 110, ticks = 300 } },
+	Barracks = { { gold = 90, wood = 90, ticks = 220 }, { gold = 170, wood = 150, ticks = 320 } },
+	Stable = { { gold = 100, wood = 80, ticks = 220 }, { gold = 180, wood = 140, ticks = 320 } },
+	Forge = { { gold = 90, wood = 80, ticks = 220 }, { gold = 170, wood = 140, ticks = 320 } },
+	House = { { gold = 20, wood = 60, ticks = 120 }, { gold = 40, wood = 100, ticks = 180 } },
+} :: { [string]: { LevelCost } }
+-- What a level gives (index = level).
+RulesConfig.levelEffects = {
+	hp = { 1, 1.3, 1.6 }, -- max health of the building
+	attack = { 1, 1.35, 1.7 }, -- arrows of towers and town halls
+	range = { 0, 4, 8 }, -- extra reach of those arrows (studs)
+	unitBonus = 0.12, -- squads from a level 2 / 3 trainer: +12% / +24% health and damage
+	housePop = 3, -- extra population per house level
+	hallPop = 4, -- extra population per town hall level
+}
+-- Beacon levels: an owned beacon can be fortified. Level 2 builds a wooden watchtower that
+-- shoots, level 3 a stone tower that shoots harder and pays more gold. A captured beacon
+-- loses one level. Arrows hit squads first; a hero alone takes the tower's heavy damage.
+RulesConfig.beaconLevels = {
+	{ gold = 80, wood = 60, ticks = 150 },
+	{ gold = 140, wood = 100, ticks = 250 },
+} :: { LevelCost }
+RulesConfig.beaconAttack = {
+	[2] = { damage = 10, range = 12, cooldown = 10 }, -- range: beyond the capture ring
+	[3] = { damage = 16, range = 18, cooldown = 10 },
+} :: { [number]: AttackStats }
+RulesConfig.beaconLevelGold = { 0, 1, 2 } -- extra gold per payout
 RulesConfig.lastMinuteMultiplier = 2 -- beacons give double influence in the last minute
 RulesConfig.captureDecayPerTick = 2 -- an abandoned capture fades back this fast (ticks of progress)
 RulesConfig.repathTicks = 10

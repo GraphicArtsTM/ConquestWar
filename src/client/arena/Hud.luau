@@ -658,6 +658,34 @@ local function buildMenuButtons()
 	end
 end
 
+-- "Upgrade to level N" for a building (number id) or an own beacon (string id).
+local function addUpgradeButton(order: number, target: number | string, hintKey: string?)
+	addPanelButton(order, function()
+		local _, reason = Controller.upgradeBlock(target)
+		if reason then
+			Controller.toast:fire(Controller.errorText(reason), "error")
+			return
+		end
+		Controller.upgrade(target)
+	end, function()
+		local cost, reason = Controller.upgradeBlock(target)
+		local current = if type(target) == "number" then MatchStore.building(target) else MatchStore.beacon(target)
+		local level = (current and current.level) or 1
+		if reason == "maxLevel" or not cost then
+			return "⭐ " .. Lang.t("upgrade.max"), Lang.t("upgrade.level", level), true
+		end
+		local sub = costText(cost.gold, cost.wood)
+		if reason == "busy" then
+			sub = Lang.t("panel.inProgress")
+		elseif reason == "hallLevel" then
+			sub = Lang.t("err.hallLevel")
+		elseif reason == nil and hintKey then
+			sub = sub .. "  " .. Lang.t(hintKey)
+		end
+		return "⬆ " .. Lang.t("upgrade.button", level + 1), sub, reason ~= nil
+	end)
+end
+
 local function buildBuildingButtons(b)
 	clearPanelButtons()
 	local stats = RulesConfig.buildings[b.btype]
@@ -718,6 +746,16 @@ local function buildBuildingButtons(b)
 			return "✖ " .. Lang.t("panel.cancel"), Lang.t("panel.refund"), empty
 		end)
 	end
+	-- Next level (better model, stronger building / squads).
+	if RulesConfig.levels[b.btype] then
+		order += 1
+		addUpgradeButton(order, b.id, "upgrade.hint." .. b.btype)
+	end
+end
+
+local function beaconGold(beacon): number
+	local base = if beacon.id == "C" then RulesConfig.centerBeaconGold else RulesConfig.sideBeaconGold
+	return base + (RulesConfig.beaconLevelGold[beacon.level or 1] or 0)
 end
 
 function Hud.toggleBuildMenu()
@@ -733,11 +771,11 @@ end
 
 function Hud.closePanels()
 	buildOpen = false
-	Controller.selectBuilding(nil)
+	Controller.selectBeacon(nil)
 end
 
 function Hud.panelsOpen(): boolean
-	return buildOpen or Controller.selectedBuildingId ~= nil
+	return buildOpen or Controller.selectedBuildingId ~= nil or Controller.selectedBeaconId ~= nil
 end
 
 -- Placement bar (while BuildMode is active) ----------------------------------------------------
@@ -866,11 +904,20 @@ function Hud.onEvents(events)
 		local kind = event.kind
 		if kind == "capture" then
 			if event.node then
-				Hud.toast(Lang.t("hud.captured", seatLabel(event.seat), Lang.t(MapConfig.node(event.node).nameKey)))
+				local text = Lang.t("hud.captured", seatLabel(event.seat), Lang.t(MapConfig.node(event.node).nameKey))
+				if event.seat == mine then
+					text ..= "  ⬆ " .. Lang.t("upgrade.beaconTip")
+				end
+				Hud.toast(text)
 			end
+		elseif kind == "upgraded" and event.seat == mine and event.amount then
+			local what = if event.node
+				then Lang.t(MapConfig.node(event.node).nameKey)
+				else Lang.t("building." .. tostring(event.text))
+			Hud.toast("⬆ " .. Lang.t("upgrade.done", what, event.amount), "good")
 		elseif
 			kind == "attack"
-			and MatchStore.building(event.a)
+			and (MatchStore.building(event.a) or event.node)
 			and myHeroId() == event.b
 			and now - lastTowerWarn > 12
 		then
@@ -1134,14 +1181,40 @@ local function updatePanel()
 	if b and b.seat ~= MatchStore.mySeat() then
 		b = nil
 	end
-	local open = buildOpen or b ~= nil
+	local beacon = if Controller.selectedBeaconId then MatchStore.beacon(Controller.selectedBeaconId) else nil
+	if beacon and beacon.owner ~= MatchStore.mySeat() then
+		beacon = nil
+	end
+	local open = buildOpen or b ~= nil or beacon ~= nil
 	panel.frame.Visible = open and not BuildMode.isActive()
 	if not open then
 		panelFor = nil
 		panelType = nil
 		return
 	end
-	if buildOpen and not b then
+	if beacon and not b and not buildOpen then
+		local key = "beacon:" .. beacon.id
+		if panelType ~= key then
+			panelType = key
+			panelFor = nil
+			clearPanelButtons()
+			addUpgradeButton(1, beacon.id, nil)
+		end
+		local level = beacon.level or 1
+		local nodeDef = MapConfig.node(beacon.id)
+		panel.title.Text = string.format("🗼 %s · %s", Lang.t(nodeDef.nameKey), Lang.t("upgrade.level", level))
+		local attack = RulesConfig.beaconAttack[level]
+		panel.info.Text = if attack
+			then Lang.t("upgrade.beaconShoots", attack.damage, beaconGold(beacon))
+			else Lang.t("upgrade.beaconInfo", beaconGold(beacon))
+		local progress = beacon.upgradeProgress or 0
+		panel.barBack.Visible = progress > 0
+		if progress > 0 then
+			panel.info.Text = Lang.t("upgrade.progress", level + 1, math.floor(progress * 100))
+			panel.barFill.Size = UDim2.fromScale(progress, 1)
+			panel.barFill.BackgroundColor3 = Color3.fromRGB(255, 205, 90)
+		end
+	elseif buildOpen and not b then
 		if panelType ~= "build" then
 			panelType = "build"
 			panelFor = nil
@@ -1162,12 +1235,18 @@ local function updatePanel()
 			end
 		end
 		local stats = RulesConfig.buildings[b.btype]
-		panel.title.Text = string.format("%s %s  ❤ %d/%d", stats.icon, Lang.t("building." .. b.btype), b.hp, b.maxHp)
+		local levelText = if RulesConfig.levels[b.btype] then " · " .. Lang.t("upgrade.level", b.level or 1) else ""
+		panel.title.Text =
+			string.format("%s %s%s  ❤ %d/%d", stats.icon, Lang.t("building." .. b.btype), levelText, b.hp, b.maxHp)
 		panel.barBack.Visible = true
 		if not b.built then
 			panel.info.Text = Lang.t("panel.constructing", math.floor(b.progress * 100))
 			panel.barFill.Size = UDim2.fromScale(b.progress, 1)
 			panel.barFill.BackgroundColor3 = Ui.colors.accent
+		elseif (b.upgradeProgress or 0) > 0 then
+			panel.info.Text = Lang.t("upgrade.progress", (b.level or 1) + 1, math.floor(b.upgradeProgress * 100))
+			panel.barFill.Size = UDim2.fromScale(b.upgradeProgress, 1)
+			panel.barFill.BackgroundColor3 = Color3.fromRGB(255, 205, 90)
 		elseif b.research then
 			panel.info.Text = Lang.t("panel.researching", Lang.t("research." .. b.research))
 			panel.barFill.Size = UDim2.fromScale(b.researchProgress, 1)
@@ -1315,6 +1394,11 @@ function Hud.start()
 	buildEliminated()
 	Controller.toast:connect(Hud.toast)
 	Controller.buildingSelected:connect(function(id)
+		if id then
+			buildOpen = false
+		end
+	end)
+	Controller.beaconSelected:connect(function(id)
 		if id then
 			buildOpen = false
 		end

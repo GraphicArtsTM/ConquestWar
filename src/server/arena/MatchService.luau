@@ -708,6 +708,28 @@ local function onResearch(player: Player, payload)
 	reply(player, requestId, ok, err, { kind = "research", research = rid })
 end
 
+local function onUpgrade(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "upgrade")
+	if not requestId or not match or not seatId then
+		return
+	end
+	local target: any = nil
+	if payload.buildingId ~= nil then
+		target = Net.int(payload.buildingId, 0, 1e9)
+	elseif payload.beaconId ~= nil then
+		local id = Net.str(payload.beaconId, 8)
+		if id and table.find(MapConfig.beaconIds, id) then
+			target = id
+		end
+	end
+	if target == nil then
+		reply(player, requestId, false, "badRequest", { kind = "upgrade" })
+		return
+	end
+	local ok, err = MatchSim.upgrade(match.sim, seatId, target, requestId)
+	reply(player, requestId, ok, err, { kind = "upgrade" })
+end
+
 local function onSetGoldWorkers(player: Player, payload)
 	local requestId, match, seatId = commandContext(player, payload, "jobs")
 	if not requestId or not match or not seatId then
@@ -794,6 +816,7 @@ function MatchService.start()
 	Net.on(C2S.CancelTrain, onCancelTrain)
 	Net.on(C2S.SetRally, onSetRally)
 	Net.on(C2S.Research, onResearch)
+	Net.on(C2S.Upgrade, onUpgrade)
 	Net.on(C2S.SetGoldWorkers, onSetGoldWorkers)
 	Net.on(C2S.LeaveMatch, onLeaveMatch)
 	Net.on(C2S.RequestSnapshot, onRequestSnapshot)

@@ -19,6 +19,7 @@ local SquadView = require(script.Parent.SquadView)
 local BuildingView = require(script.Parent.BuildingView)
 local WorkerView = require(script.Parent.WorkerView)
 local HeroView = require(script.Parent.HeroView)
+local BeaconView = require(script.Parent.BeaconView)
 
 local Fx = {}
 
@@ -203,6 +204,11 @@ function Fx.onEvents(events)
 			-- (Archers loose their own arrows from SquadView, figure by figure.)
 			local squad = SquadView.visual(event.a)
 			local building = if squad then nil else BuildingView.position(event.a)
+			if event.node then
+				-- Arrows from a fortified beacon's tower.
+				local node = MapConfig.node(event.node)
+				building = BeaconView.towerTop(event.node) or Vector3.new(node.x, 14, node.z)
+			end
 			if building then
 				local to = positionOf(event.b)
 				if to then
@@ -211,7 +217,17 @@ function Fx.onEvents(events)
 				end
 			end
 		end
-		if kind == "capture" and event.node then
+		if kind == "upgraded" then
+			local pos = if event.node
+				then Vector3.new(MapConfig.node(event.node).x, 6, MapConfig.node(event.node).z)
+				else BuildingView.position(event.a)
+			if pos then
+				Fx.burst(pos, Color3.fromRGB(255, 215, 90), 45)
+			end
+			if event.seat == MatchStore.mySeat() then
+				Fx.sound("built")
+			end
+		elseif kind == "capture" and event.node then
 			local node = MapConfig.node(event.node)
 			Fx.burst(Vector3.new(node.x, 4, node.z), seatColor(event.seat), 40)
 			if event.seat == MatchStore.mySeat() then

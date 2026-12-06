@@ -225,6 +225,22 @@ end
 
 -- Buildings ------------------------------------------------------------------------------
 
+-- Max health of a building: base, Masonry, level.
+local function buildingMaxHp(seat: Seat, btype: Types.BuildingType, level: number): number
+	local maxHp = RulesConfig.buildings[btype].maxHp * RulesConfig.levelEffects.hp[level]
+	if seat.upgrades.Masonry then
+		maxHp *= RulesConfig.effects.masonryHp
+	end
+	return maxHp
+end
+
+-- Sets a new max health and keeps the share of health the building had.
+local function rescaleHp(b: Building, maxHp: number)
+	local ratio = if b.maxHp > 0 then b.hp / b.maxHp else 1
+	b.maxHp = maxHp
+	b.hp = maxHp * ratio
+end
+
 local function addBuilding(
 	sim: Sim,
 	seat: Seat,
@@ -235,10 +251,7 @@ local function addBuilding(
 ): Building
 	local stats = RulesConfig.buildings[btype]
 	local x, z = MapConfig.rectCenter(cx, cz, stats.size)
-	local maxHp = stats.maxHp
-	if seat.upgrades.Masonry then
-		maxHp *= RulesConfig.effects.masonryHp
-	end
+	local maxHp = buildingMaxHp(seat, btype, 1)
 	-- Rally point: in front of the building, towards the arena center.
 	local rx, rz = 0, 0
 	local d = dist(x, z, 0, 0)
@@ -268,6 +281,9 @@ local function addBuilding(
 		cooldown = 0,
 		rallyX = rx,
 		rallyZ = rz,
+		level = 1,
+		upgradeLeft = 0,
+		upgradeTotal = 0,
 	}
 	table.insert(sim.buildings, b)
 	sim.buildingById[b.id] = b
@@ -293,15 +309,17 @@ end
 
 -- Units and workers ------------------------------------------------------------------------
 
-local function spawnUnit(sim: Sim, seat: Seat, unitType: UnitType, x: number, z: number): Unit
+local function spawnUnit(sim: Sim, seat: Seat, unitType: UnitType, x: number, z: number, tier: number?): Unit
 	local stats = RulesConfig.units[unitType]
+	local t = tier or 0
+	local maxHp = stats.maxHp * (1 + t * RulesConfig.levelEffects.unitBonus)
 	local fx, fz = MapConfig.forwardOfSeat(seat.seatId)
 	local u: Unit = {
 		id = newId(sim, seat.seatId),
 		seat = seat.seatId,
 		unitType = unitType,
-		hp = stats.maxHp,
-		maxHp = stats.maxHp,
+		hp = maxHp,
+		maxHp = maxHp,
 		alive = true,
 		x = x,
 		z = z,
@@ -324,6 +342,7 @@ local function spawnUnit(sim: Sim, seat: Seat, unitType: UnitType, x: number, z:
 		lastHitTick = -math.huge,
 		kills = 0,
 		rank = 0,
+		tier = t,
 	}
 	table.insert(sim.units, u)
 	sim.unitById[u.id] = u
@@ -491,6 +510,10 @@ function MatchSim.new(params: Types.SimParams): Sim
 			progress = 0,
 			status = if isCenter then "Locked" else "Neutral",
 			scoring = false,
+			level = 1,
+			upgradeLeft = 0,
+			upgradeTotal = 0,
+			cooldown = 0,
 		}
 		sim.beacons[id] = beacon
 		table.insert(sim.beaconList, beacon)
@@ -539,6 +562,11 @@ function MatchSim.updatePopulation(sim: Sim)
 		end
 		if b.built then
 			cap[b.seat] += RulesConfig.buildings[b.btype].popCap
+			if b.btype == "House" then
+				cap[b.seat] += (b.level - 1) * RulesConfig.levelEffects.housePop
+			elseif b.btype == "TownHall" then
+				cap[b.seat] += (b.level - 1) * RulesConfig.levelEffects.hallPop
+			end
 		end
 	end
 	for i, seat in sim.seats do
@@ -957,6 +985,78 @@ function MatchSim.research(
 			markUseful(sim, seat)
 			reply = { ok = true, err = nil }
 		end
+	end
+	remember(seat, requestId, reply)
+	return reply.ok, reply.err
+end
+
+-- What raising a building or beacon to its next level costs, or why it cannot rise.
+-- target: a building id (number) or a beacon id (string).
+function MatchSim.upgradeInfo(sim: Sim, seatId: number, target: any): (RulesConfig.LevelCost?, string?)
+	if type(target) == "number" then
+		local b = sim.buildingById[target]
+		if not b or b.seat ~= seatId then
+			return nil, "notOwner"
+		end
+		local costs = RulesConfig.levels[b.btype]
+		if not costs then
+			return nil, "badTarget"
+		elseif not b.built then
+			return nil, "notBuilt"
+		elseif b.level >= RulesConfig.maxLevel then
+			return nil, "maxLevel"
+		elseif b.upgradeLeft > 0 then
+			return nil, "busy"
+		end
+		if b.btype ~= "TownHall" then
+			local hall = townHallOf(sim, seatId)
+			if not hall or hall.level <= b.level then
+				return costs[b.level], "hallLevel"
+			end
+		end
+		return costs[b.level], nil
+	elseif type(target) == "string" then
+		local beacon = sim.beacons[target]
+		if not beacon then
+			return nil, "badTarget"
+		elseif beacon.owner ~= seatId then
+			return nil, "notOwner"
+		elseif beacon.level >= RulesConfig.maxLevel then
+			return nil, "maxLevel"
+		elseif beacon.upgradeLeft > 0 then
+			return nil, "busy"
+		end
+		return RulesConfig.beaconLevels[beacon.level], nil
+	end
+	return nil, "badRequest"
+end
+
+-- Starts raising a building or an owned beacon to its next level.
+function MatchSim.upgrade(sim: Sim, seatId: number, target: any, requestId: string): (boolean, string?)
+	local seat, err = commandSeat(sim, seatId)
+	if not seat then
+		return false, err
+	end
+	local old = cached(seat, requestId)
+	if old then
+		return old.ok, old.err
+	end
+	local reply: CommandReply
+	local cost, why = MatchSim.upgradeInfo(sim, seatId, target)
+	if why or not cost then
+		reply = { ok = false, err = why or "badRequest" }
+	elseif not payCheck(seat, cost.gold, cost.wood) then
+		reply = { ok = false, err = "resources" }
+	else
+		seat.gold -= cost.gold
+		seat.wood -= cost.wood
+		local holder: { upgradeLeft: number, upgradeTotal: number } = if type(target) == "number"
+			then sim.buildingById[target] :: any
+			else sim.beacons[target] :: any
+		holder.upgradeLeft = cost.ticks
+		holder.upgradeTotal = cost.ticks
+		markUseful(sim, seat)
+		reply = { ok = true, err = nil }
 	end
 	remember(seat, requestId, reply)
 	return reply.ok, reply.err
@@ -1629,7 +1729,12 @@ end
 
 -- Combat --------------------------------------------------------------------------------------
 
-type Hit = { attacker: number, target: number, damage: number }
+-- seat / node: set for arrows from a beacon (attacker 0 then).
+type Hit = { attacker: number, target: number, damage: number, seat: number?, node: string? }
+
+local function hitSeat(sim: Sim, hit: Hit): number?
+	return hit.seat or sim.owner[hit.attacker]
+end
 
 local function damageAgainst(
 	sim: Sim,
@@ -1658,6 +1763,14 @@ local function damageAgainst(
 	return base * weaponsMult(attackerSeat) * vsBuildings
 end
 
+-- A beacon that changes hands (or is freed) loses one level and any upgrade in progress.
+local function demoteBeacon(beacon: Beacon)
+	beacon.level = math.max(1, beacon.level - 1)
+	beacon.upgradeLeft = 0
+	beacon.upgradeTotal = 0
+	beacon.cooldown = 0
+end
+
 local function eliminate(sim: Sim, seat: Seat)
 	if not seat.alive then
 		return
@@ -1682,6 +1795,7 @@ local function eliminate(sim: Sim, seat: Seat)
 	end
 	for _, beacon in sim.beaconList do
 		if beacon.owner == seat.seatId then
+			demoteBeacon(beacon)
 			beacon.owner = nil
 			beacon.scoring = false
 			beacon.status = if beacon.isCenter and sim.tick <= RulesConfig.centerOpenTick then "Locked" else "Neutral"
@@ -1806,6 +1920,7 @@ local function stepCombat(sim: Sim)
 				local damage =
 					damageAgainst(sim, sim.seats[u.seat], stats.damage, targetId, stats.vsBuildings, stats.counters)
 				damage *= 1 + u.rank * RulesConfig.veterancy.damagePerRank
+				damage *= 1 + u.tier * RulesConfig.levelEffects.unitBonus
 				table.insert(hits, { attacker = u.id, target = targetId, damage = damage })
 				u.cooldown = RulesConfig.attackCooldownTicks
 			end
@@ -1833,7 +1948,7 @@ local function stepCombat(sim: Sim)
 			else
 				local best: number? = nil
 				local bestD = INF
-				local reach = attack.range + b.size * MapConfig.cellSize / 2
+				local reach = attack.range + b.size * MapConfig.cellSize / 2 + RulesConfig.levelEffects.range[b.level]
 				for _, u in sim.units do
 					if u.seat ~= b.seat then
 						local d = dist(b.x, b.z, u.x, u.z)
@@ -1864,7 +1979,7 @@ local function stepCombat(sim: Sim)
 				end
 				if best then
 					local seat = sim.seats[b.seat]
-					local dmg = attack.damage
+					local dmg = attack.damage * RulesConfig.levelEffects.attack[b.level]
 					if b.btype == "Tower" and seat.upgrades.Masonry then
 						dmg *= RulesConfig.effects.masonryTower
 					end
@@ -1883,6 +1998,53 @@ local function stepCombat(sim: Sim)
 			end
 		end
 	end
+	-- Fortified beacons (level 2+) shoot squads on and around them, then a hero.
+	-- A hero alone takes the heavy tower damage: beacons are taken with troops.
+	for _, beacon in sim.beaconList do
+		local owner = beacon.owner
+		local attack = RulesConfig.beaconAttack[beacon.level]
+		if not owner or not attack or beacon.status == "Locked" then
+			continue
+		end
+		if beacon.cooldown > 0 then
+			beacon.cooldown -= 1
+			continue
+		end
+		local node = MapConfig.node(beacon.id)
+		local reach = beacon.radius + attack.range
+		local best: number? = nil
+		local bestD = INF
+		for _, u in sim.units do
+			if u.seat ~= owner then
+				local d = dist(node.x, node.z, u.x, u.z)
+				if d <= reach and d < bestD then
+					best, bestD = u.id, d
+				end
+			end
+		end
+		if not best then
+			for _, seat in sim.seats do
+				if seat.seatId ~= owner and heroActive(sim, seat.hero) then
+					local d = dist(node.x, node.z, seat.commanderX, seat.commanderZ)
+					if d <= reach and d < bestD then
+						best, bestD = seat.hero.id, d
+					end
+				end
+			end
+		end
+		if best then
+			local dmg = attack.damage
+			local o = sim.unitById[best]
+			local h = sim.heroById[best]
+			if o then
+				dmg *= armorMult(sim.seats[o.seat])
+			elseif h then
+				dmg *= RulesConfig.hero.towerMultiplier * heroArmor(sim.seats[h.seat])
+			end
+			table.insert(hits, { attacker = 0, target = best, damage = dmg, seat = owner, node = beacon.id })
+			beacon.cooldown = attack.cooldown
+		end
+	end
 	-- Apply simultaneously.
 	for _, hit in hits do
 		local kind = "attack"
@@ -1890,7 +2052,7 @@ local function stepCombat(sim: Sim)
 		if o then
 			hit.damage *= 1 - o.rank * RulesConfig.veterancy.armorPerRank
 			o.hp = math.max(0, o.hp - hit.damage)
-			if sim.owner[hit.attacker] ~= o.seat then
+			if hit.node == nil and sim.owner[hit.attacker] ~= o.seat then
 				o.lastHitBy = hit.attacker
 				o.lastHitTick = sim.tick
 			end
@@ -1912,7 +2074,15 @@ local function stepCombat(sim: Sim)
 				end
 			end
 		end
-		emit(sim, { kind = kind, a = hit.attacker, b = hit.target, amount = hit.damage, tick = sim.tick })
+		emit(sim, {
+			kind = kind,
+			a = hit.attacker,
+			b = hit.target,
+			amount = hit.damage,
+			node = hit.node,
+			seat = hit.seat,
+			tick = sim.tick,
+		})
 	end
 	-- Remove the fallen. Buildings first: a fallen Town Hall eliminates the whole seat.
 	for _, b in sim.buildings do
@@ -1921,7 +2091,7 @@ local function stepCombat(sim: Sim)
 			local killer: number? = nil
 			for _, hit in hits do
 				if hit.target == b.id then
-					killer = sim.owner[hit.attacker]
+					killer = hitSeat(sim, hit)
 				end
 			end
 			if killer and killer ~= b.seat then
@@ -1955,7 +2125,7 @@ local function stepCombat(sim: Sim)
 			sim.unitById[u.id] = nil
 			for _, hit in hits do
 				if hit.target == u.id then
-					local killer = sim.owner[hit.attacker]
+					local killer = hitSeat(sim, hit)
 					if killer and killer ~= u.seat then
 						sim.seats[killer].stats.kills += 1
 						creditKill(sim, hit.attacker)
@@ -1974,7 +2144,7 @@ local function stepCombat(sim: Sim)
 		if w.hp <= 0 then
 			releaseWork(sim, w)
 			for _, hit in hits do
-				if hit.target == w.id and sim.owner[hit.attacker] ~= w.seat then
+				if hit.target == w.id and hitSeat(sim, hit) ~= w.seat then
 					creditKill(sim, hit.attacker)
 					break
 				end
@@ -1995,7 +2165,7 @@ local function stepCombat(sim: Sim)
 			h.respawnTick = sim.tick + RulesConfig.hero.respawnTicks
 			for _, hit in hits do
 				if hit.target == h.id then
-					local killer = sim.owner[hit.attacker]
+					local killer = hitSeat(sim, hit)
 					if killer and killer ~= seat.seatId then
 						creditKill(sim, hit.attacker)
 						local ks = sim.seats[killer]
@@ -2064,6 +2234,19 @@ local function stepBuildings(sim: Sim)
 			end
 			continue
 		end
+		if b.upgradeLeft > 0 then
+			b.upgradeLeft -= sim.speed
+			if b.upgradeLeft <= 0 then
+				b.upgradeLeft = 0
+				b.upgradeTotal = 0
+				b.level = math.min(RulesConfig.maxLevel, b.level + 1)
+				rescaleHp(b, buildingMaxHp(seat, b.btype, b.level))
+				emit(
+					sim,
+					{ kind = "upgraded", a = b.id, seat = b.seat, amount = b.level, text = b.btype, tick = sim.tick }
+				)
+			end
+		end
 		local item = b.queue[1]
 		if item then
 			item.ticksLeft -= sim.speed
@@ -2073,7 +2256,7 @@ local function stepBuildings(sim: Sim)
 				if item.kind == "Worker" then
 					spawnWorker(sim, seat, x, z)
 				else
-					local u = spawnUnit(sim, seat, item.kind :: UnitType, x, z)
+					local u = spawnUnit(sim, seat, item.kind :: UnitType, x, z, b.level - 1)
 					setPath(sim, u, b.rallyX, b.rallyZ)
 					u.mode = "MoveTo"
 				end
@@ -2090,9 +2273,7 @@ local function stepBuildings(sim: Sim)
 				if rid == "Masonry" then
 					for _, other in sim.buildings do
 						if other.seat == b.seat then
-							local ratio = other.hp / other.maxHp
-							other.maxHp = RulesConfig.buildings[other.btype].maxHp * RulesConfig.effects.masonryHp
-							other.hp = other.maxHp * ratio
+							rescaleHp(other, buildingMaxHp(seat, other.btype, other.level))
 						end
 					end
 				end
@@ -2260,6 +2441,9 @@ local function stepBeacons(sim: Sim)
 			beacon.status = "Capturing"
 			beacon.scoring = false
 			if beacon.progress >= beacon.captureTicks then
+				if beacon.owner then
+					demoteBeacon(beacon)
+				end
 				beacon.owner = challenger
 				beacon.progress = 0
 				beacon.progressSeat = nil
@@ -2276,6 +2460,23 @@ local function stepBeacons(sim: Sim)
 			end
 			beacon.status = if beacon.owner then "Owned" else "Neutral"
 			beacon.scoring = beacon.owner ~= nil
+			-- Fortifying goes on only while the owner holds the beacon in peace.
+			local owner = beacon.owner
+			if owner and beacon.upgradeLeft > 0 then
+				beacon.upgradeLeft -= 1
+				if beacon.upgradeLeft <= 0 then
+					beacon.upgradeLeft = 0
+					beacon.upgradeTotal = 0
+					beacon.level = math.min(RulesConfig.maxLevel, beacon.level + 1)
+					emit(sim, {
+						kind = "upgraded",
+						node = beacon.id,
+						seat = owner,
+						amount = beacon.level,
+						tick = sim.tick,
+					})
+				end
+			end
 		end
 	end
 end
@@ -2292,7 +2493,8 @@ local function stepPayout(sim: Sim)
 			local seat = sim.seats[owner]
 			local points = beacon.points * mult
 			seat.score += points
-			seat.gold = math.min(RulesConfig.maxResource, seat.gold + beacon.gold)
+			local gold = beacon.gold + (RulesConfig.beaconLevelGold[beacon.level] or 0)
+			seat.gold = math.min(RulesConfig.maxResource, seat.gold + gold)
 			if beacon.isCenter then
 				seat.stats.centerPayouts += 1
 				seat.stats.centerPoints += points
@@ -2489,6 +2691,7 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			target = if u.targetTag == "B" and u.attackBuilding then "B" .. u.attackBuilding else u.targetTag,
 			moving = u.moving,
 			rank = u.rank,
+			tier = u.tier,
 		})
 	end
 	local workers: { Types.NetWorker } = {}
@@ -2526,6 +2729,8 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			researchProgress = if b.research then 1 - b.researchLeft / math.max(1, b.researchTotal) else 0,
 			rallyX = b.rallyX,
 			rallyZ = b.rallyZ,
+			level = b.level,
+			upgradeProgress = if b.upgradeTotal > 0 then math.max(0.01, 1 - b.upgradeLeft / b.upgradeTotal) else 0,
 		})
 	end
 	local beacons: { Types.NetBeacon } = {}
@@ -2537,6 +2742,10 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			progress = beacon.progress / beacon.captureTicks,
 			progressSeat = beacon.progressSeat,
 			scoring = beacon.scoring,
+			level = beacon.level,
+			upgradeProgress = if beacon.upgradeTotal > 0
+				then math.max(0.01, 1 - beacon.upgradeLeft / beacon.upgradeTotal)
+				else 0,
 		})
 	end
 	local mines: { Types.NetMine } = {}

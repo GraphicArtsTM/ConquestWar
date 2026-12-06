@@ -1130,7 +1130,10 @@ function SquadView.update(dt: number)
 			local carrying = state.cargo ~= nil and state.cargo.carrier == squad.id
 			-- veteran stars after the icon
 			local rank = squad.rank or 0
-			local text = visual.tagText .. string.rep("★", rank)
+			local tier = squad.tier or 0
+			local text = visual.tagText
+				.. (if tier > 0 then " " .. (if tier >= 2 then "III" else "II") else "")
+				.. string.rep("★", rank)
 			visual.tagLabel.Text = if carrying then "💎 " .. text else text
 			if visual.shownRank ~= rank then
 				visual.shownRank = rank

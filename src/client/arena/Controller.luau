@@ -31,6 +31,7 @@ local Controller = {}
 -- | { mode = "ids", ids = { [number]: true } }
 Controller.selection = { mode = "all" }
 Controller.selectedBuildingId = nil :: number?
+Controller.selectedBeaconId = nil :: string? -- an own beacon whose panel is open
 Controller.selectionChanged = Signal.new()
 Controller.buildingSelected = Signal.new() -- (id?)
 Controller.toast = Signal.new() -- (text, kind)
@@ -38,6 +39,8 @@ Controller.orderAccepted = Signal.new() -- (kind, target) used by the tutorial
 Controller.buildAccepted = Signal.new() -- (btype, id)
 Controller.trainAccepted = Signal.new() -- (kind)
 Controller.researchAccepted = Signal.new() -- (rid)
+Controller.upgradeAccepted = Signal.new() -- (target)
+Controller.beaconSelected = Signal.new() -- (id?)
 Controller.needSelection = Signal.new() -- an order came with nothing selected
 Controller.firstOrderDone = false
 
@@ -265,8 +268,19 @@ function Controller.selectBuilding(id: number?)
 		Controller.rallyPick = nil
 	end
 	Controller.selectedBuildingId = id
+	if Controller.selectedBeaconId then
+		Controller.selectedBeaconId = nil
+		Controller.beaconSelected:fire(nil)
+	end
 	BuildingView.setSelected(id)
 	Controller.buildingSelected:fire(id)
+end
+
+-- Opens the panel of an own beacon (fortify it); nil closes it.
+function Controller.selectBeacon(id: string?)
+	Controller.selectBuilding(nil)
+	Controller.selectedBeaconId = id
+	Controller.beaconSelected:fire(id)
 end
 
 -- Orders --------------------------------------------------------------------------------------
@@ -516,6 +530,76 @@ function Controller.research(buildingId: number, rid: string)
 	end)
 end
 
+-- Raises a building (number id) or an own beacon (string id) to its next level.
+function Controller.upgrade(target: number | string)
+	if not Controller.canCommand() then
+		return
+	end
+	local payload: { [string]: any } = { matchId = MatchStore.matchId() }
+	if type(target) == "number" then
+		payload.buildingId = target
+	else
+		payload.beaconId = target
+	end
+	send(ClientNet.C2S.Upgrade, payload, function(reply)
+		if not reply.ok then
+			fail(reply.err)
+			return
+		end
+		Controller.upgradeAccepted:fire(target)
+	end)
+end
+
+-- The next level's cost of a building or beacon and why it cannot be started now (nil = can).
+-- Mirrors MatchSim.upgradeInfo. Returns (cost?, reason?).
+function Controller.upgradeBlock(target: number | string): ({ gold: number, wood: number, ticks: number }?, string?)
+	local seat = MatchStore.mySeatInfo()
+	if not seat then
+		return nil, "phase"
+	end
+	local cost
+	if type(target) == "number" then
+		local b = MatchStore.building(target)
+		local costs = b and RulesConfig.levels[b.btype]
+		if not b or not costs then
+			return nil, "badTarget"
+		end
+		local level = b.level or 1
+		if level >= RulesConfig.maxLevel then
+			return nil, "maxLevel"
+		end
+		cost = costs[level]
+		if not b.built then
+			return cost, "notBuilt"
+		elseif (b.upgradeProgress or 0) > 0 then
+			return cost, "busy"
+		end
+		if b.btype ~= "TownHall" then
+			local hall = MatchStore.myTownHall()
+			if not hall or (hall.level or 1) <= level then
+				return cost, "hallLevel"
+			end
+		end
+	else
+		local beacon = MatchStore.beacon(target)
+		if not beacon or beacon.owner ~= seat.seatId then
+			return nil, "notOwner"
+		end
+		local level = beacon.level or 1
+		if level >= RulesConfig.maxLevel then
+			return nil, "maxLevel"
+		end
+		cost = RulesConfig.beaconLevels[level]
+		if (beacon.upgradeProgress or 0) > 0 then
+			return cost, "busy"
+		end
+	end
+	if seat.gold < cost.gold or seat.wood < cost.wood then
+		return cost, "resources"
+	end
+	return cost, nil
+end
+
 -- Desired number of workers on gold; the rest cut wood.
 local pendingGold: number? = nil
 function Controller.setGoldWorkers(count: number)
@@ -620,7 +704,7 @@ function Controller.resetForMatch()
 	pendingGold = nil
 	Controller.rallyPick = nil
 	Controller.selection = { mode = "all" }
-	Controller.selectBuilding(nil)
+	Controller.selectBeacon(nil)
 	syncSelection()
 	Controller.selectionChanged:fire(Controller.selection)
 end

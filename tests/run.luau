@@ -643,6 +643,150 @@ test("beacons: a fight freezes the capture, an abandoned one fades slowly, a her
 	eq(beacon.owner, 1, "the hero alone captured the beacon")
 end)
 
+test("levels: the town hall opens levels; towers grow stronger; barracks train better squads", function()
+	local sim = newSim(41)
+	MatchSim.setSeatMode(sim, 1, "Human")
+	local seat = sim.seats[1]
+	local hall = townHall(sim, 1)
+	local tower = buildNear(sim, 1, "Tower")
+	local barracks = buildNear(sim, 1, "Barracks")
+	seat.gold, seat.wood = 5000, 5000
+	local ok, err = MatchSim.upgrade(sim, 1, tower.id, rid())
+	eq(ok, false)
+	eq(err, "hallLevel", "the Town Hall goes first")
+	eq(select(2, MatchSim.upgrade(sim, 2, hall.id, rid())), "notOwner")
+	local capBefore = seat.popCap
+	local goldBefore = seat.gold
+	truthy(MatchSim.upgrade(sim, 1, hall.id, rid()), "hall upgrade starts")
+	eq(seat.gold, goldBefore - RulesConfig.levels.TownHall[1].gold, "upgrade is paid")
+	eq(select(2, MatchSim.upgrade(sim, 1, hall.id, rid())), "busy")
+	stepN(sim, RulesConfig.levels.TownHall[1].ticks + 1)
+	eq(hall.level, 2, "hall at level 2")
+	truthy(math.abs(hall.maxHp - RulesConfig.buildings.TownHall.maxHp * 1.3) < 0.01, "hall health grows")
+	eq(seat.popCap - capBefore, RulesConfig.levelEffects.hallPop, "hall gives population")
+	-- Tower: keeps its share of health, hits harder and further.
+	truthy(MatchSim.upgrade(sim, 1, tower.id, rid()), "tower upgrade starts")
+	tower.hp = tower.maxHp / 2
+	stepN(sim, RulesConfig.levels.Tower[1].ticks + 1)
+	eq(tower.level, 2, "tower at level 2")
+	truthy(math.abs(tower.hp / tower.maxHp - 0.5) < 0.02, "health share kept")
+	local attack = RulesConfig.buildings.Tower.attack :: RulesConfig.AttackStats
+	local enemy = unitsOf(sim, 2)[1]
+	for _, u in sim.units do
+		if u ~= enemy then
+			u.hp = 0
+		end
+	end
+	MatchSim.step(sim)
+	MatchSim.drainEvents(sim)
+	local reach = attack.range + tower.size * MapConfig.cellSize / 2 + RulesConfig.levelEffects.range[2]
+	enemy.x, enemy.z, enemy.path, enemy.hp, enemy.maxHp = tower.x + reach - 2, tower.z, {}, 100000, 100000
+	enemy.goalX, enemy.goalZ, enemy.mode = enemy.x, enemy.z, "Hold"
+	tower.cooldown = 0
+	MatchSim.step(sim)
+	local hitAmount = nil
+	for _, event in MatchSim.drainEvents(sim) do
+		if event.kind == "attack" and event.a == tower.id then
+			hitAmount = event.amount
+		end
+	end
+	truthy(hitAmount, "the level 2 tower reaches further")
+	truthy(math.abs((hitAmount :: number) - attack.damage * 1.35) < 0.01, "and hits harder")
+	-- Barracks at level 2: squads come out with more health.
+	truthy(MatchSim.upgrade(sim, 1, barracks.id, rid()), "barracks upgrade starts")
+	stepN(sim, RulesConfig.levels.Barracks[1].ticks + 1)
+	eq(barracks.level, 2)
+	seat.gold, seat.wood = 5000, 5000
+	truthy(MatchSim.train(sim, 1, barracks.id, "Guard", rid()), "train a guard")
+	local trained = nil
+	for _ = 1, 400 do
+		MatchSim.step(sim)
+		for _, u in unitsOf(sim, 1) do
+			if u.tier > 0 then
+				trained = u
+			end
+		end
+		if trained then
+			break
+		end
+	end
+	truthy(trained, "a squad from the level 2 barracks")
+	local u = trained :: Types.Unit
+	eq(u.tier, 1)
+	truthy(math.abs(u.maxHp - RulesConfig.units.Guard.maxHp * 1.12) < 0.01, "+12% health")
+	-- The levels travel over the network.
+	local state = NetCodec.decode(NetCodec.encode(MatchSim.toNetState(sim)))
+	for _, nb in state.buildings do
+		if nb.id == hall.id then
+			eq(nb.level, 2, "net level")
+		end
+	end
+	for _, ns in state.squads do
+		if ns.id == u.id then
+			eq(ns.tier, 1, "net tier")
+		end
+	end
+	eq(select(2, MatchSim.upgrade(sim, 1, barracks.id, rid())), "hallLevel", "level 3 needs a level 3 hall")
+end)
+
+test("beacons: fortify an owned beacon; level 2 shoots, a lone hero hard; capture costs a level", function()
+	local sim = newSim(43)
+	MatchSim.setSeatMode(sim, 1, "Human")
+	MatchSim.setSeatMode(sim, 2, "Human")
+	local beacon = nil
+	for _, bc in sim.beaconList do
+		if not bc.isCenter then
+			beacon = bc
+			break
+		end
+	end
+	truthy(beacon, "a side beacon")
+	local node = MapConfig.node(beacon.id)
+	local a, b = unitsOf(sim, 1)[1], unitsOf(sim, 2)[1]
+	for _, u in sim.units do
+		if u ~= a and u ~= b then
+			u.hp = 0
+		end
+	end
+	MatchSim.step(sim)
+	local function put(u, x: number, z: number)
+		u.x, u.z, u.goalX, u.goalZ, u.path, u.arrived = x, z, x, z, {}, true
+		u.hp, u.maxHp = 100000, 100000
+	end
+	local hall1, hall2 = townHall(sim, 1), townHall(sim, 2)
+	MatchSim.setCommander(sim, 1, hall1.x, hall1.z)
+	MatchSim.setCommander(sim, 2, hall2.x, hall2.z)
+	put(a, hall1.x, hall1.z)
+	put(b, hall2.x, hall2.z)
+	beacon.owner, beacon.status, beacon.scoring = 1, "Owned", true
+	local seat = sim.seats[1]
+	seat.gold, seat.wood = 3000, 3000
+	eq(select(2, MatchSim.upgrade(sim, 2, beacon.id, rid())), "notOwner")
+	truthy(MatchSim.upgrade(sim, 1, beacon.id, rid()), "fortify starts")
+	stepN(sim, RulesConfig.beaconLevels[1].ticks + 1)
+	eq(beacon.level, 2, "watchtower built")
+	-- Level 2 shoots an enemy squad near the ring.
+	local attack = RulesConfig.beaconAttack[2]
+	put(b, node.x + beacon.radius + 2, node.z)
+	stepN(sim, attack.cooldown + 2)
+	truthy(b.hp < 100000, "the beacon shoots the squad")
+	-- A lone hero takes the heavy tower damage.
+	put(b, hall2.x, hall2.z)
+	local hero = sim.seats[2].hero
+	hero.hp = hero.maxHp
+	beacon.cooldown = 0
+	MatchSim.setCommander(sim, 2, node.x + beacon.radius + 2, node.z)
+	MatchSim.step(sim)
+	local lost = hero.maxHp - hero.hp
+	truthy(lost >= attack.damage * RulesConfig.hero.towerMultiplier * 0.5, "a lone hero is hit hard: " .. lost)
+	MatchSim.setCommander(sim, 2, hall2.x, hall2.z)
+	-- Seat 2 takes it with troops: the beacon drops back to level 1.
+	put(b, node.x, node.z)
+	stepN(sim, beacon.captureTicks + 5)
+	eq(beacon.owner, 2, "captured")
+	eq(beacon.level, 1, "a captured beacon loses a level")
+end)
+
 test("healing: a squad heals at its camp after a pause, not in the field", function()
 	local sim = newSim(32)
 	local u = unitsOf(sim, 1)[1]
@@ -900,7 +1044,12 @@ local function runBotMatch(seed: number): (Sim, { [string]: number })
 				if u then
 					counts[u.unitType] = (counts[u.unitType] or 0) + 1
 				end
-			elseif event.kind == "razed" or event.kind == "eliminated" or event.kind == "capture" then
+			elseif
+				event.kind == "razed"
+				or event.kind == "eliminated"
+				or event.kind == "capture"
+				or event.kind == "upgraded"
+			then
 				counts[event.kind] = (counts[event.kind] or 0) + 1
 			end
 		end
@@ -957,7 +1106,7 @@ test("full match: all unit types and buildings appear across seeds", function()
 			total[key] = (total[key] or 0) + n
 		end
 	end
-	for _, key in { "Guard", "Ranger", "Rider", "Ram", "Storehouse", "Stable", "Forge", "Tower" } do
+	for _, key in { "Guard", "Ranger", "Rider", "Ram", "Storehouse", "Stable", "Forge", "Tower", "upgraded" } do
 		truthy((total[key] or 0) > 0, "seen " .. key)
 	end
 end)

@@ -270,6 +270,47 @@ local function manageResearch(brain: Brain, sim: Sim, hall: Building)
 	end
 end
 
+-- Levels: Town Hall first (it opens the next level for the rest), then production, towers
+-- and held beacons. Only with money to spare after the cost, so the army does not starve.
+local UPGRADE_ORDER: { [Types.BotStyle]: { string } } = {
+	Rush = { "TownHall", "Barracks", "Stable", "Beacon", "Forge", "Tower", "House" },
+	Boom = { "TownHall", "Beacon", "Barracks", "House", "Stable", "Forge", "Tower" },
+	Control = { "TownHall", "Beacon", "Tower", "Barracks", "Stable", "Forge", "House" },
+}
+
+local function manageUpgrades(brain: Brain, sim: Sim)
+	local seat = sim.seats[brain.seatId]
+	local startTick = if brain.style == "Boom" then 1200 else 2400
+	if sim.tick < startTick then
+		return
+	end
+	local reserve = if brain.style == "Rush" then 260 else 160
+	for _, kind in UPGRADE_ORDER[brain.style] do
+		local targets: { any } = {}
+		if kind == "Beacon" then
+			for _, beacon in sim.beaconList do
+				if beacon.owner == brain.seatId then
+					table.insert(targets, beacon.id)
+				end
+			end
+		else
+			for _, b in sim.buildings do
+				if b.seat == brain.seatId and b.btype == kind and b.built then
+					table.insert(targets, b.id)
+				end
+			end
+		end
+		for _, target in targets do
+			local cost, why = MatchSim.upgradeInfo(sim, brain.seatId, target)
+			if cost and not why and seat.gold >= cost.gold + reserve and seat.wood >= cost.wood + reserve then
+				if MatchSim.upgrade(sim, brain.seatId, target, requestId(brain)) then
+					return
+				end
+			end
+		end
+	end
+end
+
 -- What to train: counter the most common enemy type nearby, else the style's taste.
 local function pickUnit(brain: Brain, sim: Sim, choices: { Types.TrainType }): Types.TrainType?
 	local hall = MatchSim.townHallOf(sim, brain.seatId)
@@ -555,6 +596,7 @@ function BotBrain.think(brain: Brain, sim: Sim)
 	manageWorkers(brain, sim, hall)
 	manageBuildings(brain, sim, hall)
 	manageResearch(brain, sim, hall)
+	manageUpgrades(brain, sim)
 	manageArmy(brain, sim)
 	manageMilitary(brain, sim, hall)
 end

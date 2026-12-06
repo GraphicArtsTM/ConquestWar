@@ -5,7 +5,8 @@
 --   my building        -> open its panel;
 --   cargo              -> my carrier is selected, otherwise the army goes for it;
 --   my squad           -> select it (a second tap selects its whole type; Shift adds/removes);
---   beacon ring        -> the army goes to capture it;
+--   beacon ring        -> the army goes to capture it; my own beacon also opens its panel
+--                         (fortify it); with nothing selected only the panel opens;
 --   open ground        -> the army moves there (closes an open building panel first).
 -- UI, the thumbstick, drags and pinches never send orders.
 -- With nothing selected, taps that would give an order only point at the army cards.
@@ -138,11 +139,18 @@ function InputController.tapPoint(point: Vector3)
 	end
 	local beacon = beaconAt(x, z)
 	if beacon then
-		Controller.orderTo(beacon)
+		local info = MatchStore.beacon(beacon)
+		local own = info ~= nil and info.owner == mine
+		if own then
+			Controller.selectBeacon(beacon)
+		end
+		if not own or Controller.hasSelection() then
+			Controller.orderTo(beacon)
+		end
 		return
 	end
-	if Controller.selectedBuildingId then
-		Controller.selectBuilding(nil)
+	if Controller.selectedBuildingId or Controller.selectedBeaconId then
+		Controller.selectBeacon(nil)
 		return
 	end
 	if math.abs(x) < MapConfig.halfSize and math.abs(z) < MapConfig.halfSize then

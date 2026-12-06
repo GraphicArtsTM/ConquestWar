@@ -15,7 +15,21 @@ local WORKER_STATES = { "Idle", "ToRes", "Gather", "ToDrop" }
 local JOBS = { "Gold", "Wood" }
 local BUILDING_TYPES = { "TownHall", "House", "Storehouse", "Barracks", "Stable", "Forge", "Tower", "Palisade" }
 local TRAIN_KINDS = { "Worker", "Guard", "Ranger", "Rider", "Ram" }
-local RESEARCH = { "Axes", "Picks", "Weapons1", "Weapons2", "Armor1", "Armor2", "Masonry" }
+local RESEARCH = {
+	"Axes",
+	"Picks",
+	"Weapons1",
+	"Weapons2",
+	"Armor1",
+	"Armor2",
+	"Masonry",
+	"HeroSword1",
+	"HeroSword2",
+	"HeroArmor1",
+	"HeroArmor2",
+	"HeroVitality1",
+	"HeroVitality2",
+}
 local TAGS = { "POINT", "CARGO", "BASE", "FOLLOW" } -- 1..4, beacons 5..9, building 10
 
 local function indexOf(list: { string }, value: string?): number
@@ -37,9 +51,9 @@ local function frac(v: number): number
 	return math.clamp(math.floor(v * 255 + 0.5), 0, 255)
 end
 
-local SQUAD = 19
+local SQUAD = 20
 local WORKER = 15
-local BUILDING = 23
+local BUILDING = 25
 
 local function encodeTarget(target: string?): (number, number)
 	if target == nil then
@@ -91,6 +105,7 @@ function NetCodec.encode(state: Types.NetState): { [string]: any }
 		buffer.writeu8(squads, o + 16, indexOf(MODES, s.mode) + (if s.moving then 128 else 0))
 		buffer.writeu8(squads, o + 17, code)
 		buffer.writeu8(squads, o + 18, math.clamp(s.rank or 0, 0, 255))
+		buffer.writeu8(squads, o + 19, math.clamp(s.tier or 0, 0, 255))
 		if code == 10 then
 			-- Attacked building ids go to a side list, in squad order.
 			table.insert(targets, bid)
@@ -129,6 +144,8 @@ function NetCodec.encode(state: Types.NetState): { [string]: any }
 		buffer.writeu8(buildings, o + 18, frac(b.researchProgress))
 		buffer.writei16(buildings, o + 19, pos(b.rallyX))
 		buffer.writei16(buildings, o + 21, pos(b.rallyZ))
+		buffer.writeu8(buildings, o + 23, math.clamp(b.level or 1, 0, 255))
+		buffer.writeu8(buildings, o + 24, frac(b.upgradeProgress or 0))
 	end
 	return {
 		matchId = state.matchId,
@@ -173,6 +190,7 @@ function NetCodec.decode(packed: { [string]: any }): Types.NetState
 			target = decodeTarget(code, bid),
 			moving = modeByte >= 128,
 			rank = buffer.readu8(sq, o + 18),
+			tier = buffer.readu8(sq, o + 19),
 		})
 	end
 	local workers: { Types.NetWorker } = {}
@@ -215,6 +233,8 @@ function NetCodec.decode(packed: { [string]: any }): Types.NetState
 			researchProgress = buffer.readu8(bd, o + 18) / 255,
 			rallyX = buffer.readi16(bd, o + 19) / 10,
 			rallyZ = buffer.readi16(bd, o + 21) / 10,
+			level = buffer.readu8(bd, o + 23),
+			upgradeProgress = buffer.readu8(bd, o + 24) / 255,
 		})
 	end
 	return {

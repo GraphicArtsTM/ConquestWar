@@ -96,6 +96,7 @@ export type Unit = {
 	lastHitTick: number,
 	kills: number, -- enemy squads, heroes and workers it finished
 	rank: number, -- veterancy: 0, 1 or 2 stars
+	tier: number, -- 0, 1 or 2: trained in a level 1 / 2 / 3 building (more health and damage)
 }
 
 export type Worker = {
@@ -150,6 +151,9 @@ export type Building = {
 	cooldown: number,
 	rallyX: number,
 	rallyZ: number,
+	level: number, -- 1..3
+	upgradeLeft: number, -- ticks until the next level (0 = not upgrading)
+	upgradeTotal: number,
 }
 
 export type SeatStats = {
@@ -220,6 +224,10 @@ export type Beacon = {
 	progress: number,
 	status: BeaconStatus,
 	scoring: boolean,
+	level: number, -- 1..3; level 2+ shoots
+	upgradeLeft: number,
+	upgradeTotal: number,
+	cooldown: number,
 }
 
 export type Cargo = {
@@ -246,6 +254,8 @@ export type SimEvent = {
 	-- | "eliminated" | "heroDeath" | "heroRespawn" | "cargoWarning" | "cargoSpawn" | "cargoPickup" | "cargoDrop" | "cargoDelivered"
 	-- | "cargoExpired" | "finished" | "rankUp" (a: squad, amount: new rank)
 	-- | "trophy" (seat: who earned it, amount: influence, text: building type or "Hero")
+	-- | "upgraded" (a: building id or nil, node: beacon id or nil, seat, amount: new level)
+	-- "attack" from a beacon: a = 0, node = beacon id
 	kind: string,
 	a: number?,
 	b: number?,
@@ -312,6 +322,7 @@ export type NetSquad = {
 	target: string?,
 	moving: boolean,
 	rank: number, -- veterancy stars
+	tier: number, -- trained in a level 2 / 3 building
 }
 
 export type NetWorker = {
@@ -344,6 +355,8 @@ export type NetBuilding = {
 	researchProgress: number,
 	rallyX: number, -- where trained squads go
 	rallyZ: number,
+	level: number,
+	upgradeProgress: number, -- 0..1 while upgrading, else 0
 }
 
 export type NetBeacon = {
@@ -353,6 +366,8 @@ export type NetBeacon = {
 	progress: number, -- 0..1
 	progressSeat: number?,
 	scoring: boolean,
+	level: number,
+	upgradeProgress: number,
 }
 
 export type NetSeat = {

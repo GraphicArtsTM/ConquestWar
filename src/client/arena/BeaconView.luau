@@ -22,6 +22,12 @@ local BeaconView = {}
 
 local FLAT = CFrame.Angles(0, 0, math.rad(90))
 local CLOTH = Color3.fromRGB(225, 220, 205)
+local TIMBER = Color3.fromRGB(128, 92, 58)
+local DARKTIMBER = Color3.fromRGB(92, 64, 40)
+local STONE = Color3.fromRGB(150, 146, 138)
+local DARKSTONE = Color3.fromRGB(110, 106, 100)
+local GOLD = Color3.fromRGB(214, 176, 72)
+local ROMAN = { "", "II", "III" }
 
 local folder: Folder
 local beacons: { [string]: any } = {}
@@ -172,12 +178,198 @@ function BeaconView.start(targetCallback: (string) -> ())
 			inner = disc(node.radius - 1, 0.3, 0.9),
 			progress = disc(1, 0.36, 0.35),
 			marker = makeMarker(id, true),
+			shownLevel = 1,
+			tower = nil,
+			teamParts = {},
 		}
 		entry.inner.CFrame = CFrame.new(node.x, 0.3, node.z) * FLAT
 		entry.inner.Material = Enum.Material.SmoothPlastic
 		entry.progress.CFrame = CFrame.new(node.x, -50, node.z) * FLAT
 		beacons[id] = entry
 	end
+end
+
+-- Fortification of a beacon (levels 2 and 3), beside the beacon's pillar or crystal:
+-- level 2 a wooden watchtower, level 3 a stone tower with crenels and a beacon fire.
+local function towerSpot(node): Vector3
+	local offset = if node.kind == "Center" then 9 else 6
+	return Vector3.new(node.x - offset, 0, node.z)
+end
+
+local function piece(model: Model, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material, wedge: boolean?)
+	local p = Instance.new(if wedge then "WedgePart" else "Part")
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Size = size
+	p.CFrame = cf
+	p.Color = color
+	p.Material = material
+	p.Parent = model
+	return p
+end
+
+local function roof(model: Model, at: Vector3, width: number, height: number, teamParts)
+	local half = width / 2
+	for _, k in { -1, 1 } do
+		local cf = CFrame.new(at + Vector3.new(0, height / 2, k * half / 2))
+			* (if k > 0 then CFrame.Angles(0, math.pi, 0) else CFrame.identity)
+		local p = piece(model, Vector3.new(width, height, half), cf, CLOTH, Enum.Material.Slate, true)
+		table.insert(teamParts, { part = p, roof = true })
+	end
+end
+
+local function buildTower(entry, level: number)
+	if entry.tower then
+		entry.tower:Destroy()
+		entry.tower = nil
+	end
+	entry.teamParts = {}
+	entry.towerTop = nil
+	if level < 2 then
+		return
+	end
+	local model = Instance.new("Model")
+	model.Name = "Tower_" .. entry.id
+	model.Parent = folder
+	local base = towerSpot(entry.node)
+	local team = entry.teamParts
+	local wood, plank = Enum.Material.Wood, Enum.Material.WoodPlanks
+	local cobble = Enum.Material.Cobblestone
+	if level == 2 then
+		-- wooden watchtower on four legs
+		for _, sx in { -1, 1 } do
+			for _, sz in { -1, 1 } do
+				piece(
+					model,
+					Vector3.new(0.6, 11, 0.6),
+					CFrame.new(base + Vector3.new(sx * 1.9, 5.5, sz * 1.9)),
+					TIMBER,
+					wood
+				)
+				piece(
+					model,
+					Vector3.new(0.4, 3.4, 0.4),
+					CFrame.new(base + Vector3.new(sx * 2.3, 13.2, sz * 2.3)),
+					DARKTIMBER,
+					wood
+				)
+			end
+		end
+		for _, y in { 3.5, 7.5 } do
+			for _, sz in { -1, 1 } do
+				piece(
+					model,
+					Vector3.new(4.2, 0.3, 0.3),
+					CFrame.new(base + Vector3.new(0, y, sz * 1.9)),
+					DARKTIMBER,
+					wood
+				)
+				piece(
+					model,
+					Vector3.new(0.3, 0.3, 4.2),
+					CFrame.new(base + Vector3.new(sz * 1.9, y, 0)),
+					DARKTIMBER,
+					wood
+				)
+			end
+		end
+		piece(model, Vector3.new(5.4, 0.5, 5.4), CFrame.new(base + Vector3.new(0, 11.2, 0)), TIMBER, plank)
+		for _, sz in { -1, 1 } do
+			piece(
+				model,
+				Vector3.new(5.4, 1, 0.25),
+				CFrame.new(base + Vector3.new(0, 11.9, sz * 2.6)),
+				DARKTIMBER,
+				plank
+			)
+			piece(
+				model,
+				Vector3.new(0.25, 1, 5.4),
+				CFrame.new(base + Vector3.new(sz * 2.6, 11.9, 0)),
+				DARKTIMBER,
+				plank
+			)
+		end
+		roof(model, base + Vector3.new(0, 14.9, 0), 5.8, 2.2, team)
+		local banner = piece(
+			model,
+			Vector3.new(2, 2.4, 0.12),
+			CFrame.new(base + Vector3.new(0, 10, -2.75)),
+			CLOTH,
+			Enum.Material.Fabric
+		)
+		table.insert(team, { part = banner })
+		entry.towerTop = base + Vector3.new(0, 12.5, 0)
+	else
+		-- stone tower with crenels, a gilded band, banners and a beacon fire
+		piece(model, Vector3.new(6, 1.6, 6), CFrame.new(base + Vector3.new(0, 0.8, 0)), DARKSTONE, cobble)
+		piece(model, Vector3.new(5, 13, 5), CFrame.new(base + Vector3.new(0, 7.5, 0)), STONE, cobble)
+		piece(model, Vector3.new(6.2, 0.9, 6.2), CFrame.new(base + Vector3.new(0, 14.4, 0)), DARKSTONE, cobble)
+		piece(model, Vector3.new(5.2, 0.3, 5.2), CFrame.new(base + Vector3.new(0, 9.5, 0)), GOLD, Enum.Material.Metal)
+		for _, x in { -2.6, 0, 2.6 } do
+			for _, z in { -2.6, 0, 2.6 } do
+				if x ~= 0 or z ~= 0 then
+					piece(model, Vector3.new(1.1, 1.3, 1.1), CFrame.new(base + Vector3.new(x, 15.5, z)), STONE, cobble)
+				end
+			end
+		end
+		for _, sx in { -1, 1 } do
+			local banner = piece(
+				model,
+				Vector3.new(0.12, 3.4, 2),
+				CFrame.new(base + Vector3.new(sx * 2.57, 6.5, 0)),
+				CLOTH,
+				Enum.Material.Fabric
+			)
+			table.insert(team, { part = banner })
+		end
+		piece(
+			model,
+			Vector3.new(0.5, 1.6, 0.25),
+			CFrame.new(base + Vector3.new(0, 4, -2.55)),
+			Color3.fromRGB(44, 40, 38),
+			Enum.Material.SmoothPlastic
+		)
+		local brazier = piece(
+			model,
+			Vector3.new(2, 0.8, 2),
+			CFrame.new(base + Vector3.new(0, 15.4, 0)),
+			DARKSTONE,
+			Enum.Material.Slate
+		)
+		local fire = Instance.new("Fire")
+		fire.Size = 4
+		fire.Heat = 6
+		fire.Parent = brazier
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(255, 170, 80)
+		light.Range = 18
+		light.Brightness = 1.5
+		light.Parent = brazier
+		entry.towerTop = base + Vector3.new(0, 16, 0)
+	end
+	entry.tower = model
+	entry.towerColor = nil
+end
+
+local function paintTower(entry, color: Color3)
+	if entry.towerColor == color then
+		return
+	end
+	entry.towerColor = color
+	for _, item in entry.teamParts do
+		item.part.Color = if item.roof then color:Lerp(Color3.fromRGB(78, 70, 66), 0.45) else color
+	end
+end
+
+-- Where a fortified beacon's arrows fly from (nil = not fortified).
+function BeaconView.towerTop(id: string): Vector3?
+	local entry = beacons[id]
+	return entry and entry.towerTop
 end
 
 -- Visible pulse at a target when an order is accepted.
@@ -256,13 +448,19 @@ function BeaconView.update(dt: number)
 		marker.billboard.Enabled = inMatch and anchor ~= nil
 		local beacon = MatchStore.beacon(id)
 		local node = entry.node
-		marker.title.Text = Lang.t(node.nameKey)
+		local level = if beacon then beacon.level or 1 else 1
+		marker.title.Text = Lang.t(node.nameKey) .. (if level > 1 then " " .. ROMAN[level] else "")
 		local isCenter = node.kind == "Center"
 		marker.points.Text = string.format(
 			"+%d ★ +%d💰",
 			if isCenter then RulesConfig.centerBeaconPoints else RulesConfig.sideBeaconPoints,
-			if isCenter then RulesConfig.centerBeaconGold else RulesConfig.sideBeaconGold
+			(if isCenter then RulesConfig.centerBeaconGold else RulesConfig.sideBeaconGold)
+				+ (RulesConfig.beaconLevelGold[level] or 0)
 		)
+		if level ~= entry.shownLevel then
+			entry.shownLevel = level
+			buildTower(entry, level)
+		end
 		if not beacon then
 			entry.ring.Color3 = Ui.colors.neutral
 			setFlag(id, CLOTH)
@@ -298,6 +496,7 @@ function BeaconView.update(dt: number)
 		entry.ring.Transparency = if status == "Owned" or status == "Contested" then 0.1 else 0.45
 		entry.inner.Transparency = if status == "Owned" then 0.88 else 0.95
 		setFlag(id, if ownerSeat then ownerColor else CLOTH)
+		paintTower(entry, if ownerSeat then ownerColor else CLOTH)
 
 		-- Capture progress: growing disc and bar in the challenger's colour.
 		-- (also while contested or fading back: a started capture is not lost at once)
@@ -313,7 +512,14 @@ function BeaconView.update(dt: number)
 			marker.barFill.Size = UDim2.fromScale(beacon.progress, 1)
 		else
 			entry.progress.CFrame = CFrame.new(node.x, -50, node.z) * FLAT
-			marker.barBack.Visible = false
+			local upgrade = beacon.upgradeProgress or 0
+			marker.barBack.Visible = upgrade > 0
+			if upgrade > 0 then
+				-- fortifying: a gold bar
+				marker.barFill.BackgroundColor3 = GOLD
+				marker.barFill.Size = UDim2.fromScale(upgrade, 1)
+				marker.status.Text = "⬆ " .. math.floor(upgrade * 100) .. "%"
+			end
 		end
 	end
 
