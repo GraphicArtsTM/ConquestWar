@@ -677,6 +677,22 @@ local function onCancelTrain(player: Player, payload)
 	reply(player, requestId, ok, err, { kind = "cancel" })
 end
 
+local function onSetRally(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "rally")
+	if not requestId or not match or not seatId then
+		return
+	end
+	local buildingId = Net.int(payload.buildingId, 0, 1e9)
+	local x = Net.num(payload.x, -MapConfig.halfSize, MapConfig.halfSize)
+	local z = Net.num(payload.z, -MapConfig.halfSize, MapConfig.halfSize)
+	if not buildingId or not x or not z then
+		reply(player, requestId, false, "badRequest", { kind = "rally" })
+		return
+	end
+	local ok, err = MatchSim.setRally(match.sim, seatId, buildingId, x, z)
+	reply(player, requestId, ok, err, { kind = "rally" })
+end
+
 local function onResearch(player: Player, payload)
 	local requestId, match, seatId = commandContext(player, payload, "research")
 	if not requestId or not match or not seatId then
@@ -776,6 +792,7 @@ function MatchService.start()
 	Net.on(C2S.Build, onBuild)
 	Net.on(C2S.Train, onTrain)
 	Net.on(C2S.CancelTrain, onCancelTrain)
+	Net.on(C2S.SetRally, onSetRally)
 	Net.on(C2S.Research, onResearch)
 	Net.on(C2S.SetGoldWorkers, onSetGoldWorkers)
 	Net.on(C2S.LeaveMatch, onLeaveMatch)

@@ -323,14 +323,20 @@ local function createVisual(squad)
 	anchor.Transparency = 1
 	anchor.Parent = folder
 	visual.anchor = anchor
-	local ring = newPart()
-	ring.Shape = Enum.PartType.Cylinder
-	ring.Size = Vector3.new(0.15, if squad.unitType == "Ram" then 10 else 9, if squad.unitType == "Ram" then 10 else 9)
-	ring.Material = Enum.Material.Neon
-	ring.Color = Color3.new(1, 1, 1)
-	ring.Transparency = 0.55
-	ring.CastShadow = false
-	ring.Parent = folder
+	-- Selection ring: drawn over the terrain's grass, hangs under the anchor (y 7.5).
+	local radius = if squad.unitType == "Ram" then 5 else 4.5
+	local ring = Instance.new("CylinderHandleAdornment")
+	ring.Adornee = anchor
+	ring.Radius = radius
+	ring.InnerRadius = radius - 0.55
+	ring.Height = 0.1
+	ring.CFrame = CFrame.new(0, -7.3, 0) * CFrame.Angles(math.rad(90), 0, 0)
+	ring.AlwaysOnTop = true
+	ring.ZIndex = 2
+	ring.Color3 = Color3.new(1, 1, 1)
+	ring.Transparency = 0.2
+	ring.Visible = false
+	ring.Parent = anchor
 	visual.ring = ring
 	makeTag(visual)
 	visuals[squad.id] = visual
@@ -491,14 +497,18 @@ function SquadView.update(dt: number)
 		end
 		table.insert(parts, visual.anchor)
 		table.insert(cframes, CFrame.new(x, 7.5, z))
-		table.insert(parts, visual.ring)
-		table.insert(
-			cframes,
-			if selected[squad.id] then CFrame.new(x, 0.3, z) * CFrame.Angles(0, 0, math.rad(90)) else HIDDEN
-		)
+		visual.ring.Visible = selected[squad.id] == true
 		if visual.tagLabel then
 			local carrying = state.cargo ~= nil and state.cargo.carrier == squad.id
-			visual.tagLabel.Text = if carrying then "💎 " .. visual.tagText else visual.tagText
+			-- veteran stars after the icon
+			local rank = squad.rank or 0
+			local text = visual.tagText .. string.rep("★", rank)
+			visual.tagLabel.Text = if carrying then "💎 " .. text else text
+			if visual.shownRank ~= rank then
+				visual.shownRank = rank
+				local base = if squad.seat == MatchStore.mySeat() then 46 else 54
+				visual.billboard.Size = UDim2.fromOffset(base + rank * 13, 26)
+			end
 		end
 		if visual.hpFill then
 			local ratio = squad.hp / squad.maxHp
@@ -534,8 +544,7 @@ function SquadView.update(dt: number)
 						table.insert(cframes, root * figure.offsets[j])
 					end
 				end
-				table.insert(parts, visual.ring)
-				table.insert(cframes, HIDDEN)
+				visual.ring.Visible = false
 			end
 		end
 	end

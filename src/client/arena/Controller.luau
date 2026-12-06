@@ -215,6 +215,27 @@ function Controller.selectSquad(id: number, additive: boolean?)
 	setSelection({ mode = "ids", ids = { [id] = true } })
 end
 
+-- A box drawn with the mouse: exactly these squads (or added to the selection with Shift).
+-- An empty box clears the selection (Shift keeps it).
+function Controller.selectIds(list: { number }, additive: boolean?)
+	local ids = {}
+	if additive then
+		for _, squad in Controller.selectedSquads() do
+			ids[squad.id] = true
+		end
+	end
+	for _, id in list do
+		ids[id] = true
+	end
+	if next(ids) == nil then
+		if not additive then
+			Controller.clearSelection()
+		end
+		return
+	end
+	setSelection({ mode = "ids", ids = ids })
+end
+
 -- How a unit type (nil = the "All" card) is selected: "full", "partial" (some squads of it
 -- are hand-picked) or nil.
 function Controller.cardState(unitType: string?): string?
@@ -240,6 +261,9 @@ function Controller.isTypeSelected(unitType: string?): boolean
 end
 
 function Controller.selectBuilding(id: number?)
+	if Controller.rallyPick and Controller.rallyPick ~= id then
+		Controller.rallyPick = nil
+	end
 	Controller.selectedBuildingId = id
 	BuildingView.setSelected(id)
 	Controller.buildingSelected:fire(id)
@@ -432,6 +456,49 @@ function Controller.cancelTrain(buildingId: number)
 	end)
 end
 
+-- Rally point: the panel button arms the pick, the next world tap sets the point.
+Controller.rallyPick = nil :: number?
+
+function Controller.beginRally(buildingId: number)
+	if not Controller.canCommand() then
+		return
+	end
+	Controller.rallyPick = if Controller.rallyPick == buildingId then nil else buildingId
+	if Controller.rallyPick then
+		Controller.toast:fire(Lang.t("rally.pick"), "info")
+	end
+end
+
+function Controller.cancelRally()
+	Controller.rallyPick = nil
+end
+
+function Controller.setRally(buildingId: number, x: number, z: number)
+	Controller.rallyPick = nil
+	if not Controller.canCommand() then
+		return
+	end
+	local limit = MapConfig.halfSize - 2
+	x, z = math.clamp(x, -limit, limit), math.clamp(z, -limit, limit)
+	send(ClientNet.C2S.SetRally, {
+		matchId = MatchStore.matchId(),
+		buildingId = buildingId,
+		x = x,
+		z = z,
+	}, function(reply)
+		if not reply.ok then
+			fail(reply.err)
+			return
+		end
+		local b = MatchStore.building(buildingId)
+		if b then
+			local bx, bz = MatchStore.buildingCenter(b)
+			RouteView.showPath(bx, bz, x, z, myColor())
+		end
+		Controller.toast:fire(Lang.t("rally.set"), "info")
+	end)
+end
+
 function Controller.research(buildingId: number, rid: string)
 	if not Controller.canCommand() then
 		return
@@ -551,6 +618,7 @@ end
 
 function Controller.resetForMatch()
 	pendingGold = nil
+	Controller.rallyPick = nil
 	Controller.selection = { mode = "all" }
 	Controller.selectBuilding(nil)
 	syncSelection()

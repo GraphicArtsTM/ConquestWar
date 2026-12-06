@@ -16,11 +16,11 @@ local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
 
 local MatchStore = require(script.Parent.MatchStore)
+local GroundMarks = require(script.Parent.GroundMarks)
 local SquadView = require(script.Parent.SquadView)
 
 local CargoView = {}
 
-local FLAT = CFrame.Angles(0, 0, math.rad(90))
 local HIDDEN = CFrame.new(0, -500, 0)
 local CRYSTAL = Color3.fromRGB(120, 230, 255)
 
@@ -28,8 +28,8 @@ local folder: Folder
 local crystal: Part
 local column: Part
 local beam: Part
-local ring: Part
-local progress: Part
+local ring: CylinderHandleAdornment -- pickup circle, drawn over the grass
+local progress: CylinderHandleAdornment
 local anchor: Part
 local marker
 local onTap: () -> () = function() end
@@ -72,14 +72,8 @@ function CargoView.start(tapCallback: () -> ())
 		Color = CRYSTAL,
 		Transparency = 0.5,
 	})
-	ring = part({
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(0.12, RulesConfig.cargoPickupRadius * 2, RulesConfig.cargoPickupRadius * 2),
-		Material = Enum.Material.Neon,
-		Color = CRYSTAL,
-		Transparency = 0.7,
-	})
-	progress = part({ Shape = Enum.PartType.Cylinder, Size = Vector3.new(0.12, 2, 2), Material = Enum.Material.Neon })
+	ring = GroundMarks.ring(CRYSTAL, 0.4, 1)
+	progress = GroundMarks.ring(CRYSTAL, 0.45, 2)
 	anchor = part({ Size = Vector3.new(0.2, 0.2, 0.2), Transparency = 1 })
 
 	local billboard = Ui.make("BillboardGui", {
@@ -126,9 +120,11 @@ function CargoView.update(_dt: number)
 	local state = MatchStore.state
 	local cargo = state and state.phase == "Running" and state.cargo
 	if not cargo then
-		for _, p in { crystal, column, beam, ring, progress, anchor } do
+		for _, p in { crystal, column, beam, anchor } do
 			p.CFrame = HIDDEN
 		end
+		ring.Visible = false
+		progress.Visible = false
 		marker.billboard.Enabled = false
 		return
 	end
@@ -149,8 +145,8 @@ function CargoView.update(_dt: number)
 	local fading = secondsLeft < 10 and math.sin(now * 12) > 0
 	if cargo.carrier then
 		crystal.CFrame = HIDDEN
-		ring.CFrame = HIDDEN
-		progress.CFrame = HIDDEN
+		ring.Visible = false
+		progress.Visible = false
 		column.CFrame = CFrame.new(pos.X, 10 + math.sin(now * 3) * 0.3, pos.Z) * CFrame.Angles(0, now * 1.5, 0)
 		column.Transparency = if fading then 0.6 else 0.05
 		beam.CFrame = CFrame.new(pos.X, 28, pos.Z) * CFrame.Angles(0, 0, math.rad(90))
@@ -160,17 +156,16 @@ function CargoView.update(_dt: number)
 			* CFrame.Angles(math.rad(45), now * 1.2, math.rad(45))
 		crystal.Transparency = if fading then 0.6 else 0.1
 		beam.CFrame = CFrame.new(pos.X, 18, pos.Z) * CFrame.Angles(0, 0, math.rad(90))
-		ring.CFrame = CFrame.new(pos.X, 0.38, pos.Z) * FLAT
+		GroundMarks.placeRing(ring, pos.X, pos.Z, RulesConfig.cargoPickupRadius, 0.7)
 		local locked = MatchStore.estimateTick() < cargo.lockedUntil
-		ring.Transparency = if locked then 0.85 else 0.6
+		ring.Transparency = if locked then 0.75 else 0.3
 		if cargo.pickupSeat and cargo.pickupProgress > 0 then
 			local seat = MatchStore.seat(cargo.pickupSeat)
 			local r = math.max(0.5, RulesConfig.cargoPickupRadius * cargo.pickupProgress)
-			progress.Size = Vector3.new(0.12, r * 2, r * 2)
-			progress.Color = Ui.sideColor(seat and seat.side)
-			progress.CFrame = CFrame.new(pos.X, 0.42, pos.Z) * FLAT
+			progress.Color3 = Ui.sideColor(seat and seat.side)
+			GroundMarks.placeRing(progress, pos.X, pos.Z, r)
 		else
-			progress.CFrame = HIDDEN
+			progress.Visible = false
 		end
 	end
 	anchor.CFrame = CFrame.new(pos.X, if cargo.carrier then 17 else 22, pos.Z)

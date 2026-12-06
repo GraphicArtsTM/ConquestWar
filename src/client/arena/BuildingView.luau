@@ -15,6 +15,7 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 
 local MatchStore = require(script.Parent.MatchStore)
+local GroundMarks = require(script.Parent.GroundMarks)
 
 local BuildingView = {}
 
@@ -172,6 +173,44 @@ local DESIGNS: { [string]: { Spec } } = {
 local folder: Folder
 local visuals: { [number]: any } = {}
 local selectedId: number? = nil
+local selectionFrame = nil
+local rallyMarks = nil -- flag + ground ring at the selected building's rally point
+
+local function placeRally(x: number?, z: number?, color: Color3?)
+	if not x or not z then
+		if rallyMarks then
+			rallyMarks.ring.Visible = false
+			rallyMarks.pole.CFrame = CFrame.new(0, -500, 0)
+			rallyMarks.flag.CFrame = CFrame.new(0, -500, 0)
+		end
+		return
+	end
+	if not rallyMarks then
+		local function part(size: Vector3, partColor: Color3): Part
+			local p = Instance.new("Part")
+			p.Anchored = true
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.CastShadow = false
+			p.Size = size
+			p.Color = partColor
+			p.Material = Enum.Material.SmoothPlastic
+			p.Parent = Workspace
+			return p
+		end
+		rallyMarks = {
+			ring = GroundMarks.ring(Color3.new(1, 1, 1), 0.15, 3),
+			pole = part(Vector3.new(0.3, 6, 0.3), Color3.fromRGB(90, 66, 44)),
+			flag = part(Vector3.new(0.15, 1.6, 2.4), Color3.new(1, 1, 1)),
+		}
+	end
+	GroundMarks.placeRing(rallyMarks.ring, x, z, 2.4, 0.5)
+	rallyMarks.ring.Color3 = color or Color3.new(1, 1, 1)
+	rallyMarks.pole.CFrame = CFrame.new(x, 3, z)
+	rallyMarks.flag.Color = color or Color3.new(1, 1, 1)
+	rallyMarks.flag.CFrame = CFrame.new(x, 5.1, z + 1.2)
+end
 
 local function scaleColor(color: Color3, factor: number): Color3
 	return Color3.new(
@@ -289,13 +328,6 @@ local function createVisual(b)
 		top = math.max(top, spec.pos.Y + spec.size.Y / 2)
 	end
 	anchor.CFrame = CFrame.new(x, top + 3, z)
-	local outline = Instance.new("SelectionBox")
-	outline.Adornee = plate
-	outline.LineThickness = 0.25
-	outline.Color3 = Color3.new(1, 1, 1)
-	outline.SurfaceTransparency = 1
-	outline.Visible = false
-	outline.Parent = model
 	local visual = {
 		id = b.id,
 		seat = b.seat,
@@ -309,7 +341,7 @@ local function createVisual(b)
 		bases = bases,
 		scaffold = scaffold,
 		anchor = anchor,
-		outline = outline,
+		span = span,
 		shownProgress = -1,
 		hit = 0,
 		dyingSince = nil,
@@ -366,6 +398,10 @@ function BuildingView.clear()
 	end
 	visuals = {}
 	selectedId = nil
+	if selectionFrame then
+		GroundMarks.hide(selectionFrame)
+	end
+	placeRally(nil, nil)
 end
 
 function BuildingView.update(dt: number)
@@ -375,6 +411,8 @@ function BuildingView.update(dt: number)
 	end
 	local now = os.clock()
 	local seen = {}
+	local framed = false
+	local rallied = false
 	for _, b in state.buildings do
 		seen[b.id] = true
 		local visual = visuals[b.id] or createVisual(b)
@@ -404,8 +442,27 @@ function BuildingView.update(dt: number)
 		visual.icon.Text = if b.built
 			then RulesConfig.buildings[b.btype].icon
 			else "🔨" .. math.floor(progress * 100) .. "%"
-		visual.outline.Visible = selectedId == b.id
-		visual.outline.Color3 = if b.seat == MatchStore.mySeat() then Color3.new(1, 1, 1) else Ui.colors.bad
+		if selectedId == b.id then
+			-- the selection frame is painted over the grass, a little outside the footprint
+			selectionFrame = selectionFrame or GroundMarks.square(Color3.new(1, 1, 1), 0.1, 2)
+			GroundMarks.setColor(
+				selectionFrame,
+				if b.seat == MatchStore.mySeat() then Color3.new(1, 1, 1) else Ui.colors.bad
+			)
+			GroundMarks.placeSquare(selectionFrame, visual.x, visual.z, visual.span + 1.6, 0.45)
+			framed = true
+			local trains = RulesConfig.buildings[b.btype].trains
+			if b.seat == MatchStore.mySeat() and #trains > 0 and b.btype ~= "TownHall" and b.built then
+				rallied = true
+				placeRally(b.rallyX, b.rallyZ, visual.color)
+			end
+		end
+	end
+	if selectionFrame and not framed then
+		GroundMarks.hide(selectionFrame)
+	end
+	if not rallied then
+		placeRally(nil, nil)
 	end
 	for id, visual in visuals do
 		if not seen[id] then

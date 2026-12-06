@@ -624,6 +624,91 @@ test("orders: stop holds the spot; standing squads strike back, marching squads 
 	truthy(guard.x < -25, "the guard got away, x = " .. math.floor(guard.x))
 end)
 
+test("rally: trained squads walk to the rally point; only the owner of a trainer sets it", function()
+	local sim = newSim(12)
+	local seat = sim.seats[1]
+	local barracks = buildNear(sim, 1, "Barracks")
+	local house = buildNear(sim, 1, "House")
+	seat.gold, seat.wood = 1000, 1000
+	local bad, badErr = MatchSim.setRally(sim, 2, barracks.id, 0, 0)
+	eq(bad, false)
+	eq(badErr, "notOwner")
+	local noTrain, noTrainErr = MatchSim.setRally(sim, 1, house.id, 0, 0)
+	eq(noTrain, false)
+	eq(noTrainErr, "badTarget", "a house trains nothing")
+	local hall = townHall(sim, 1)
+	local fx, fz = MapConfig.forwardOfSeat(1)
+	local ccx, ccz = MapConfig.cellOf(hall.x + fx * 60 - fz * 20, hall.z + fz * 60 + fx * 20)
+	local wx, wz = Grid.nearestWalkable(sim.world, ccx, ccz, 12)
+	truthy(wx and wz, "open ground for the rally")
+	local tx, tz = MapConfig.cellCenter(wx :: number, wz :: number)
+	truthy(MatchSim.setRally(sim, 1, barracks.id, tx, tz), "rally set")
+	eq(barracks.rallyX, tx)
+	local before: { [number]: boolean } = {}
+	for _, u in unitsOf(sim, 1) do
+		before[u.id] = true
+	end
+	truthy(MatchSim.train(sim, 1, barracks.id, "Guard", rid()), "queued")
+	stepN(sim, RulesConfig.units.Guard.trainTicks + 300)
+	local fresh = nil
+	for _, u in unitsOf(sim, 1) do
+		if not before[u.id] then
+			fresh = u
+		end
+	end
+	truthy(fresh, "a guard came out")
+	if fresh then
+		local d = math.sqrt((fresh.x - tx) ^ 2 + (fresh.z - tz) ^ 2)
+		truthy(d < 12, "the new guard stands at the rally point, distance " .. math.floor(d))
+	end
+	local state = NetCodec.decode(NetCodec.encode(MatchSim.toNetState(sim)))
+	for _, b in state.buildings do
+		if b.id == barracks.id then
+			truthy(math.abs(b.rallyX - tx) < 0.2 and math.abs(b.rallyZ - tz) < 0.2, "rally point goes over the net")
+		end
+	end
+end)
+
+test("veterans: kills earn stars, stars add damage and armor", function()
+	local sim = newSim(13)
+	local guard = unitsOf(sim, 1)[1]
+	local enemy = unitsOf(sim, 2)[1]
+	guard.x, guard.z, guard.path, guard.arrived, guard.mode = 0, 0, {}, true, "Hold"
+	guard.goalX, guard.goalZ = 0, 0
+	guard.hp = guard.maxHp * 50
+	local need = RulesConfig.veterancy.killsForRank
+	local promoted = 0
+	for k = 1, need[2] do
+		enemy.x, enemy.z, enemy.path, enemy.arrived, enemy.mode = 6, 0, {}, true, "Hold"
+		enemy.goalX, enemy.goalZ = 6, 0
+		enemy.hp, enemy.alive = 1, true
+		if not sim.unitById[enemy.id] then
+			sim.unitById[enemy.id] = enemy
+			table.insert(sim.units, enemy)
+		end
+		for _ = 1, 40 do
+			MatchSim.step(sim)
+			for _, event in MatchSim.drainEvents(sim) do
+				if event.kind == "rankUp" and event.a == guard.id then
+					promoted += 1
+				end
+			end
+			if not sim.unitById[enemy.id] then
+				break
+			end
+		end
+		eq(guard.kills, k, "kill " .. k .. " counted")
+	end
+	eq(guard.rank, 2, "two stars")
+	eq(promoted, 2, "promoted twice")
+	local state = NetCodec.decode(NetCodec.encode(MatchSim.toNetState(sim)))
+	for _, s in state.squads do
+		if s.id == guard.id then
+			eq(s.rank, 2, "rank goes over the net")
+		end
+	end
+end)
+
 -- Ranking and network ------------------------------------------------------------------------------
 
 test("ranking: survivors first, the eliminated by survival time", function()

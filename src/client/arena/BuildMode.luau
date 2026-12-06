@@ -2,7 +2,8 @@
 -- Placing a building. A ghost footprint follows the mouse (PC) or jumps to the tapped
 -- point (phone) and is green when the spot is valid, red with the reason when not. It
 -- uses the same Shared/Sim/Placement check as the server. Build zones of my buildings
--- are drawn as faint circles while the mode is on.
+-- are drawn as faint circles while the mode is on. Footprint and zones are GroundMarks,
+-- drawn over the terrain's grass.
 --   PC: click places (walls stay in the mode for the next segment), Esc / RMB cancels.
 --   Phone: tap moves the ghost, the HUD shows "Place" and "Cancel".
 
@@ -20,6 +21,7 @@ local Signal = require(Common:WaitForChild("Signal"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
+local GroundMarks = require(script.Parent.GroundMarks)
 
 local BuildMode = {}
 
@@ -32,14 +34,15 @@ BuildMode.hasSpot = false
 BuildMode.changed = Signal.new() -- (btype?)
 
 local HIDDEN = CFrame.new(0, -500, 0)
-local FLAT = CFrame.Angles(0, 0, math.rad(90))
 local GOOD = Color3.fromRGB(110, 230, 120)
 local BAD = Color3.fromRGB(240, 80, 70)
 
 local folder: Folder
 local ghost: Part
-local outline: SelectionBox
-local zoneDiscs: { Part } = {}
+local footprint: BoxHandleAdornment -- drawn over the grass: the exact cells
+local frame -- its square outline
+-- Build zones: a faint fill and a bright edge per building (drawn over the grass).
+local zones: { { fill: CylinderHandleAdornment, edge: CylinderHandleAdornment } } = {}
 local placing = false
 
 -- Ground point under a viewport position (GetMouseLocation coordinates).
@@ -160,20 +163,16 @@ function BuildMode.tap(point: Vector3)
 	end
 end
 
-local function disc(): Part
-	local p = Instance.new("Part")
-	p.Anchored = true
-	p.CanCollide = false
-	p.CanQuery = false
-	p.CanTouch = false
-	p.CastShadow = false
-	p.Shape = Enum.PartType.Cylinder
-	p.Material = Enum.Material.Neon
-	p.Transparency = 0.85
-	p.Color = GOOD
-	p.CFrame = HIDDEN
-	p.Parent = folder
-	return p
+local function zoneMarks(i: number)
+	local z = zones[i]
+	if not z then
+		z = {
+			fill = GroundMarks.ring(GOOD, 0.88, 0),
+			edge = GroundMarks.ring(GOOD, 0.2, 1),
+		}
+		zones[i] = z
+	end
+	return z
 end
 
 function BuildMode.update()
@@ -184,9 +183,11 @@ function BuildMode.update()
 	end
 	if not btype then
 		ghost.CFrame = HIDDEN
-		outline.Visible = false
-		for _, d in zoneDiscs do
-			d.CFrame = HIDDEN
+		footprint.Visible = false
+		GroundMarks.hide(frame)
+		for _, z in zones do
+			z.fill.Visible = false
+			z.edge.Visible = false
 		end
 		return
 	end
@@ -205,14 +206,21 @@ function BuildMode.update()
 		local size = RulesConfig.buildings[btype].size
 		local span = size * MapConfig.cellSize
 		local x, z = MapConfig.rectCenter(BuildMode.cx, BuildMode.cz, size)
-		ghost.Size = Vector3.new(span, 1.2, span)
-		ghost.CFrame = CFrame.new(x, 0.6, z)
-		ghost.Color = if BuildMode.valid then GOOD else BAD
-		outline.Color3 = ghost.Color
-		outline.Visible = true
+		local color = if BuildMode.valid then GOOD else BAD
+		-- a translucent block standing above the grass, and the footprint painted on top
+		ghost.Size = Vector3.new(span, 2.4, span)
+		ghost.CFrame = CFrame.new(x, 1.2, z)
+		ghost.Color = color
+		footprint.Size = Vector3.new(span, 0.1, span)
+		footprint.CFrame = GroundMarks.at(x, z)
+		footprint.Color3 = color
+		footprint.Visible = true
+		GroundMarks.setColor(frame, color)
+		GroundMarks.placeSquare(frame, x, z, span, 0.5)
 	else
 		ghost.CFrame = HIDDEN
-		outline.Visible = false
+		footprint.Visible = false
+		GroundMarks.hide(frame)
 	end
 	-- Build zones (a storehouse may also stand outside them, away from enemies).
 	local n = 0
@@ -221,20 +229,17 @@ function BuildMode.update()
 			local zone = RulesConfig.buildings[b.btype].zone
 			if b.built and zone > 0 then
 				n += 1
-				local d = zoneDiscs[n]
-				if not d then
-					d = disc()
-					zoneDiscs[n] = d
-				end
+				local marks = zoneMarks(n)
 				local x, z = MatchStore.buildingCenter(b)
 				local r = zone + RulesConfig.buildings[b.btype].size * MapConfig.cellSize / 2
-				d.Size = Vector3.new(0.1, r * 2, r * 2)
-				d.CFrame = CFrame.new(x, 0.08, z) * FLAT
+				GroundMarks.placeRing(marks.fill, x, z, r)
+				GroundMarks.placeRing(marks.edge, x, z, r, 0.7)
 			end
 		end
 	end
-	for i = n + 1, #zoneDiscs do
-		zoneDiscs[i].CFrame = HIDDEN
+	for i = n + 1, #zones do
+		zones[i].fill.Visible = false
+		zones[i].edge.Visible = false
 	end
 end
 
@@ -250,15 +255,11 @@ function BuildMode.start()
 	ghost.CanTouch = false
 	ghost.CastShadow = false
 	ghost.Material = Enum.Material.Neon
-	ghost.Transparency = 0.55
+	ghost.Transparency = 0.7
 	ghost.CFrame = HIDDEN
 	ghost.Parent = folder
-	outline = Instance.new("SelectionBox")
-	outline.Adornee = ghost
-	outline.LineThickness = 0.2
-	outline.SurfaceTransparency = 1
-	outline.Visible = false
-	outline.Parent = folder
+	footprint = GroundMarks.box(GOOD, 0.45, 2)
+	frame = GroundMarks.square(GOOD, 0.05, 3)
 end
 
 return BuildMode

@@ -94,6 +94,8 @@ export type Unit = {
 	spawnTick: number,
 	lastHitBy: number?, -- who hurt this squad last (strikes back at an attacker it cannot see)
 	lastHitTick: number,
+	kills: number, -- enemy squads, heroes and workers it finished
+	rank: number, -- veterancy: 0, 1 or 2 stars
 }
 
 export type Worker = {
@@ -242,7 +244,7 @@ export type SimEvent = {
 	-- "attack" | "hitBuilding" | "death" | "workerDeath" | "spawn" | "worker" | "capture" | "centerOpen"
 	-- | "payout" | "lastMinute" | "placed" | "built" | "razed" | "research" | "trees" | "mineEmpty"
 	-- | "eliminated" | "heroDeath" | "heroRespawn" | "cargoWarning" | "cargoSpawn" | "cargoPickup" | "cargoDrop" | "cargoDelivered"
-	-- | "cargoExpired" | "finished"
+	-- | "cargoExpired" | "finished" | "rankUp" (a: squad, amount: new rank)
 	kind: string,
 	a: number?,
 	b: number?,
@@ -308,6 +310,7 @@ export type NetSquad = {
 	mode: SquadMode,
 	target: string?,
 	moving: boolean,
+	rank: number, -- veterancy stars
 }
 
 export type NetWorker = {
@@ -338,6 +341,8 @@ export type NetBuilding = {
 	queueLength: number,
 	research: ResearchId?,
 	researchProgress: number,
+	rallyX: number, -- where trained squads go
+	rallyZ: number,
 }
 
 export type NetBeacon = {

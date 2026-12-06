@@ -193,6 +193,9 @@ local function backend(name: string, payload)
 	elseif name == C2S.CancelTrain then
 		local ok, err = MatchSim.cancelTrain(sim, MY_SEAT, payload.buildingId)
 		return { ok = ok, err = err }
+	elseif name == C2S.SetRally then
+		local ok, err = MatchSim.setRally(sim, MY_SEAT, payload.buildingId, payload.x, payload.z)
+		return { ok = ok, err = err }
 	elseif name == C2S.Research then
 		local ok, err = MatchSim.research(sim, MY_SEAT, payload.buildingId, payload.research, payload.requestId)
 		return { ok = ok, err = err }

@@ -37,9 +37,9 @@ local function frac(v: number): number
 	return math.clamp(math.floor(v * 255 + 0.5), 0, 255)
 end
 
-local SQUAD = 18
+local SQUAD = 19
 local WORKER = 15
-local BUILDING = 19
+local BUILDING = 23
 
 local function encodeTarget(target: string?): (number, number)
 	if target == nil then
@@ -90,6 +90,7 @@ function NetCodec.encode(state: Types.NetState): { [string]: any }
 		buffer.writei8(squads, o + 15, dir(s.fz))
 		buffer.writeu8(squads, o + 16, indexOf(MODES, s.mode) + (if s.moving then 128 else 0))
 		buffer.writeu8(squads, o + 17, code)
+		buffer.writeu8(squads, o + 18, math.clamp(s.rank or 0, 0, 255))
 		if code == 10 then
 			-- Attacked building ids go to a side list, in squad order.
 			table.insert(targets, bid)
@@ -126,6 +127,8 @@ function NetCodec.encode(state: Types.NetState): { [string]: any }
 		buffer.writeu8(buildings, o + 16, b.queueLength)
 		buffer.writeu8(buildings, o + 17, indexOf(RESEARCH, b.research))
 		buffer.writeu8(buildings, o + 18, frac(b.researchProgress))
+		buffer.writei16(buildings, o + 19, pos(b.rallyX))
+		buffer.writei16(buildings, o + 21, pos(b.rallyZ))
 	end
 	return {
 		matchId = state.matchId,
@@ -169,6 +172,7 @@ function NetCodec.decode(packed: { [string]: any }): Types.NetState
 			mode = MODES[modeByte % 128] :: any,
 			target = decodeTarget(code, bid),
 			moving = modeByte >= 128,
+			rank = buffer.readu8(sq, o + 18),
 		})
 	end
 	local workers: { Types.NetWorker } = {}
@@ -209,6 +213,8 @@ function NetCodec.decode(packed: { [string]: any }): Types.NetState
 			queueLength = buffer.readu8(bd, o + 16),
 			research = if research > 0 then RESEARCH[research] :: any else nil,
 			researchProgress = buffer.readu8(bd, o + 18) / 255,
+			rallyX = buffer.readi16(bd, o + 19) / 10,
+			rallyZ = buffer.readi16(bd, o + 21) / 10,
 		})
 	end
 	return {

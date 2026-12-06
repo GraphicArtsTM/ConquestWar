@@ -309,6 +309,8 @@ local function spawnUnit(sim: Sim, seat: Seat, unitType: UnitType, x: number, z:
 		spawnTick = sim.tick,
 		lastHitBy = nil,
 		lastHitTick = -math.huge,
+		kills = 0,
+		rank = 0,
 	}
 	table.insert(sim.units, u)
 	sim.unitById[u.id] = u
@@ -820,6 +822,34 @@ function MatchSim.cancelTrain(sim: Sim, seatId: number, buildingId: number): (bo
 	seat.gold = math.min(RulesConfig.maxResource, seat.gold + math.floor(gold * RulesConfig.refundShare))
 	seat.wood = math.min(RulesConfig.maxResource, seat.wood + math.floor(wood * RulesConfig.refundShare))
 	MatchSim.updatePopulation(sim)
+	return true, nil
+end
+
+-- Rally point of a building that trains: new squads walk there.
+function MatchSim.setRally(sim: Sim, seatId: number, buildingId: number, x: number, z: number): (boolean, string?)
+	local seat, err = commandSeat(sim, seatId)
+	if not seat then
+		return false, err
+	end
+	local b = sim.buildingById[buildingId]
+	if not b or b.seat ~= seatId then
+		return false, "notOwner"
+	end
+	local trains = RulesConfig.buildings[b.btype].trains
+	if not trains or #trains == 0 then
+		return false, "badTarget"
+	end
+	if
+		type(x) ~= "number"
+		or type(z) ~= "number"
+		or x ~= x
+		or z ~= z
+		or math.abs(x) > MapConfig.halfSize
+		or math.abs(z) > MapConfig.halfSize
+	then
+		return false, "badTarget"
+	end
+	b.rallyX, b.rallyZ = clampToArena(x, z)
 	return true, nil
 end
 
@@ -1686,6 +1716,26 @@ local function heroHitDamage(sim: Sim, seat: Seat, targetId: number): number
 	return base * RulesConfig.hero.vsBuildings
 end
 
+-- A squad that finished an enemy: count it, and promote it at the kill thresholds.
+local function creditKill(sim: Sim, attackerId: number)
+	local u = sim.unitById[attackerId]
+	if not u or u.hp <= 0 then
+		return
+	end
+	u.kills += 1
+	local thresholds = RulesConfig.veterancy.killsForRank
+	local rank = 0
+	for i, need in thresholds do
+		if u.kills >= need then
+			rank = i
+		end
+	end
+	if rank > u.rank then
+		u.rank = rank
+		emit(sim, { kind = "rankUp", a = u.id, seat = u.seat, amount = rank, tick = sim.tick })
+	end
+end
+
 local function stepCombat(sim: Sim)
 	local hits: { Hit } = {}
 	for _, u in sim.units do
@@ -1696,6 +1746,7 @@ local function stepCombat(sim: Sim)
 			if d and d <= stats.range then
 				local damage =
 					damageAgainst(sim, sim.seats[u.seat], stats.damage, targetId, stats.vsBuildings, stats.counters)
+				damage *= 1 + u.rank * RulesConfig.veterancy.damagePerRank
 				table.insert(hits, { attacker = u.id, target = targetId, damage = damage })
 				u.cooldown = RulesConfig.attackCooldownTicks
 			end
@@ -1778,6 +1829,7 @@ local function stepCombat(sim: Sim)
 		local kind = "attack"
 		local o = sim.unitById[hit.target]
 		if o then
+			hit.damage *= 1 - o.rank * RulesConfig.veterancy.armorPerRank
 			o.hp = math.max(0, o.hp - hit.damage)
 			if sim.owner[hit.attacker] ~= o.seat then
 				o.lastHitBy = hit.attacker
@@ -1841,6 +1893,7 @@ local function stepCombat(sim: Sim)
 					local killer = sim.owner[hit.attacker]
 					if killer and killer ~= u.seat then
 						sim.seats[killer].stats.kills += 1
+						creditKill(sim, hit.attacker)
 						break
 					end
 				end
@@ -1855,6 +1908,12 @@ local function stepCombat(sim: Sim)
 	for _, w in sim.workers do
 		if w.hp <= 0 then
 			releaseWork(sim, w)
+			for _, hit in hits do
+				if hit.target == w.id and sim.owner[hit.attacker] ~= w.seat then
+					creditKill(sim, hit.attacker)
+					break
+				end
+			end
 			w.alive = false
 			sim.workerById[w.id] = nil
 			emit(sim, { kind = "workerDeath", a = w.id, seat = w.seat, tick = sim.tick })
@@ -1873,6 +1932,7 @@ local function stepCombat(sim: Sim)
 				if hit.target == h.id then
 					local killer = sim.owner[hit.attacker]
 					if killer and killer ~= seat.seatId then
+						creditKill(sim, hit.attacker)
 						local ks = sim.seats[killer]
 						ks.stats.kills += 1
 						ks.gold = math.min(RulesConfig.maxResource, ks.gold + RulesConfig.hero.bountyGold)
@@ -2309,6 +2369,7 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			mode = u.mode,
 			target = if u.targetTag == "B" and u.attackBuilding then "B" .. u.attackBuilding else u.targetTag,
 			moving = u.moving,
+			rank = u.rank,
 		})
 	end
 	local workers: { Types.NetWorker } = {}
@@ -2344,6 +2405,8 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			queueLength = #b.queue,
 			research = b.research,
 			researchProgress = if b.research then 1 - b.researchLeft / math.max(1, b.researchTotal) else 0,
+			rallyX = b.rallyX,
+			rallyZ = b.rallyZ,
 		})
 	end
 	local beacons: { Types.NetBeacon } = {}

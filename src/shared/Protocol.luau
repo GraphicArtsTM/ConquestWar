@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 3
+Protocol.version = 4
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -19,6 +19,7 @@ Protocol.C2S = {
 	Build = "Build", -- { matchId, requestId, btype, cx, cz }
 	Train = "Train", -- { matchId, requestId, buildingId, kind }
 	CancelTrain = "CancelTrain", -- { matchId, requestId, buildingId }
+	SetRally = "SetRally", -- { matchId, requestId, buildingId, x, z }
 	Research = "Research", -- { matchId, requestId, buildingId, research }
 	SetGoldWorkers = "SetGoldWorkers", -- { matchId, requestId, count }
 	LeaveMatch = "LeaveMatch", -- { matchId, confirmed = true }

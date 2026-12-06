@@ -12,7 +12,8 @@
 --   PC: 1 all, 2-5 a unit type (pressing again deselects, several types combine), F follow,
 --       X stop, R return, B build, H town hall, M map, Space back to the commander,
 --       Esc cancel (placement, then an open panel, then the selection), LMB on the world,
---       Shift+LMB on a squad to add it, RMB drag to look around.
+--       LMB drag: a selection box (Shift adds), Shift+LMB on a squad to add it,
+--       RMB click: clear the selection (or cancel the placement), RMB drag to look around.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -32,8 +33,12 @@ local MapPanel = require(script.Parent.MapPanel)
 local BuildMode = require(script.Parent.BuildMode)
 local Hud = require(script.Parent.Hud)
 
+local Common = script.Parent.Parent:WaitForChild("Common")
+local Ui = require(Common:WaitForChild("Ui"))
+
 local InputController = {}
 
+local BOX_MIN = 8 -- pixels the mouse must move before a click becomes a selection box
 local TAP_SLACK = 2 -- studs around a ring or footprint that still count as a hit
 local CARGO_TAP_RADIUS = 9
 local SQUAD_TAP_RADIUS = 5
@@ -99,6 +104,10 @@ function InputController.tapPoint(point: Vector3)
 		return
 	end
 	local x, z = point.X, point.Z
+	if Controller.rallyPick then
+		Controller.setRally(Controller.rallyPick, x, z)
+		return
+	end
 	local mine = MatchStore.mySeat()
 	local building = buildingAt(x, z)
 	if building then
@@ -149,6 +158,76 @@ end
 
 local function inMatch(): boolean
 	return Controller.canCommand()
+end
+
+-- Selection box (PC): LMB pressed on the world, dragged, released.
+local boxStart: Vector2? = nil
+local boxFrame: Frame? = nil
+
+local function shiftDown(): boolean
+	return UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+end
+
+local function ensureBox(): Frame
+	if boxFrame and boxFrame.Parent then
+		return boxFrame
+	end
+	-- same space as mouse InputObject positions: below the top bar, no extra safe insets
+	local gui = Ui.make("ScreenGui", {
+		Name = "FB_SelectBox",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = false,
+		ScreenInsets = Enum.ScreenInsets.None,
+		DisplayOrder = 4,
+		Parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
+	}) :: ScreenGui
+	local frame = Ui.make("Frame", {
+		Name = "Box",
+		BackgroundColor3 = Color3.fromRGB(120, 200, 255),
+		BackgroundTransparency = 0.85,
+		BorderSizePixel = 0,
+		Visible = false,
+		Parent = gui,
+	}) :: Frame
+	Ui.stroke(Color3.fromRGB(170, 225, 255), 1.5, 0).Parent = frame
+	boxFrame = frame
+	return frame
+end
+
+local function boxRect(a: Vector2, b: Vector2): (Vector2, Vector2)
+	return Vector2.new(math.min(a.X, b.X), math.min(a.Y, b.Y)), Vector2.new(math.max(a.X, b.X), math.max(a.Y, b.Y))
+end
+
+-- My squads whose figures stand inside the screen rectangle.
+local function squadsInBox(lo: Vector2, hi: Vector2): { number }
+	local camera = Workspace.CurrentCamera
+	local ids = {}
+	for _, squad in MatchStore.mySquads() do
+		local x, z = MatchStore.squadPose(squad.id)
+		x, z = x or squad.x, z or squad.z
+		local p, onScreen = camera:WorldToScreenPoint(Vector3.new(x, 1.5, z))
+		if onScreen and p.X >= lo.X - 6 and p.X <= hi.X + 6 and p.Y >= lo.Y - 6 and p.Y <= hi.Y + 6 then
+			table.insert(ids, squad.id)
+		end
+	end
+	return ids
+end
+
+local function endBox(pos: Vector2)
+	local start = boxStart
+	boxStart = nil
+	if boxFrame then
+		boxFrame.Visible = false
+	end
+	if not start or not inMatch() then
+		return
+	end
+	if (pos - start).Magnitude < BOX_MIN then
+		tapAt(start) -- a plain click
+		return
+	end
+	local lo, hi = boxRect(start, pos)
+	Controller.selectIds(squadsInBox(lo, hi), shiftDown())
 end
 
 local TYPE_KEYS = {
@@ -218,6 +297,8 @@ function InputController.start()
 			elseif key == Enum.KeyCode.Escape then
 				if BuildMode.isActive() then
 					BuildMode.cancel()
+				elseif Controller.rallyPick then
+					Controller.cancelRally()
 				elseif Controller.selectedBuildingId or Hud.panelsOpen() then
 					Controller.selectBuilding(nil)
 					Hud.closePanels()
@@ -229,19 +310,51 @@ function InputController.start()
 			if not inMatch() or MapPanel.isOpen() then
 				return
 			end
-			tapAt(Vector2.new(input.Position.X, input.Position.Y))
+			local pos = Vector2.new(input.Position.X, input.Position.Y)
+			if BuildMode.isActive() then
+				tapAt(pos) -- placing: click at once
+			else
+				boxStart = pos -- a click or the start of a selection box: decided on release
+			end
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		local start = boxStart
+		if not start or input.UserInputType ~= Enum.UserInputType.MouseMovement then
+			return
+		end
+		local pos = Vector2.new(input.Position.X, input.Position.Y)
+		if (pos - start).Magnitude >= BOX_MIN then
+			local frame = ensureBox()
+			local lo, hi = boxRect(start, pos)
+			frame.Position = UDim2.fromOffset(lo.X, lo.Y)
+			frame.Size = UDim2.fromOffset(hi.X - lo.X, hi.Y - lo.Y)
+			frame.Visible = true
 		end
 	end)
 
 	UserInputService.InputEnded:Connect(function(input, processed)
-		-- A right click without a drag cancels the placement.
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			if boxStart then
+				endBox(Vector2.new(input.Position.X, input.Position.Y))
+			end
+			return
+		end
+		-- A right click without a drag cancels the placement, otherwise clears the selection.
 		if
 			not processed
 			and input.UserInputType == Enum.UserInputType.MouseButton2
-			and BuildMode.isActive()
 			and not CameraController.wasDragging()
+			and inMatch()
 		then
-			BuildMode.cancel()
+			if BuildMode.isActive() then
+				BuildMode.cancel()
+			elseif Controller.rallyPick then
+				Controller.cancelRally()
+			else
+				Controller.clearSelection()
+			end
 		end
 	end)
 

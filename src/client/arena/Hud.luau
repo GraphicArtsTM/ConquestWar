@@ -671,6 +671,18 @@ local function buildBuildingButtons(b)
 			return rs.icon .. " " .. Lang.t("research." .. rid), sub, reason ~= nil
 		end)
 	end
+	-- Rally point: the next tap on the ground sets where new squads gather.
+	if #stats.trains > 0 and b.btype ~= "TownHall" then
+		order += 1
+		addPanelButton(order, function()
+			Controller.beginRally(b.id)
+		end, function()
+			local picking = Controller.rallyPick == b.id
+			return "🚩 " .. Lang.t("rally.button"),
+				if picking then Lang.t("rally.picking") else Lang.t("rally.sub"),
+				false
+		end)
+	end
 	-- Cancel the last queued item (refund).
 	if #stats.trains > 0 then
 		order += 1
@@ -869,6 +881,10 @@ function Hud.onEvents(events)
 			if event.seat == mine then
 				Hud.toast(Lang.t("toast.lost", Lang.t("building." .. event.text)), "error")
 			end
+		elseif kind == "rankUp" and event.seat == mine then
+			local squad = MatchStore.squad(event.a)
+			local icon = if squad then RulesConfig.units[squad.unitType].icon else "⚔"
+			Hud.toast(Lang.t("toast.rankUp", icon, string.rep("★", event.amount or 1)), "good")
 		elseif kind == "research" and event.seat == mine and event.text then
 			Hud.toast(Lang.t("toast.research", Lang.t("research." .. event.text)), "good")
 		elseif kind == "eliminated" then

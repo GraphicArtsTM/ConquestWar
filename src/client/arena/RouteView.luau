@@ -1,14 +1,15 @@
 --!nonstrict
 -- Shows the planned route of squads after the server accepts an order: a row of
--- chevrons that run towards the target, then fade.
+-- chevrons that run towards the target, then fade. The chevrons are GroundMarks (drawn over
+-- the terrain's grass), and the goal gets a ring that shrinks onto it.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Grid = require(Shared:WaitForChild("Sim"):WaitForChild("Grid"))
 
 local MatchStore = require(script.Parent.MatchStore)
+local GroundMarks = require(script.Parent.GroundMarks)
 
 local RouteView = {}
 
@@ -25,45 +26,44 @@ type Route = {
 	points: { Vector3 },
 	lengths: { number }, -- cumulative
 	total: number,
-	arms: { BasePart },
+	arms: { BoxHandleAdornment },
+	goal: CylinderHandleAdornment,
 	born: number,
 }
 
-local folder: Folder
 local routes: { Route } = {}
-local pool: { BasePart } = {}
+local pool: { BoxHandleAdornment } = {}
+local ringPool: { CylinderHandleAdornment } = {}
 
-local function arm(color: Color3): BasePart
-	local part = table.remove(pool)
-	if not part then
-		part = Instance.new("Part")
-		part.Anchored = true
-		part.CanCollide = false
-		part.CanQuery = false
-		part.CanTouch = false
-		part.CastShadow = false
-		part.Material = Enum.Material.Neon
-		part.Size = Vector3.new(0.38, 0.12, ARM)
-		part.Parent = folder
+local function arm(color: Color3): BoxHandleAdornment
+	local a = table.remove(pool)
+	if not a then
+		a = GroundMarks.box(color, 0.15, 4)
+		a.Size = Vector3.new(0.45, 0.1, ARM)
 	end
-	part.Color = color
-	part.Transparency = 0.15
-	return part
+	a.Color3 = color
+	a.Transparency = 0.15
+	a.Visible = true
+	return a
+end
+
+local function goalRing(color: Color3): CylinderHandleAdornment
+	local r = table.remove(ringPool) or GroundMarks.ring(color, 0.2, 4)
+	r.Color3 = color
+	return r
 end
 
 local function release(route: Route)
-	for _, part in route.arms do
-		part.CFrame = CFrame.new(0, -500, 0)
-		table.insert(pool, part)
+	for _, a in route.arms do
+		a.Visible = false
+		table.insert(pool, a)
 	end
 	route.arms = {}
+	route.goal.Visible = false
+	table.insert(ringPool, route.goal)
 end
 
-function RouteView.start()
-	folder = Instance.new("Folder")
-	folder.Name = "FB_Routes"
-	folder.Parent = Workspace
-end
+function RouteView.start() end
 
 local function draw(points: { Vector3 }, color: Color3)
 	local lengths = { 0 }
@@ -80,7 +80,10 @@ local function draw(points: { Vector3 }, color: Color3)
 	for _ = 1, count * 2 do
 		table.insert(arms, arm(color))
 	end
-	table.insert(routes, { points = points, lengths = lengths, total = total, arms = arms, born = os.clock() })
+	table.insert(
+		routes,
+		{ points = points, lengths = lengths, total = total, arms = arms, goal = goalRing(color), born = os.clock() }
+	)
 end
 
 -- Route from a unit position to a point: the same grid path search as the server
@@ -124,7 +127,6 @@ end
 
 function RouteView.update()
 	local now = os.clock()
-	local parts, cframes = {}, {}
 	for i = #routes, 1, -1 do
 		local route = routes[i]
 		local age = now - route.born
@@ -134,6 +136,10 @@ function RouteView.update()
 		else
 			local transparency = if age > LIFETIME - FADE then 0.15 + 0.85 * (age - (LIFETIME - FADE)) / FADE else 0.15
 			local offset = (age * SPEED) % SPACING
+			local last = route.points[#route.points]
+			local shrink = math.max(0, 1 - age / 0.6)
+			GroundMarks.placeRing(route.goal, last.X, last.Z, 2.2 + shrink * 5, 0.5)
+			route.goal.Transparency = transparency
 			local count = #route.arms // 2
 			for c = 1, count do
 				local s = (c - 1) * SPACING + offset + 1
@@ -141,17 +147,12 @@ function RouteView.update()
 				local tip = CFrame.lookAt(pos, pos + dir)
 				local left, right = route.arms[c * 2 - 1], route.arms[c * 2]
 				-- A ">" pointing along the route: two arms extending backwards from the tip.
-				table.insert(parts, left)
-				table.insert(cframes, tip * CFrame.Angles(0, ARM_ANGLE, 0) * CFrame.new(0, 0, ARM / 2))
-				table.insert(parts, right)
-				table.insert(cframes, tip * CFrame.Angles(0, -ARM_ANGLE, 0) * CFrame.new(0, 0, ARM / 2))
+				left.CFrame = tip * CFrame.Angles(0, ARM_ANGLE, 0) * CFrame.new(0, 0, ARM / 2)
+				right.CFrame = tip * CFrame.Angles(0, -ARM_ANGLE, 0) * CFrame.new(0, 0, ARM / 2)
 				left.Transparency = transparency
 				right.Transparency = transparency
 			end
 		end
-	end
-	if #parts > 0 then
-		Workspace:BulkMoveTo(parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
 	end
 end
 

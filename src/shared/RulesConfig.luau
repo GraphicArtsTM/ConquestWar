@@ -136,6 +136,13 @@ RulesConfig.acquireRadius = 22 -- engage enemies this close (ranged: range + 8)
 RulesConfig.leashRadius = 45 -- holding squads do not chase further than this
 RulesConfig.retaliateTicks = 30 -- a squad remembers who hurt it for this long (3 s) ...
 RulesConfig.retaliateRadius = 48 -- ... and strikes back if the attacker is this close
+-- Veteran squads: kills (enemy squads, heroes, workers) earn stars; each star adds damage and
+-- takes some off the damage the squad receives.
+RulesConfig.veterancy = {
+	killsForRank = { 3, 8 }, -- ★ after 3 kills, ★★ after 8
+	damagePerRank = 0.15,
+	armorPerRank = 0.12,
+}
 RulesConfig.repathTicks = 10
 RulesConfig.foundationHpShare = 0.15 -- a fresh foundation starts with this share of hp
 
