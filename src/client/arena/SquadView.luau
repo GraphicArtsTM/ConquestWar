@@ -1,9 +1,16 @@
 --!nonstrict
--- Draws every squad as a formation of simple figures (5 for guards and rangers, 3 for
--- riders, one ram). One server squad = one formation; lost health removes figures, which
--- only shows the health share. Figures are pooled, anchored and moved with BulkMoveTo.
--- Silhouettes: guards carry wide shields, rangers a tall bow, riders sit on a mount, the
--- ram is a roofed wooden cart with a log. Projectiles are drawn by Fx.
+-- Draws every squad as a group of figures (5 swordsmen or archers, 3 lancers, one ram).
+-- The server fights squad against squad; this view stages the battle:
+--   * on the march and at rest the figures keep formation;
+--   * when two squads clash, the melee figures break ranks: every swordsman picks a foe
+--     and duels it, lancers charge through the enemy, wheel around and charge again,
+--     archers loose their own arrows at their own targets; each figure strikes on its own
+--     rhythm; a figure that is hit staggers;
+--   * lost health topples figures where they stand (they fall back, lie, sink);
+--   * when the fight is over the survivors run back to their places in the formation.
+-- Figures are rigged: limbs swing about joints (legs, sword arm, shield, bow string,
+-- lance, horse legs, the ram's log). Parts are pooled, anchored and moved with BulkMoveTo.
+-- Sparks, dust and arrows go through hooks that Fx installs.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -19,6 +26,12 @@ local MatchStore = require(script.Parent.MatchStore)
 
 local SquadView = {}
 
+-- Set by Fx (which knows every view): world position of any entity id, and effects.
+SquadView.positionOf = nil :: ((number) -> Vector3?)?
+SquadView.onArrow = nil :: ((Vector3, Vector3) -> ())?
+SquadView.onSpark = nil :: ((Vector3) -> ())?
+SquadView.onDust = nil :: ((Vector3, number) -> ())?
+
 local HIDDEN = CFrame.new(0, -500, 0)
 local SKIN = Color3.fromRGB(232, 196, 156)
 local DARK = Color3.fromRGB(60, 58, 64)
@@ -26,12 +39,21 @@ local WOOD = Color3.fromRGB(116, 82, 52)
 local MOUNT = Color3.fromRGB(126, 92, 62)
 local METAL = Color3.fromRGB(170, 172, 178)
 
--- Formation offsets in squad space; the squad faces -Z.
-local LUNGE_TIME = 0.26
--- How far a figure moves forward on an attack: riders charge, guards bash with the
--- shield, rangers recoil after the shot.
-local LUNGE = { Guard = 1.0, Ranger = -0.35, Rider = 1.8, Ram = 1.4 }
+local LUNGE_TIME = 0.3 -- the ram's log swing
 local SPAWN_TIME = 0.5
+
+-- Battle choreography (client only: the server fights squad against squad).
+local MELEE_ENGAGE = 16 -- squad centres closer than this: melee figures break ranks
+local LEASH = 15 -- a figure never strays further than this from its squad centre
+local FIGHT_MEMORY = 2.2 -- seconds a squad keeps fighting after its last attack event
+local RUN = { Guard = 14, Ranger = 14, Rider = 22, Ram = 10 }
+local DUEL = { Guard = 1.9, Rider = 2.6 } -- how close a melee figure stands to its foe
+local SWING_TIME = { Guard = 0.55, Rider = 0.5, Ranger = 1.0, Ram = 0.6 }
+local SWING_PERIOD = { Guard = 1.05, Rider = 1.5, Ranger = 1.6, Ram = 1.2 }
+local IMPACT = { Guard = 0.56, Rider = 0.45, Ranger = 0.6, Ram = 0.5 } -- share of the swing
+local DEATH_FALL, DEATH_LIE, DEATH_SINK = 0.45, 1.3, 0.8
+
+-- Formation offsets in squad space; the squad faces -Z.
 
 local FORMATION = {
 	[1] = { Vector3.new(0, 0, 0) },
@@ -56,121 +78,218 @@ type PartSpec = {
 	tint: number?,
 	shape: Enum.PartType?,
 	material: Enum.Material?,
+	role: string?, -- animated limb: legL/legR, h1..h4 (horse legs), weapon, shield, bow, draw, nock, lance, log
+	joint: Vector3?, -- pivot of the limb in figure space
 }
 
+local LEATHER = Color3.fromRGB(92, 64, 40)
+local STEEL = Color3.fromRGB(196, 200, 208)
+local HORSE_DARK = Color3.fromRGB(70, 50, 34)
+local STRING = Color3.fromRGB(235, 230, 210)
+
+local function spec(size: Vector3, offset: CFrame, extra: { [string]: any }?): PartSpec
+	local out: any = { size = size, offset = offset }
+	if extra then
+		for k, v in extra do
+			out[k] = v
+		end
+	end
+	return out
+end
+
+-- Figures face -Z, +X is their right hand. Height about 4 studs (riders 5).
 -- tint: nil = fixed colour; a number = side colour darkened/lightened by that factor.
 local DESIGNS: { [string]: { PartSpec } } = {
+	-- Swordsman: kite shield on the left arm, sword in the right hand, crested helmet.
 	Guard = {
-		{ size = Vector3.new(1.3, 0.8, 0.8), offset = CFrame.new(0, 0.4, 0), color = DARK },
-		{ size = Vector3.new(1.5, 2.0, 1.0), offset = CFrame.new(0, 1.8, 0), tint = 0.8 },
-		{ size = Vector3.new(1.0, 1.0, 1.0), offset = CFrame.new(0, 3.3, 0), color = SKIN, shape = Enum.PartType.Ball },
-		{
-			size = Vector3.new(1.1, 0.4, 1.1),
-			offset = CFrame.new(0, 3.75, 0),
-			color = METAL,
-			material = Enum.Material.Metal,
-		},
-		{ size = Vector3.new(2.3, 2.6, 0.3), offset = CFrame.new(-0.3, 1.8, -0.8), tint = 1.1 }, -- wide shield
-		{
-			size = Vector3.new(0.5, 0.5, 0.32),
-			offset = CFrame.new(-0.3, 1.9, -0.95),
-			color = METAL,
-			material = Enum.Material.Metal,
-		},
+		spec(
+			Vector3.new(0.45, 1.0, 0.5),
+			CFrame.new(-0.3, 0.5, 0),
+			{ color = DARK, role = "legL", joint = Vector3.new(-0.3, 1.0, 0) }
+		),
+		spec(
+			Vector3.new(0.45, 1.0, 0.5),
+			CFrame.new(0.3, 0.5, 0),
+			{ color = DARK, role = "legR", joint = Vector3.new(0.3, 1.0, 0) }
+		),
+		spec(Vector3.new(1.3, 1.5, 0.8), CFrame.new(0, 1.75, 0), { tint = 0.7, material = Enum.Material.Metal }),
+		spec(Vector3.new(1.0, 1.15, 0.1), CFrame.new(0, 1.6, -0.43), { tint = 1.15 }), -- tabard
+		spec(Vector3.new(1.36, 0.22, 0.86), CFrame.new(0, 1.12, 0), { color = LEATHER }),
+		spec(Vector3.new(0.9, 0.9, 0.9), CFrame.new(0, 2.95, 0), { color = SKIN, shape = Enum.PartType.Ball }),
+		spec(Vector3.new(1.0, 0.5, 1.0), CFrame.new(0, 3.3, 0), { color = METAL, material = Enum.Material.Metal }),
+		spec(Vector3.new(0.16, 0.38, 0.85), CFrame.new(0, 3.68, 0.05), { tint = 1.25 }), -- crest
+		spec(
+			Vector3.new(0.38, 1.2, 0.4),
+			CFrame.new(0.84, 2.05, 0),
+			{ tint = 0.7, role = "weapon", joint = Vector3.new(0.84, 2.6, 0) }
+		),
+		spec(
+			Vector3.new(0.16, 1.7, 0.3),
+			CFrame.new(0.84, 0.75, -0.05),
+			{ color = STEEL, material = Enum.Material.Metal, role = "weapon", joint = Vector3.new(0.84, 2.6, 0) }
+		), -- sword: continues the arm, so a raised arm lifts the blade overhead
+		spec(
+			Vector3.new(1.45, 2.0, 0.25),
+			CFrame.new(-0.78, 1.85, -0.6),
+			{ tint = 1.05, role = "shield", joint = Vector3.new(-0.78, 2.6, 0) }
+		),
+		spec(
+			Vector3.new(0.45, 0.45, 0.2),
+			CFrame.new(-0.78, 1.95, -0.76),
+			{ color = METAL, material = Enum.Material.Metal, role = "shield", joint = Vector3.new(-0.78, 2.6, 0) }
+		),
 	},
+	-- Archer: hood, quiver on the back, a recurved bow (two limbs and a string).
 	Ranger = {
-		{ size = Vector3.new(1.0, 0.8, 0.7), offset = CFrame.new(0, 0.4, 0), color = DARK },
-		{ size = Vector3.new(1.1, 2.2, 0.9), offset = CFrame.new(0, 1.9, 0), tint = 1.0 },
-		{
-			size = Vector3.new(0.95, 0.95, 0.95),
-			offset = CFrame.new(0, 3.45, 0),
-			color = SKIN,
-			shape = Enum.PartType.Ball,
-		},
-		{ size = Vector3.new(1.05, 0.55, 1.05), offset = CFrame.new(0, 3.85, 0.05), tint = 0.7 }, -- hood
-		{
-			size = Vector3.new(0.22, 4.2, 0.25),
-			offset = CFrame.new(0.95, 2.2, -0.35),
-			color = WOOD,
-			material = Enum.Material.Wood,
-		}, -- tall bow
-		{
-			size = Vector3.new(0.4, 1.3, 0.4),
-			offset = CFrame.new(-0.35, 2.3, 0.6) * CFrame.Angles(0.3, 0, 0),
-			color = WOOD,
-		},
+		spec(
+			Vector3.new(0.42, 1.0, 0.45),
+			CFrame.new(-0.28, 0.5, 0),
+			{ color = LEATHER, role = "legL", joint = Vector3.new(-0.28, 1.0, 0) }
+		),
+		spec(
+			Vector3.new(0.42, 1.0, 0.45),
+			CFrame.new(0.28, 0.5, 0),
+			{ color = LEATHER, role = "legR", joint = Vector3.new(0.28, 1.0, 0) }
+		),
+		spec(Vector3.new(1.1, 1.5, 0.7), CFrame.new(0, 1.75, 0), { tint = 0.9 }),
+		spec(Vector3.new(1.14, 0.2, 0.74), CFrame.new(0, 1.12, 0), { color = LEATHER }),
+		spec(Vector3.new(0.85, 0.85, 0.85), CFrame.new(0, 2.9, 0), { color = SKIN, shape = Enum.PartType.Ball }),
+		spec(Vector3.new(0.98, 0.72, 0.98), CFrame.new(0, 3.18, 0.08), { tint = 0.65 }), -- hood
+		spec(
+			Vector3.new(0.42, 1.3, 0.42),
+			CFrame.new(0.3, 2.2, 0.5) * CFrame.Angles(0.25, 0, -0.2),
+			{ color = LEATHER }
+		),
+		spec(
+			Vector3.new(0.34, 1.0, 0.36),
+			CFrame.new(-0.62, 2.35, -0.45) * CFrame.Angles(1.35, 0, 0),
+			{ tint = 0.9, role = "bow", joint = Vector3.new(-0.62, 2.55, 0) }
+		), -- bow arm, held out
+		spec(
+			Vector3.new(0.14, 1.55, 0.2),
+			CFrame.new(-0.62, 3.0, -1.05) * CFrame.Angles(0.32, 0, 0),
+			{ color = WOOD, material = Enum.Material.Wood, role = "bow", joint = Vector3.new(-0.62, 2.55, 0) }
+		),
+		spec(
+			Vector3.new(0.14, 1.55, 0.2),
+			CFrame.new(-0.62, 1.7, -1.05) * CFrame.Angles(-0.32, 0, 0),
+			{ color = WOOD, material = Enum.Material.Wood, role = "bow", joint = Vector3.new(-0.62, 2.55, 0) }
+		),
+		spec(
+			Vector3.new(0.05, 2.5, 0.05),
+			CFrame.new(-0.62, 2.35, -0.75),
+			{ color = STRING, role = "draw", joint = Vector3.new(0, 0, 0) }
+		),
+		spec(
+			Vector3.new(0.34, 1.0, 0.36),
+			CFrame.new(0.2, 2.35, -0.45) * CFrame.Angles(1.45, 0, 0.35),
+			{ tint = 0.9, role = "draw", joint = Vector3.new(0, 0, 0) }
+		), -- drawing arm
+		spec(
+			Vector3.new(0.08, 0.08, 1.7),
+			CFrame.new(-0.55, 2.35, -1.3),
+			{ color = STRING, role = "nock", joint = Vector3.new(0, 0, 0) }
+		), -- the nocked arrow, seen only while drawing
 	},
+	-- Lancer on a caparisoned horse; the lance drops level for a charge.
 	Rider = {
-		{ size = Vector3.new(1.2, 1.2, 2.6), offset = CFrame.new(0, 0.6, 0), color = Color3.fromRGB(96, 70, 48) },
-		{ size = Vector3.new(1.5, 1.4, 3.3), offset = CFrame.new(0, 1.8, 0), color = MOUNT },
-		{
-			size = Vector3.new(0.8, 1.7, 1.1),
-			offset = CFrame.new(0, 2.9, -1.75) * CFrame.Angles(-0.35, 0, 0),
-			color = MOUNT,
-		},
-		{ size = Vector3.new(1.6, 0.3, 1.7), offset = CFrame.new(0, 2.6, 0.25), tint = 1.0 }, -- saddle cloth
-		{ size = Vector3.new(1.1, 1.6, 0.8), offset = CFrame.new(0, 3.55, 0.3), tint = 0.85 },
-		{
-			size = Vector3.new(0.9, 0.9, 0.9),
-			offset = CFrame.new(0, 4.8, 0.3),
-			color = SKIN,
-			shape = Enum.PartType.Ball,
-		},
-		{ size = Vector3.new(0.2, 0.2, 4.6), offset = CFrame.new(0.85, 3.6, -1.3), color = WOOD },
+		spec(Vector3.new(1.4, 1.3, 3.2), CFrame.new(0, 2.2, 0), { color = MOUNT }),
+		spec(Vector3.new(0.7, 1.6, 0.9), CFrame.new(0, 3.0, -1.6) * CFrame.Angles(-0.5, 0, 0), { color = MOUNT }),
+		spec(Vector3.new(0.6, 0.65, 1.35), CFrame.new(0, 3.65, -2.25) * CFrame.Angles(0.35, 0, 0), { color = MOUNT }),
+		spec(
+			Vector3.new(0.34, 1.6, 0.4),
+			CFrame.new(-0.45, 0.8, -1.2),
+			{ color = HORSE_DARK, role = "h1", joint = Vector3.new(-0.45, 1.6, -1.2) }
+		),
+		spec(
+			Vector3.new(0.34, 1.6, 0.4),
+			CFrame.new(0.45, 0.8, -1.2),
+			{ color = HORSE_DARK, role = "h2", joint = Vector3.new(0.45, 1.6, -1.2) }
+		),
+		spec(
+			Vector3.new(0.34, 1.6, 0.4),
+			CFrame.new(-0.45, 0.8, 1.2),
+			{ color = HORSE_DARK, role = "h3", joint = Vector3.new(-0.45, 1.6, 1.2) }
+		),
+		spec(
+			Vector3.new(0.34, 1.6, 0.4),
+			CFrame.new(0.45, 0.8, 1.2),
+			{ color = HORSE_DARK, role = "h4", joint = Vector3.new(0.45, 1.6, 1.2) }
+		),
+		spec(
+			Vector3.new(0.25, 1.2, 0.25),
+			CFrame.new(0, 2.15, 1.75) * CFrame.Angles(0.55, 0, 0),
+			{ color = HORSE_DARK }
+		),
+		spec(Vector3.new(1.56, 0.95, 2.3), CFrame.new(0, 2.05, 0.15), { tint = 0.95 }), -- caparison
+		spec(Vector3.new(1.0, 1.4, 0.75), CFrame.new(0, 3.55, 0.25), { tint = 0.75, material = Enum.Material.Metal }),
+		spec(Vector3.new(0.8, 0.8, 0.8), CFrame.new(0, 4.6, 0.25), { color = SKIN, shape = Enum.PartType.Ball }),
+		spec(
+			Vector3.new(0.86, 0.48, 0.86),
+			CFrame.new(0, 4.95, 0.25),
+			{ color = METAL, material = Enum.Material.Metal }
+		),
+		spec(
+			Vector3.new(0.2, 0.2, 5.2),
+			CFrame.new(0.75, 3.7, -1.5),
+			{ color = WOOD, material = Enum.Material.Wood, role = "lance", joint = Vector3.new(0.75, 3.6, 0.4) }
+		),
+		spec(
+			Vector3.new(0.05, 0.5, 0.75),
+			CFrame.new(0.75, 3.98, -3.45),
+			{ tint = 1.25, role = "lance", joint = Vector3.new(0.75, 3.6, 0.4) }
+		), -- pennant
 	},
 	Ram = {
-		{
-			size = Vector3.new(3.6, 1.2, 6.0),
-			offset = CFrame.new(0, 1.4, 0),
-			color = WOOD,
-			material = Enum.Material.WoodPlanks,
-		},
-		{
-			size = Vector3.new(1.6, 1.6, 0.6),
-			offset = CFrame.new(-2.0, 0.8, -1.8) * CFrame.Angles(0, math.rad(90), 0),
-			color = DARK,
-			shape = Enum.PartType.Cylinder,
-		},
-		{
-			size = Vector3.new(1.6, 1.6, 0.6),
-			offset = CFrame.new(2.0, 0.8, -1.8) * CFrame.Angles(0, math.rad(90), 0),
-			color = DARK,
-			shape = Enum.PartType.Cylinder,
-		},
-		{
-			size = Vector3.new(1.6, 1.6, 0.6),
-			offset = CFrame.new(-2.0, 0.8, 1.8) * CFrame.Angles(0, math.rad(90), 0),
-			color = DARK,
-			shape = Enum.PartType.Cylinder,
-		},
-		{
-			size = Vector3.new(1.6, 1.6, 0.6),
-			offset = CFrame.new(2.0, 0.8, 1.8) * CFrame.Angles(0, math.rad(90), 0),
-			color = DARK,
-			shape = Enum.PartType.Cylinder,
-		},
-		{
-			size = Vector3.new(7.4, 1.1, 1.1),
-			offset = CFrame.new(0, 2.6, -0.8) * CFrame.Angles(0, math.rad(90), 0),
+		spec(Vector3.new(3.6, 1.2, 6.0), CFrame.new(0, 1.4, 0), { color = WOOD, material = Enum.Material.WoodPlanks }),
+		spec(
+			Vector3.new(1.6, 1.6, 0.6),
+			CFrame.new(-2.0, 0.8, -1.8) * CFrame.Angles(0, math.rad(90), 0),
+			{ color = DARK, shape = Enum.PartType.Cylinder }
+		),
+		spec(
+			Vector3.new(1.6, 1.6, 0.6),
+			CFrame.new(2.0, 0.8, -1.8) * CFrame.Angles(0, math.rad(90), 0),
+			{ color = DARK, shape = Enum.PartType.Cylinder }
+		),
+		spec(
+			Vector3.new(1.6, 1.6, 0.6),
+			CFrame.new(-2.0, 0.8, 1.8) * CFrame.Angles(0, math.rad(90), 0),
+			{ color = DARK, shape = Enum.PartType.Cylinder }
+		),
+		spec(
+			Vector3.new(1.6, 1.6, 0.6),
+			CFrame.new(2.0, 0.8, 1.8) * CFrame.Angles(0, math.rad(90), 0),
+			{ color = DARK, shape = Enum.PartType.Cylinder }
+		),
+		spec(Vector3.new(7.4, 1.1, 1.1), CFrame.new(0, 2.6, -0.8) * CFrame.Angles(0, math.rad(90), 0), {
 			color = Color3.fromRGB(140, 104, 66),
 			shape = Enum.PartType.Cylinder,
 			material = Enum.Material.Wood,
-		},
-		{
-			size = Vector3.new(1.3, 1.3, 0.6),
-			offset = CFrame.new(0, 2.6, -4.5),
-			color = METAL,
-			material = Enum.Material.Metal,
-		},
-		{ size = Vector3.new(4.2, 0.4, 5.4), offset = CFrame.new(0, 4.2, 0.4) * CFrame.Angles(0, 0, 0), tint = 0.8 },
-		{ size = Vector3.new(0.3, 2.2, 0.3), offset = CFrame.new(-1.7, 3.0, 2.6), color = WOOD },
-		{ size = Vector3.new(0.3, 2.2, 0.3), offset = CFrame.new(1.7, 3.0, 2.6), color = WOOD },
-		{ size = Vector3.new(0.3, 2.2, 0.3), offset = CFrame.new(-1.7, 3.0, -1.8), color = WOOD },
-		{ size = Vector3.new(0.3, 2.2, 0.3), offset = CFrame.new(1.7, 3.0, -1.8), color = WOOD },
+			role = "log",
+			joint = Vector3.new(0, 0, 0),
+		}),
+		spec(
+			Vector3.new(1.3, 1.3, 0.6),
+			CFrame.new(0, 2.6, -4.5),
+			{ color = METAL, material = Enum.Material.Metal, role = "log", joint = Vector3.new(0, 0, 0) }
+		),
+		spec(Vector3.new(4.2, 0.4, 5.4), CFrame.new(0, 4.2, 0.4), { tint = 0.8 }),
+		spec(Vector3.new(0.3, 2.2, 0.3), CFrame.new(-1.7, 3.0, 2.6), { color = WOOD }),
+		spec(Vector3.new(0.3, 2.2, 0.3), CFrame.new(1.7, 3.0, 2.6), { color = WOOD }),
+		spec(Vector3.new(0.3, 2.2, 0.3), CFrame.new(-1.7, 3.0, -1.8), { color = WOOD }),
+		spec(Vector3.new(0.3, 2.2, 0.3), CFrame.new(1.7, 3.0, -1.8), { color = WOOD }),
 	},
 }
 
-type Figure = { unitType: string, parts: { BasePart }, offsets: { CFrame }, tints: { [number]: number } }
+type Figure = {
+	unitType: string,
+	parts: { BasePart },
+	offsets: { CFrame },
+	tints: { [number]: number },
+	roles: { [number]: string },
+	joints: { [number]: Vector3 },
+}
 
 local folder: Folder
 local tagFolder: Instance
@@ -203,8 +322,12 @@ local function acquireFigure(unitType: string, color: Color3): Figure
 	local pool = pools[unitType]
 	local figure = table.remove(pool)
 	if not figure then
-		figure = { unitType = unitType, parts = {}, offsets = {}, tints = {} }
+		figure = { unitType = unitType, parts = {}, offsets = {}, tints = {}, roles = {}, joints = {} }
 		for i, spec in DESIGNS[unitType] do
+			if spec.role then
+				figure.roles[i] = spec.role
+				figure.joints[i] = spec.joint or Vector3.zero
+			end
 			local part = newPart()
 			part.Size = spec.size
 			if spec.shape then
@@ -394,17 +517,31 @@ function SquadView.setSelection(ids: { [number]: boolean })
 end
 
 function SquadView.onEvents(events)
+	local now = os.clock()
 	for _, event in events do
-		if event.kind == "attack" then
-			local target = visuals[event.b]
-			if target then
-				target.hit = 0.18
-			end
-		end
 		if event.kind == "attack" or event.kind == "hitBuilding" then
 			local attacker = visuals[event.a]
 			if attacker then
+				attacker.foe = event.b
+				attacker.foeIsBuilding = event.kind == "hitBuilding"
+				attacker.foeUntil = now + FIGHT_MEMORY
 				attacker.lunge = LUNGE_TIME
+			end
+		end
+		if event.kind == "attack" then
+			-- The squad that was hit: one of its figures staggers.
+			local target = visuals[event.b]
+			if target and target.fs then
+				local alive = {}
+				for i, f in target.fs do
+					if not f.lostAt then
+						table.insert(alive, i)
+					end
+				end
+				if #alive > 0 then
+					local f = target.fs[alive[math.random(1, #alive)]]
+					f.flinch = math.max(f.flinch, 0.3)
+				end
 			end
 		end
 	end
@@ -417,6 +554,167 @@ function SquadView.clear()
 	visuals = {}
 end
 
+-- Animation ---------------------------------------------------------------------------------------
+
+local function ease(t: number): number
+	t = math.clamp(t, 0, 1)
+	return t * t * (3 - 2 * t)
+end
+
+-- Sword arm angle about the shoulder (0 = hanging, ~1.6 = forward, ~2.8 = overhead).
+local function swingAngle(t: number, rest: number): number
+	if t < 0 then
+		return rest
+	elseif t < 0.45 then
+		return rest + (2.75 - rest) * ease(t / 0.45) -- wind up over the head
+	elseif t < 0.6 then
+		return 2.75 + (0.15 - 2.75) * ((t - 0.45) / 0.15) -- the blow
+	end
+	return 0.15 + (rest - 0.15) * ease((t - 0.6) / 0.4) -- recover
+end
+
+-- Pose of one limb (a transform about its joint), or nil to hide the part.
+local function pose(role: string, a): CFrame?
+	if role == "legL" then
+		return CFrame.Angles(a.leg, 0, 0)
+	elseif role == "legR" then
+		return CFrame.Angles(-a.leg, 0, 0)
+	elseif role == "h1" then
+		return CFrame.Angles(a.gallop[1], 0, 0)
+	elseif role == "h2" then
+		return CFrame.Angles(a.gallop[2], 0, 0)
+	elseif role == "h3" then
+		return CFrame.Angles(a.gallop[3], 0, 0)
+	elseif role == "h4" then
+		return CFrame.Angles(a.gallop[4], 0, 0)
+	elseif role == "weapon" then
+		return CFrame.Angles(swingAngle(a.swing, a.armRest), 0, 0)
+	elseif role == "shield" then
+		return CFrame.new(0, 0.15 * a.block, -0.4 * a.block) * CFrame.Angles(0.2 * a.block, 0, 0)
+	elseif role == "bow" then
+		return CFrame.Angles(-0.1 * a.aim, 0, 0)
+	elseif role == "draw" then
+		return CFrame.new(0, 0, 0.6 * math.max(0, a.draw))
+	elseif role == "nock" then
+		if a.draw <= 0 then
+			return nil
+		end
+		return CFrame.new(0, 0, 0.6 * a.draw)
+	elseif role == "lance" then
+		return CFrame.new(0, 0, -1.3 * a.thrust) * CFrame.Angles(0.55 * (1 - a.couch), 0, 0)
+	elseif role == "log" then
+		return CFrame.new(0, 0, -1.4 * a.thrust)
+	end
+	return CFrame.identity
+end
+
+local function placeFigure(figure: Figure, root: CFrame, anim, parts, cframes)
+	local roles, joints, offsets = figure.roles, figure.joints, figure.offsets
+	for j, part in figure.parts do
+		local role = roles[j]
+		local cf
+		if role then
+			local p = pose(role, anim)
+			if p then
+				local joint = joints[j]
+				cf = root * CFrame.new(joint) * p * CFrame.new(-joint) * offsets[j]
+			else
+				cf = HIDDEN
+			end
+		else
+			cf = root * offsets[j]
+		end
+		table.insert(parts, part)
+		table.insert(cframes, cf)
+	end
+end
+
+-- Per-figure state: where it stands, what it does. Created at its formation slot.
+local function figState(visual, i: number, x: number, z: number, yaw: number)
+	visual.fs = visual.fs or {}
+	local f = visual.fs[i]
+	if not f then
+		f = {
+			x = x,
+			z = z,
+			yaw = yaw,
+			phase = math.random() * 6,
+			walk = 0,
+			swingAt = -1,
+			nextSwing = os.clock() + math.random() * 0.9,
+			hitDone = true,
+			flinch = 0,
+			couch = 0,
+			lostAt = nil,
+			chargeX = nil,
+			chargeZ = nil,
+		}
+		visual.fs[i] = f
+	end
+	return f
+end
+
+-- Living figures of a squad visual (their states), for picking duel partners.
+local function livingFigures(visual)
+	local list = {}
+	if visual.fs then
+		for i = 1, visual.visible or 0 do
+			local f = visual.fs[i]
+			if f and not f.lostAt then
+				table.insert(list, f)
+			end
+		end
+	end
+	return list
+end
+
+-- A fallen figure: topples backwards, lies a moment, sinks into the ground.
+local function deathRoot(f, now: number): CFrame?
+	local t = now - f.lostAt
+	if t > DEATH_FALL + DEATH_LIE + DEATH_SINK then
+		return nil
+	end
+	if not f.dustDone then
+		f.dustDone = true
+		if SquadView.onDust then
+			SquadView.onDust(Vector3.new(f.x, 0.6, f.z), 5)
+		end
+	end
+	local fall = ease(t / DEATH_FALL) * 1.45
+	local sink = math.max(0, t - DEATH_FALL - DEATH_LIE) / DEATH_SINK * 2.2
+	return CFrame.new(f.x, -sink, f.z) * CFrame.Angles(0, f.yaw, 0) * CFrame.Angles(fall, 0, 0)
+end
+
+local function animFor(unitType: string, f, now: number, fighting: boolean, lunge: number)
+	local swing = if f.swingAt >= 0 then (now - f.swingAt) / SWING_TIME[unitType] else -1
+	local walk = f.walk
+	local p = f.phase
+	local a = {
+		leg = math.sin(p) * 0.75 * walk,
+		gallop = {
+			math.sin(p) * 0.8 * walk,
+			math.sin(p + 0.7) * 0.8 * walk,
+			math.sin(p + math.pi) * 0.8 * walk,
+			math.sin(p + math.pi + 0.7) * 0.8 * walk,
+		},
+		swing = if unitType == "Guard" then swing else -1,
+		armRest = if fighting then 0.9 else 0.35 + math.sin(p + math.pi) * 0.35 * walk,
+		block = math.max(f.flinch / 0.3, if swing >= 0 and swing < 0.45 then 0.4 else 0, if fighting then 0.35 else 0),
+		aim = if fighting then 1 else 0,
+		draw = -1,
+		thrust = 0,
+		couch = f.couch,
+	}
+	if unitType == "Ranger" and swing >= 0 then
+		a.draw = if swing < 0.6 then ease(swing / 0.6) else -1
+	elseif unitType == "Rider" and swing >= 0 then
+		a.thrust = math.sin(math.clamp(swing, 0, 1) * math.pi)
+	elseif unitType == "Ram" then
+		a.thrust = if lunge > 0 then math.sin(lunge / LUNGE_TIME * math.pi) else 0
+	end
+	return a, swing
+end
+
 function SquadView.update(dt: number)
 	local state = MatchStore.state
 	if not state then
@@ -425,6 +723,7 @@ function SquadView.update(dt: number)
 	local now = os.clock()
 	local parts, cframes = {}, {}
 	local seen = {}
+	local impacts = 0
 	for _, squad in state.squads do
 		seen[squad.id] = true
 		local visual = visuals[squad.id] or createVisual(squad)
@@ -442,58 +741,210 @@ function SquadView.update(dt: number)
 		end
 		visual.yaw = lerpAngle(visual.yaw, wantYaw, math.clamp(dt * 8, 0, 1))
 		visual.lunge = math.max(0, visual.lunge - dt)
-		visual.hit = math.max(0, visual.hit - dt)
 
-		local stats = RulesConfig.units[squad.unitType]
+		local unitType = squad.unitType
+		local stats = RulesConfig.units[unitType]
 		local visible = math.clamp(math.ceil(squad.hp / squad.maxHp * stats.figures - 1e-6), 1, stats.figures)
+		visual.visible = visible
 		-- Marching formations close up on the road and open again when they stop.
 		local wantSpacing = if squad.moving then 0.7 else 1
 		visual.spacing += (wantSpacing - visual.spacing) * math.clamp(dt * 4, 0, 1)
 		local rise = math.clamp((now - visual.bornAt) / SPAWN_TIME, 0, 1)
-		local base = CFrame.new(x, (rise - 1) * 4, z) * CFrame.Angles(0, visual.yaw, 0)
+		local base = CFrame.new(x, 0, z) * CFrame.Angles(0, visual.yaw, 0)
 		local offsets = FORMATION[stats.figures]
-		local isRider = squad.unitType == "Rider"
-		local isRam = squad.unitType == "Ram"
-		local stride = if isRider then 11 else 9
-		local lungeAmount = LUNGE[squad.unitType] or 0.9
+
+		-- What is this squad fighting?
+		local fighting = visual.foeUntil ~= nil and now < visual.foeUntil
+		local foeVisual = if fighting then visuals[visual.foe] else nil
+		local foePos: Vector3? = nil
+		if fighting then
+			if foeVisual then
+				foePos = Vector3.new(foeVisual.x, 2, foeVisual.z)
+			elseif SquadView.positionOf then
+				foePos = SquadView.positionOf(visual.foe)
+			end
+		end
+		local melee = unitType == "Guard" or unitType == "Rider"
+		local skirmish = melee
+			and foeVisual ~= nil
+			and math.sqrt((foeVisual.x - x) ^ 2 + (foeVisual.z - z) ^ 2) < MELEE_ENGAGE
+		local enemies = if skirmish then livingFigures(foeVisual) else {}
+		-- A hero or a worker: melee figures close in around it.
+		local surround = melee
+			and fighting
+			and not foeVisual
+			and not visual.foeIsBuilding
+			and foePos ~= nil
+			and math.sqrt((foePos.X - x) ^ 2 + (foePos.Z - z) ^ 2) < MELEE_ENGAGE
+
 		for i, figure in visual.figures do
-			local offset = offsets[i]
-			local phase = now * stride + i * 1.3
-			local bob, lean, sway
-			if isRam then
-				bob = if squad.moving then math.abs(math.sin(phase * 0.5)) * 0.1 else 0
-				lean = 0
-				sway = 0
-			elseif squad.moving then
-				bob = math.abs(math.sin(phase)) * (if isRider then 0.55 else 0.3)
-				lean = if isRider then math.sin(phase * 2) * 0.08 - 0.05 else -0.12
-				sway = math.sin(phase) * 0.06
-			else
-				bob = math.sin(now * 2 + i) * 0.04 -- idle breathing
-				lean = 0
-				sway = 0
-			end
-			local lunge = if visual.lunge > 0 then math.sin(visual.lunge / LUNGE_TIME * math.pi) * lungeAmount else 0
-			local shake = if visual.hit > 0 then math.sin(now * 80 + i) * 0.15 else 0
-			local root = base
-				* CFrame.new(offset.X * visual.spacing + shake, bob, offset.Z * visual.spacing - lunge)
-				* CFrame.Angles(lean, sway, 0)
+			local slot = base * Vector3.new(offsets[i].X * visual.spacing, 0, offsets[i].Z * visual.spacing)
+			local f = figState(visual, i, slot.X, slot.Z, visual.yaw)
 			if i > visible then
-				-- Lost figure: falls over and sinks for half a second, then hides.
-				visual.lostAt[i] = visual.lostAt[i] or now
-				local t = now - visual.lostAt[i]
-				if t < 0.6 then
-					root = root * CFrame.new(0, -t * 2, 0) * CFrame.Angles(math.min(t * 4, 1.5), 0, 0)
+				-- Fallen in battle: dies where it stood.
+				f.lostAt = f.lostAt or now
+				local root = deathRoot(f, now)
+				if root then
+					placeFigure(figure, root, animFor(unitType, f, now, false, 0), parts, cframes)
 				else
-					root = HIDDEN
+					for _, part in figure.parts do
+						table.insert(parts, part)
+						table.insert(cframes, HIDDEN)
+					end
 				end
+				continue
+			end
+			f.lostAt = nil
+			f.dustDone = false
+
+			-- Where to go and what to face.
+			local gx, gz = slot.X, slot.Z
+			local faceX, faceZ = nil, nil
+			local canStrike = false
+			local foeFig = nil
+			if unitType == "Ram" then
+				f.x, f.z = slot.X, slot.Z
+				canStrike = fighting
+			elseif skirmish and #enemies > 0 then
+				foeFig = enemies[(i - 1) % #enemies + 1]
+				local dx, dz = f.x - foeFig.x, f.z - foeFig.z
+				local d = math.max(0.01, math.sqrt(dx * dx + dz * dz))
+				if unitType == "Rider" then
+					-- Charge through the enemy, wheel around, charge again.
+					if not f.chargeX then
+						f.chargeX, f.chargeZ = -dx / d, -dz / d
+					end
+					gx, gz = foeFig.x + f.chargeX * 6, foeFig.z + f.chargeZ * 6
+					local dg = math.sqrt((gx - f.x) ^ 2 + (gz - f.z) ^ 2)
+					local far = math.sqrt((f.x - x) ^ 2 + (f.z - z) ^ 2) > LEASH - 1
+					if dg < 1.5 or far then
+						f.chargeX, f.chargeZ = -dx / d, -dz / d -- wheel around: charge back through the foe
+						gx, gz = foeFig.x + f.chargeX * 6, foeFig.z + f.chargeZ * 6
+					end
+					canStrike = d < 3.2
+				else
+					-- Duel: stand just in front of the foe, a little to the side of the comrades.
+					local side = ((i % 3) - 1) * 0.7
+					gx = foeFig.x + dx / d * DUEL.Guard - dz / d * side
+					gz = foeFig.z + dz / d * DUEL.Guard + dx / d * side
+					faceX, faceZ = foeFig.x, foeFig.z
+					canStrike = d < DUEL.Guard + 1.3
+				end
+			elseif surround and foePos then
+				local angle = i * 2 * math.pi / visible
+				gx, gz = foePos.X + math.cos(angle) * 2.4, foePos.Z + math.sin(angle) * 2.4
+				faceX, faceZ = foePos.X, foePos.Z
+				canStrike = math.sqrt((foePos.X - f.x) ^ 2 + (foePos.Z - f.z) ^ 2) < 3.6
+			elseif fighting and foePos then
+				-- Rangers, fights at walls and buildings, distant foes: hold the line, face it.
+				faceX, faceZ = foePos.X, foePos.Z
+				canStrike = unitType == "Ranger" or visual.foeIsBuilding == true
+				if unitType == "Ranger" and foeVisual then
+					local list = livingFigures(foeVisual)
+					if #list > 0 then
+						foeFig = list[(i - 1) % #list + 1]
+					end
+				end
+			end
+			-- Stay near the squad: the server's squad position is the truth.
+			local lx, lz = gx - x, gz - z
+			local ld = math.sqrt(lx * lx + lz * lz)
+			if ld > LEASH then
+				gx, gz = x + lx / ld * LEASH, z + lz / ld * LEASH
+			end
+
+			-- Move (faster when far behind: catching up after the fight or a march).
+			local mx, mz = gx - f.x, gz - f.z
+			local md = math.sqrt(mx * mx + mz * mz)
+			local moved = 0
+			if md > 0.05 and unitType ~= "Ram" then
+				local step = math.min(md, (RUN[unitType] + md * 3) * dt)
+				f.x += mx / md * step
+				f.z += mz / md * step
+				moved = step
+			elseif unitType == "Ram" and squad.moving then
+				moved = stats.speed * dt
+			end
+			local speedNow = if dt > 0 then moved / dt else 0
+			f.walk += (math.clamp(speedNow / 8, 0, 1) - f.walk) * math.clamp(dt * 10, 0, 1)
+			f.phase += moved * (if unitType == "Rider" then 0.75 else 1.5)
+			f.couch += ((if fighting and unitType == "Rider" then 1 else 0) - f.couch) * math.clamp(dt * 5, 0, 1)
+
+			-- Facing: the foe, else the way it runs, else the squad's facing.
+			local wantFace = visual.yaw
+			if faceX and faceZ then
+				local ax, az = faceX - f.x, faceZ - f.z
+				if ax * ax + az * az > 0.01 then
+					wantFace = math.atan2(-ax, -az)
+				end
+			elseif moved > 0.02 and md > 0.3 then
+				wantFace = math.atan2(-mx, -mz)
+			end
+			f.yaw = lerpAngle(f.yaw, wantFace, math.clamp(dt * 10, 0, 1))
+
+			-- Strikes on the figure's own rhythm while its squad fights.
+			if fighting and canStrike and f.swingAt < 0 and now >= f.nextSwing then
+				f.swingAt = now
+				f.hitDone = false
+				f.nextSwing = now + SWING_PERIOD[unitType] * (0.75 + math.random() * 0.55)
+			end
+			local anim, swing = animFor(unitType, f, now, fighting, visual.lunge)
+			if swing > 1 then
+				f.swingAt = -1
+			elseif swing >= 0 and not f.hitDone and swing >= IMPACT[unitType] then
+				f.hitDone = true
+				if impacts < 24 then
+					impacts += 1
+					if unitType == "Ranger" then
+						local to = if foeFig then Vector3.new(foeFig.x, 2.2, foeFig.z) else foePos
+						if to and SquadView.onArrow then
+							local yawCF = CFrame.Angles(0, f.yaw, 0)
+							SquadView.onArrow(
+								Vector3.new(f.x, 2.4, f.z) + yawCF:VectorToWorldSpace(Vector3.new(-0.6, 0, -1.2)),
+								to
+							)
+						end
+					elseif foeFig then
+						foeFig.flinch = math.max(foeFig.flinch, 0.3)
+						if SquadView.onSpark then
+							SquadView.onSpark(Vector3.new((f.x + foeFig.x) / 2, 2.4, (f.z + foeFig.z) / 2))
+						end
+					elseif foePos and SquadView.onSpark then
+						local to = Vector3.new(foePos.X - f.x, 0, foePos.Z - f.z)
+						local reach = math.min(to.Magnitude, 2.2)
+						local at = Vector3.new(f.x, 2.2, f.z)
+							+ (if to.Magnitude > 0.01 then to.Unit * reach else Vector3.zero)
+						SquadView.onSpark(at)
+						if visual.foeIsBuilding and SquadView.onDust then
+							SquadView.onDust(at, 2)
+						end
+					end
+				end
+			end
+			if unitType == "Rider" and moved > 0.15 and SquadView.onDust and math.random() < dt * 3 then
+				SquadView.onDust(Vector3.new(f.x, 0.4, f.z), 1) -- hooves kick up dust
+			end
+			f.flinch = math.max(0, f.flinch - dt)
+
+			-- Body: bob while walking, lean into the blow, stagger when hit.
+			local bob
+			if unitType == "Ram" then
+				bob = if squad.moving then math.abs(math.sin(f.phase * 0.5)) * 0.1 else 0
+			elseif f.walk > 0.05 then
+				bob = math.abs(math.sin(f.phase)) * (if unitType == "Rider" then 0.35 else 0.2) * f.walk
 			else
-				visual.lostAt[i] = nil
+				bob = math.sin(now * 2 + i) * 0.03 -- breathing
 			end
-			for j, part in figure.parts do
-				table.insert(parts, part)
-				table.insert(cframes, if root == HIDDEN then HIDDEN else root * figure.offsets[j])
+			local lean = -0.1 * f.walk
+			if swing >= 0.45 and swing < 0.75 and unitType == "Guard" then
+				lean -= 0.18
 			end
+			local stagger = f.flinch / 0.3
+			local root = CFrame.new(f.x, (rise - 1) * 4 + bob, f.z)
+				* CFrame.Angles(0, f.yaw, 0)
+				* CFrame.new(0, 0, 0.45 * stagger)
+				* CFrame.Angles(lean + 0.25 * stagger, 0, 0)
+			placeFigure(figure, root, anim, parts, cframes)
 		end
 		table.insert(parts, visual.anchor)
 		table.insert(cframes, CFrame.new(x, 7.5, z))
@@ -506,8 +957,8 @@ function SquadView.update(dt: number)
 			visual.tagLabel.Text = if carrying then "💎 " .. text else text
 			if visual.shownRank ~= rank then
 				visual.shownRank = rank
-				local base = if squad.seat == MatchStore.mySeat() then 46 else 54
-				visual.billboard.Size = UDim2.fromOffset(base + rank * 13, 26)
+				local width = if squad.seat == MatchStore.mySeat() then 46 else 54
+				visual.billboard.Size = UDim2.fromOffset(width + rank * 13, 26)
 			end
 		end
 		if visual.hpFill then
@@ -523,25 +974,31 @@ function SquadView.update(dt: number)
 				else 1
 		end
 	end
-	-- Squads gone from the state: the whole formation falls, then returns to the pool.
+	-- Squads gone from the state: every remaining figure falls where it stood.
 	for id, visual in visuals do
 		if not seen[id] then
 			visual.dyingSince = visual.dyingSince or now
-			local t = now - visual.dyingSince
-			if t > 0.7 then
+			if now - visual.dyingSince > DEATH_FALL + DEATH_LIE + DEATH_SINK then
 				destroyVisual(visual)
 			else
 				if visual.billboard then
 					visual.billboard.Enabled = false
 				end
-				local base = CFrame.new(visual.x, -t * 1.5, visual.z) * CFrame.Angles(0, visual.yaw, 0)
+				visual.visible = 0
 				local offsets = FORMATION[#visual.figures] or FORMATION[5]
+				local base = CFrame.new(visual.x, 0, visual.z) * CFrame.Angles(0, visual.yaw, 0)
 				for i, figure in visual.figures do
-					local offset = offsets[i] or Vector3.zero
-					local root = base * CFrame.new(offset) * CFrame.Angles(math.min(t * 3, 1.5), 0, 0)
-					for j, part in figure.parts do
-						table.insert(parts, part)
-						table.insert(cframes, root * figure.offsets[j])
+					local slot = base * (offsets[i] or Vector3.zero)
+					local f = figState(visual, i, slot.X, slot.Z, visual.yaw)
+					f.lostAt = f.lostAt or visual.dyingSince
+					local root = deathRoot(f, now)
+					if root then
+						placeFigure(figure, root, animFor(visual.unitType, f, now, false, 0), parts, cframes)
+					else
+						for _, part in figure.parts do
+							table.insert(parts, part)
+							table.insert(cframes, HIDDEN)
+						end
 					end
 				end
 				visual.ring.Visible = false

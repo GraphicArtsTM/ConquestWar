@@ -26,6 +26,8 @@ local PING = "rbxasset://sounds/electronicpingshort.wav"
 
 local holder: Part
 local emitter: ParticleEmitter
+local sparkEmitter: ParticleEmitter -- blade on blade, blade on shield
+local dustEmitter: ParticleEmitter -- falls, hooves, arrows landing
 local sounds: { [string]: Sound } = {}
 local folder: Folder
 local arrows: { { part: BasePart, from: Vector3, to: Vector3, t: number, speed: number } } = {}
@@ -59,6 +61,33 @@ function Fx.start()
 	emitter.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) })
 	emitter.LightEmission = 0.6
 	emitter.Parent = attachment
+	sparkEmitter = Instance.new("ParticleEmitter")
+	sparkEmitter.Enabled = false
+	sparkEmitter.Rate = 0
+	sparkEmitter.Lifetime = NumberRange.new(0.12, 0.28)
+	sparkEmitter.Speed = NumberRange.new(9, 16)
+	sparkEmitter.SpreadAngle = Vector2.new(180, 180)
+	sparkEmitter.Acceleration = Vector3.new(0, -40, 0)
+	sparkEmitter.Drag = 3
+	sparkEmitter.Color = ColorSequence.new(Color3.fromRGB(255, 240, 190), Color3.fromRGB(255, 170, 60))
+	sparkEmitter.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.28), NumberSequenceKeypoint.new(1, 0) })
+	sparkEmitter.LightEmission = 1
+	sparkEmitter.Parent = attachment
+	dustEmitter = Instance.new("ParticleEmitter")
+	dustEmitter.Enabled = false
+	dustEmitter.Rate = 0
+	dustEmitter.Lifetime = NumberRange.new(0.6, 1.1)
+	dustEmitter.Speed = NumberRange.new(1.5, 4)
+	dustEmitter.SpreadAngle = Vector2.new(70, 70)
+	dustEmitter.EmissionDirection = Enum.NormalId.Top
+	dustEmitter.Acceleration = Vector3.new(0, 1.5, 0)
+	dustEmitter.Drag = 2
+	dustEmitter.RotSpeed = NumberRange.new(-60, 60)
+	dustEmitter.Color = ColorSequence.new(Color3.fromRGB(168, 146, 112))
+	dustEmitter.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(1, 2.4) })
+	dustEmitter.Transparency =
+		NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.45), NumberSequenceKeypoint.new(1, 1) })
+	dustEmitter.Parent = attachment
 	for name, speed in { ping = 1, capture = 0.8, deliver = 1.4, built = 1.2, alarm = 0.6 } do
 		local sound = Instance.new("Sound")
 		sound.Name = "FB_" .. name
@@ -74,6 +103,17 @@ function Fx.burst(position: Vector3, color: Color3, count: number?)
 	holder.CFrame = CFrame.new(position)
 	emitter.Color = ColorSequence.new(color)
 	emitter:Emit(count or 24)
+end
+
+-- Sparks of a blow (a handful, at the point of contact).
+function Fx.spark(position: Vector3)
+	holder.CFrame = CFrame.new(position)
+	sparkEmitter:Emit(7)
+end
+
+function Fx.dust(position: Vector3, count: number?)
+	holder.CFrame = CFrame.new(position)
+	dustEmitter:Emit(count or 4)
 end
 
 function Fx.sound(name: string)
@@ -122,10 +162,15 @@ end
 
 function Fx.update(dt: number)
 	local parts, cframes = {}, {}
+	local landed = 0
 	for i = #arrows, 1, -1 do
 		local arrow = arrows[i]
 		arrow.t += dt / arrow.speed
 		if arrow.t >= 1 then
+			if landed < 6 then
+				landed += 1
+				Fx.dust(arrow.to - Vector3.new(0, 1.4, 0), 1)
+			end
 			table.insert(parts, arrow.part)
 			table.insert(cframes, HIDDEN)
 			table.insert(arrowPool, arrow.part)
@@ -155,14 +200,14 @@ function Fx.onEvents(events)
 		local kind = event.kind
 		if (kind == "attack" or kind == "hitBuilding") and shots < 30 then
 			-- Ranged attackers: rangers, towers and town halls.
+			-- (Archers loose their own arrows from SquadView, figure by figure.)
 			local squad = SquadView.visual(event.a)
 			local building = if squad then nil else BuildingView.position(event.a)
-			if (squad and squad.unitType == "Ranger") or building then
-				local from = if squad then Vector3.new(squad.x, 3, squad.z) else building
+			if building then
 				local to = positionOf(event.b)
-				if from and to then
+				if to then
 					shots += 1
-					shoot(from, to, building ~= nil)
+					shoot(building, to, true)
 				end
 			end
 		end
@@ -215,9 +260,27 @@ function Fx.onEvents(events)
 		elseif kind == "death" and event.a then
 			local visual = SquadView.visual(event.a)
 			if visual then
-				Fx.burst(Vector3.new(visual.x, 1.5, visual.z), Color3.fromRGB(160, 160, 160), 18)
+				Fx.dust(Vector3.new(visual.x, 1, visual.z), 10)
 			end
 		end
+	end
+end
+
+-- The battle staging in SquadView asks for positions and effects through these hooks.
+SquadView.positionOf = positionOf
+SquadView.onArrow = function(from: Vector3, to: Vector3)
+	if holder and #arrows < 140 then
+		shoot(from, to, false)
+	end
+end
+SquadView.onSpark = function(position: Vector3)
+	if holder then
+		Fx.spark(position)
+	end
+end
+SquadView.onDust = function(position: Vector3, count: number)
+	if holder then
+		Fx.dust(position, count)
 	end
 end
 
