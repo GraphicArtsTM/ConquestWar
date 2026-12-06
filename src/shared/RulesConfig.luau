@@ -63,7 +63,7 @@ export type SideInfo = {
 
 local RulesConfig = {}
 
-RulesConfig.rulesVersion = "strategy-1.1"
+RulesConfig.rulesVersion = "strategy-1.2"
 
 -- Time
 RulesConfig.tickSeconds = 0.1
@@ -107,8 +107,8 @@ RulesConfig.refundShare = 1 -- share returned when a queued item is cancelled
 -- Beacons
 RulesConfig.sideBeaconPoints = 1
 RulesConfig.centerBeaconPoints = 2
-RulesConfig.sideBeaconGold = 3
-RulesConfig.centerBeaconGold = 6
+RulesConfig.sideBeaconGold = 5 -- 30 gold a minute: worth about half a worker
+RulesConfig.centerBeaconGold = 10
 RulesConfig.sideCaptureTicks = 50 -- 5 s
 RulesConfig.centerCaptureTicks = 80 -- 8 s
 
@@ -171,10 +171,12 @@ RulesConfig.maxLevel = 3
 RulesConfig.levels = {
 	TownHall = { { gold = 150, wood = 150, ticks = 300 }, { gold = 300, wood = 250, ticks = 450 } },
 	Tower = { { gold = 80, wood = 60, ticks = 200 }, { gold = 150, wood = 110, ticks = 300 } },
-	Barracks = { { gold = 90, wood = 90, ticks = 220 }, { gold = 170, wood = 150, ticks = 320 } },
-	Stable = { { gold = 100, wood = 80, ticks = 220 }, { gold = 180, wood = 140, ticks = 320 } },
-	Forge = { { gold = 90, wood = 80, ticks = 220 }, { gold = 170, wood = 140, ticks = 320 } },
-	House = { { gold = 20, wood = 60, ticks = 120 }, { gold = 40, wood = 100, ticks = 180 } },
+	-- +12% health and damage on every squad trained afterwards: priced above Weapons I
+	Barracks = { { gold = 120, wood = 110, ticks = 250 }, { gold = 220, wood = 190, ticks = 350 } },
+	Stable = { { gold = 120, wood = 110, ticks = 250 }, { gold = 220, wood = 190, ticks = 350 } },
+	Forge = { { gold = 120, wood = 110, ticks = 250 }, { gold = 220, wood = 190, ticks = 350 } },
+	-- +4 population for less than a new house (50 wood for +6) costs per head: saves space
+	House = { { gold = 0, wood = 40, ticks = 120 }, { gold = 10, wood = 60, ticks = 150 } },
 } :: { [string]: { LevelCost } }
 -- What a level gives (index = level).
 RulesConfig.levelEffects = {
@@ -182,24 +184,29 @@ RulesConfig.levelEffects = {
 	attack = { 1, 1.35, 1.7 }, -- arrows of towers and town halls
 	range = { 0, 4, 8 }, -- extra reach of those arrows (studs)
 	unitBonus = 0.12, -- squads from a level 2 / 3 trainer: +12% / +24% health and damage
-	housePop = 3, -- extra population per house level
+	housePop = 4, -- extra population per house level
 	hallPop = 4, -- extra population per town hall level
 }
 -- Beacon levels: an owned beacon can be fortified. Level 2 builds a wooden watchtower that
 -- shoots, level 3 a stone tower that shoots harder and pays more gold. A captured beacon
 -- loses one level. Arrows hit squads first; a hero alone takes the tower's heavy damage.
 RulesConfig.beaconLevels = {
-	{ gold = 80, wood = 60, ticks = 150 },
-	{ gold = 140, wood = 100, ticks = 250 },
+	{ gold = 60, wood = 50, ticks = 150 },
+	{ gold = 120, wood = 90, ticks = 250 },
 } :: { LevelCost }
 RulesConfig.beaconAttack = {
 	[2] = { damage = 10, range = 12, cooldown = 10 }, -- range: beyond the capture ring
 	[3] = { damage = 16, range = 18, cooldown = 10 },
 } :: { [number]: AttackStats }
-RulesConfig.beaconLevelGold = { 0, 1, 2 } -- extra gold per payout
+RulesConfig.beaconLevelGold = { 0, 2, 4 } -- extra gold per payout
+-- A fortified beacon is taken only with troops: a hero alone does not capture it, and the
+-- capture takes longer (index = level).
+RulesConfig.beaconCaptureFactor = { 1, 1.5, 2 }
 RulesConfig.lastMinuteMultiplier = 2 -- beacons give double influence in the last minute
 RulesConfig.captureDecayPerTick = 2 -- an abandoned capture fades back this fast (ticks of progress)
 RulesConfig.repathTicks = 10
+RulesConfig.bucketSize = 32 -- studs: spatial buckets for target searches
+RulesConfig.retargetTicks = 3 -- a squad hitting a valid target looks for a better one this often
 RulesConfig.searchesPerTick = 10 -- automatic path searches per tick (the rest wait a tick)
 RulesConfig.foundationHpShare = 0.15 -- a fresh foundation starts with this share of hp
 
@@ -267,7 +274,7 @@ RulesConfig.units = {
 		pop = 3,
 		trainTicks = 80,
 		trainedAt = "Barracks",
-		maxHp = 120,
+		maxHp = 130,
 		damage = 16,
 		range = 26,
 		speed = 13,
@@ -279,12 +286,12 @@ RulesConfig.units = {
 	},
 	Rider = {
 		id = "Rider",
-		gold = 75,
-		wood = 25,
+		gold = 65,
+		wood = 20,
 		pop = 3,
 		trainTicks = 90,
 		trainedAt = "Stable",
-		maxHp = 150,
+		maxHp = 165,
 		damage = 20,
 		range = 8,
 		speed = 19,

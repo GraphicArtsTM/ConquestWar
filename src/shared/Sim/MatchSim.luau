@@ -62,6 +62,15 @@ export type Sim = {
 	speed: number, -- construction / training speed (tutorial: faster)
 	blockRev: number, -- grows whenever a building appears or disappears
 	searches: number, -- path searches left this tick (spread over ticks, see takeSearch)
+	space: Space, -- squads, workers and buildings by bucket, rebuilt every tick
+}
+
+-- Spatial buckets (RulesConfig.bucketSize studs): a search for targets near a point looks at
+-- the few buckets around it instead of every squad, worker and building on the map.
+export type Space = {
+	units: { [number]: { Unit } },
+	workers: { [number]: { Worker } },
+	buildings: { [number]: { Building } },
 }
 
 export type OrderTarget = {
@@ -74,6 +83,11 @@ export type OrderTarget = {
 local MatchSim = {}
 
 local INF = math.huge
+local BUCKET = RulesConfig.bucketSize
+local BUCKETS = math.ceil(MapConfig.arenaSize / BUCKET) + 1
+-- Squads move up to ~2 studs a tick after the buckets are filled: searches look a bit wider.
+local SPACE_MARGIN = 4
+local BUILDING_REACH = 14 -- a building is filed by its center; its corners reach this far
 local TICK = RulesConfig.tickSeconds
 local MAX_REPLIES = 48
 local MAX_ORDER_UNITS = 40
@@ -82,6 +96,75 @@ local function dist(ax: number, az: number, bx: number, bz: number): number
 	local dx, dz = ax - bx, az - bz
 	return math.sqrt(dx * dx + dz * dz)
 end
+
+-- Spatial buckets -------------------------------------------------------------------------------
+
+local function bucketCoord(v: number): number
+	return math.clamp(math.floor((v + MapConfig.halfSize) / BUCKET), 0, BUCKETS - 1)
+end
+
+local function file<T>(index: { [number]: { T } }, x: number, z: number, item: T)
+	local key = bucketCoord(x) * BUCKETS + bucketCoord(z) + 1
+	local list = index[key]
+	if not list then
+		list = {}
+		index[key] = list
+	end
+	table.insert(list, item)
+end
+
+local function newSpace(): Space
+	return { units = {}, workers = {}, buildings = {} }
+end
+
+-- Refiles everything (once a tick). Lists are kept and cleared, so no garbage piles up.
+local function indexSpace(sim: Sim)
+	local space = sim.space
+	for _, list in space.units do
+		table.clear(list)
+	end
+	for _, list in space.workers do
+		table.clear(list)
+	end
+	for _, list in space.buildings do
+		table.clear(list)
+	end
+	for _, u in sim.units do
+		file(space.units, u.x, u.z, u)
+	end
+	for _, w in sim.workers do
+		file(space.workers, w.x, w.z, w)
+	end
+	for _, b in sim.buildings do
+		file(space.buildings, b.x, b.z, b)
+	end
+end
+
+-- Everything filed within `radius` (plus a margin) of a point, into `out` (cleared first).
+-- Bucket order, then filing order: deterministic.
+local function near<T>(index: { [number]: { T } }, x: number, z: number, radius: number, out: { T }): { T }
+	table.clear(out)
+	local r = radius + SPACE_MARGIN
+	local x0, x1 = bucketCoord(x - r), bucketCoord(x + r)
+	local z0, z1 = bucketCoord(z - r), bucketCoord(z + r)
+	for bx = x0, x1 do
+		for bz = z0, z1 do
+			local list = index[bx * BUCKETS + bz + 1]
+			if list then
+				for _, item in list do
+					table.insert(out, item)
+				end
+			end
+		end
+	end
+	return out
+end
+
+-- Scratch lists for `near` (one per caller kind, never nested).
+local nearUnits: { Unit } = {}
+local nearWorkers: { Worker } = {}
+local nearBuildings: { Building } = {}
+local nearUnits2: { Unit } = {}
 
 local function emit(sim: Sim, event: Types.SimEvent)
 	table.insert(sim.events, event)
@@ -453,6 +536,7 @@ function MatchSim.new(params: Types.SimParams): Sim
 		speed = 1,
 		blockRev = 0,
 		searches = RulesConfig.searchesPerTick,
+		space = newSpace(),
 	}
 	for _, mine in world.mines do
 		sim.mineById[mine.id] = mine
@@ -1317,7 +1401,7 @@ end
 
 -- Is an enemy squad close enough to scare this worker away?
 local function enemyNear(sim: Sim, w: Worker, radius: number): boolean
-	for _, u in sim.units do
+	for _, u in near(sim.space.units, w.x, w.z, radius, nearUnits) do
 		if u.seat ~= w.seat and math.abs(u.x - w.x) < radius and math.abs(u.z - w.z) < radius then
 			if dist(u.x, u.z, w.x, w.z) < radius then
 				return true
@@ -1562,8 +1646,8 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 	if not stats.buildingsOnly then
 		local best: number? = nil
 		local bestD = radius
-		for _, o in sim.units do
-			if o.seat ~= u.seat then
+		for _, o in near(sim.space.units, u.x, u.z, radius, nearUnits) do
+			if o.seat ~= u.seat and o.hp > 0 then
 				local d = dist(u.x, u.z, o.x, o.z)
 				if d <= bestD and leashOk(o.x, o.z) then
 					best, bestD = o.id, d
@@ -1585,8 +1669,8 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 		if best then
 			return best
 		end
-		for _, w in sim.workers do
-			if w.seat ~= u.seat then
+		for _, w in near(sim.space.workers, u.x, u.z, radius, nearWorkers) do
+			if w.seat ~= u.seat and w.hp > 0 then
 				local d = dist(u.x, u.z, w.x, w.z)
 				if d <= bestD and leashOk(w.x, w.z) then
 					best, bestD = w.id, d
@@ -1621,8 +1705,8 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 	if stats.buildingsOnly or holding then
 		local best: number? = nil
 		local bestD = radius
-		for _, b in sim.buildings do
-			if b.seat ~= u.seat then
+		for _, b in near(sim.space.buildings, u.x, u.z, radius + BUILDING_REACH, nearBuildings) do
+			if b.seat ~= u.seat and b.alive then
 				local d = Grid.distanceToRect(u.x, u.z, b.cx, b.cz, b.size)
 				if d <= bestD and leashOk(b.x, b.z) then
 					best, bestD = b.id, d
@@ -1671,7 +1755,24 @@ local function stepUnit(sim: Sim, u: Unit, index: number)
 			u.repathTick = sim.tick + RulesConfig.followRepathTicks
 		end
 	end
-	local targetId = chooseTarget(sim, u)
+	-- A squad already hitting a valid target in reach keeps it; it looks for a better one
+	-- only every few ticks (spread by id), which saves most of the searches in a big fight.
+	local targetId: number? = nil
+	local keep = u.engage
+	if
+		keep
+		and u.mode ~= "ReturnBase"
+		and (u.attackBuilding == nil or u.attackBuilding == keep)
+		and (sim.tick + u.id) % RulesConfig.retargetTicks ~= 0
+	then
+		local d = targetDistance(sim, u, keep)
+		if d and d <= stats.range then
+			targetId = keep
+		end
+	end
+	if not targetId then
+		targetId = chooseTarget(sim, u)
+	end
 	u.engage = targetId
 	if targetId then
 		local d = targetDistance(sim, u, targetId) or INF
@@ -1949,8 +2050,8 @@ local function stepCombat(sim: Sim)
 				local best: number? = nil
 				local bestD = INF
 				local reach = attack.range + b.size * MapConfig.cellSize / 2 + RulesConfig.levelEffects.range[b.level]
-				for _, u in sim.units do
-					if u.seat ~= b.seat then
+				for _, u in near(sim.space.units, b.x, b.z, reach, nearUnits2) do
+					if u.seat ~= b.seat and u.hp > 0 then
 						local d = dist(b.x, b.z, u.x, u.z)
 						if d <= reach and d < bestD then
 							best, bestD = u.id, d
@@ -1968,8 +2069,8 @@ local function stepCombat(sim: Sim)
 					end
 				end
 				if not best then
-					for _, w in sim.workers do
-						if w.seat ~= b.seat then
+					for _, w in near(sim.space.workers, b.x, b.z, reach, nearWorkers) do
+						if w.seat ~= b.seat and w.hp > 0 then
 							local d = dist(b.x, b.z, w.x, w.z)
 							if d <= reach and d < bestD then
 								best, bestD = w.id, d
@@ -2014,8 +2115,8 @@ local function stepCombat(sim: Sim)
 		local reach = beacon.radius + attack.range
 		local best: number? = nil
 		local bestD = INF
-		for _, u in sim.units do
-			if u.seat ~= owner then
+		for _, u in near(sim.space.units, node.x, node.z, reach, nearUnits2) do
+			if u.seat ~= owner and u.hp > 0 then
 				local d = dist(node.x, node.z, u.x, u.z)
 				if d <= reach and d < bestD then
 					best, bestD = u.id, d
@@ -2391,6 +2492,12 @@ local function stepCargo(sim: Sim)
 	end
 end
 
+-- Capture time of a beacon: longer when fortified.
+local function captureNeed(beacon: Beacon): number
+	return beacon.captureTicks * (RulesConfig.beaconCaptureFactor[beacon.level] or 1)
+end
+MatchSim.captureNeed = captureNeed
+
 local function stepBeacons(sim: Sim)
 	local centerLocked = sim.tick <= RulesConfig.centerOpenTick
 	if sim.tick == RulesConfig.centerOpenTick then
@@ -2406,13 +2513,19 @@ local function stepBeacons(sim: Sim)
 		end
 		local node = MapConfig.node(beacon.id)
 		local present: { [number]: boolean } = {}
+		local troops: { [number]: boolean } = {}
 		local sides = 0
 		local only: number? = nil
+		local r2 = beacon.radius * beacon.radius
 		for _, u in sim.units do
-			if not present[u.seat] and dist(u.x, u.z, node.x, node.z) <= beacon.radius then
-				present[u.seat] = true
-				sides += 1
-				only = u.seat
+			if not present[u.seat] then
+				local dx, dz = u.x - node.x, u.z - node.z
+				if dx * dx + dz * dz <= r2 then
+					present[u.seat] = true
+					troops[u.seat] = true
+					sides += 1
+					only = u.seat
+				end
 			end
 		end
 		-- A hero standing on the beacon counts like a squad of its side.
@@ -2431,7 +2544,8 @@ local function stepBeacons(sim: Sim)
 			-- A fight on the beacon freezes the capture where it is (no reset to zero).
 			beacon.status = "Contested"
 			beacon.scoring = false
-		elseif sides == 1 and only ~= beacon.owner then
+		elseif sides == 1 and only ~= beacon.owner and (beacon.level < 2 or troops[only :: number]) then
+			-- (a fortified beacon is not taken by a hero alone: it needs a squad)
 			local challenger = only :: number
 			if beacon.progressSeat ~= challenger then
 				beacon.progressSeat = challenger
@@ -2440,7 +2554,7 @@ local function stepBeacons(sim: Sim)
 			beacon.progress += 1
 			beacon.status = "Capturing"
 			beacon.scoring = false
-			if beacon.progress >= beacon.captureTicks then
+			if beacon.progress >= captureNeed(beacon) then
 				if beacon.owner then
 					demoteBeacon(beacon)
 				end
@@ -2462,7 +2576,7 @@ local function stepBeacons(sim: Sim)
 			beacon.scoring = beacon.owner ~= nil
 			-- Fortifying goes on only while the owner holds the beacon in peace.
 			local owner = beacon.owner
-			if owner and beacon.upgradeLeft > 0 then
+			if owner and beacon.upgradeLeft > 0 and (sides == 0 or only == owner) then
 				beacon.upgradeLeft -= 1
 				if beacon.upgradeLeft <= 0 then
 					beacon.upgradeLeft = 0
@@ -2531,8 +2645,8 @@ local function stepHealing(sim: Sim)
 	for _, u in sim.units do
 		if u.hp < u.maxHp and u.engage == nil and sim.tick - u.lastHitTick >= heal.delayTicks then
 			local home = false
-			for _, b in sim.buildings do
-				if b.seat == u.seat and b.built then
+			for _, b in near(sim.space.buildings, u.x, u.z, heal.hallRadius, nearBuildings) do
+				if b.seat == u.seat and b.built and b.alive then
 					local radius = if b.btype == "TownHall"
 						then heal.hallRadius
 						elseif b.btype == "Barracks" or b.btype == "Stable" then heal.barracksRadius
@@ -2580,6 +2694,7 @@ function MatchSim.step(sim: Sim)
 	sim.searches = RulesConfig.searchesPerTick
 	stepBuildings(sim)
 	stepHeroes(sim)
+	indexSpace(sim)
 	for _, w in sim.workers do
 		stepWorker(sim, w)
 	end
@@ -2739,7 +2854,7 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			id = beacon.id,
 			owner = beacon.owner,
 			status = beacon.status,
-			progress = beacon.progress / beacon.captureTicks,
+			progress = beacon.progress / captureNeed(beacon),
 			progressSeat = beacon.progressSeat,
 			scoring = beacon.scoring,
 			level = beacon.level,

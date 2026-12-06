@@ -779,10 +779,20 @@ test("beacons: fortify an owned beacon; level 2 shoots, a lone hero hard; captur
 	MatchSim.step(sim)
 	local lost = hero.maxHp - hero.hp
 	truthy(lost >= attack.damage * RulesConfig.hero.towerMultiplier * 0.5, "a lone hero is hit hard: " .. lost)
+	-- A hero alone does not take a fortified beacon, even if it survives the arrows.
+	hero.hp = 100000
+	MatchSim.setCommander(sim, 2, node.x, node.z)
+	stepN(sim, MatchSim.captureNeed(beacon) + 5)
+	eq(beacon.owner, 1, "a lone hero cannot capture a fortified beacon")
+	eq(beacon.progress, 0, "no capture progress")
 	MatchSim.setCommander(sim, 2, hall2.x, hall2.z)
-	-- Seat 2 takes it with troops: the beacon drops back to level 1.
+	-- Seat 2 takes it with troops, more slowly: the beacon drops back to level 1.
+	local need = MatchSim.captureNeed(beacon)
+	eq(need, beacon.captureTicks * RulesConfig.beaconCaptureFactor[2], "a fortified beacon takes longer")
 	put(b, node.x, node.z)
-	stepN(sim, beacon.captureTicks + 5)
+	stepN(sim, beacon.captureTicks + 2)
+	eq(beacon.owner, 1, "not yet taken after the plain capture time")
+	stepN(sim, need - beacon.captureTicks + 5)
 	eq(beacon.owner, 2, "captured")
 	eq(beacon.level, 1, "a captured beacon loses a level")
 end)

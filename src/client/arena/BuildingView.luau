@@ -650,6 +650,8 @@ local function createVisual(b)
 		span = span,
 		level = level,
 		scaffoldShown = true,
+		shownRatio = -1,
+		shownIcon = "",
 		shownProgress = -1,
 		hit = 0,
 		dyingSince = nil,
@@ -799,22 +801,31 @@ function BuildingView.update(dt: number)
 		end
 		visual.wasHit = visual.hit > 0
 		local ratio = math.clamp(b.hp / math.max(1, b.maxHp), 0, 1)
-		setDamage(visual, if b.built then ratio else 1)
-		visual.hpFill.Size = UDim2.fromScale(ratio, 1)
-		if b.seat == MatchStore.mySeat() then
-			visual.hpFill.BackgroundColor3 = if ratio > 0.5
-				then Ui.colors.good
-				elseif ratio > 0.25 then Ui.colors.accent
-				else Ui.colors.bad
+		-- The tag is touched only when something on it changed (dozens of buildings, every frame).
+		local ratioKey = if b.built then ratio else ratio + 10
+		if ratioKey ~= visual.shownRatio then
+			visual.shownRatio = ratioKey
+			setDamage(visual, if b.built then ratio else 1)
+			visual.hpFill.Size = UDim2.fromScale(ratio, 1)
+			if b.seat == MatchStore.mySeat() then
+				visual.hpFill.BackgroundColor3 = if ratio > 0.5
+					then Ui.colors.good
+					elseif ratio > 0.25 then Ui.colors.accent
+					else Ui.colors.bad
+			end
+			-- Palisades show their bar only when damaged, to keep walls readable.
+			visual.billboard.Enabled = visual.btype ~= "Palisade" or ratio < 0.999
 		end
-		-- Palisades show their bar only when damaged, to keep walls readable.
-		visual.billboard.Enabled = visual.btype ~= "Palisade" or ratio < 0.999
-		visual.icon.Text = if not b.built
+		local iconText = if not b.built
 			then "🔨" .. math.floor(progress * 100) .. "%"
 			elseif upgrading then "⬆" .. math.floor(b.upgradeProgress * 100) .. "%"
 			else RulesConfig.buildings[b.btype].icon .. (if visual.level > 1
 				then " " .. ROMAN[visual.level]
 				else "")
+		if iconText ~= visual.shownIcon then
+			visual.shownIcon = iconText
+			visual.icon.Text = iconText
+		end
 		if selectedId == b.id then
 			-- the selection frame is painted over the grass, a little outside the footprint
 			selectionFrame = selectionFrame or GroundMarks.square(Color3.new(1, 1, 1), 0.1, 2)
