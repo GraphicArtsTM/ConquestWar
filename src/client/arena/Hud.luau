@@ -55,7 +55,7 @@ local function costText(gold: number, wood: number): string
 		table.insert(parts, "💰" .. gold)
 	end
 	if wood > 0 then
-		table.insert(parts, "🪵" .. wood)
+		table.insert(parts, "🌲" .. wood)
 	end
 	return table.concat(parts, " ")
 end
@@ -880,12 +880,12 @@ end
 
 local function updateEconomy(seat)
 	refs.gold.Text = "💰 " .. seat.gold
-	refs.wood.Text = "🪵 " .. seat.wood
+	refs.wood.Text = "🌲 " .. seat.wood
 	refs.pop.Text = string.format("👥 %d/%d", seat.pop, seat.popCap)
 	refs.pop.TextColor3 = if seat.pop >= seat.popCap then Ui.colors.bad else Ui.colors.text
 	local gold = math.min(Controller.goldWorkers(), seat.workers)
 	refs.goldWorkers.Text = "⛏ " .. gold
-	refs.woodWorkers.Text = "🪓 " .. math.max(0, seat.workers - gold)
+	refs.woodWorkers.Text = "👷🌲 " .. math.max(0, seat.workers - gold)
 end
 
 local function updateCluster()

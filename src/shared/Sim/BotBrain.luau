@@ -48,8 +48,8 @@ local PLANS: { [Types.BotStyle]: { BuildingType } } = {
 }
 
 local WORKERS: { [Types.BotStyle]: number } = { Rush = 11, Boom = 20, Control = 15 }
-local WAVE_SIZE: { [Types.BotStyle]: number } = { Rush = 3, Boom = 8, Control = 6 }
-local WAVE_TICK: { [Types.BotStyle]: number } = { Rush = 1700, Boom = 4000, Control = 3000 }
+local WAVE_SIZE: { [Types.BotStyle]: number } = { Rush = 4, Boom = 8, Control = 6 }
+local WAVE_TICK: { [Types.BotStyle]: number } = { Rush = 2400, Boom = 4400, Control = 3400 }
 
 function BotBrain.new(seatId: number, style: Types.BotStyle, seed: number, tick: number): Brain
 	return {
@@ -386,7 +386,10 @@ local function chooseVictim(brain: Brain, sim: Sim): number?
 	for _, seat in sim.seats do
 		if seat.seatId ~= brain.seatId and seat.alive then
 			local neighbour = math.abs(seat.seatId - brain.seatId) % 2 == 1
-			local score = enemyStrength(sim, seat.seatId) + (if neighbour then 0 else 3)
+			-- Bots fight each other too: a human camp is a slightly less tempting target.
+			local score = enemyStrength(sim, seat.seatId)
+				+ (if neighbour then 0 else 3)
+				+ (if seat.mode == "Human" then 2 else 0)
 			if score < bestScore then
 				best, bestScore = seat.seatId, score
 			end

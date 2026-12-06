@@ -99,6 +99,7 @@ export type Worker = {
 	mineId: number?,
 	timer: number,
 	retryTick: number,
+	fleeUntil: number, -- the worker hides at a dropoff until this tick
 	pathRev: number,
 	moving: boolean,
 }

@@ -16,6 +16,7 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 
 local MatchStore = require(script.Parent.MatchStore)
+local DecorView = require(script.Parent.DecorView)
 
 local WorldView = {}
 
@@ -52,7 +53,105 @@ local function newPart(props): Part
 	return p
 end
 
+local BIRCH_LEAVES = {
+	Color3.fromRGB(132, 176, 78),
+	Color3.fromRGB(150, 186, 88),
+}
+local PINE = {
+	Color3.fromRGB(42, 94, 62),
+	Color3.fromRGB(50, 104, 70),
+	Color3.fromRGB(36, 84, 56),
+}
+local AUTUMN = {
+	Color3.fromRGB(210, 132, 54),
+	Color3.fromRGB(196, 92, 48),
+	Color3.fromRGB(226, 176, 64),
+}
+
+-- Species come in stands: the same kind over a few neighbouring cells.
+local function species(cx: number, cz: number): string
+	local region = (cx // 6) * 131 + (cz // 6)
+	local r = rand(region, 4)
+	if r < 0.32 then
+		return "Pine"
+	elseif r < 0.44 then
+		return "Birch"
+	end
+	return "Oak"
+end
+
+local function makePine(parent: Instance, i: number, x: number, z: number): { BasePart }
+	local r1, r2, r3 = rand(i, 1), rand(i, 2), rand(i, 3)
+	local ox, oz = (r1 - 0.5) * 1.4, (r2 - 0.5) * 1.4
+	local trunkH = 1.8 + r3
+	local trunk = newPart({
+		Name = "Trunk",
+		Size = Vector3.new(0.8, trunkH, 0.8),
+		CFrame = CFrame.new(x + ox, trunkH / 2, z + oz),
+		Color = Color3.fromRGB(92, 64, 42),
+		Material = Enum.Material.Wood,
+		CastShadow = false,
+		Parent = parent,
+	})
+	local parts = { trunk }
+	local width = 4.6 + r1 * 1.4
+	local y = trunkH
+	local color = PINE[1 + math.floor(r2 * #PINE) % #PINE]
+	for k = 0, 1 do
+		local w = width * (1 - k * 0.42)
+		local h = 2.8 - k * 0.4 + r3 * 0.8
+		table.insert(
+			parts,
+			newPart({
+				Name = "Tier",
+				Size = Vector3.new(w, h, w),
+				CFrame = CFrame.new(x + ox, y + h / 2, z + oz) * CFrame.Angles(0, math.rad(45 * k + r1 * 30), 0),
+				Color = color,
+				Material = Enum.Material.Grass,
+				CanCollide = false,
+				Parent = parent,
+			})
+		)
+		y += h * 0.8
+	end
+	return parts
+end
+
+local function makeBirch(parent: Instance, i: number, x: number, z: number): { BasePart }
+	local r1, r2, r3 = rand(i, 1), rand(i, 2), rand(i, 3)
+	local ox, oz = (r1 - 0.5) * 1.4, (r2 - 0.5) * 1.4
+	local height = 3.4 + r3 * 1.6
+	local trunk = newPart({
+		Name = "Trunk",
+		Size = Vector3.new(0.6, height, 0.6),
+		CFrame = CFrame.new(x + ox, height / 2, z + oz),
+		Color = Color3.fromRGB(226, 222, 210),
+		Material = Enum.Material.SmoothPlastic,
+		CastShadow = false,
+		Parent = parent,
+	})
+	local s = 3.4 + r1 * 1.6
+	local crown = newPart({
+		Name = "Crown",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(s, s * 1.4, s),
+		CFrame = CFrame.new(x + ox, height + s * 0.45, z + oz),
+		Color = BIRCH_LEAVES[1 + math.floor(r2 * #BIRCH_LEAVES) % #BIRCH_LEAVES],
+		Material = Enum.Material.Grass,
+		CanCollide = false,
+		Parent = parent,
+	})
+	return { trunk, crown }
+end
+
 local function makeTree(parent: Instance, i: number, x: number, z: number): { BasePart }
+	local cx, cz = MapConfig.cellOfIndex(i)
+	local kind = species(cx, cz)
+	if kind == "Pine" then
+		return makePine(parent, i, x, z)
+	elseif kind == "Birch" then
+		return makeBirch(parent, i, x, z)
+	end
 	local r1, r2, r3 = rand(i, 1), rand(i, 2), rand(i, 3)
 	local ox, oz = (r1 - 0.5) * 1.4, (r2 - 0.5) * 1.4
 	local height = 2.6 + r3 * 1.4
@@ -71,8 +170,10 @@ local function makeTree(parent: Instance, i: number, x: number, z: number): { Ba
 		Shape = Enum.PartType.Ball,
 		Size = Vector3.new(crownSize, crownSize * (1.05 + r2 * 0.35), crownSize),
 		CFrame = CFrame.new(x + ox, height + crownSize * 0.42, z + oz),
-		Color = LEAVES[1 + math.floor(r3 * #LEAVES) % #LEAVES],
-		Material = Enum.Material.SmoothPlastic,
+		Color = if rand(i, 8) > 0.93
+			then AUTUMN[1 + math.floor(r2 * #AUTUMN) % #AUTUMN]
+			else LEAVES[1 + math.floor(r3 * #LEAVES) % #LEAVES],
+		Material = Enum.Material.Grass,
 		CanCollide = false,
 		Parent = parent,
 	})
@@ -221,6 +322,9 @@ function WorldView.rebuild(world)
 				end
 			end
 		end
+		DecorView.build(root, world, function()
+			return token == buildToken
+		end)
 	end)
 end
 
@@ -243,6 +347,9 @@ function WorldView.cutTrees(cells: { number })
 end
 
 function WorldView.update(dt: number)
+	if folder then
+		DecorView.update()
+	end
 	for k = #falling, 1, -1 do
 		local f = falling[k]
 		f.t += dt

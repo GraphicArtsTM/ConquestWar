@@ -93,9 +93,13 @@ RulesConfig.gatherGoldTicks = 6 -- per unit of gold
 RulesConfig.treeWood = 25
 RulesConfig.mineGold = 2000
 RulesConfig.expansionMineGold = 3000
+RulesConfig.veinGold = 1500 -- the rich vein in the open field of each sector
 RulesConfig.maxWorkersPerMine = 5
 RulesConfig.workerSearchCells = 4000 -- BFS budget when looking for a tree / mine / dropoff
 RulesConfig.workerRetryTicks = 20
+RulesConfig.workerFleeRadius = 16 -- workers run home when enemy soldiers come this close
+RulesConfig.workerFleeTicks = 60
+RulesConfig.freeWorkerTicks = 200 -- a camp with no workers gets one for free this often
 RulesConfig.storehouseEnemyGap = 40 -- a storehouse may not stand closer to enemy buildings
 RulesConfig.queueLimit = 5
 RulesConfig.refundShare = 1 -- share returned when a queued item is cancelled
@@ -220,7 +224,7 @@ RulesConfig.units = {
 		vsBuildings = 1,
 		buildingsOnly = true,
 		figures = 1,
-		icon = "🪵",
+		icon = "🐏",
 	},
 } :: { [Types.UnitType]: UnitStats }
 
@@ -245,7 +249,7 @@ RulesConfig.buildings = {
 		popCap = 10,
 		dropoff = true,
 		zone = 48,
-		attack = { damage = 8, range = 24, cooldown = 10 },
+		attack = { damage = 18, range = 30, cooldown = 10 },
 		trains = { "Worker" },
 		research = { "Axes", "Picks" },
 		requires = nil,
@@ -382,7 +386,7 @@ RulesConfig.buildings = {
 } :: { [Types.BuildingType]: BuildingStats }
 
 RulesConfig.researches = {
-	Axes = { id = "Axes", gold = 60, wood = 90, ticks = 300, at = "TownHall", requires = nil, icon = "🪓" },
+	Axes = { id = "Axes", gold = 60, wood = 90, ticks = 300, at = "TownHall", requires = nil, icon = "⚒" },
 	Picks = { id = "Picks", gold = 90, wood = 60, ticks = 300, at = "TownHall", requires = nil, icon = "⛏" },
 	Weapons1 = { id = "Weapons1", gold = 100, wood = 60, ticks = 350, at = "Forge", requires = nil, icon = "🗡" },
 	Weapons2 = {

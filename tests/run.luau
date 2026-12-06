@@ -145,7 +145,29 @@ test("world: four-fold rotational symmetry of terrain and mines", function()
 				end
 			end
 		end
-		eq(#world.mines, 8, "four base mines and four expansions")
+		eq(#world.mines, 12, "four base mines, four expansions, four rich veins")
+	end
+end)
+
+test("world: creeks make water, every gold mine can be reached from a camp", function()
+	for _, seed in { 5, 64, 2024 } do
+		local world = WorldGen.generate(seed)
+		local water = 0
+		for i = 1, #world.terrain do
+			if world.terrain[i] == 3 then
+				water += 1
+			end
+		end
+		truthy(water > 120, string.format("seed %d: creeks and ponds (%d water cells)", seed, water))
+		local base = MapConfig.node(MapConfig.baseIdBySeat[1])
+		local fx, fz = MapConfig.forwardOfSeat(1)
+		local sx, sz = base.x + fx * 14, base.z + fz * 14
+		for _, mine in world.mines do
+			local path = Grid.searchFrom(world, sx, sz, function(cell: number): boolean
+				return Grid.touchesOcc(world, cell, mine.id)
+			end, 60000)
+			truthy(path, string.format("seed %d: mine %d reachable", seed, mine.id))
+		end
 	end
 end)
 
@@ -389,6 +411,25 @@ test("combat: guards raze an enemy house on an attack order", function()
 	truthy(razed, "house razed")
 	eq(house.alive, false)
 	truthy(sim.seats[1].stats.razed >= 1, "razed counted")
+end)
+
+test("safety: workers run from soldiers, a camp without workers gets one back", function()
+	local sim = newSim(4)
+	local worker = workersOf(sim, 1)[1]
+	local raider = unitsOf(sim, 2)[1]
+	raider.x, raider.z = worker.x + 5, worker.z
+	raider.path = {}
+	stepN(sim, 6)
+	truthy(worker.fleeUntil > sim.tick, "the worker hides")
+	-- Send the raider home and lose every worker of seat 1.
+	raider.x, raider.z = townHall(sim, 2).x + 14, townHall(sim, 2).z
+	for _, w in workersOf(sim, 1) do
+		w.hp = 0
+	end
+	stepN(sim, 2)
+	eq(#workersOf(sim, 1), 0, "no workers left")
+	stepN(sim, RulesConfig.freeWorkerTicks + 1)
+	eq(#workersOf(sim, 1), 1, "a free worker arrived")
 end)
 
 test("elimination: a fallen Town Hall knocks the seat out", function()

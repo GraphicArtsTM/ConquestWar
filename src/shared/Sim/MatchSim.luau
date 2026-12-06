@@ -321,6 +321,7 @@ local function spawnWorker(sim: Sim, seat: Seat, x: number, z: number): Worker
 		mineId = nil,
 		timer = 0,
 		retryTick = 0,
+		fleeUntil = 0,
 		pathRev = sim.blockRev,
 		moving = false,
 	}
@@ -1080,8 +1081,32 @@ local function cutTree(sim: Sim, cell: number)
 	table.insert(sim.goneTrees, cell)
 end
 
+-- Is an enemy squad close enough to scare this worker away?
+local function enemyNear(sim: Sim, w: Worker, radius: number): boolean
+	for _, u in sim.units do
+		if u.seat ~= w.seat and math.abs(u.x - w.x) < radius and math.abs(u.z - w.z) < radius then
+			if dist(u.x, u.z, w.x, w.z) < radius then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 local function stepWorker(sim: Sim, w: Worker)
 	local seat = sim.seats[w.seat]
+	-- Workers run for the nearest dropoff (Town Hall, Storehouse) when soldiers come close.
+	if (sim.tick + w.id) % 5 == 0 and enemyNear(sim, w, RulesConfig.workerFleeRadius) then
+		local fleeing = sim.tick < w.fleeUntil
+		w.fleeUntil = sim.tick + RulesConfig.workerFleeTicks
+		if not fleeing then
+			releaseWork(sim, w)
+			if not goDrop(sim, w) then
+				w.state = "Idle"
+				w.path = {}
+			end
+		end
+	end
 	if w.pathRev ~= sim.blockRev and #w.path > 0 then
 		w.pathRev = sim.blockRev
 		if pathBlocked(sim, w) then
@@ -1091,7 +1116,7 @@ local function stepWorker(sim: Sim, w: Worker)
 	end
 	if w.state == "Idle" then
 		w.moving = false
-		if sim.tick >= w.retryTick then
+		if sim.tick >= w.retryTick and sim.tick >= w.fleeUntil then
 			findWork(sim, w)
 		end
 		return
@@ -1121,7 +1146,9 @@ local function stepWorker(sim: Sim, w: Worker)
 				w.carryType = nil
 			end
 			w.state = "Idle"
-			findWork(sim, w)
+			if sim.tick >= w.fleeUntil then
+				findWork(sim, w)
+			end
 		end
 		return
 	end
@@ -1877,6 +1904,28 @@ function MatchSim.aliveCount(sim: Sim): number
 	return n
 end
 
+-- A camp that lost every worker gets one back for free, so a raid can hurt but never softlock.
+local function grantFreeWorkers(sim: Sim)
+	local has = { false, false, false, false }
+	for _, w in sim.workers do
+		has[w.seat] = true
+	end
+	for _, b in sim.buildings do
+		for _, item in b.queue do
+			if item.kind == "Worker" then
+				has[b.seat] = true
+			end
+		end
+	end
+	for _, seat in sim.seats do
+		local hall = if seat.alive and not has[seat.seatId] then townHallOf(sim, seat.seatId) else nil
+		if hall then
+			local x, z = exitPoint(sim, hall, hall.rallyX, hall.rallyZ)
+			spawnWorker(sim, seat, x, z)
+		end
+	end
+end
+
 function MatchSim.step(sim: Sim)
 	if sim.phase ~= "Running" then
 		return
@@ -1892,6 +1941,9 @@ function MatchSim.step(sim: Sim)
 		stepUnit(sim, u, perSeat[u.seat])
 	end
 	stepCombat(sim)
+	if sim.tick % RulesConfig.freeWorkerTicks == 0 then
+		grantFreeWorkers(sim)
+	end
 	stepCargo(sim)
 	stepBeacons(sim)
 	stepPayout(sim)

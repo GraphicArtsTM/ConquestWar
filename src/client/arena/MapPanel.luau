@@ -13,6 +13,7 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
+local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -156,6 +157,28 @@ local function rebuildTerrain()
 				end
 				runStart, runType = bx, t
 			end
+		end
+	end
+	-- Roads
+	local scale = refs.area.AbsoluteSize.X / WORLD
+	for _, p in WorldGen.layout(world.seed).paths do
+		for i = 1, #p.pts - 1 do
+			local a, b = p.pts[i], p.pts[i + 1]
+			local ax, ay = toMap(a.x, a.z)
+			local bx, by = toMap(b.x, b.z)
+			local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+			local frame = Ui.make("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromOffset((ax + bx) / 2, (ay + by) / 2),
+				Size = UDim2.fromOffset(len + 2, math.max(2, p.width * 1.4 * scale)),
+				Rotation = math.deg(math.atan2(by - ay, bx - ax)),
+				BackgroundColor3 = Color3.fromRGB(196, 170, 120),
+				BackgroundTransparency = 0.35,
+				BorderSizePixel = 0,
+				ZIndex = 2,
+				Parent = refs.area,
+			}) :: Frame
+			table.insert(terrainFrames, frame)
 		end
 	end
 	terrainDirty = false

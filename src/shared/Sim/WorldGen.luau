@@ -5,7 +5,11 @@
 --   * a clearing around the Town Hall with a gold mine, ringed by forest;
 --   * three exits (paths) through the ring: to the center and to both side beacons;
 --   * contested expansion mines in the corners next to the side beacons;
---   * random groves, rocks and a pond between camps; forest along the edges.
+--   * a creek between each camp and the center, crossable only at fords (where roads
+--     cross it) or after a detour;
+--   * a rich gold vein in the open field, far from home: worth a Storehouse;
+--   * random groves, forest tongues, rock outcrops and a pond between camps; forest along
+--     the edges.
 -- Cut trees open new passages during the match.
 
 local Types = require("../Types")
@@ -20,8 +24,8 @@ local WorldGen = {}
 local W = MapConfig.gridSize
 local HALF = MapConfig.halfSize
 
-type Circle = { x: number, z: number, r: number }
-type Path = { pts: { { x: number, z: number } }, width: number }
+export type Circle = { x: number, z: number, r: number }
+export type Path = { pts: { { x: number, z: number } }, width: number }
 
 local function rotateCircle(c: Circle, k: number): Circle
 	local x, z = MapConfig.rotate(c.x, c.z, k)
@@ -87,10 +91,11 @@ export type Layout = {
 	groves: { Circle },
 	rocks: { Circle },
 	ponds: { Circle },
+	streams: { Path },
 	ringCenters: { Circle }, -- r = inner radius
 	ringThickness: number,
 	edgeBand: number,
-	mines: { { cx: number, cz: number, expansion: boolean } },
+	mines: { { cx: number, cz: number, expansion: boolean, gold: number } },
 }
 
 -- Global (all four rotations) feature lists for a seed.
@@ -107,19 +112,27 @@ function WorldGen.layout(seed: number): Layout
 	local groves: { Circle } = {}
 	local rocks: { Circle } = {}
 	local ponds: { Circle } = {}
+	local streams: { Path } = {}
 
 	-- Canonical features of the northern quarter --------------------------------------
-	local baseMine = { cx = 54, cz = 7, expansion = false }
-	local expMine = { cx = 103, cz = 22, expansion = true }
+	local baseMine = { cx = 54, cz = 7, expansion = false, gold = RulesConfig.mineGold }
+	local expMine = { cx = 103, cz = 22, expansion = true, gold = RulesConfig.expansionMineGold }
 	local bmx, bmz = MapConfig.rectCenter(baseMine.cx, baseMine.cz, 3)
 	local emx, emz = MapConfig.rectCenter(expMine.cx, expMine.cz, 3)
 	local ne = MapConfig.node("O_NE")
+	-- The rich vein: left or right of the front road, just outside the forest ring.
+	local veinSide = if rng:nextFloat() < 0.5 then -1 else 1
+	local vx, vz = veinSide * range(46, 58), range(-120, -110)
+	local veinCx, veinCz = MapConfig.cellOf(vx, vz)
+	local veinMine = { cx = veinCx - 1, cz = veinCz - 1, expansion = false, gold = RulesConfig.veinGold }
+	local vmx, vmz = MapConfig.rectCenter(veinMine.cx, veinMine.cz, 3)
 
 	local cClear: { Circle } = {
 		{ x = tx, z = tz, r = 44 },
 		{ x = bmx, z = bmz, r = 12 },
 		{ x = emx, z = emz, r = 16 },
 		{ x = ne.x, z = ne.z, r = MapConfig.sideBeaconRadius + 10 },
+		{ x = vmx, z = vmz, r = 11 },
 	}
 	local wiggle = range(-26, 26)
 	local cPaths: { Path } = {
@@ -154,20 +167,45 @@ function WorldGen.layout(seed: number): Layout
 			width = range(5, 7),
 		},
 	}
+	-- The creek: crosses the sector between the camp and the center, from one diagonal
+	-- to the other; its four copies make a broken moat around the middle of the map.
+	local cz0 = -range(78, 96)
+	local creekPts = {}
+	for i = 0, 6 do
+		local t = i / 6
+		local x = -cz0 * 0.95 * (2 * t - 1)
+		local z = cz0 + math.sin(t * math.pi * 2 + range(-0.4, 0.4)) * 9 + range(-4, 4)
+		table.insert(creekPts, { x = x, z = z })
+	end
+	local cStreams: { Path } = { { pts = creekPts, width = range(3.2, 4.4) } }
+
 	local cGroves: { Circle } = {}
-	for _ = 1, 9 do
+	for _ = 1, 12 do
 		local z = -range(40, 235)
 		local x = range(z, -z)
-		table.insert(cGroves, { x = x, z = z, r = range(8, 22) })
+		table.insert(cGroves, { x = x, z = z, r = range(8, 24) })
+	end
+	-- Forest tongues: chains of overlapping circles that cut the field into lanes.
+	for _ = 1, 2 do
+		local z = -range(60, 200)
+		local x = range(z * 0.8, -z * 0.8)
+		local a = range(0, math.pi * 2)
+		for j = 0, 3 do
+			local r = range(7, 11)
+			table.insert(cGroves, { x = x + math.cos(a) * j * 12, z = z + math.sin(a) * j * 12, r = r })
+		end
 	end
 	local cRocks: { Circle } = {}
-	for _ = 1, 3 do
-		local z = -range(50, 200)
+	for _ = 1, 4 do
+		local z = -range(50, 210)
 		local x = range(z, -z)
-		table.insert(cRocks, { x = x, z = z, r = range(4, 8) })
+		local r = range(4, 8)
+		table.insert(cRocks, { x = x, z = z, r = r })
+		-- a smaller boulder beside the big one: outcrops, not lone balls
+		table.insert(cRocks, { x = x + range(-r, r) * 1.3, z = z + range(-r, r) * 1.3, r = r * 0.6 })
 	end
-	local pz = -range(70, 150)
-	local cPonds: { Circle } = { { x = range(pz * 0.7, -pz * 0.7), z = pz, r = range(7, 13) } }
+	local pz = -range(110, 160)
+	local cPonds: { Circle } = { { x = range(pz * 0.6, -pz * 0.6), z = pz, r = range(7, 12) } }
 
 	local ringInner = range(54, 62)
 	local ringThickness = range(14, 22)
@@ -192,10 +230,13 @@ function WorldGen.layout(seed: number): Layout
 		for _, c in cPonds do
 			table.insert(ponds, rotateCircle(c, k))
 		end
+		for _, p in cStreams do
+			table.insert(streams, rotatePath(p, k))
+		end
 		table.insert(ringCenters, rotateCircle({ x = tx, z = tz, r = ringInner }, k))
-		for _, m in { baseMine, expMine } do
+		for _, m in { baseMine, expMine, veinMine } do
 			local cx, cz = MapConfig.rotateRect(m.cx, m.cz, 3, k)
-			table.insert(mines, { cx = cx, cz = cz, expansion = m.expansion })
+			table.insert(mines, { cx = cx, cz = cz, expansion = m.expansion, gold = m.gold })
 		end
 	end
 	table.insert(clear, { x = 0, z = 0, r = MapConfig.centerRadius + 14 })
@@ -206,6 +247,7 @@ function WorldGen.layout(seed: number): Layout
 		groves = groves,
 		rocks = rocks,
 		ponds = ponds,
+		streams = streams,
 		ringCenters = ringCenters,
 		ringThickness = ringThickness,
 		edgeBand = edgeBand,
@@ -237,6 +279,19 @@ local function onPath(paths: { Path }, x: number, z: number, jitter: number): bo
 	return false
 end
 
+-- Distance from a point to the nearest edge of any path (negative inside a path).
+function WorldGen.pathDistance(paths: { Path }, x: number, z: number): number
+	local best = math.huge
+	for _, p in paths do
+		local pts = p.pts
+		for i = 1, #pts - 1 do
+			local a, b = pts[i], pts[i + 1]
+			best = math.min(best, segmentDistance(x, z, a.x, a.z, b.x, b.z) - p.width)
+		end
+	end
+	return best
+end
+
 -- Terrain of one canonical cell.
 local function terrainAt(layout: Layout, seed: number, cx: number, cz: number): number
 	local x, z = MapConfig.cellCenter(cx, cz)
@@ -250,7 +305,7 @@ local function terrainAt(layout: Layout, seed: number, cx: number, cz: number): 
 	if insideAny(layout.rocks, x, z, 0.85 + 0.3 * n) then
 		return 2
 	end
-	if insideAny(layout.ponds, x, z, 0.85 + 0.3 * n) then
+	if insideAny(layout.ponds, x, z, 0.85 + 0.3 * n) or onPath(layout.streams, x, z, (n - 0.5) * 2) then
 		return 3
 	end
 	local edge = HALF - math.max(math.abs(x), math.abs(z))
@@ -301,7 +356,7 @@ function WorldGen.generate(seed: number): World
 			size = 3,
 			x = x,
 			z = z,
-			gold = if m.expansion then RulesConfig.expansionMineGold else RulesConfig.mineGold,
+			gold = m.gold,
 			expansion = m.expansion,
 		})
 		for dz = 0, 2 do
