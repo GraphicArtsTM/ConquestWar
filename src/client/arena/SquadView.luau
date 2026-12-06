@@ -526,8 +526,12 @@ function SquadView.onEvents(events)
 				attacker.lunge = LUNGE_TIME
 			end
 		end
-		if event.kind == "attack" then
-			-- The squad that was hit: one of its figures staggers.
+		local attackerVisual = visuals[event.a]
+		local staged = attackerVisual ~= nil
+			and (attackerVisual.unitType == "Guard" or attackerVisual.unitType == "Rider")
+		if event.kind == "attack" and not staged then
+			-- Hit by arrows, a tower or a hero: one of the squad's figures staggers.
+			-- (Swordsmen and riders stagger their own foes, blow by blow, in the staging.)
 			local target = visuals[event.b]
 			if target and target.fs then
 				local alive = {}
@@ -854,6 +858,65 @@ function SquadView.update(dt: number)
 			and foePos ~= nil
 			and math.sqrt((foePos.X - x) ^ 2 + (foePos.Z - z) ^ 2) < MELEE_ENGAGE
 
+		-- Swordsmen against a squad: two clean battle lines, shield to shield. Both squads
+		-- work out the same line (axis from the lower squad id to the higher), each stands on
+		-- its own side of the middle, figures keep their order along the line, and nobody
+		-- chases a moving foe (that is what made the old melee twitch into a crowd).
+		local line = nil
+		if skirmish and unitType == "Guard" and #enemies > 0 and visual.fs then
+			local lo, hi = visual, foeVisual
+			if foeVisual.id < visual.id then
+				lo, hi = foeVisual, visual
+			end
+			local ax, az = hi.x - lo.x, hi.z - lo.z
+			local ad = math.sqrt(ax * ax + az * az)
+			if ad > 0.5 then
+				ax, az = ax / ad, az / ad
+			else
+				ax, az = visual.lineX or 1, visual.lineZ or 0
+			end
+			-- smooth turns of the line when the squads shift
+			if visual.lineX then
+				local k = math.clamp(dt * 3, 0, 1)
+				ax, az = visual.lineX + (ax - visual.lineX) * k, visual.lineZ + (az - visual.lineZ) * k
+				local n = math.max(1e-3, math.sqrt(ax * ax + az * az))
+				ax, az = ax / n, az / n
+			end
+			visual.lineX, visual.lineZ = ax, az
+			local sign = if visual == lo then -1 else 1
+			local midX, midZ = (lo.x + hi.x) / 2, (lo.z + hi.z) / 2
+			local frontX = midX + ax * sign * DUEL.Guard / 2
+			local frontZ = midZ + az * sign * DUEL.Guard / 2
+			local px, pz = -az, ax
+			local ranked = {}
+			for i = 1, visible do
+				local f = visual.fs[i]
+				if f and not f.lostAt then
+					table.insert(ranked, { i = i, f = f, along = (f.x - midX) * px + (f.z - midZ) * pz })
+				end
+			end
+			table.sort(ranked, function(a, b)
+				return a.along < b.along
+			end)
+			line = { faceX = -ax * sign, faceZ = -az * sign, slots = {} }
+			local n = #ranked
+			for r, entry in ranked do
+				local lateral = (r - (n + 1) / 2) * 2.3
+				local tx, tz = frontX + px * lateral, frontZ + pz * lateral
+				local best, bestD = nil, math.huge
+				for _, e in enemies do
+					local d = (e.x - tx) ^ 2 + (e.z - tz) ^ 2
+					if d < bestD then
+						best, bestD = e, d
+					end
+				end
+				entry.f.duel = best
+				line.slots[entry.i] = { x = tx, z = tz, foe = best }
+			end
+		else
+			visual.lineX, visual.lineZ = nil, nil
+		end
+
 		for i, figure in visual.figures do
 			local slot = base * Vector3.new(offsets[i].X * visual.spacing, 0, offsets[i].Z * visual.spacing)
 			local f = figState(visual, i, slot.X, slot.Z, visual.yaw)
@@ -882,6 +945,14 @@ function SquadView.update(dt: number)
 			if unitType == "Ram" then
 				f.x, f.z = slot.X, slot.Z
 				canStrike = fighting
+			elseif line and line.slots[i] then
+				local spot = line.slots[i]
+				gx, gz = spot.x, spot.z
+				faceX, faceZ = f.x + line.faceX * 5, f.z + line.faceZ * 5
+				foeFig = spot.foe
+				canStrike = foeFig ~= nil
+					and (spot.x - f.x) ^ 2 + (spot.z - f.z) ^ 2 < 2.5
+					and (foeFig.x - f.x) ^ 2 + (foeFig.z - f.z) ^ 2 < 25
 			elseif skirmish and #enemies > 0 then
 				foeFig = pickFoe(f, enemies, living, duelLoad, if unitType == "Rider" then 2 else 3)
 				local dx, dz = f.x - foeFig.x, f.z - foeFig.z
@@ -987,8 +1058,8 @@ function SquadView.update(dt: number)
 							-- The lance strikes home: the foe is thrown back along the charge.
 							foeFig.flinch = 0.45
 							foeFig.hitAt = now
-							foeFig.x += f.chargeX * 0.9
-							foeFig.z += f.chargeZ * 0.9
+							foeFig.x += f.chargeX * 0.6
+							foeFig.z += f.chargeZ * 0.6
 							if SquadView.onDust then
 								SquadView.onDust(Vector3.new(foeFig.x, 0.6, foeFig.z), 3)
 							end
@@ -1032,11 +1103,17 @@ function SquadView.update(dt: number)
 			if swing >= 0.45 and swing < 0.75 and unitType == "Guard" then
 				lean -= 0.18
 			end
-			local stagger = math.min(1.4, f.flinch / 0.3)
+			-- a smooth rock back and forth (no snap) when struck
+			local stagger = if f.flinch > 0 then math.sin(math.clamp(1 - f.flinch / 0.3, 0, 1) * math.pi) else 0
+			-- swordsmen step into their blow and back
+			local step = 0
+			if unitType == "Guard" and swing >= 0.35 and swing < 0.8 then
+				step = math.sin((swing - 0.35) / 0.45 * math.pi) * 0.4
+			end
 			local root = CFrame.new(f.x, (rise - 1) * 4 + bob, f.z)
 				* CFrame.Angles(0, f.yaw, 0)
-				* CFrame.new(0, 0, 0.45 * stagger)
-				* CFrame.Angles(lean + 0.25 * stagger, 0, 0)
+				* CFrame.new(0, 0, 0.3 * stagger - step)
+				* CFrame.Angles(lean + 0.16 * stagger, 0, 0)
 			placeFigure(figure, root, anim, parts, cframes)
 		end
 		table.insert(parts, visual.anchor)

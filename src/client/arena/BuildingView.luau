@@ -38,6 +38,7 @@ type Spec = {
 	shape: Enum.PartType?,
 	rot: CFrame?,
 	wedge: boolean?, -- a WedgePart: tall at +Z, sloping down towards -Z
+	roof: boolean?, -- owner's colour muted towards old slate, so roofs do not glare
 }
 
 local function v(x: number, y: number, z: number): Vector3
@@ -51,6 +52,7 @@ local SOOT = Color3.fromRGB(80, 74, 70)
 local IRON = Color3.fromRGB(70, 70, 76)
 local EMBER = Color3.fromRGB(255, 140, 40)
 local BLADE = Color3.fromRGB(196, 200, 208)
+local ROOF_SLATE = Color3.fromRGB(78, 70, 66)
 local WATER = Color3.fromRGB(70, 130, 180)
 
 -- Small builders, so every design reads as a list of named pieces.
@@ -83,6 +85,7 @@ local function gable(list: { Spec }, width: number, height: number, depth: numbe
 		tint = tint,
 		material = Enum.Material.Slate,
 		wedge = true,
+		roof = true,
 	})
 	table.insert(list, {
 		size = v(width, height, half),
@@ -90,6 +93,7 @@ local function gable(list: { Spec }, width: number, height: number, depth: numbe
 		tint = tint,
 		material = Enum.Material.Slate,
 		wedge = true,
+		roof = true,
 		rot = CFrame.Angles(0, math.pi, 0),
 	})
 end
@@ -118,8 +122,8 @@ local DESIGNS: { [string]: { Spec } } = {
 		for _, x in { -7, -2.4, 2.4, 7 } do
 			table.insert(d, box(v(0.6, 5, 0.6), v(x, 9.7, -4.05), DARKWOOD))
 		end
-		gable(d, 15.6, 5, 12.6, 12.45, 1.5, 0.8)
-		table.insert(d, box(v(15.8, 0.5, 0.5), v(0, 17.5, 1.5), DARKWOOD))
+		gable(d, 15.6, 3.8, 12.6, 12.45, 1.5, 0.8)
+		table.insert(d, box(v(15.8, 0.5, 0.5), v(0, 16.3, 1.5), DARKWOOD))
 		-- front towers with crenels and pointed caps
 		for _, x in { -7.8, 7.8 } do
 			table.insert(d, box(v(4.4, 14, 4.4), v(x, 8.2, -5.8), DARKSTONE, COBBLE))
@@ -130,6 +134,7 @@ local DESIGNS: { [string]: { Spec } } = {
 				tint = 0.75,
 				material = Enum.Material.Slate,
 				wedge = true,
+				roof = true,
 			}
 			d[#d + 1] = {
 				size = v(5.2, 3, 2.6),
@@ -137,6 +142,7 @@ local DESIGNS: { [string]: { Spec } } = {
 				tint = 0.75,
 				material = Enum.Material.Slate,
 				wedge = true,
+				roof = true,
 				rot = CFrame.Angles(0, math.pi, 0),
 			}
 			table.insert(d, box(v(1, 1.6, 0.2), v(x, 11, -8.05), GLASS))
@@ -155,26 +161,38 @@ local DESIGNS: { [string]: { Spec } } = {
 			table.insert(d, team(v(1.8, 3.6, 0.15), v(x, 4.6, -4.75), 1.05, CLOTH))
 		end
 		-- flag on the roof
-		table.insert(d, box(v(0.35, 7, 0.35), v(0, 20.5, 1.5), DARKWOOD))
+		table.insert(d, box(v(0.35, 8, 0.35), v(0, 20, 1.5), DARKWOOD))
 		table.insert(d, team(v(0.15, 2.4, 3.6), v(0, 22.6, 3.3), 1.1, CLOTH))
 	end),
 
 	-- 8 x 8: a timber-framed cottage with a chimney.
 	House = design(function(d)
-		table.insert(d, box(v(6, 3.4, 5.6), v(0, 1.7, 0.2), PLASTER, Enum.Material.Plaster))
-		table.insert(d, box(v(6.2, 0.4, 5.8), v(0, 0.2, 0.2), DARKWOOD, PLANKS))
-		table.insert(d, box(v(6.3, 0.35, 5.9), v(0, 3.4, 0.2), DARKWOOD, PLANKS))
-		for _, x in { -3, 3 } do
-			for _, z in { -2.6, 3 } do
-				table.insert(d, box(v(0.4, 3.4, 0.4), v(x, 1.7, z), DARKWOOD))
+		-- tall walls under a low roof, so the house reads as a house from the camera above
+		table.insert(d, box(v(6.2, 0.7, 5.4), v(0, 0.35, 0.3), STONE, COBBLE))
+		table.insert(d, box(v(5.8, 3.7, 5), v(0, 2.55, 0.3), PLASTER, Enum.Material.Plaster))
+		table.insert(d, box(v(6, 0.3, 5.2), v(0, 4.4, 0.3), DARKWOOD, PLANKS))
+		for _, x in { -2.9, 2.9 } do
+			for _, z in { -2.2, 2.8 } do
+				table.insert(d, box(v(0.35, 3.7, 0.35), v(x, 2.55, z), DARKWOOD))
 			end
 		end
-		gable(d, 7, 2.6, 6.8, 3.4, 0.2, 0.85)
-		table.insert(d, box(v(0.9, 3, 0.9), v(1.8, 5.2, 1.4), SOOT, Enum.Material.Brick))
-		table.insert(d, box(v(1.3, 2.2, 0.2), v(-0.9, 1.1, -2.65), DARKWOOD, PLANKS))
-		table.insert(d, box(v(1, 1, 0.2), v(1.5, 2, -2.65), GLASS))
-		table.insert(d, box(v(1.4, 0.3, 0.4), v(1.5, 1.4, -2.85), DARKWOOD))
-		table.insert(d, box(v(1.6, 0.8, 0.8), v(-2.6, 0.4, -3.3), WOOD, PLANKS, { shape = Enum.PartType.Cylinder }))
+		for _, x in { -2.1, 2.3 } do
+			table.insert(
+				d,
+				box(v(0.25, 2.6, 0.15), v(x, 3, -2.32), DARKWOOD, nil, {
+					rot = CFrame.Angles(0, 0, math.rad(if x < 0 then 35 else -35)),
+				})
+			)
+		end
+		gable(d, 6.6, 2.2, 5.8, 4.55, 0.3, 0.85)
+		table.insert(d, box(v(6.8, 0.3, 0.3), v(0, 6.8, 0.3), DARKWOOD))
+		table.insert(d, box(v(0.9, 3.2, 0.9), v(1.9, 6, 1.5), SOOT, Enum.Material.Brick))
+		table.insert(d, box(v(1.3, 2.6, 0.2), v(-0.7, 2, -2.3), DARKWOOD, PLANKS))
+		table.insert(d, box(v(1, 1, 0.2), v(1.3, 2.6, -2.3), GLASS))
+		table.insert(d, box(v(1.4, 0.25, 0.35), v(1.3, 2, -2.45), DARKWOOD))
+		table.insert(d, box(v(0.2, 1, 1), v(-2.95, 2.6, 0.3), GLASS))
+		table.insert(d, box(v(0.2, 1, 1), v(2.95, 2.6, 0.3), GLASS))
+		table.insert(d, box(v(1.6, 0.8, 0.8), v(-2.4, 0.4, -3.3), WOOD, PLANKS, { shape = Enum.PartType.Cylinder }))
 	end),
 
 	-- 12 x 12: a plank warehouse with an open front shed full of crates, barrels and sacks.
@@ -493,6 +511,9 @@ local function createVisual(b)
 		end
 		p.Material = spec.material or Enum.Material.SmoothPlastic
 		p.Color = if spec.tint then scaleColor(color, spec.tint) else spec.color or STONE
+		if spec.roof then
+			p.Color = p.Color:Lerp(ROOF_SLATE, 0.4)
+		end
 		local cf = origin * CFrame.new(spec.pos) * (spec.rot or CFrame.identity)
 		p.CFrame = cf
 		table.insert(parts, p)
