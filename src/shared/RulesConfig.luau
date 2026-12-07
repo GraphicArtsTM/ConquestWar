@@ -63,7 +63,7 @@ export type SideInfo = {
 
 local RulesConfig = {}
 
-RulesConfig.rulesVersion = "strategy-1.3"
+RulesConfig.rulesVersion = "strategy-1.4"
 
 -- Time
 RulesConfig.tickSeconds = 0.1
@@ -262,6 +262,26 @@ RulesConfig.hero = {
 	vsBuildings = 0.5,
 	towerMultiplier = 4, -- tower and Town Hall arrows against the hero
 	respawnTicks = 120,
+	autoSpeed = 15, -- studs/s of a hero acting on its own (the avatar walks 20 and keeps up)
+	-- The smart hero (bots always; a player's hero while the player lets it act alone).
+	-- Twice a second it picks the first task that applies:
+	--   Heal (hurt) > Defend (enemies at the Town Hall) > Fight (a foe close by) >
+	--   Army (with the main group when it is out in the field) > Beacon (an easy one) >
+	--   Army (at home) > Guard (in front of the Town Hall).
+	-- It never walks alone into the reach of enemy towers, halls or fortified beacons.
+	brain = {
+		thinkTicks = 5,
+		retreatAt = 0.35, -- share of health: go home
+		healedAt = 0.9, -- back to work
+		defendRadius = 45, -- enemy squads this close to the own Town Hall
+		fightRadius = 22, -- foes this close are attacked
+		armyRadius = 20, -- squads this close to each other are one group
+		fieldDistance = 40, -- a group further than this from home is "in the field"
+		behind = 5, -- the hero walks this far behind its group's centre
+		beaconReach = 150, -- beacons this far from home are worth a walk
+		escortRadius = 14, -- an own squad this close takes the arrows for the hero
+		towerMargin = 4,
+	},
 	regenPerTick = 0.1, -- 1 hp/s after 5 s without damage
 	regenDelayTicks = 50,
 	homeRegenPerTick = 1.5, -- 15 hp/s next to the own Town Hall

@@ -523,6 +523,27 @@ function Controller.recallGroup(n: number): boolean
 	return true
 end
 
+-- The hero acts on its own (true) or the player drives it (false).
+function Controller.setHeroAuto(on: boolean, callback: ((boolean) -> ())?)
+	if not Controller.canCommand() then
+		if callback then
+			callback(false)
+		end
+		return
+	end
+	send(ClientNet.C2S.HeroAuto, {
+		matchId = MatchStore.matchId(),
+		on = on,
+	}, function(reply)
+		if not reply.ok then
+			fail(reply.err)
+		end
+		if callback then
+			callback(reply.ok == true)
+		end
+	end)
+end
+
 -- Repair on / off: the nearest workers come and mend the building for wood.
 function Controller.setRepair(buildingId: number, on: boolean)
 	if not Controller.canCommand() then

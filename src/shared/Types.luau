@@ -213,7 +213,17 @@ export type Hero = {
 	combo: number, -- blows in the current combo (every comboHits-th one is a heavy blow)
 	lastSwingTick: number,
 	lastTarget: number?, -- the hero keeps hitting the same foe while it stays in reach
+	-- Smart hero (a hero its player does not drive, and every bot's hero):
+	task: HeroTask?, -- what it is doing now (shown over its head)
+	path: { Point }, -- route to its goal
+	pathRev: number,
+	goalX: number?,
+	goalZ: number?,
+	stop: number, -- stops this close to the goal
+	retreating: boolean, -- going home to heal
 }
+
+export type HeroTask = "Army" | "Defend" | "Fight" | "Heal" | "Beacon" | "Guard"
 
 export type Seat = {
 	seatId: number,
@@ -236,6 +246,8 @@ export type Seat = {
 	commanderFaceX: number, -- where the avatar looks (unit vector): the hero hits what it faces
 	commanderFaceZ: number,
 	hero: Hero,
+	hasHero: boolean, -- false: no hero at all (tutorial dummies, some tests)
+	heroAuto: boolean, -- the player lets the hero act on its own (bots: always)
 	stats: SeatStats,
 	replies: { [string]: CommandReply },
 	replyOrder: { string },
@@ -329,6 +341,8 @@ export type SeatInit = {
 	userId: number?,
 	name: string,
 	side: number,
+	hero: boolean?, -- default true
+	heroAuto: boolean?, -- default true
 }
 
 export type SimParams = {
@@ -428,7 +442,7 @@ export type NetSeat = {
 	workers: number,
 	alive: boolean,
 	upgrades: { string },
-	hero: NetHero?, -- only while a human drives the seat
+	hero: NetHero?, -- every seat that has a hero
 }
 
 export type NetHero = {
@@ -439,6 +453,8 @@ export type NetHero = {
 	respawnTick: number,
 	x: number,
 	z: number,
+	auto: boolean, -- acts on its own (the client then walks the avatar after it)
+	task: HeroTask?,
 }
 
 export type NetCargo = {

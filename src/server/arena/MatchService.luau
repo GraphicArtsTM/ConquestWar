@@ -296,7 +296,10 @@ local function updateCommanders(match: Match, dt: number)
 	local maxStep = RulesConfig.commanderMaxSpeed * dt * 1.5 + 0.5
 	for seatId, player in match.playerBySeat do
 		local seat = match.sim.seats[seatId]
-		if player and seat.mode == "Human" then
+		if player and seat.mode == "Human" and MatchSim.heroDriven(seat) then
+			-- the hero acts on its own: the sim walks it, the avatar walks after it
+			match.lastCommander[seatId] = Vector3.new(seat.commanderX, 0, seat.commanderZ)
+		elseif player and seat.mode == "Human" then
 			local root = rootOf(player)
 			if root then
 				local pos = root.Position
@@ -758,6 +761,25 @@ local function onRepair(player: Player, payload)
 	reply(player, requestId, ok, err, { kind = "repair" })
 end
 
+-- The player lets the hero act on its own (on = true) or takes it over (false).
+local function onHeroAuto(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "hero")
+	if not requestId or not match or not seatId then
+		return
+	end
+	if type(payload.on) ~= "boolean" then
+		reply(player, requestId, false, "badRequest", { kind = "hero" })
+		return
+	end
+	local ok, err = MatchSim.setHeroAuto(match.sim, seatId, payload.on)
+	if ok and not payload.on then
+		-- the player takes over where the hero stands (the avatar walked after it)
+		local seat = match.sim.seats[seatId]
+		match.lastCommander[seatId] = Vector3.new(seat.commanderX, 0, seat.commanderZ)
+	end
+	reply(player, requestId, ok, err, { kind = "hero" })
+end
+
 local function onSetGoldWorkers(player: Player, payload)
 	local requestId, match, seatId = commandContext(player, payload, "jobs")
 	if not requestId or not match or not seatId then
@@ -847,6 +869,7 @@ function MatchService.start()
 	Net.on(C2S.Upgrade, onUpgrade)
 	Net.on(C2S.Repair, onRepair)
 	Net.on(C2S.SetGoldWorkers, onSetGoldWorkers)
+	Net.on(C2S.HeroAuto, onHeroAuto)
 	Net.on(C2S.LeaveMatch, onLeaveMatch)
 	Net.on(C2S.RequestSnapshot, onRequestSnapshot)
 

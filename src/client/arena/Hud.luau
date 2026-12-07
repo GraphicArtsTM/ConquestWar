@@ -2,9 +2,10 @@
 -- Match HUD.
 --   Top: four side badges with influence and the timer; under them the economy bar
 --        (gold, wood, population, workers on gold / wood with - and + buttons).
---   Left: menu, map, "To commander".
---   Bottom right (clear of the movement stick): order buttons (Follow / Return / Build)
---        and army cards: All and one card per unit type with its count.
+--   Left: menu, map, home, the hero button (🎮 drive the hero / 🤖 let it act on its own),
+--         "To commander" (while looking around with a driven hero).
+--   Bottom right (clear of the movement stick): order buttons (Follow / Hold / Return, only
+--        while an army is selected) and Build, and army cards: All and one card per unit type.
 --   Above the cluster: the build panel or the panel of the selected building (training
 --        queue, research, construction progress).
 -- Also: placement bar, toasts, countdown, notices, hints and the eliminated overlay.
@@ -24,6 +25,7 @@ local Lang = require(Common:WaitForChild("Lang"))
 local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
 local CameraController = require(script.Parent.CameraController)
+local HeroControl = require(script.Parent.HeroControl)
 local MapPanel = require(script.Parent.MapPanel)
 local BuildMode = require(script.Parent.BuildMode)
 
@@ -350,9 +352,22 @@ local function buildMapButtons()
 			CameraController.inspect(Vector3.new(x, 0, z))
 		end
 	end)
+	-- One button for the hero: take it over, or let it fight on its own.
+	refs.heroMode = Ui.button({
+		Name = "HeroMode",
+		Position = UDim2.fromOffset(8, 176),
+		Size = UDim2.fromOffset(190, 48),
+		TextSize = 15,
+		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
+		Visible = false,
+		Parent = gui,
+	})
+	refs.heroMode.Activated:Connect(function()
+		Hud.toggleHero()
+	end)
 	refs.toCommander = Ui.button({
 		Name = "ToCommander",
-		Position = UDim2.fromOffset(8, 176),
+		Position = UDim2.fromOffset(8, 232),
 		Size = UDim2.fromOffset(170, 48),
 		TextSize = 15,
 		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
@@ -375,6 +390,16 @@ local function buildMapButtons()
 	refs.alert.Activated:Connect(function()
 		Hud.goToAlert()
 	end)
+end
+
+-- Q / the hero button: drive the hero or let it act on its own.
+function Hud.toggleHero()
+	if not HeroControl.hasHero() then
+		return
+	end
+	local auto = not HeroControl.isAuto()
+	HeroControl.toggle()
+	Hud.toast(if auto then "🤖 " .. Lang.t("hero.autoOn") else "🎮 " .. Lang.t("hero.manualOn"), "good")
 end
 
 -- The camera jumps to the last attack on my camp (G / the alert button).
@@ -1150,6 +1175,7 @@ function Hud.onEvents(events)
 			kind == "attack"
 			and (MatchStore.building(event.a) or event.node)
 			and myHeroId() == event.b
+			and not HeroControl.isAuto() -- a hero on its own keeps out of tower range itself
 			and now - lastTowerWarn > 12
 		then
 			lastTowerWarn = now
@@ -1179,19 +1205,13 @@ function Hud.onEvents(events)
 				then Lang.t("trophy.hero")
 				else Lang.t("building." .. tostring(event.text))
 			Hud.toast("🏆 " .. Lang.t("toast.trophy", event.amount, what), "good")
-		elseif kind == "heroDeath" then
-			if event.seat == mine then
-				Hud.toast(
-					"💀 "
-						.. Lang.t(
-							"toast.heroDown",
-							math.floor(RulesConfig.hero.respawnTicks / RulesConfig.ticksPerSecond)
-						),
-					"error"
-				)
-			else
-				Hud.toast("⚔ " .. Lang.t("toast.heroKilled", seatLabel(event.seat)))
-			end
+		elseif kind == "heroDeath" and event.seat == mine then
+			-- (other heroes falling is not news: every seat has a hero; your own kills show as trophies)
+			Hud.toast(
+				"💀 "
+					.. Lang.t("toast.heroDown", math.floor(RulesConfig.hero.respawnTicks / RulesConfig.ticksPerSecond)),
+				"error"
+			)
 		elseif kind == "heroRespawn" and event.seat == mine then
 			Hud.toast("⚔ " .. Lang.t("toast.heroBack"), "good")
 		elseif kind == "built" and event.seat == mine and event.text then
@@ -1382,10 +1402,13 @@ local function updateCluster()
 	refs.hold.Text = "✋ " .. Lang.t("order.Hold") .. keyHint("X")
 	refs.returnBase.Text = "🏰 " .. Lang.t("order.ReturnBase") .. keyHint("R")
 	refs.buildButton.Text = "🔨 " .. Lang.t("order.build") .. keyHint("B")
+	-- Orders only while an army is selected; otherwise Build takes the whole row.
 	for _, button in { refs.follow, refs.hold, refs.returnBase } do
-		button.BackgroundColor3 = if canOrder then Ui.colors.panel else Ui.colors.disabled
-		button.TextTransparency = if canOrder then 0 else 0.45
+		button.Visible = canOrder
 	end
+	local orderW = (CLUSTER_W - GAP * 3) / 4
+	refs.buildButton.Position = UDim2.fromOffset(if canOrder then 3 * (orderW + GAP) else 0, STRIP_H + GAP)
+	refs.buildButton.Size = UDim2.fromOffset(if canOrder then orderW else CLUSTER_W, 48)
 	local group = Controller.selectionGroup()
 	refs.selText.Text = (if group then "[" .. group .. "] " else "") .. selectionText(squads)
 	refs.selText.TextColor3 = if canOrder then Ui.colors.text else Ui.colors.textDim
@@ -1596,7 +1619,13 @@ function Hud.update(_dt: number)
 	refs.map.Text = "🗺 " .. Lang.t("map.button") .. keyHint("M")
 	refs.home.Visible = visible
 	refs.home.Text = "🏰" .. keyHint("H")
-	refs.toCommander.Visible = running and CameraController.isInspecting()
+	local hasHero = visible and HeroControl.hasHero()
+	local auto = HeroControl.isAuto()
+	refs.heroMode.Visible = hasHero
+	refs.heroMode.Text = (if auto then "🎮 " .. Lang.t("hero.take") else "🤖 " .. Lang.t("hero.release"))
+		.. keyHint("Q")
+	refs.heroMode.BackgroundColor3 = if auto then Color3.fromRGB(70, 110, 170) else Color3.fromRGB(70, 130, 70)
+	refs.toCommander.Visible = running and not auto and CameraController.isInspecting()
 	refs.toCommander.Text = Lang.t("hud.toCommander") .. keyHint("Space")
 	refs.alert.Visible = visible and MatchStore.alertAt ~= nil and os.clock() - MatchStore.alertTime <= ALERT_SECONDS
 	refs.alert.Text = "⚠ " .. Lang.t("hud.toAlert") .. keyHint("G")

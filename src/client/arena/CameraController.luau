@@ -2,6 +2,8 @@
 -- Fixed-tilt diorama camera (~55 degrees) that follows the commander. The yaw puts
 -- the player's own camp at the bottom of the screen. Wheel / pinch change the zoom.
 -- Dragging with the right mouse button (PC) or one finger on the world (phone) pans the view to look around; Space / "To commander" returns to the avatar.
+-- Free mode (the hero acts on its own): the camera does not follow the avatar; WASD / the
+-- arrow keys and drags move it, Space jumps to the hero.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -24,6 +26,17 @@ local pinchStart: number? = nil
 local inspectTarget: Vector3? = nil -- "Inspect" mode: the camera looks at a map point
 local dragLast: Vector2? = nil
 local dragMoved = 0
+local free = false
+local PAN_KEYS = {
+	[Enum.KeyCode.W] = Vector2.new(0, 1),
+	[Enum.KeyCode.Up] = Vector2.new(0, 1),
+	[Enum.KeyCode.S] = Vector2.new(0, -1),
+	[Enum.KeyCode.Down] = Vector2.new(0, -1),
+	[Enum.KeyCode.A] = Vector2.new(-1, 0),
+	[Enum.KeyCode.Left] = Vector2.new(-1, 0),
+	[Enum.KeyCode.D] = Vector2.new(1, 0),
+	[Enum.KeyCode.Right] = Vector2.new(1, 0),
+}
 
 local player = Players.LocalPlayer
 
@@ -71,12 +84,60 @@ function CameraController.isInspecting(): boolean
 end
 
 function CameraController.recenter()
-	inspectTarget = nil
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if free then
+		-- free camera: fly to the hero and stay free
+		if root then
+			inspectTarget = Vector3.new(root.Position.X, 0, root.Position.Z)
+		end
+		return
+	end
+	inspectTarget = nil
 	if root then
 		focus = root.Position
 	end
+end
+
+-- Free camera on (the hero acts on its own) or off (the camera follows the avatar again).
+function CameraController.setFree(on: boolean)
+	if free == on then
+		return
+	end
+	free = on
+	if on then
+		inspectTarget = inspectTarget or Vector3.new(focus.X, 0, focus.Z)
+	else
+		inspectTarget = nil
+	end
+end
+
+function CameraController.isFree(): boolean
+	return free
+end
+
+-- WASD / arrows while the camera is free.
+local function keyPan(dt: number)
+	if UserInputService:GetFocusedTextBox() then
+		return
+	end
+	local dir = Vector2.zero
+	for key, v in PAN_KEYS do
+		if UserInputService:IsKeyDown(key) then
+			dir += v
+		end
+	end
+	if dir.Magnitude < 0.01 then
+		return
+	end
+	dir = dir.Unit
+	local speed = 40 + distance * 0.8 -- studs per second, faster when zoomed out
+	local right = Vector3.new(math.cos(yaw), 0, -math.sin(yaw))
+	local forward = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw))
+	local base = inspectTarget or Vector3.new(focus.X, 0, focus.Z)
+	local target = base + (right * dir.X + forward * dir.Y) * speed * dt
+	local limit = MapConfig.halfSize
+	inspectTarget = Vector3.new(math.clamp(target.X, -limit, limit), 0, math.clamp(target.Z, -limit, limit))
 end
 
 local function lerpAngle(a: number, b: number, t: number): number
@@ -160,6 +221,9 @@ function CameraController.start()
 		end
 		local character = player.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if free then
+			keyPan(dt)
+		end
 		if inspectTarget then
 			focus = focus:Lerp(inspectTarget, math.clamp(dt * 5, 0, 1))
 		elseif root then

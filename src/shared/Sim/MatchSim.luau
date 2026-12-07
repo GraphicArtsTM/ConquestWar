@@ -11,6 +11,9 @@
 --      (a fallen Town Hall eliminates its seat)
 --   5. cargo, beacons, payouts (gold + influence every 10 s)
 --   6. bookkeeping (population), finish at 12:00 or when one seat is left
+-- Every seat has a hero. A human may drive it (the avatar's position comes in through
+-- setCommander) or let it act on its own; bots' heroes always act on their own (the smart
+-- hero: see stepSmartHeroes).
 -- Humans and bots use the same command functions (issueOrder, build, train, research,
 -- setGoldWorkers).
 
@@ -575,6 +578,7 @@ function MatchSim.new(params: Types.SimParams): Sim
 	end
 	for i, init in params.seats do
 		local base = MapConfig.node(MapConfig.baseIdBySeat[i])
+		local fx, fz = MapConfig.forwardOfSeat(i) -- the hero starts in front of its Town Hall
 		local seat: Seat = {
 			seatId = i,
 			mode = init.mode,
@@ -591,10 +595,10 @@ function MatchSim.new(params: Types.SimParams): Sim
 			alive = true,
 			eliminatedTick = nil,
 			upgrades = {},
-			commanderX = base.x,
-			commanderZ = base.z,
-			commanderFaceX = 0,
-			commanderFaceZ = 0,
+			commanderX = base.x + fx * 20,
+			commanderZ = base.z + fz * 20,
+			commanderFaceX = fx,
+			commanderFaceZ = fz,
 			hero = {
 				id = 0,
 				seat = i,
@@ -608,7 +612,16 @@ function MatchSim.new(params: Types.SimParams): Sim
 				combo = 0,
 				lastSwingTick = -1000,
 				lastTarget = nil,
+				task = nil,
+				path = {},
+				pathRev = 0,
+				goalX = nil,
+				goalZ = nil,
+				stop = 3,
+				retreating = false,
 			},
+			hasHero = init.hero ~= false,
+			heroAuto = init.heroAuto ~= false,
 			stats = newStats(),
 			replies = {},
 			replyOrder = {},
@@ -1340,11 +1353,18 @@ function MatchSim.rebalanceJobs(sim: Sim, seatId: number)
 	end
 end
 
+-- A hero that acts on its own (bots, or a player who let it): the sim moves it.
+local function heroDriven(seat: Seat): boolean
+	return seat.hasHero and (seat.mode ~= "Human" or seat.heroAuto)
+end
+MatchSim.heroDriven = heroDriven
+
 -- The arena server feeds the validated avatar position here before every step.
 -- fx, fz: where the avatar looks; without them the direction of the last step is used.
+-- Ignored while the hero acts on its own (the sim walks it then).
 function MatchSim.setCommander(sim: Sim, seatId: number, x: number, z: number, fx: number?, fz: number?)
 	local seat = sim.seats[seatId]
-	if seat then
+	if seat and not heroDriven(seat) then
 		local ox, oz = seat.commanderX, seat.commanderZ
 		seat.commanderX, seat.commanderZ = clampToArena(x, z)
 		local dx, dz = fx, fz
@@ -1356,6 +1376,24 @@ function MatchSim.setCommander(sim: Sim, seatId: number, x: number, z: number, f
 			seat.commanderFaceX, seat.commanderFaceZ = dx / len, dz / len
 		end
 	end
+end
+
+-- The player takes the hero over (false) or lets it act on its own (true).
+function MatchSim.setHeroAuto(sim: Sim, seatId: number, on: any): (boolean, string?)
+	local seat = sim.seats[seatId]
+	if not seat then
+		return false, "seat"
+	end
+	if type(on) ~= "boolean" then
+		return false, "bad"
+	end
+	seat.heroAuto = on
+	local h = seat.hero
+	h.path = {}
+	h.goalX, h.goalZ = nil, nil
+	h.task = nil
+	h.retreating = false
+	return true, nil
 end
 
 function MatchSim.setSeatMode(sim: Sim, seatId: number, mode: Types.SeatMode)
@@ -1781,10 +1819,10 @@ end
 
 -- Squads -------------------------------------------------------------------------------------
 
--- A hero fights only while its seat is alive and driven by a human.
+-- A hero fights while it lives and its seat is in the game.
 local function heroActive(sim: Sim, hero: Types.Hero): boolean
 	local seat = sim.seats[hero.seat]
-	return hero.alive and seat.alive and seat.mode == "Human"
+	return hero.alive and seat.alive and seat.hasHero
 end
 MatchSim.heroActive = heroActive
 
@@ -2749,6 +2787,13 @@ local function stepCombat(sim: Sim)
 	end
 end
 
+-- In front of the own Town Hall: where a hero rises and where it stands guard.
+local function homeSpot(seat: Seat): (number, number)
+	local base = MapConfig.node(seat.baseId)
+	local fx, fz = MapConfig.forwardOfSeat(seat.seatId)
+	return base.x + fx * 20, base.z + fz * 20
+end
+
 -- Heroes: cooldowns, healing, respawn at home.
 local function stepHeroes(sim: Sim)
 	for _, seat in sim.seats do
@@ -2763,6 +2808,12 @@ local function stepHeroes(sim: Sim)
 				h.alive = true
 				h.hp = h.maxHp
 				h.cooldown = 0
+				-- rises in front of the own Town Hall (the server puts the avatar there too)
+				seat.commanderX, seat.commanderZ = homeSpot(seat)
+				h.path = {}
+				h.goalX, h.goalZ = nil, nil
+				h.retreating = false
+				h.lastTarget = nil
 				emit(sim, { kind = "heroRespawn", a = h.id, seat = seat.seatId, tick = sim.tick })
 			end
 			continue
@@ -2780,6 +2831,261 @@ local function stepHeroes(sim: Sim)
 			end
 			h.hp = math.min(h.maxHp, h.hp + regen)
 		end
+	end
+end
+
+-- Smart hero ------------------------------------------------------------------------------------
+-- A hero nobody drives (every bot's hero; a player's hero while the player lets it act on its
+-- own) picks a task twice a second and walks there on the grid like a squad:
+--   Heal    hurt: back to the Town Hall (it heals fast there) until nearly whole
+--   Defend  enemy squads at the own Town Hall
+--   Fight   a foe close by (squad, hero, worker), never alone under enemy towers
+--   Army    with the biggest group of own squads, a little behind it
+--   Beacon  the nearest easy beacon (not fortified, nobody guarding it)
+--   Guard   in front of the own Town Hall
+-- Squads that follow the hero are not "the army" it walks with: they escort it instead.
+-- The sword works as for a driven hero: it swings at whatever is in reach (stepCombat).
+
+local heroUnits: { Unit } = {}
+local heroUnits2: { Unit } = {}
+local heroWorkers: { Worker } = {}
+
+-- Would a hero standing here draw the arrows of enemy towers, halls or fortified beacons,
+-- with no own squad close by to take them?
+local function heroExposed(sim: Sim, seat: Seat, x: number, z: number): boolean
+	local cfg = RulesConfig.hero.brain
+	for _, u in near(sim.space.units, x, z, cfg.escortRadius, heroUnits2) do
+		if u.seat == seat.seatId and u.hp > 0 and dist(u.x, u.z, x, z) <= cfg.escortRadius then
+			return false
+		end
+	end
+	for _, b in sim.buildings do
+		local attack = RulesConfig.buildings[b.btype].attack
+		if attack and b.alive and b.built and b.seat ~= seat.seatId then
+			local reach = attack.range
+				+ b.size * MapConfig.cellSize / 2
+				+ RulesConfig.levelEffects.range[b.level]
+				+ cfg.towerMargin
+			if dist(b.x, b.z, x, z) <= reach then
+				return true
+			end
+		end
+	end
+	for _, beacon in sim.beaconList do
+		local attack = RulesConfig.beaconAttack[beacon.level]
+		if attack and beacon.owner and beacon.owner ~= seat.seatId and beacon.status ~= "Locked" then
+			local node = MapConfig.node(beacon.id)
+			if dist(node.x, node.z, x, z) <= beacon.radius + attack.range + cfg.towerMargin then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function enemySquadNear(sim: Sim, seatId: number, x: number, z: number, radius: number): boolean
+	for _, u in near(sim.space.units, x, z, radius, heroUnits2) do
+		if u.seat ~= seatId and u.hp > 0 and dist(u.x, u.z, x, z) <= radius then
+			return true
+		end
+	end
+	return false
+end
+
+-- The task and where to go (and how close to stop).
+local function heroThink(sim: Sim, seat: Seat): (Types.HeroTask, number, number, number)
+	local h = seat.hero
+	local cfg = RulesConfig.hero.brain
+	local hx, hz = seat.commanderX, seat.commanderZ
+	local homeX, homeZ = homeSpot(seat)
+	local hall = townHallOf(sim, seat.seatId)
+
+	if h.retreating then
+		if h.hp >= h.maxHp * cfg.healedAt then
+			h.retreating = false
+		end
+	elseif h.hp < h.maxHp * cfg.retreatAt then
+		h.retreating = true
+	end
+	if h.retreating then
+		return "Heal", homeX, homeZ, 3
+	end
+
+	if hall then
+		local best: Unit? = nil
+		local bestD = INF
+		for _, u in near(sim.space.units, hall.x, hall.z, cfg.defendRadius, heroUnits) do
+			if u.seat ~= seat.seatId and u.hp > 0 then
+				local d = dist(u.x, u.z, hall.x, hall.z)
+				if d <= cfg.defendRadius and d < bestD then
+					best, bestD = u, d
+				end
+			end
+		end
+		if best then
+			return "Defend", best.x, best.z, 4
+		end
+	end
+
+	local foeX: number?, foeZ: number? = nil, nil
+	local foeD = INF
+	local function consider(x: number, z: number)
+		local d = dist(hx, hz, x, z)
+		if d <= cfg.fightRadius and d < foeD and not heroExposed(sim, seat, x, z) then
+			foeX, foeZ, foeD = x, z, d
+		end
+	end
+	for _, u in near(sim.space.units, hx, hz, cfg.fightRadius, heroUnits) do
+		if u.seat ~= seat.seatId and u.hp > 0 then
+			consider(u.x, u.z)
+		end
+	end
+	for _, other in sim.seats do
+		if other.seatId ~= seat.seatId and heroActive(sim, other.hero) then
+			consider(other.commanderX, other.commanderZ)
+		end
+	end
+	if not foeX then
+		for _, w in near(sim.space.workers, hx, hz, cfg.fightRadius, heroWorkers) do
+			if w.seat ~= seat.seatId and w.hp > 0 then
+				consider(w.x, w.z)
+			end
+		end
+	end
+	if foeX and foeZ then
+		return "Fight", foeX, foeZ, 4
+	end
+
+	-- The biggest group of own squads (not those escorting the hero).
+	local groupSize = 0
+	local ax: number?, az: number? = nil, nil
+	for _, u in sim.units do
+		if u.seat == seat.seatId and u.mode ~= "Follow" then
+			local count, sx, sz = 0, 0, 0
+			for _, o in near(sim.space.units, u.x, u.z, cfg.armyRadius, heroUnits) do
+				if o.seat == seat.seatId and o.mode ~= "Follow" and dist(o.x, o.z, u.x, u.z) <= cfg.armyRadius then
+					count += 1
+					sx += o.x
+					sz += o.z
+				end
+			end
+			if count > groupSize then
+				groupSize, ax, az = count, sx / count, sz / count
+			end
+		end
+	end
+	local armyX: number?, armyZ: number? = nil, nil
+	if ax and az then
+		local dx, dz = homeX - ax, homeZ - az
+		local d = math.sqrt(dx * dx + dz * dz)
+		armyX, armyZ = ax, az
+		if d > cfg.behind then
+			armyX, armyZ = ax + dx / d * cfg.behind, az + dz / d * cfg.behind
+		end
+		if d > cfg.fieldDistance then
+			return "Army", armyX, armyZ, 4
+		end
+	end
+
+	local beaconX: number?, beaconZ: number? = nil, nil
+	local beaconD = INF
+	for _, beacon in sim.beaconList do
+		if beacon.owner ~= seat.seatId and beacon.level < 2 and beacon.status ~= "Locked" then
+			local node = MapConfig.node(beacon.id)
+			local d = dist(homeX, homeZ, node.x, node.z)
+			if
+				d <= cfg.beaconReach
+				and d < beaconD
+				and not heroExposed(sim, seat, node.x, node.z)
+				and not enemySquadNear(sim, seat.seatId, node.x, node.z, beacon.radius + 12)
+				and not campNear(sim, node.x, node.z, 20)
+			then
+				beaconX, beaconZ, beaconD = node.x, node.z, d
+			end
+		end
+	end
+	if beaconX and beaconZ then
+		return "Beacon", beaconX, beaconZ, 2
+	end
+	if armyX and armyZ then
+		return "Army", armyX, armyZ, 4
+	end
+	return "Guard", homeX, homeZ, 3
+end
+
+local function heroSetGoal(sim: Sim, seat: Seat, gx: number, gz: number, stop: number)
+	local h = seat.hero
+	gx, gz = clampToArena(gx, gz)
+	h.stop = stop
+	local fresh = h.pathRev == sim.blockRev and #h.path > 0
+	if fresh and h.goalX and h.goalZ and dist(h.goalX, h.goalZ, gx, gz) < 3 then
+		return -- the same goal: keep walking the route
+	end
+	h.goalX, h.goalZ = gx, gz
+	local x, z = seat.commanderX, seat.commanderZ
+	h.pathRev = sim.blockRev
+	if dist(x, z, gx, gz) <= stop then
+		h.path = {}
+	elseif Grid.lineClear(sim.world, x, z, gx, gz) then
+		h.path = { { x = gx, z = gz } }
+	else
+		h.path = orderPath(sim, x, z, gx, gz)
+	end
+end
+
+local function heroWalk(sim: Sim, seat: Seat)
+	local h = seat.hero
+	local path = h.path
+	local x, z = seat.commanderX, seat.commanderZ
+	if h.goalX and h.goalZ and dist(x, z, h.goalX, h.goalZ) <= h.stop then
+		table.clear(path)
+	end
+	local budget = RulesConfig.hero.autoSpeed * TICK
+	while budget > 1e-6 and #path > 0 do
+		local wp = path[1]
+		local dx, dz = wp.x - x, wp.z - z
+		local d = math.sqrt(dx * dx + dz * dz)
+		if d > 1e-6 then
+			seat.commanderFaceX, seat.commanderFaceZ = dx / d, dz / d
+		end
+		if d <= budget then
+			x, z = wp.x, wp.z
+			budget -= d
+			table.remove(path, 1)
+		else
+			x += dx / d * budget
+			z += dz / d * budget
+			budget = 0
+		end
+	end
+	seat.commanderX, seat.commanderZ = clampToArena(x, z)
+	-- Standing: look at the foe it hits.
+	if #path == 0 and h.lastTarget then
+		local tx, tz = targetPosition(sim, h.lastTarget)
+		if tx and tz then
+			local dx, dz = tx - x, tz - z
+			local d = math.sqrt(dx * dx + dz * dz)
+			if d > 0.1 then
+				seat.commanderFaceX, seat.commanderFaceZ = dx / d, dz / d
+			end
+		end
+	end
+end
+
+local function stepSmartHeroes(sim: Sim)
+	local cfg = RulesConfig.hero.brain
+	for _, seat in sim.seats do
+		local h = seat.hero
+		if not (seat.alive and h.alive and heroDriven(seat)) then
+			h.task = nil
+			continue
+		end
+		if h.goalX == nil or (sim.tick + seat.seatId) % cfg.thinkTicks == 0 then
+			local task, gx, gz, stop = heroThink(sim, seat)
+			h.task = task
+			heroSetGoal(sim, seat, gx, gz, stop)
+		end
+		heroWalk(sim, seat)
 	end
 end
 
@@ -3253,6 +3559,7 @@ function MatchSim.step(sim: Sim)
 	stepBuildings(sim)
 	stepHeroes(sim)
 	indexSpace(sim)
+	stepSmartHeroes(sim)
 	for _, w in sim.workers do
 		stepWorker(sim, w)
 	end
@@ -3321,7 +3628,7 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			end
 		end
 		local h = seat.hero
-		local hero: Types.NetHero? = if seat.mode == "Human" and seat.alive
+		local hero: Types.NetHero? = if seat.hasHero and seat.alive
 			then {
 				id = h.id,
 				hp = math.ceil(h.hp),
@@ -3330,6 +3637,8 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 				respawnTick = h.respawnTick,
 				x = round1(seat.commanderX),
 				z = round1(seat.commanderZ),
+				auto = heroDriven(seat),
+				task = if heroDriven(seat) then h.task else nil,
 			}
 			else nil
 		table.insert(seats, {

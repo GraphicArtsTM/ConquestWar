@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 6
+Protocol.version = 7
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -24,6 +24,7 @@ Protocol.C2S = {
 	Upgrade = "Upgrade", -- { matchId, requestId, buildingId? | beaconId? }
 	Repair = "Repair", -- { matchId, requestId, buildingId, on }
 	SetGoldWorkers = "SetGoldWorkers", -- { matchId, requestId, count }
+	HeroAuto = "HeroAuto", -- { matchId, requestId, on }: the hero acts on its own / the player drives it
 	LeaveMatch = "LeaveMatch", -- { matchId, confirmed = true }
 }
 

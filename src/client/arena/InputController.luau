@@ -346,6 +346,8 @@ function InputController.start()
 				Hud.toggleBuildMenu()
 			elseif key == Enum.KeyCode.G then
 				Hud.goToAlert()
+			elseif key == Enum.KeyCode.Q then
+				Hud.toggleHero()
 			elseif key == Enum.KeyCode.H then
 				local th = MatchStore.myTownHall()
 				if th then

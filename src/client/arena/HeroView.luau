@@ -1,5 +1,7 @@
 --!nonstrict
--- Heroes are the players' own avatars. This view puts a health bar over each hero's head,
+-- Heroes are the players' own avatars; bots' heroes (and the hero of a player who left) are
+-- knights drawn from blocks. This view puts a health bar over each hero's head with what it
+-- is doing (a smart hero's task icon, 🎮 for a hero its player drives),
 -- swings the avatar's sword arm on every blow (on top of the walk: the hero fights on the
 -- move), draws the slash, pops up the damage of your own hero's blows (a heavy third blow
 -- in gold), and turns a fallen hero into a pale ghost until it rises again at home.
@@ -19,6 +21,7 @@ local SquadView = require(script.Parent.SquadView)
 local WorkerView = require(script.Parent.WorkerView)
 local BuildingView = require(script.Parent.BuildingView)
 local CampView = require(script.Parent.CampView)
+local GroundHeight = require(script.Parent.GroundHeight)
 
 local HeroView = {}
 
@@ -31,12 +34,24 @@ type Bar = {
 }
 
 local bars: { [number]: Bar } = {} -- hero id -> overhead bar
+local npcs: { [number]: any } = {} -- hero id -> drawn knight (heroes without an avatar)
 local slashes: { { part: BasePart, t: number, origin: Vector3, dir: Vector3, heavy: boolean } } = {}
 local folder: Folder? = nil
 local swings: { [number]: { start: number, heavy: boolean } } = {} -- hero id -> current swing
 local SWING = 0.34 -- seconds of a blow
 local HEAVY_SWING = 0.5
 local popups = {} -- damage numbers (pooled billboards)
+local npcParts: { BasePart } = {}
+local npcFrames: { CFrame } = {}
+-- What a smart hero is doing, over its head.
+local TASK_ICON = {
+	Army = "🚩",
+	Defend = "🛡",
+	Fight = "⚔",
+	Heal = "❤",
+	Beacon = "🏳",
+	Guard = "🏰",
+}
 local popupPool = {}
 
 local function characterOf(seat): Model?
@@ -65,6 +80,10 @@ function HeroView.position(id: number?): Vector3?
 	local hero, seat = heroById(id)
 	if not hero then
 		return nil
+	end
+	local npc = npcs[hero.id]
+	if npc then
+		return npc.root.Position
 	end
 	local character = characterOf(seat)
 	local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -244,6 +263,200 @@ local function slash(from: Vector3, to: Vector3, heavy: boolean?)
 	table.insert(slashes, { part = part, t = 0, origin = from, dir = dir.Unit, heavy = heavy == true })
 end
 
+-- Heroes without an avatar (bots, a player who left the server): a knight built from blocks
+-- that walks after the hero's position, swings its legs and its sword arm.
+local GOLD = Color3.fromRGB(214, 176, 72)
+local STEEL = Color3.fromRGB(200, 204, 212)
+local DARK = Color3.fromRGB(58, 52, 50)
+local SKIN = Color3.fromRGB(232, 196, 156)
+local METAL = Enum.Material.Metal
+local NPC_DESIGN = {
+	{
+		size = Vector3.new(0.6, 1.7, 0.7),
+		at = CFrame.new(-0.42, 0.85, 0),
+		color = DARK,
+		role = "legL",
+		joint = Vector3.new(-0.42, 1.7, 0),
+	},
+	{
+		size = Vector3.new(0.6, 1.7, 0.7),
+		at = CFrame.new(0.42, 0.85, 0),
+		color = DARK,
+		role = "legR",
+		joint = Vector3.new(0.42, 1.7, 0),
+	},
+	{ size = Vector3.new(1.8, 2.0, 1.0), at = CFrame.new(0, 2.7, 0), tint = 0.75, material = METAL },
+	{ size = Vector3.new(1.4, 1.6, 0.1), at = CFrame.new(0, 2.6, -0.52), tint = 1.15 },
+	{ size = Vector3.new(1.9, 0.3, 1.1), at = CFrame.new(0, 1.8, 0), color = GOLD, material = METAL },
+	{ size = Vector3.new(1.7, 2.8, 0.15), at = CFrame.new(0, 2.5, 0.62) * CFrame.Angles(0.12, 0, 0), tint = 0.55 },
+	{ size = Vector3.new(1.1, 1.1, 1.1), at = CFrame.new(0, 4.25, 0), color = SKIN, ball = true, head = true },
+	{ size = Vector3.new(1.25, 0.6, 1.25), at = CFrame.new(0, 4.65, 0), color = GOLD, material = METAL },
+	{ size = Vector3.new(0.22, 0.8, 1.2), at = CFrame.new(0, 5.15, 0.05), tint = 1.3 },
+	{
+		size = Vector3.new(0.5, 1.7, 0.55),
+		at = CFrame.new(1.15, 2.75, 0),
+		tint = 0.75,
+		role = "arm",
+		joint = Vector3.new(1.15, 3.5, 0),
+	},
+	{
+		size = Vector3.new(0.22, 2.8, 0.4),
+		at = CFrame.new(1.15, 1.2, -0.1),
+		color = STEEL,
+		material = METAL,
+		role = "arm",
+		joint = Vector3.new(1.15, 3.5, 0),
+	},
+	{ size = Vector3.new(1.7, 2.1, 0.3), at = CFrame.new(-1.15, 2.6, -0.55), tint = 1.0 },
+	{ size = Vector3.new(0.5, 0.5, 0.2), at = CFrame.new(-1.15, 2.7, -0.75), color = GOLD, material = METAL },
+}
+
+type Npc = {
+	parts: { BasePart },
+	head: BasePart,
+	root: Part,
+	x: number,
+	z: number,
+	yaw: number,
+	phase: number,
+	walk: number,
+	faceX: number?,
+	faceZ: number?,
+	faceUntil: number,
+	ghost: boolean,
+}
+
+local function shade(color: Color3, k: number): Color3
+	return Color3.new(math.min(1, color.R * k), math.min(1, color.G * k), math.min(1, color.B * k))
+end
+
+local function newNpc(hero, color: Color3): Npc
+	local parts = {}
+	local head
+	for i, spec in NPC_DESIGN do
+		local p = Instance.new("Part")
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.Size = spec.size
+		p.Material = spec.material or Enum.Material.SmoothPlastic
+		p.Color = if spec.tint then shade(color, spec.tint) else spec.color
+		if spec.ball then
+			p.Shape = Enum.PartType.Ball
+		end
+		p.Parent = folder
+		parts[i] = p
+		if spec.head then
+			head = p
+		end
+	end
+	-- an invisible anchor for the bar and for "where is this hero"
+	local root = Instance.new("Part")
+	root.Anchored = true
+	root.CanCollide = false
+	root.CanQuery = false
+	root.CanTouch = false
+	root.Transparency = 1
+	root.Size = Vector3.new(0.2, 0.2, 0.2)
+	root.Parent = folder
+	return {
+		parts = parts,
+		head = head,
+		root = root,
+		x = hero.x,
+		z = hero.z,
+		yaw = 0,
+		phase = 0,
+		walk = 0,
+		faceX = nil,
+		faceZ = nil,
+		faceUntil = 0,
+		ghost = false,
+	}
+end
+
+local function destroyNpc(npc: Npc)
+	for _, p in npc.parts do
+		p:Destroy()
+	end
+	npc.root:Destroy()
+end
+
+local function lerpAngle(a: number, b: number, t: number): number
+	local diff = (b - a + math.pi) % (2 * math.pi) - math.pi
+	return a + diff * t
+end
+
+local function placeNpc(npc: Npc, hero, swing, now: number, dt: number, list: { BasePart }, cframes: { CFrame })
+	local dx, dz = hero.x - npc.x, hero.z - npc.z
+	local d = math.sqrt(dx * dx + dz * dz)
+	local moved = 0
+	if d > 30 then
+		npc.x, npc.z = hero.x, hero.z -- rose again at home
+	elseif d > 0.05 then
+		local step = math.min(d, (RulesConfig.hero.autoSpeed + d * 2) * dt)
+		npc.x += dx / d * step
+		npc.z += dz / d * step
+		moved = step
+	end
+	local want = npc.yaw
+	if npc.faceX and now < npc.faceUntil then
+		local fx, fz = npc.faceX - npc.x, npc.faceZ - npc.z
+		if fx * fx + fz * fz > 0.01 then
+			want = math.atan2(-fx, -fz)
+		end
+	elseif moved > 0.01 then
+		want = math.atan2(-dx, -dz)
+	end
+	npc.yaw = lerpAngle(npc.yaw, want, math.clamp(dt * 10, 0, 1))
+	local speed = if dt > 0 then moved / dt else 0
+	npc.walk += (math.clamp(speed / 8, 0, 1) - npc.walk) * math.clamp(dt * 10, 0, 1)
+	npc.phase += moved * 1.2
+	local leg = math.sin(npc.phase) * 0.7 * npc.walk
+	local arm = -math.sin(npc.phase) * 0.35 * npc.walk
+	if swing then
+		local t = (now - swing.start) / (if swing.heavy then HEAVY_SWING else SWING)
+		if t < 1 then
+			arm = swingPose(t, swing.heavy)
+		end
+	end
+	local ground = GroundHeight.at(npc.x, npc.z)
+	local bob = math.abs(math.sin(npc.phase)) * 0.15 * npc.walk
+	local root = CFrame.new(npc.x, ground + bob, npc.z) * CFrame.Angles(0, npc.yaw, 0)
+	for i, spec in NPC_DESIGN do
+		local cf
+		if spec.role then
+			local angle = if spec.role == "legL" then leg elseif spec.role == "legR" then -leg else arm
+			cf = root * CFrame.new(spec.joint) * CFrame.Angles(angle, 0, 0) * CFrame.new(-spec.joint) * spec.at
+		else
+			cf = root * spec.at
+		end
+		table.insert(list, npc.parts[i])
+		table.insert(cframes, cf)
+	end
+	table.insert(list, npc.root)
+	table.insert(cframes, root * CFrame.new(0, 3, 0))
+	local ghost = not hero.alive
+	if ghost ~= npc.ghost then
+		npc.ghost = ghost
+		for _, p in npc.parts do
+			p.Transparency = if ghost then 0.65 else 0
+		end
+	end
+end
+
+-- Does this seat's hero need a drawn knight (nobody's avatar stands for it)?
+local function needsNpc(seat): boolean
+	if seat.seatId == MatchStore.mySeat() then
+		return false
+	end
+	if seat.mode == "Human" and seat.userId and Players:GetPlayerByUserId(seat.userId) then
+		return false
+	end
+	return true
+end
+
 function HeroView.onEvents(events)
 	for _, event in events do
 		if (event.kind == "attack" or event.kind == "hitBuilding") and HeroView.isHero(event.a) then
@@ -266,6 +479,10 @@ function HeroView.onEvents(events)
 			local current = swings[event.a]
 			if not current or os.clock() - current.start > 0.15 then
 				swings[event.a] = { start = os.clock(), heavy = heavy }
+			end
+			local npc = npcs[event.a]
+			if npc and to then
+				npc.faceX, npc.faceZ, npc.faceUntil = to.X, to.Z, os.clock() + 1
 			end
 			if from then
 				slash(from, to or from + Vector3.new(0, 0, -2), heavy)
@@ -294,13 +511,26 @@ function HeroView.update(dt: number)
 				local character = characterOf(seat)
 				local head = character
 					and (character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart"))
+				local npc = npcs[hero.id]
+				if needsNpc(seat) then
+					if not npc then
+						npc = newNpc(hero, Ui.sideColor(seat.side))
+						npcs[hero.id] = npc
+					end
+					character = nil
+					head = npc.head
+				elseif npc then
+					destroyNpc(npc)
+					npcs[hero.id] = nil
+				end
 				bar.billboard.Adornee = head
 				bar.billboard.Enabled = head ~= nil
 				local color = Ui.sideColor(seat.side)
 				bar.fill.BackgroundColor3 = color
 				bar.fill.Size = UDim2.fromScale(math.clamp(hero.hp / math.max(1, hero.maxHp), 0, 1), 1)
 				if hero.alive then
-					bar.label.Text = "⚔ " .. seat.name
+					local icon = if hero.auto then TASK_ICON[hero.task or ""] or "🤖" else "🎮"
+					bar.label.Text = icon .. " " .. seat.name
 					bar.label.TextColor3 = color
 				else
 					local left = math.max(0, math.ceil((hero.respawnTick - tick) / RulesConfig.ticksPerSecond))
@@ -326,15 +556,32 @@ function HeroView.update(dt: number)
 			bars[id] = nil
 		end
 	end
+	for id, npc in npcs do
+		if not seen[id] then
+			destroyNpc(npc)
+			npcs[id] = nil
+		end
+	end
 	-- Sword arms: on top of whatever the walk animation set this frame.
 	local now = os.clock()
 	if state then
 		for _, seat in state.seats do
 			local hero = seat.hero
 			local swing = hero and swings[hero.id]
-			if swing and not applySwing(characterOf(seat), swing, now) then
+			local npc = hero and npcs[hero.id]
+			if npc then
+				placeNpc(npc, hero, swing, now, dt, npcParts, npcFrames)
+				if swing and now - swing.start > HEAVY_SWING then
+					swings[hero.id] = nil
+				end
+			elseif swing and not applySwing(characterOf(seat), swing, now) then
 				swings[hero.id] = nil
 			end
+		end
+		if #npcParts > 0 then
+			Workspace:BulkMoveTo(npcParts, npcFrames, Enum.BulkMoveMode.FireCFrameChanged)
+			table.clear(npcParts)
+			table.clear(npcFrames)
 		end
 	end
 	-- Slashes: a short bright arc in front of the hero (wider and slower for a heavy blow).
@@ -369,6 +616,10 @@ function HeroView.update(dt: number)
 end
 
 function HeroView.clear()
+	for _, npc in npcs do
+		destroyNpc(npc)
+	end
+	npcs = {}
 	for _, bar in bars do
 		setGhost(bar.character, false)
 		bar.billboard:Destroy()

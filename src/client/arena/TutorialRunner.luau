@@ -210,6 +210,9 @@ local function backend(name: string, payload)
 	elseif name == C2S.SetGoldWorkers then
 		local ok, err = MatchSim.setGoldWorkers(sim, MY_SEAT, payload.count)
 		return { ok = ok, err = err }
+	elseif name == C2S.HeroAuto then
+		local ok, err = MatchSim.setHeroAuto(sim, MY_SEAT, payload.on)
+		return { ok = ok, err = err }
 	end
 	return { ok = false, err = "badRequest" }
 end
@@ -371,7 +374,11 @@ function TutorialRunner.begin()
 		{ mode = "Human", userId = you.UserId, name = you.DisplayName, side = 1 },
 	}
 	for seatId = 2, 4 do
-		table.insert(seats, { mode = "Bot", userId = nil, name = Lang.t("tutorial.dummy"), side = seatId })
+		-- dummies: no heroes, so the lesson stays calm
+		table.insert(
+			seats,
+			{ mode = "Bot", userId = nil, name = Lang.t("tutorial.dummy"), side = seatId, hero = false }
+		)
 	end
 	sim = MatchSim.new({ matchId = "tutorial-" .. ClientNet.newRequestId(), seed = 1, seats = seats })
 	sim.speed = RulesConfig.tutorialSpeed

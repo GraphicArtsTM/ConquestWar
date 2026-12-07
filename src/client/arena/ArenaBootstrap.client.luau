@@ -33,6 +33,7 @@ local CampView = require(Arena:WaitForChild("CampView"))
 local QueueView = require(Arena:WaitForChild("QueueView"))
 local Fx = require(Arena:WaitForChild("Fx"))
 local HeroView = require(Arena:WaitForChild("HeroView"))
+local HeroControl = require(Arena:WaitForChild("HeroControl"))
 local MapPanel = require(Arena:WaitForChild("MapPanel"))
 local TutorialRunner = require(Arena:WaitForChild("TutorialRunner"))
 local Controller = require(Arena:WaitForChild("Controller"))
@@ -61,6 +62,7 @@ local function resetViews()
 	WorkerView.clear()
 	Fx.clear()
 	HeroView.clear()
+	HeroControl.clear()
 	RouteView.clear()
 	MapPanel.clear()
 	CampView.clear()
@@ -91,6 +93,7 @@ CampView.start(Controller.orderAttackCamp)
 QueueView.start()
 Fx.start()
 HeroView.start()
+HeroControl.start()
 MapPanel.start()
 MapPanel.onWorldTap = function(point: Vector3)
 	MapPanel.setOpen(false)
@@ -238,6 +241,7 @@ local VIEWS = {
 	{ "SquadView", SquadView.update },
 	{ "Fx", Fx.update },
 	{ "HeroView", HeroView.update },
+	{ "HeroControl", HeroControl.update },
 	{ "BuildMode", BuildMode.update },
 	{ "BeaconView", BeaconView.update },
 	{ "RouteView", RouteView.update },

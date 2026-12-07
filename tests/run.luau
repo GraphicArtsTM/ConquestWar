@@ -47,9 +47,17 @@ end
 local function seats(): { Types.SeatInit }
 	local list: { Types.SeatInit } = {}
 	for i = 1, 4 do
-		table.insert(list, { mode = "Bot", userId = nil, name = "Seat " .. i, side = i })
+		-- no heroes unless a test asks for one (driveHero, or seats with heroes)
+		table.insert(list, { mode = "Bot", userId = nil, name = "Seat " .. i, side = i, hero = false })
 	end
 	return list
+end
+
+-- A human seat whose player drives the hero (setCommander moves it).
+local function driveHero(sim: Sim, seatId: number)
+	MatchSim.setSeatMode(sim, seatId, "Human")
+	sim.seats[seatId].hasHero = true
+	MatchSim.setHeroAuto(sim, seatId, false)
 end
 
 local function newSim(seed: number?): Sim
@@ -458,7 +466,7 @@ end)
 
 test("hero: fights like a squad, towers shoot squads first, a lone hero falls and returns", function()
 	local sim = newSim(9)
-	MatchSim.setSeatMode(sim, 1, "Human")
+	driveHero(sim, 1)
 	local hero = sim.seats[1].hero
 	-- A duel in the middle of the map.
 	local enemy = unitsOf(sim, 2)[1]
@@ -506,10 +514,10 @@ test("hero: fights like a squad, towers shoot squads first, a lone hero falls an
 	eq(hero.hp, hero.maxHp, "at full health")
 end)
 
-test("hero: upgrades raise damage, armor and health; bots have no hero", function()
+test("hero: upgrades raise damage, armor and health; a seat without a hero sends none", function()
 	local sim = newSim(10)
 	local seat = sim.seats[1]
-	MatchSim.setSeatMode(sim, 1, "Human")
+	driveHero(sim, 1)
 	local hall = townHall(sim, 1)
 	seat.gold, seat.wood = 2000, 2000
 	for _, research in { "HeroVitality1", "HeroSword1" } :: { Types.ResearchId } do
@@ -521,7 +529,7 @@ test("hero: upgrades raise damage, armor and health; bots have no hero", functio
 	eq(seat.hero.maxHp, RulesConfig.hero.maxHp * RulesConfig.effects.heroVitality1, "more health")
 	local state = MatchSim.toNetState(sim)
 	truthy(state.seats[1].hero, "a human seat sends its hero")
-	eq(state.seats[2].hero, nil, "a bot seat has no hero")
+	eq(state.seats[2].hero, nil, "a seat without a hero sends none")
 	truthy(table.find(state.seats[1].upgrades, "HeroSword1"), "upgrade listed")
 end)
 
@@ -600,7 +608,7 @@ end)
 
 test("beacons: a fight freezes the capture, an abandoned one fades slowly, a hero captures", function()
 	local sim = newSim(31)
-	MatchSim.setSeatMode(sim, 1, "Human")
+	driveHero(sim, 1)
 	local beacon = nil
 	for _, b in sim.beaconList do
 		if not b.isCenter then
@@ -645,7 +653,7 @@ end)
 
 test("levels: the town hall opens levels; towers grow stronger; barracks train better squads", function()
 	local sim = newSim(41)
-	MatchSim.setSeatMode(sim, 1, "Human")
+	driveHero(sim, 1)
 	local seat = sim.seats[1]
 	local hall = townHall(sim, 1)
 	local tower = buildNear(sim, 1, "Tower")
@@ -731,8 +739,8 @@ end)
 
 test("beacons: fortify an owned beacon; level 2 shoots, a lone hero hard; capture costs a level", function()
 	local sim = newSim(43)
-	MatchSim.setSeatMode(sim, 1, "Human")
-	MatchSim.setSeatMode(sim, 2, "Human")
+	driveHero(sim, 1)
+	driveHero(sim, 2)
 	local beacon = nil
 	for _, bc in sim.beaconList do
 		if not bc.isCenter then
@@ -1202,7 +1210,7 @@ end)
 
 test("hero: hits the foe in front, sticks to it, every third blow is heavy and cleaves", function()
 	local sim = newSim(27)
-	MatchSim.setSeatMode(sim, 1, "Human")
+	driveHero(sim, 1)
 	local hero = sim.seats[1].hero
 	local seat2 = sim.seats[2]
 	-- open ground in the middle: the hero at the origin looks east (+X)
@@ -1362,10 +1370,142 @@ test("net: delta packets rebuild the same state as full packets", function()
 	eq(NetCodec.decodeDelta(dec, after), nil, "gap -> wait for a keyframe")
 end)
 
+-- Smart hero -------------------------------------------------------------------------------------
+
+local function homeSpotOf(sim: Sim, seatId: number): (number, number)
+	local base = MapConfig.node(sim.seats[seatId].baseId)
+	local fx, fz = MapConfig.forwardOfSeat(seatId)
+	return base.x + fx * 20, base.z + fz * 20
+end
+
+-- A bot seat with its hero (acts on its own).
+local function smartHero(sim: Sim, seatId: number): Types.Hero
+	sim.seats[seatId].hasHero = true
+	return sim.seats[seatId].hero
+end
+
+test("smart hero: a hurt hero goes home, heals and goes back to work", function()
+	local sim = newSim(51)
+	local seat = sim.seats[1]
+	local hero = smartHero(sim, 1)
+	local homeX, homeZ = homeSpotOf(sim, 1)
+	-- 50 studs out towards the middle, badly hurt
+	local d = math.sqrt(homeX * homeX + homeZ * homeZ)
+	seat.commanderX, seat.commanderZ = homeX - homeX / d * 50, homeZ - homeZ / d * 50
+	hero.hp = hero.maxHp * 0.3
+	stepN(sim, RulesConfig.hero.brain.thinkTicks + 1)
+	eq(hero.task, "Heal", "a hurt hero heads home")
+	local start = math.sqrt((seat.commanderX - homeX) ^ 2 + (seat.commanderZ - homeZ) ^ 2)
+	stepN(sim, 60)
+	local later = math.sqrt((seat.commanderX - homeX) ^ 2 + (seat.commanderZ - homeZ) ^ 2)
+	truthy(later < start - 20, string.format("walks home: %.1f -> %.1f", start, later))
+	stepN(sim, 400)
+	truthy(hero.hp >= hero.maxHp * RulesConfig.hero.brain.healedAt, "healed at home: " .. hero.hp)
+	truthy(hero.task ~= "Heal", "back to work: " .. tostring(hero.task))
+end)
+
+test("smart hero: defends its Town Hall", function()
+	local sim = newSim(52)
+	local hero = smartHero(sim, 1)
+	local hall = townHall(sim, 1)
+	local fx, fz = MapConfig.forwardOfSeat(1)
+	local raider =
+		MatchSim.spawnUnit(sim, sim.seats[2], "Guard", hall.x + fx * 30 + fz * 12, hall.z + fz * 30 - fx * 12)
+	raider.hp = raider.maxHp * 20
+	raider.maxHp = raider.hp
+	local blows = 0
+	local seenDefend = false
+	for _ = 1, 120 do
+		raider.path, raider.moving = {}, false
+		MatchSim.step(sim)
+		seenDefend = seenDefend or hero.task == "Defend"
+		for _, event in MatchSim.drainEvents(sim) do
+			if event.kind == "attack" and event.a == hero.id then
+				blows += 1
+			end
+		end
+	end
+	truthy(seenDefend, "the hero turns to defend")
+	truthy(blows > 0, "the hero strikes the raider")
+end)
+
+test("smart hero: walks with its army in the field, a little behind it", function()
+	local sim = newSim(53)
+	local seat = sim.seats[1]
+	local hero = smartHero(sim, 1)
+	local homeX, homeZ = homeSpotOf(sim, 1)
+	local guard = unitsOf(sim, 1)[1]
+	-- halfway between home and the middle
+	local gx, gz = homeX * 0.55, homeZ * 0.55
+	guard.x, guard.z, guard.path = gx, gz, {}
+	guard.goalX, guard.goalZ, guard.arrived, guard.moving = gx, gz, true, false
+	guard.mode = "Hold"
+	stepN(sim, 200)
+	eq(hero.task, "Army", "with the army")
+	local d = math.sqrt((seat.commanderX - guard.x) ^ 2 + (seat.commanderZ - guard.z) ^ 2)
+	truthy(d <= RulesConfig.hero.brain.behind + 6, "close to its squad: " .. d)
+	local toHomeHero = math.sqrt((seat.commanderX - homeX) ^ 2 + (seat.commanderZ - homeZ) ^ 2)
+	local toHomeGuard = math.sqrt((guard.x - homeX) ^ 2 + (guard.z - homeZ) ^ 2)
+	truthy(toHomeHero < toHomeGuard, "a little behind it")
+end)
+
+test("smart hero: never fights alone under enemy towers, does with an escort", function()
+	local sim = newSim(54)
+	local seat = sim.seats[1]
+	local hero = smartHero(sim, 1)
+	hero.maxHp *= 100
+	hero.hp = hero.maxHp
+	local foe = unitsOf(sim, 2)[1]
+	local hall2 = townHall(sim, 2)
+	-- the foe stands right under its Town Hall; the hero is close enough to see it
+	local fx, fz = MapConfig.forwardOfSeat(2)
+	foe.x, foe.z = hall2.x + fx * 16, hall2.z + fz * 16
+	foe.path, foe.moving, foe.goalX, foe.goalZ, foe.arrived = {}, false, foe.x, foe.z, true
+	seat.commanderX, seat.commanderZ = foe.x + fx * 18, foe.z + fz * 18
+	hero.goalX = nil
+	MatchSim.step(sim)
+	truthy(hero.task ~= "Fight", "no lone attack under the hall: " .. tostring(hero.task))
+	-- an own squad next to the foe draws the arrows: now the hero joins in
+	local guard = unitsOf(sim, 1)[1]
+	guard.x, guard.z = foe.x + fx * 4, foe.z + fz * 4
+	guard.path, guard.moving, guard.goalX, guard.goalZ, guard.arrived = {}, false, guard.x, guard.z, true
+	guard.mode = "Hold"
+	seat.commanderX, seat.commanderZ = foe.x + fx * 18, foe.z + fz * 18
+	hero.goalX = nil
+	MatchSim.step(sim)
+	eq(hero.task, "Fight", "with an escort it fights")
+end)
+
+test("smart hero: the player takes the hero over and lets it go again", function()
+	local sim = newSim(55)
+	driveHero(sim, 1)
+	local seat = sim.seats[1]
+	local homeX, homeZ = homeSpotOf(sim, 1)
+	MatchSim.setCommander(sim, 1, homeX + 3, homeZ)
+	eq(seat.commanderX, homeX + 3, "a driven hero follows the avatar")
+	stepN(sim, 6)
+	eq(seat.hero.task, nil, "no task while driven")
+	local ok = MatchSim.setHeroAuto(sim, 1, true)
+	truthy(ok, "let go")
+	MatchSim.setCommander(sim, 1, homeX + 30, homeZ)
+	truthy(seat.commanderX ~= homeX + 30, "the avatar no longer moves a hero acting on its own")
+	stepN(sim, 6)
+	truthy(seat.hero.task ~= nil, "the hero has a task")
+	local state = MatchSim.toNetState(sim)
+	eq(state.seats[1].hero and state.seats[1].hero.auto, true, "the client is told")
+	eq(MatchSim.setHeroAuto(sim, 1, "yes"), false, "bad value refused")
+end)
+
 -- Full matches -------------------------------------------------------------------------------------
 
-local function runBotMatch(seed: number): (Sim, { [string]: number })
-	local sim = MatchSim.new({ matchId = "bots-" .. seed, seed = seed, seats = seats() })
+local function runBotMatch(seed: number, heroes: boolean?): (Sim, { [string]: number })
+	local list = seats()
+	if heroes then
+		for _, init in list do
+			init.hero = true
+		end
+	end
+	local sim = MatchSim.new({ matchId = "bots-" .. seed, seed = seed, seats = list })
 	local brains = {}
 	for i = 1, 4 do
 		brains[i] = BotBrain.new(i, RulesConfig.botStyles[(i + seed) % 3 + 1], seed, 0)
@@ -1385,6 +1525,8 @@ local function runBotMatch(seed: number): (Sim, { [string]: number })
 				if u then
 					counts[u.unitType] = (counts[u.unitType] or 0) + 1
 				end
+			elseif event.kind == "attack" and event.a and sim.heroById[event.a] then
+				counts.heroBlows = (counts.heroBlows or 0) + 1
 			elseif
 				event.kind == "razed"
 				or event.kind == "eliminated"
@@ -1426,6 +1568,14 @@ test("full match: four bots build, train, fight and finish with a result", funct
 			counts.eliminated or 0
 		)
 	)
+end)
+
+test("full match: bots with smart heroes finish; the heroes fight", function()
+	local sim, counts = runBotMatch(42, true)
+	eq(sim.phase, "Finished")
+	truthy(sim.result, "result")
+	truthy((counts.heroBlows or 0) > 20, "hero blows: " .. tostring(counts.heroBlows))
+	truthy((counts.capture or 0) >= 3, "beacons captured: " .. tostring(counts.capture))
 end)
 
 test("full match: deterministic for the same seed", function()
