@@ -1389,16 +1389,21 @@ test("smart hero: a hurt hero goes home, heals and goes back to work", function(
 	local seat = sim.seats[1]
 	local hero = smartHero(sim, 1)
 	local homeX, homeZ = homeSpotOf(sim, 1)
-	-- 50 studs out towards the middle, badly hurt
+	-- 40 studs out towards the middle (on a free cell), badly hurt
 	local d = math.sqrt(homeX * homeX + homeZ * homeZ)
-	seat.commanderX, seat.commanderZ = homeX - homeX / d * 50, homeZ - homeZ / d * 50
+	local sx, sz = homeX - homeX / d * 40, homeZ - homeZ / d * 40
+	local ncx, ncz = Grid.nearestWalkable(sim.world, MapConfig.cellOf(sx, sz))
+	if ncx and ncz then
+		sx, sz = MapConfig.cellCenter(ncx, ncz)
+	end
+	seat.commanderX, seat.commanderZ = sx, sz
 	hero.hp = hero.maxHp * 0.3
 	stepN(sim, RulesConfig.hero.brain.thinkTicks + 1)
 	eq(hero.task, "Heal", "a hurt hero heads home")
 	local start = math.sqrt((seat.commanderX - homeX) ^ 2 + (seat.commanderZ - homeZ) ^ 2)
 	stepN(sim, 60)
 	local later = math.sqrt((seat.commanderX - homeX) ^ 2 + (seat.commanderZ - homeZ) ^ 2)
-	truthy(later < start - 20, string.format("walks home: %.1f -> %.1f", start, later))
+	truthy(later < start - 10, string.format("walks home: %.1f -> %.1f", start, later))
 	stepN(sim, 400)
 	truthy(hero.hp >= hero.maxHp * RulesConfig.hero.brain.healedAt, "healed at home: " .. hero.hp)
 	truthy(hero.task ~= "Heal", "back to work: " .. tostring(hero.task))

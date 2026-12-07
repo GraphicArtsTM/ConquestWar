@@ -198,15 +198,23 @@ local function rootOf(player: Player): BasePart?
 	return character:FindFirstChild("HumanoidRootPart") :: BasePart?
 end
 
+-- The avatar goes where its hero is: a living hero where it stands (after a rejoin or a
+-- character reset the hero is not pulled home), a fallen one in front of the Town Hall.
 local function pivotToBase(player: Player, seatId: number)
 	local character = player.Character
 	if not character then
 		return
 	end
-	local base = MapConfig.node(MapConfig.baseIdBySeat[seatId])
 	local fx, fz = MapConfig.forwardOfSeat(seatId)
-	-- In front of the Town Hall (it is 20 studs wide).
-	local pos = Vector3.new(base.x + fx * 20, 4, base.z + fz * 20)
+	local base = MapConfig.node(MapConfig.baseIdBySeat[seatId])
+	local x, z = base.x + fx * 20, base.z + fz * 20
+	local seat = active and active.sim.seats[seatId]
+	if seat and seat.hero.alive then
+		x, z = seat.commanderX, seat.commanderZ
+	elseif active then
+		x, z = MatchSim.homeSpot(active.sim, seatId)
+	end
+	local pos = Vector3.new(x, 6, z)
 	character:PivotTo(CFrame.lookAt(pos, pos + Vector3.new(fx, 0, fz)))
 	if active then
 		active.lastCommander[seatId] = pos

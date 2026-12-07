@@ -100,13 +100,18 @@ function CameraController.recenter()
 end
 
 -- Free camera on (the hero acts on its own) or off (the camera follows the avatar again).
-function CameraController.setFree(on: boolean)
+-- at: where the free camera starts (else where it looks now).
+function CameraController.setFree(on: boolean, at: Vector3?)
 	if free == on then
 		return
 	end
 	free = on
 	if on then
-		inspectTarget = inspectTarget or Vector3.new(focus.X, 0, focus.Z)
+		local start = at or inspectTarget or Vector3.new(focus.X, 0, focus.Z)
+		inspectTarget = Vector3.new(start.X, 0, start.Z)
+		if (Vector3.new(focus.X, 0, focus.Z) - inspectTarget).Magnitude > 80 then
+			focus = inspectTarget -- far away (still over the lobby): jump, do not fly
+		end
 	else
 		inspectTarget = nil
 	end

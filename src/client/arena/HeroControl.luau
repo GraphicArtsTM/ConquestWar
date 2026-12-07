@@ -7,6 +7,9 @@
 -- One button in the HUD (and the Q key) switches between the two.
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local RulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RulesConfig"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
@@ -69,17 +72,38 @@ local function setControls(enabled: boolean)
 	end
 end
 
+-- The server sets the walk speed (0 while the hero is down); following changes it locally,
+-- so give the normal speed back when the player takes the hero over.
+local function restoreWalkSpeed()
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local hero = myHero()
+	if humanoid then
+		humanoid:Move(Vector3.zero)
+		if hero and hero.alive then
+			humanoid.WalkSpeed = RulesConfig.commanderWalkSpeed
+		end
+	end
+end
+
 local function apply(auto: boolean)
 	if applied == auto then
 		return
 	end
+	local was = applied
 	applied = auto
 	setControls(not auto)
-	CameraController.setFree(auto)
+	-- the free camera starts over the hero (at the start of a match the camera may still
+	-- look at the lobby the avatar just left)
+	local hero = myHero()
+	CameraController.setFree(auto, if hero then Vector3.new(hero.x, 0, hero.z) else nil)
+	if was == true and not auto then
+		restoreWalkSpeed()
+	end
 end
 
--- Walk the avatar after the hero the server moves (analog speed: it slows down as it
--- arrives, so it does not overshoot and stop every step).
+-- Walk the avatar after the hero the server moves, at the hero's pace (a little faster while
+-- it lags), and put it on the hero when it fell far behind (stuck on a corner, a reset).
 local function follow(hero)
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -99,7 +123,9 @@ local function follow(hero)
 		character:PivotTo(CFrame.lookAt(at, at + look))
 		humanoid:Move(Vector3.zero)
 	elseif d > 0.8 then
-		humanoid:Move(flat.Unit * math.clamp(d / 3, 0.35, 1))
+		-- the hero's own pace, a little faster while behind: a steady walk, no stop-and-go
+		humanoid.WalkSpeed = math.min(RulesConfig.commanderMaxSpeed, RulesConfig.hero.autoSpeed + d * 2)
+		humanoid:Move(flat.Unit)
 	else
 		humanoid:Move(Vector3.zero)
 	end

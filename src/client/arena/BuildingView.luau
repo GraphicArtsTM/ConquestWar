@@ -691,7 +691,9 @@ local function ensureCollider(visual)
 	end
 	local block = newPart(visual.model)
 	block.Name = "Collider"
-	block.Size = Vector3.new(visual.span - 0.2, 8, visual.span - 0.2)
+	-- a little smaller than the footprint, so an avatar walking a path past a corner does
+	-- not catch on it
+	block.Size = Vector3.new(visual.span - 1, 8, visual.span - 1)
 	block.CFrame = CFrame.new(visual.x, 4, visual.z)
 	block.Transparency = 1
 	block.CastShadow = false

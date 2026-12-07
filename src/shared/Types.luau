@@ -220,6 +220,7 @@ export type Hero = {
 	goalX: number?,
 	goalZ: number?,
 	stop: number, -- stops this close to the goal
+	searchTick: number, -- when it last searched a path (a goal it cannot reach exactly is not searched every think)
 	retreating: boolean, -- going home to heal
 }
 

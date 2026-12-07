@@ -619,6 +619,7 @@ function MatchSim.new(params: Types.SimParams): Sim
 				goalZ = nil,
 				stop = 3,
 				retreating = false,
+				searchTick = -1000,
 			},
 			hasHero = init.hero ~= false,
 			heroAuto = init.heroAuto ~= false,
@@ -2787,11 +2788,23 @@ local function stepCombat(sim: Sim)
 	end
 end
 
--- In front of the own Town Hall: where a hero rises and where it stands guard.
-local function homeSpot(seat: Seat): (number, number)
+-- In front of the own Town Hall: where a hero rises and where it stands guard. If a
+-- building now stands on that spot, the nearest free cell.
+local function homeSpot(sim: Sim, seat: Seat): (number, number)
 	local base = MapConfig.node(seat.baseId)
 	local fx, fz = MapConfig.forwardOfSeat(seat.seatId)
-	return base.x + fx * 20, base.z + fz * 20
+	local x, z = base.x + fx * 20, base.z + fz * 20
+	if not Grid.walkableAt(sim.world, x, z) then
+		local cx, cz = MapConfig.cellOf(x, z)
+		local nx, nz = Grid.nearestWalkable(sim.world, cx, cz, 6)
+		if nx and nz then
+			x, z = MapConfig.cellCenter(nx, nz)
+		end
+	end
+	return x, z
+end
+function MatchSim.homeSpot(sim: Sim, seatId: number): (number, number)
+	return homeSpot(sim, sim.seats[seatId])
 end
 
 -- Heroes: cooldowns, healing, respawn at home.
@@ -2809,7 +2822,7 @@ local function stepHeroes(sim: Sim)
 				h.hp = h.maxHp
 				h.cooldown = 0
 				-- rises in front of the own Town Hall (the server puts the avatar there too)
-				seat.commanderX, seat.commanderZ = homeSpot(seat)
+				seat.commanderX, seat.commanderZ = homeSpot(sim, seat)
 				h.path = {}
 				h.goalX, h.goalZ = nil, nil
 				h.retreating = false
@@ -2848,6 +2861,8 @@ end
 
 local heroUnits: { Unit } = {}
 local heroUnits2: { Unit } = {}
+local HERO_RESEARCH_TICKS = 30 -- a goal the last search could not reach is searched again after 3 s
+local HERO_REPATH_TICKS = 15 -- a moving goal off the straight line is searched at most every 1.5 s
 local heroWorkers: { Worker } = {}
 
 -- Would a hero standing here draw the arrows of enemy towers, halls or fortified beacons,
@@ -2897,7 +2912,7 @@ local function heroThink(sim: Sim, seat: Seat): (Types.HeroTask, number, number,
 	local h = seat.hero
 	local cfg = RulesConfig.hero.brain
 	local hx, hz = seat.commanderX, seat.commanderZ
-	local homeX, homeZ = homeSpot(seat)
+	local homeX, homeZ = homeSpot(sim, seat)
 	local hall = townHallOf(sim, seat.seatId)
 
 	if h.retreating then
@@ -2924,6 +2939,14 @@ local function heroThink(sim: Sim, seat: Seat): (Types.HeroTask, number, number,
 		end
 		if best then
 			return "Defend", best.x, best.z, 4
+		end
+		-- an enemy hero raiding the base alone
+		for _, other in sim.seats do
+			if other.seatId ~= seat.seatId and heroActive(sim, other.hero) then
+				if dist(other.commanderX, other.commanderZ, hall.x, hall.z) <= cfg.defendRadius then
+					return "Defend", other.commanderX, other.commanderZ, 4
+				end
+			end
 		end
 	end
 
@@ -3017,18 +3040,32 @@ local function heroSetGoal(sim: Sim, seat: Seat, gx: number, gz: number, stop: n
 	local h = seat.hero
 	gx, gz = clampToArena(gx, gz)
 	h.stop = stop
-	local fresh = h.pathRev == sim.blockRev and #h.path > 0
-	if fresh and h.goalX and h.goalZ and dist(h.goalX, h.goalZ, gx, gz) < 3 then
+	local sameGoal = h.goalX ~= nil and h.goalZ ~= nil and dist(h.goalX, h.goalZ, gx, gz) < 3
+	local fresh = h.pathRev == sim.blockRev
+	if sameGoal and fresh and #h.path > 0 then
 		return -- the same goal: keep walking the route
 	end
-	h.goalX, h.goalZ = gx, gz
 	local x, z = seat.commanderX, seat.commanderZ
+	local straight = dist(x, z, gx, gz) <= stop or Grid.lineClear(sim.world, x, z, gx, gz)
+	if not straight and fresh then
+		local since = sim.tick - h.searchTick
+		if sameGoal and since < HERO_RESEARCH_TICKS then
+			-- the last search ended short of this goal (it stands in a wood or a building):
+			-- do not search the whole map again every half second
+			return
+		end
+		if #h.path > 0 and since < HERO_REPATH_TICKS then
+			return -- a moving goal (the army walks on): keep the fresh route a moment longer
+		end
+	end
+	h.goalX, h.goalZ = gx, gz
 	h.pathRev = sim.blockRev
 	if dist(x, z, gx, gz) <= stop then
 		h.path = {}
-	elseif Grid.lineClear(sim.world, x, z, gx, gz) then
+	elseif straight then
 		h.path = { { x = gx, z = gz } }
 	else
+		h.searchTick = sim.tick
 		h.path = orderPath(sim, x, z, gx, gz)
 	end
 end
