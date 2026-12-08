@@ -1,8 +1,10 @@
 --!nonstrict
 -- Match lifecycle for the single-place vertical slice:
---   local queue -> roster closes -> 3 s countdown -> 12:00 simulation -> results -> next match.
--- Free seats are filled by bots. A disconnected player's seat is driven by a takeover
--- bot; the same user can return within 75 s while the match is running.
+--   local queue (per mode) -> roster closes -> 3 s countdown -> simulation -> results.
+-- Quick match (GDD section 6): when nobody else comes, bots arrive in the queue one by one
+-- under believable nicknames, like players; a player who searches while a quick match with
+-- bots is younger than 0:45 takes a bot's seat at once. A disconnected player's seat is
+-- driven by a takeover bot; the same user can return within 75 s while the match is running.
 -- All game rules live in Shared/Sim/MatchSim; this module only feeds it validated input.
 
 local HttpService = game:GetService("HttpService")
@@ -16,6 +18,8 @@ local Protocol = require(Shared.Protocol)
 local RulesConfig = require(Shared.RulesConfig)
 local MapConfig = require(Shared.MapConfig)
 local MatchSim = require(Shared.Sim.MatchSim)
+local ModeConfig = require(Shared.ModeConfig)
+local BotNames = require(Shared.BotNames)
 local NetCodec = require(Shared.NetCodec)
 local BotBrain = require(Shared.Sim.BotBrain)
 local Rng = require(Shared.Sim.Rng)
@@ -26,12 +30,12 @@ local C2S, S2C = Protocol.C2S, Protocol.S2C
 
 local MatchService = {}
 
-local BOT_NAMES = { "Arden", "Brask", "Corvel", "Dunmor", "Elsk", "Faro" }
 local MAX_STEPS_PER_FRAME = 60
 local BROADCAST_INTERVAL = 0.1
 
 type Match = {
 	id: string,
+	mode: ModeConfig.Mode,
 	seed: number,
 	sim: MatchSim.Sim,
 	humansAtStart: number,
@@ -56,6 +60,12 @@ local KEYFRAME_EVERY = 20 -- packets (2 s): late joiners pick up the stream at t
 
 local queue: { Player } = {}
 local queueSince: number? = nil
+local queueModeOf: { [Player]: ModeConfig.ModeId } = {}
+local queueJoinedAt: { [Player]: number } = {}
+-- Bots "arriving" in the forming quick match: names and arrival times, shown like players.
+type Fill = { mode: ModeConfig.ModeId, bots: { { name: string, at: number } }, nextAt: number }
+local fill: Fill? = nil
+local nameRng = Random.new()
 local active: Match? = nil
 local inResults: { [Player]: boolean } = {}
 
@@ -86,9 +96,76 @@ local function removeFromQueue(player: Player)
 	if index then
 		table.remove(queue, index)
 	end
+	queueModeOf[player] = nil
+	queueJoinedAt[player] = nil
 	if #queue == 0 then
 		queueSince = nil
+		fill = nil
 	end
+end
+
+-- Bot nicknames ------------------------------------------------------------------------
+-- A pool of generated names already checked against Roblox: a name that belongs to a real
+-- account is thrown away, so a bot never wears someone's username. Checks run in the
+-- background and only while a known account ("Roblox") resolves, i.e. the service answers.
+-- Without the service (a Studio place that is not published, an outage) bots use
+-- generated names unchecked and a warning is printed once.
+
+local namePool: { string } = {}
+local NAME_POOL_SIZE = 16
+local warnedUnchecked = false
+
+local function serviceAnswers(): boolean
+	local ok, id = pcall(function()
+		return Players:GetUserIdFromNameAsync("Roblox")
+	end)
+	return ok and id == 1
+end
+
+local function refillNames()
+	while true do
+		if #namePool < NAME_POOL_SIZE and serviceAnswers() then
+			local rng = Rng.new(nameRng:NextInteger(1, 2 ^ 31 - 2))
+			for _ = 1, NAME_POOL_SIZE - #namePool do
+				local name = BotNames.one(rng)
+				local taken = pcall(function()
+					return Players:GetUserIdFromNameAsync(name)
+				end)
+				if not taken and not table.find(namePool, name) then
+					table.insert(namePool, name)
+				end
+				task.wait(0.5) -- gentle on the web API
+			end
+		end
+		task.wait(5)
+	end
+end
+
+-- One bot nickname not used by anyone in `taken` (lower-case names).
+local function takeBotName(taken: { [string]: boolean }): string
+	for i = #namePool, 1, -1 do
+		local name = namePool[i]
+		if not taken[string.lower(name)] then
+			table.remove(namePool, i)
+			taken[string.lower(name)] = true
+			return name
+		end
+	end
+	if not warnedUnchecked then
+		warnedUnchecked = true
+		warn("[FourBanners] bot names are not checked against Roblox accounts (name service unavailable)")
+	end
+	local name = BotNames.one(Rng.new(nameRng:NextInteger(1, 2 ^ 31 - 2)), taken)
+	taken[string.lower(name)] = true
+	return name
+end
+
+local function botLevel(): any
+	local value = Workspace:GetAttribute("FB_BotLevel")
+	if RunService:IsStudio() and typeof(value) == "string" and RulesConfig.botLevels[value] then
+		return value
+	end
+	return RulesConfig.defaultBotLevel
 end
 
 local function seatOf(player: Player): number?
@@ -140,18 +217,38 @@ local function lobbyStateFor(player: Player)
 	if #queue > 0 and not playing and phase ~= "Results" then
 		phase = if phase == "Idle" then "Queue" else phase
 	end
-	local names = {}
+	-- People searching for my mode and the bots that "arrived", in order of arrival.
+	local myMode = queueModeOf[player]
+	local arrivals = {}
 	for _, queued in queue do
-		table.insert(names, queued.DisplayName)
+		if myMode == nil or queueModeOf[queued] == myMode then
+			table.insert(arrivals, { name = queued.DisplayName, at = queueJoinedAt[queued] or 0 })
+		end
+	end
+	local current = fill
+	if current and myMode == current.mode then
+		local free = math.max(0, 4 - #arrivals)
+		for i = 1, math.min(free, #current.bots) do
+			table.insert(arrivals, current.bots[i])
+		end
+	end
+	table.sort(arrivals, function(a, b)
+		return a.at < b.at
+	end)
+	local names = {}
+	for _, row in arrivals do
+		table.insert(names, row.name)
 	end
 	return {
 		phase = phase,
 		queuedNames = names,
 		inQueue = queueIndex(player) ~= nil,
-		queueDeadline = if queueSince then queueSince + RulesConfig.queueWaitSeconds else nil,
+		queueDeadline = nil,
 		inMatch = playing,
 		matchId = if match then match.id else nil,
 		canRejoin = canRejoin(player),
+		queueMode = myMode,
+		matchMode = if match then match.mode.id else nil,
 	}
 end
 
@@ -176,6 +273,7 @@ local function snapshotFor(match: Match, player: Player)
 		countdownEndsAt = match.countdownEndsAt,
 		timeScale = timeScale(),
 		humansAtStart = match.humansAtStart,
+		mode = match.mode.id,
 		goneTrees = NetCodec.encodeCells(match.sim.goneTrees),
 		state = NetCodec.encode(MatchSim.toNetState(match.sim)),
 	}
@@ -329,21 +427,43 @@ end
 
 local function makeBrain(match: Match, seatId: number, styleIndex: number)
 	local style = RulesConfig.botStyles[(styleIndex - 1) % #RulesConfig.botStyles + 1]
-	match.brains[seatId] = BotBrain.new(seatId, style, match.seed, match.sim.tick)
+	match.brains[seatId] = BotBrain.new(seatId, style, match.seed, match.sim.tick, botLevel())
 end
 
-local function startMatch(players: { Player })
+local function startMatch(players: { Player }, modeId: ModeConfig.ModeId, botNames: { string })
+	local mode = ModeConfig.get(modeId)
 	local seed = Random.new():NextInteger(1, 2 ^ 31 - 2)
 	local rng = Rng.new(seed)
 	local seatOrder = Rng.shuffled(rng, { 1, 2, 3, 4 })
 	local sideOrder = Rng.shuffled(rng, { 1, 2, 3, 4 })
-	local botNames = Rng.shuffled(rng, BOT_NAMES)
+	local taken: { [string]: boolean } = {}
+	for _, player in players do
+		taken[string.lower(player.DisplayName)] = true
+		taken[string.lower(player.Name)] = true
+	end
+	for _, name in botNames do
+		taken[string.lower(name)] = true
+	end
 
 	local inits = {}
 	local seatByUser = {}
 	local playerBySeat = {}
+	local humanSeat: { [number]: boolean } = {}
+	for i = 1, #players do
+		humanSeat[seatOrder[i]] = true
+	end
+	-- The bots that "arrived" in the queue take the free seats under those names.
+	local nextBot = 1
 	for i = 1, 4 do
-		inits[i] = { mode = "Bot", userId = nil, name = botNames[i], side = sideOrder[i] }
+		local name = nil
+		if not humanSeat[i] then
+			name = botNames[nextBot]
+			nextBot += 1
+		end
+		if not name then
+			name = if humanSeat[i] then "" else takeBotName(taken) -- a human seat is named below
+		end
+		inits[i] = { mode = "Bot", userId = nil, name = name, side = sideOrder[i] }
 	end
 	for i, player in players do
 		local seatId = seatOrder[i]
@@ -354,8 +474,9 @@ local function startMatch(players: { Player })
 
 	local match: Match = {
 		id = newId(),
+		mode = mode,
 		seed = seed,
-		sim = MatchSim.new({ matchId = "", seed = seed, seats = inits }),
+		sim = MatchSim.new({ matchId = "", seed = seed, seats = inits, mode = mode.id }),
 		humansAtStart = #players,
 		countdownEndsAt = now() + RulesConfig.countdownSeconds,
 		started = false,
@@ -387,7 +508,8 @@ local function startMatch(players: { Player })
 		removeFromQueue(player)
 		pivotToBase(player, seatByUser[player.UserId])
 	end
-	print(string.format("[FourBanners] match %s: %d human(s), seed %d", match.id, #players, seed))
+	fill = nil
+	print(string.format("[FourBanners] match %s (%s): %d human(s), seed %d", match.id, mode.id, #players, seed))
 	for _, player in Players:GetPlayers() do
 		sendSnapshot(player)
 	end
@@ -408,6 +530,7 @@ local function finishMatch(match: Match)
 			matchId = match.id,
 			yourSeat = if wasPlaying then seatId else nil,
 			humansAtStart = match.humansAtStart,
+			mode = match.mode.id,
 			result = result,
 		})
 	end
@@ -472,33 +595,156 @@ local function stepMatch(match: Match, dt: number)
 	end
 end
 
+-- Join in progress -----------------------------------------------------------------------
+
+-- A seat a newcomer may take: a bot from the start, or a takeover bot whose player left for good.
+local function claimableSeats(match: Match): { number }
+	local out = {}
+	for _, seat in match.sim.seats do
+		if seat.alive and (seat.mode == "Bot" or (seat.mode == "TakeoverBot" and match.leftForGood[seat.seatId])) then
+			table.insert(out, seat.seatId)
+		end
+	end
+	return out
+end
+
+local function canJoinRunning(match: Match?, modeId: ModeConfig.ModeId): boolean
+	return match ~= nil
+		and not match.finished
+		and match.started
+		and match.mode.id == modeId
+		and match.mode.joinInProgress
+		and match.sim.tick < ModeConfig.joinRouteTicks
+		and #claimableSeats(match) > 0
+end
+
+-- The best bot seat for a newcomer: in 2 v 2 on the team with fewer people, then the one whose
+-- Town Hall is in the best shape (not the camp under attack), then the lowest seat id.
+local function pickBotSeat(match: Match): number?
+	local humansOnTeam: { [number]: number } = {}
+	for _, seat in match.sim.seats do
+		if seat.mode == "Human" then
+			humansOnTeam[seat.team] = (humansOnTeam[seat.team] or 0) + 1
+		end
+	end
+	local best, bestKey = nil, nil
+	for _, seatId in claimableSeats(match) do
+		local seat = match.sim.seats[seatId]
+		local hall = MatchSim.townHallOf(match.sim, seatId)
+		local health = if hall then hall.hp / hall.maxHp else 0
+		local key = (humansOnTeam[seat.team] or 0) * 10 - health
+		if bestKey == nil or key < bestKey then
+			best, bestKey = seatId, key
+		end
+	end
+	return best
+end
+
+local function joinRunning(match: Match, player: Player): boolean
+	if match.sim.tick >= ModeConfig.joinCloseTicks then
+		return false
+	end
+	local seatId = pickBotSeat(match)
+	if not seatId then
+		return false
+	end
+	-- Between two steps: the bot stops and the player starts on the same tick.
+	if not MatchSim.claimSeat(match.sim, seatId, player.UserId, player.DisplayName) then
+		return false
+	end
+	for userId, s in match.seatByUser do
+		if s == seatId then
+			match.seatByUser[userId] = nil -- the player who left cannot come back to it
+		end
+	end
+	match.brains[seatId] = nil
+	match.leftForGood[seatId] = nil
+	match.rejoinDeadline[seatId] = nil
+	match.seatByUser[player.UserId] = seatId
+	match.playerBySeat[seatId] = player
+	removeFromQueue(player)
+	inResults[player] = nil
+	pivotToBase(player, seatId)
+	sendSnapshot(player)
+	for _, event in MatchSim.drainEvents(match.sim) do
+		table.insert(match.pendingEvents, event)
+	end
+	print(
+		string.format(
+			"[FourBanners] %s took seat %d of match %s at tick %d",
+			player.Name,
+			seatId,
+			match.id,
+			match.sim.tick
+		)
+	)
+	return true
+end
+
+-- Queue ---------------------------------------------------------------------------------------
+
 local function stepQueue()
 	for i = #queue, 1, -1 do
 		if queue[i].Parent ~= Players then
-			table.remove(queue, i)
+			removeFromQueue(queue[i])
 		end
 	end
 	if #queue == 0 then
 		queueSince = nil
+		fill = nil
 		return
 	end
-	if active and not active.finished then
-		return -- one match per server in the slice; the queue waits for the next one
+	local match = active
+	if match and not match.finished then
+		-- One match per server in the slice. A quick-match player can still take a bot's
+		-- seat while the match is young; the rest waits for the next match.
+		for i = #queue, 1, -1 do
+			local player = queue[i]
+			if canJoinRunning(match, queueModeOf[player]) then
+				joinRunning(match, player)
+			end
+		end
+		return
 	end
-	local everyoneQueued = true
-	for _, player in Players:GetPlayers() do
-		if not queueIndex(player) then
-			everyoneQueued = false
-			break
+	-- The mode of the oldest search leads; people searching for it fill the roster first.
+	local leadMode = queueModeOf[queue[1]] or ModeConfig.defaultMode
+	local humans = {}
+	for _, player in queue do
+		if queueModeOf[player] == leadMode and #humans < 4 then
+			table.insert(humans, player)
 		end
 	end
-	local waited = queueSince ~= nil and now() - queueSince >= RulesConfig.queueWaitSeconds
-	if #queue >= 4 or everyoneQueued or waited then
-		local roster = {}
-		for i = 1, math.min(4, #queue) do
-			table.insert(roster, queue[i])
+	local t = now()
+	local studio = RunService:IsStudio()
+	local cfg = RulesConfig.botFill
+	local current = fill
+	if not current or current.mode ~= leadMode then
+		local first = if studio then cfg.studioFirst else cfg.firstMin + math.random() * (cfg.firstMax - cfg.firstMin)
+		current = { mode = leadMode, bots = {}, nextAt = (queueJoinedAt[queue[1]] or t) + first }
+		fill = current
+	end
+	local need = 4 - #humans
+	-- Bots arrive one by one, like players finding the match.
+	if need > #current.bots and t >= current.nextAt then
+		local taken: { [string]: boolean } = {}
+		for _, player in Players:GetPlayers() do
+			taken[string.lower(player.DisplayName)] = true
+			taken[string.lower(player.Name)] = true
 		end
-		startMatch(roster)
+		for _, bot in current.bots do
+			taken[string.lower(bot.name)] = true
+		end
+		table.insert(current.bots, { name = takeBotName(taken), at = t })
+		local gap = if studio then cfg.studioGap else cfg.gapMin + math.random() * (cfg.gapMax - cfg.gapMin)
+		current.nextAt = t + gap
+		broadcastLobbyState()
+	end
+	if #humans + #current.bots >= 4 then
+		local botNames = {}
+		for i = 1, need do
+			table.insert(botNames, current.bots[i].name)
+		end
+		startMatch(humans, leadMode, botNames)
 	end
 end
 
@@ -534,6 +780,7 @@ local function onClientReady(player: Player, payload)
 				matchId = match.id,
 				yourSeat = match.seatByUser[player.UserId],
 				humansAtStart = match.humansAtStart,
+				mode = match.mode.id,
 				result = match.results,
 			})
 		end
@@ -549,11 +796,21 @@ local function onRequestQueue(player: Player, payload)
 		reply(player, requestId, false, "phase")
 		return
 	end
+	local modeId: ModeConfig.ModeId = ModeConfig.defaultMode
+	if payload.mode ~= nil then
+		if not ModeConfig.isMode(payload.mode) or not ModeConfig.get(payload.mode).queueable then
+			reply(player, requestId, false, "badRequest")
+			return
+		end
+		modeId = payload.mode
+	end
 	inResults[player] = nil
 	if not queueIndex(player) then
 		table.insert(queue, player)
 		queueSince = queueSince or now()
+		queueJoinedAt[player] = now()
 	end
+	queueModeOf[player] = modeId
 	-- Back to the lobby platform while waiting.
 	pivotToLobby(player)
 	reply(player, requestId, true, nil)
@@ -788,6 +1045,21 @@ local function onHeroAuto(player: Player, payload)
 	reply(player, requestId, ok, err, { kind = "hero" })
 end
 
+-- 2 v 2: help the ally with 100 gold or wood.
+local function onGift(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "gift")
+	if not requestId or not match or not seatId then
+		return
+	end
+	local toSeat = Net.int(payload.toSeat, 1, 4)
+	if not toSeat or (payload.resource ~= "gold" and payload.resource ~= "wood") then
+		reply(player, requestId, false, "badRequest", { kind = "gift" })
+		return
+	end
+	local ok, err = MatchSim.gift(match.sim, seatId, toSeat, payload.resource, requestId)
+	reply(player, requestId, ok, err, { kind = "gift" })
+end
+
 local function onSetGoldWorkers(player: Player, payload)
 	local requestId, match, seatId = commandContext(player, payload, "jobs")
 	if not requestId or not match or not seatId then
@@ -878,6 +1150,7 @@ function MatchService.start()
 	Net.on(C2S.Repair, onRepair)
 	Net.on(C2S.SetGoldWorkers, onSetGoldWorkers)
 	Net.on(C2S.HeroAuto, onHeroAuto)
+	Net.on(C2S.Gift, onGift)
 	Net.on(C2S.LeaveMatch, onLeaveMatch)
 	Net.on(C2S.RequestSnapshot, onRequestSnapshot)
 
@@ -894,6 +1167,7 @@ function MatchService.start()
 		hook(player)
 	end
 	Players.PlayerRemoving:Connect(onPlayerRemoving)
+	task.spawn(refillNames)
 
 	local lastLobbyBroadcast = 0
 	RunService.Heartbeat:Connect(function(dt)

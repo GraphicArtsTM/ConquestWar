@@ -61,6 +61,18 @@ export type SideInfo = {
 	color: { number }, -- r, g, b 0..255 (Color3 is not available outside Roblox)
 }
 
+export type BotLevelConfig = {
+	think: number,
+	workers: number,
+	wave: number,
+	waveShift: number,
+	counter: number,
+	repairs: boolean,
+	camps: boolean,
+	upgrades: boolean,
+	rating: number,
+}
+
 local RulesConfig = {}
 
 RulesConfig.rulesVersion = "strategy-1.4"
@@ -244,10 +256,89 @@ RulesConfig.commanderWalkSpeed = 20
 
 -- Bots
 RulesConfig.botThinkTicks = 10
+-- Bot difficulty (GDD section 6). Soldier is the plain bot; the others change how often it
+-- thinks, how big its economy and waves are, when the first wave goes and how well it
+-- counters. No level ever gets extra resources, speed or sight.
+--   think: ticks between decisions; workers / wave: multipliers of the style's numbers;
+--   waveShift: ticks added to the first wave; counter: chance to train the counter unit;
+--   repairs / camps / upgrades: uses that part of the game; rating: nominal rating.
+RulesConfig.botLevels = {
+	Recruit = {
+		think = 25,
+		workers = 0.7,
+		wave = 0.75,
+		waveShift = 1200,
+		counter = 0.3,
+		repairs = false,
+		camps = false,
+		upgrades = false,
+		rating = 800,
+	},
+	Soldier = {
+		think = 10,
+		workers = 1,
+		wave = 1,
+		waveShift = 0,
+		counter = 0.7,
+		repairs = true,
+		camps = true,
+		upgrades = true,
+		rating = 1050,
+	},
+	Veteran = {
+		think = 8,
+		workers = 1.05,
+		wave = 1,
+		waveShift = -200,
+		counter = 0.8,
+		repairs = true,
+		camps = true,
+		upgrades = true,
+		rating = 1350,
+	},
+	Master = {
+		think = 6,
+		workers = 1.1,
+		wave = 1.1,
+		waveShift = -400,
+		counter = 0.9,
+		repairs = true,
+		camps = true,
+		upgrades = true,
+		rating = 1650,
+	},
+	Warlord = {
+		think = 5,
+		workers = 1.15,
+		wave = 1.2,
+		waveShift = -600,
+		counter = 1,
+		repairs = true,
+		camps = true,
+		upgrades = true,
+		rating = 1950,
+	},
+} :: { [Types.BotLevel]: BotLevelConfig }
+RulesConfig.botLevelOrder = { "Recruit", "Soldier", "Veteran", "Master", "Warlord" } :: { Types.BotLevel }
+RulesConfig.defaultBotLevel = "Soldier" :: Types.BotLevel
 RulesConfig.botStyles = { "Rush", "Boom", "Control" } :: { Types.BotStyle }
 
 -- Lobby (single-place slice)
-RulesConfig.queueWaitSeconds = 22
+RulesConfig.queueWaitSeconds = 22 -- longest wait for people before the bots fill the rest
+-- Quick match: when nobody else comes, bots arrive one by one like players (GDD section 6).
+RulesConfig.botFill = {
+	firstMin = 6, -- seconds after the oldest search before the first bot
+	firstMax = 10,
+	gapMin = 1.5, -- between two bots
+	gapMax = 4,
+	studioFirst = 1, -- Studio: faster, for testing alone
+	studioGap = 0.4,
+}
+-- 2 v 2: help for the ally.
+RulesConfig.gift = {
+	amount = 100,
+	cooldownTicks = 300, -- 30 s
+}
 RulesConfig.rejoinWindowSeconds = 75
 
 -- Network

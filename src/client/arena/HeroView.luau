@@ -446,15 +446,29 @@ local function placeNpc(npc: Npc, hero, swing, now: number, dt: number, list: { 
 	end
 end
 
--- Does this seat's hero need a drawn knight (nobody's avatar stands for it)?
+-- Every hero but mine is a drawn knight: other players' avatars are hidden on this screen
+-- for the match, so a person and a bot look the same (GDD section 6, "Боты как игроки").
 local function needsNpc(seat): boolean
-	if seat.seatId == MatchStore.mySeat() then
-		return false
+	return seat.seatId ~= MatchStore.mySeat()
+end
+
+-- Other players' avatars in the match: hidden here (parts, decals and the name plate).
+local hiddenChars: { [Model]: boolean } = {}
+local rehideAt = 0
+
+local function hideCharacter(character: Model, hide: boolean)
+	for _, d in character:GetDescendants() do
+		if d:IsA("BasePart") or d:IsA("Decal") then
+			d.LocalTransparencyModifier = if hide then 1 else 0
+		end
 	end
-	if seat.mode == "Human" and seat.userId and Players:GetPlayerByUserId(seat.userId) then
-		return false
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid.DisplayDistanceType = if hide
+			then Enum.HumanoidDisplayDistanceType.None
+			else Enum.HumanoidDisplayDistanceType.Viewer
 	end
-	return true
+	hiddenChars[character] = if hide then true else nil
 end
 
 function HeroView.onEvents(events)
@@ -497,6 +511,12 @@ end
 function HeroView.update(dt: number)
 	local state = MatchStore.state
 	local seen = {}
+	local keepHidden: { [Model]: boolean } = {}
+	local clock = os.clock()
+	local rehide = clock >= rehideAt -- now and then again: a sword or hat may be added later
+	if rehide then
+		rehideAt = clock + 1
+	end
 	if state then
 		local tick = MatchStore.estimateTick()
 		for _, seat in state.seats do
@@ -512,6 +532,12 @@ function HeroView.update(dt: number)
 				local head = character
 					and (character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart"))
 				local npc = npcs[hero.id]
+				if character and seat.seatId ~= MatchStore.mySeat() then
+					keepHidden[character] = true
+					if not hiddenChars[character] or rehide then
+						hideCharacter(character, true)
+					end
+				end
 				if needsNpc(seat) then
 					if not npc then
 						npc = newNpc(hero, Ui.sideColor(seat.side))
@@ -529,8 +555,14 @@ function HeroView.update(dt: number)
 				bar.fill.BackgroundColor3 = color
 				bar.fill.Size = UDim2.fromScale(math.clamp(hero.hp / math.max(1, hero.maxHp), 0, 1), 1)
 				if hero.alive then
-					local icon = if hero.auto then TASK_ICON[hero.task or ""] or "🤖" else "🎮"
-					bar.label.Text = icon .. " " .. seat.name
+					-- Only my own hero shows what it is doing / that I drive it: on the others
+					-- the icon would tell people (who drive by hand) from bots.
+					local mine = seat.seatId == MatchStore.mySeat()
+					local icon = if not mine
+						then ""
+						elseif hero.auto then (TASK_ICON[hero.task or ""] or "🤖") .. " "
+						else "🎮 "
+					bar.label.Text = icon .. seat.name
 					bar.label.TextColor3 = color
 				else
 					local left = math.max(0, math.ceil((hero.respawnTick - tick) / RulesConfig.ticksPerSecond))
@@ -560,6 +592,11 @@ function HeroView.update(dt: number)
 		if not seen[id] then
 			destroyNpc(npc)
 			npcs[id] = nil
+		end
+	end
+	for character in hiddenChars do
+		if not keepHidden[character] then
+			hideCharacter(character, false)
 		end
 	end
 	-- Sword arms: on top of whatever the walk animation set this frame.

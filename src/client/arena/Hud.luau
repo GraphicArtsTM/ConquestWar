@@ -365,6 +365,31 @@ local function buildMapButtons()
 	refs.heroMode.Activated:Connect(function()
 		Hud.toggleHero()
 	end)
+	-- 2 v 2: send the ally 100 gold / 100 wood.
+	refs.giftGold = Ui.button({
+		Name = "GiftGold",
+		Position = UDim2.fromOffset(206, 176),
+		Size = UDim2.fromOffset(96, 48),
+		TextSize = 14,
+		BackgroundColor3 = Color3.fromRGB(150, 120, 50),
+		Visible = false,
+		Parent = gui,
+	})
+	refs.giftGold.Activated:Connect(function()
+		Controller.gift("gold")
+	end)
+	refs.giftWood = Ui.button({
+		Name = "GiftWood",
+		Position = UDim2.fromOffset(308, 176),
+		Size = UDim2.fromOffset(96, 48),
+		TextSize = 14,
+		BackgroundColor3 = Color3.fromRGB(110, 85, 55),
+		Visible = false,
+		Parent = gui,
+	})
+	refs.giftWood.Activated:Connect(function()
+		Controller.gift("wood")
+	end)
 	refs.toCommander = Ui.button({
 		Name = "ToCommander",
 		Position = UDim2.fromOffset(8, 232),
@@ -1240,6 +1265,17 @@ function Hud.onEvents(events)
 			elseif event.seat then
 				Hud.toast("⚔ " .. Lang.t("camp.clearedOther", seatLabel(event.seat)))
 			end
+		elseif kind == "seatLeft" and event.text then
+			Hud.toast("🚪 " .. Lang.t("toast.seatLeft", event.text))
+		elseif kind == "seatJoined" and event.text and event.seat ~= mine then
+			Hud.toast("⚔ " .. Lang.t("toast.seatJoined", event.text))
+		elseif kind == "gift" and event.amount then
+			local what = if event.text == "wood" then "🪵" else "💰"
+			if event.b == mine then
+				Hud.toast("🤝 " .. Lang.t("toast.giftIn", event.amount, what, seatLabel(event.seat)), "good")
+			elseif event.seat == mine then
+				Hud.toast("🤝 " .. Lang.t("toast.giftOut", event.amount, what), "good")
+			end
 		elseif kind == "campBack" then
 			Hud.toast("⚔ " .. Lang.t("camp.back"))
 		elseif kind == "repaired" and event.seat == mine then
@@ -1279,7 +1315,7 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 	local left = MatchStore.secondsLeft()
 	refs.timer.Text = if tutorial then Lang.t("tutorial.title") else Lang.formatTime(left)
 	refs.timer.TextSize = if tutorial then 14 else 22
-	refs.timer.TextColor3 = if tick >= RulesConfig.lastMinuteTick
+	refs.timer.TextColor3 = if tick >= MatchStore.lastMinuteTick()
 		then (if math.sin(now * 6) > 0 then Ui.colors.bad else Ui.colors.text)
 		else Ui.colors.text
 	local best = -1
@@ -1291,12 +1327,18 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 	for seatId, badge in refs.badges do
 		local seat = state.seats[seatId]
 		if seat then
+			local ally = mySeatId ~= nil and seatId ~= mySeatId and MatchStore.isAlly(mySeatId, seatId)
 			local color = Ui.sideColor(seat.side)
 			badge.symbol.BackgroundColor3 = if seat.alive then color else Ui.colors.disabled
 			badge.symbol.Text = if seat.alive then Ui.sideSymbol(seat.side) else "✖"
 			local label = if seatId == mySeatId then Lang.t("hud.you") else seat.name
-			if seat.mode ~= "Human" then
-				label ..= " · " .. Lang.t("hud.bot")
+			-- Bots are not marked (they play as ordinary rivals); a player who lost the
+			-- connection is ("TakeoverBot" while the return window is open).
+			if seat.mode == "TakeoverBot" then
+				label ..= " · " .. Lang.t("hud.offline")
+			end
+			if ally then
+				label = "🤝 " .. label
 			end
 			badge.name.Text = label
 			badge.score.Text = (if seat.alive and seat.score == best and best > 0 then "★ " else "")
@@ -1330,7 +1372,7 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 	end
 	if tutorial then
 		notice = ""
-	elseif tick >= RulesConfig.lastMinuteTick and tick < RulesConfig.lastMinuteTick + 80 then
+	elseif tick >= MatchStore.lastMinuteTick() and tick < MatchStore.lastMinuteTick() + 80 then
 		notice = Lang.t("hud.lastMinute")
 	elseif cargoIn then
 		notice = "💎 " .. Lang.t("cargo.warning", Lang.formatTime(cargoIn))
@@ -1625,6 +1667,12 @@ function Hud.update(_dt: number)
 	refs.heroMode.Text = (if auto then "🎮 " .. Lang.t("hero.take") else "🤖 " .. Lang.t("hero.release"))
 		.. keyHint("Q")
 	refs.heroMode.BackgroundColor3 = if auto then Color3.fromRGB(70, 110, 170) else Color3.fromRGB(70, 130, 70)
+	local ally = MatchStore.seat(MatchStore.allySeat())
+	local canGift = visible and not tutorial and ally ~= nil and ally.alive
+	refs.giftGold.Visible = canGift
+	refs.giftWood.Visible = canGift
+	refs.giftGold.Text = "🤝 +" .. RulesConfig.gift.amount .. " 💰"
+	refs.giftWood.Text = "🤝 +" .. RulesConfig.gift.amount .. " 🪵"
 	refs.toCommander.Visible = running and not auto and CameraController.isInspecting()
 	refs.toCommander.Text = Lang.t("hud.toCommander") .. keyHint("Space")
 	refs.alert.Visible = visible and MatchStore.alertAt ~= nil and os.clock() - MatchStore.alertTime <= ALERT_SECONDS

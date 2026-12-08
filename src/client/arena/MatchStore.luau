@@ -10,6 +10,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
+local ModeConfig = require(Shared:WaitForChild("ModeConfig"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Signal = require(Common:WaitForChild("Signal"))
@@ -180,8 +181,44 @@ function MatchStore.countdownLeft(): number
 	return snapshot.countdownEndsAt - Workspace:GetServerTimeNow()
 end
 
+-- Mode of the current match (ModeConfig): its length and teams.
+function MatchStore.mode(): ModeConfig.Mode
+	return ModeConfig.get(if MatchStore.snapshot then MatchStore.snapshot.mode else nil)
+end
+
+function MatchStore.matchTicks(): number
+	return MatchStore.mode().matchTicks
+end
+
+function MatchStore.lastMinuteTick(): number
+	return ModeConfig.lastMinuteTick(MatchStore.mode())
+end
+
+-- Allies (2 v 2): different seats of one team.
+function MatchStore.isAlly(a: number, b: number): boolean
+	local mode = MatchStore.mode()
+	return a ~= b and mode.teams ~= nil and ModeConfig.teamOf(mode, a) == ModeConfig.teamOf(mode, b)
+end
+
+-- My ally's seat id (2 v 2), if any.
+function MatchStore.allySeat(): number?
+	local me = MatchStore.mySeat()
+	if not me then
+		return nil
+	end
+	for seatId = 1, MatchStore.mode().seats do
+		if MatchStore.isAlly(me, seatId) then
+			return seatId
+		end
+	end
+	return nil
+end
+
+-- The mode chosen in the menu for "Find match" (and "Play again").
+MatchStore.selectedMode = ModeConfig.defaultMode
+
 function MatchStore.secondsLeft(): number
-	return math.max(0, (RulesConfig.matchTicks - MatchStore.estimateTick()) * RulesConfig.tickSeconds)
+	return math.max(0, (MatchStore.matchTicks() - MatchStore.estimateTick()) * RulesConfig.tickSeconds)
 end
 
 function MatchStore.seat(seatId: number?)

@@ -10,7 +10,9 @@
 --   4. combat: pick attacks from one snapshot, apply all damage at once, remove the fallen
 --      (a fallen Town Hall eliminates its seat)
 --   5. cargo, beacons, payouts (gold + influence every 10 s)
---   6. bookkeeping (population), finish at 12:00 or when one seat is left
+--   6. bookkeeping (population), finish when the mode's clock runs out or one side is left
+-- A mode (Shared/ModeConfig) may put seats into teams (2 v 2): allies never fight each other,
+-- share beacons and win or lose together.
 -- Every seat has a hero. A human may drive it (the avatar's position comes in through
 -- setCommander) or let it act on its own; bots' heroes always act on their own (the smart
 -- hero: see stepSmartHeroes).
@@ -20,6 +22,7 @@
 local Types = require("../Types")
 local RulesConfig = require("../RulesConfig")
 local MapConfig = require("../MapConfig")
+local ModeConfig = require("../ModeConfig")
 local Grid = require("./Grid")
 local WorldGen = require("./WorldGen")
 local Placement = require("./Placement")
@@ -72,6 +75,10 @@ export type Sim = {
 	pathCache: { [number]: { Point } }, -- long order paths by (coarse start, goal cell)
 	pathCacheRev: number, -- blockRev the cache was made for
 	pathCacheSize: number,
+	mode: ModeConfig.Mode,
+	teamOf: { [number]: number }, -- seat -> team (FFA: every seat its own team)
+	matchTicks: number,
+	lastMinuteTick: number,
 }
 
 -- Spatial buckets (RulesConfig.bucketSize studs): a search for targets near a point looks at
@@ -176,6 +183,15 @@ local nearUnits: { Unit } = {}
 local nearWorkers: { Worker } = {}
 local nearBuildings: { Building } = {}
 local nearUnits2: { Unit } = {}
+
+-- Enemies: different teams. Anything without a team (neutral camps, seat 0) is everyone's enemy.
+local function foe(sim: Sim, a: number, b: number): boolean
+	if a == b then
+		return false
+	end
+	local ta, tb = sim.teamOf[a], sim.teamOf[b]
+	return ta == nil or tb == nil or ta ~= tb
+end
 
 local function emit(sim: Sim, event: Types.SimEvent)
 	table.insert(sim.events, event)
@@ -534,6 +550,7 @@ MatchSim.townHallOf = townHallOf
 
 function MatchSim.new(params: Types.SimParams): Sim
 	assert(#params.seats == 4, "a match has exactly four seats")
+	local mode = ModeConfig.get(params.mode)
 	local world = WorldGen.generate(params.seed)
 	local sim: Sim = {
 		matchId = params.matchId,
@@ -571,6 +588,10 @@ function MatchSim.new(params: Types.SimParams): Sim
 		pathCache = {},
 		pathCacheRev = -1,
 		pathCacheSize = 0,
+		mode = mode,
+		teamOf = {},
+		matchTicks = mode.matchTicks,
+		lastMinuteTick = ModeConfig.lastMinuteTick(mode),
 	}
 	for _, mine in world.mines do
 		sim.mineById[mine.id] = mine
@@ -579,8 +600,11 @@ function MatchSim.new(params: Types.SimParams): Sim
 	for i, init in params.seats do
 		local base = MapConfig.node(MapConfig.baseIdBySeat[i])
 		local fx, fz = MapConfig.forwardOfSeat(i) -- the hero starts in front of its Town Hall
+		sim.teamOf[i] = ModeConfig.teamOf(mode, i)
 		local seat: Seat = {
 			seatId = i,
+			team = sim.teamOf[i],
+			giftReadyTick = 0,
 			mode = init.mode,
 			userId = init.userId,
 			name = init.name,
@@ -648,6 +672,8 @@ function MatchSim.new(params: Types.SimParams): Sim
 			upgradeLeft = 0,
 			upgradeTotal = 0,
 			cooldown = 0,
+			rear = ModeConfig.isRearBeacon(mode, id),
+			rearTurn = false,
 		}
 		sim.beacons[id] = beacon
 		table.insert(sim.beaconList, beacon)
@@ -931,7 +957,7 @@ function MatchSim.issueOrder(
 			attackId = camp.id
 		else
 			local b = if t.building then sim.buildingById[t.building] else nil
-			if not b or b.seat == seatId then
+			if not b or not foe(sim, b.seat, seatId) then
 				return false, "badTarget"
 			end
 			gx, gz = b.x, b.z
@@ -1404,6 +1430,65 @@ function MatchSim.setSeatMode(sim: Sim, seatId: number, mode: Types.SeatMode)
 	end
 end
 
+-- A player takes over a bot's seat (quick match, first minute): everything the bot built
+-- stays. The feed shows the bot leaving and the player taking its place.
+function MatchSim.claimSeat(sim: Sim, seatId: number, userId: number, name: string): boolean
+	local seat = sim.seats[seatId]
+	if not seat or not seat.alive or seat.mode == "Human" or sim.phase ~= "Running" then
+		return false
+	end
+	local old = seat.name
+	seat.mode = "Human"
+	seat.userId = userId
+	seat.name = name
+	seat.heroAuto = true -- the newcomer starts with the smart hero, as everyone does
+	emit(sim, { kind = "seatLeft", seat = seatId, text = old, tick = sim.tick })
+	emit(sim, { kind = "seatJoined", seat = seatId, text = name, tick = sim.tick })
+	return true
+end
+
+-- 2 v 2: send an ally 100 gold or 100 wood (cooldown RulesConfig.gift.cooldownTicks).
+function MatchSim.gift(sim: Sim, seatId: number, toSeat: any, resource: any, requestId: string): (boolean, string?)
+	local seat, err = commandSeat(sim, seatId)
+	if not seat then
+		return false, err
+	end
+	local old = cached(seat, requestId)
+	if old then
+		return old.ok, old.err
+	end
+	local reply: CommandReply
+	local target = if type(toSeat) == "number" then sim.seats[toSeat] else nil
+	local amount = RulesConfig.gift.amount
+	if resource ~= "gold" and resource ~= "wood" then
+		reply = { ok = false, err = "badRequest" }
+	elseif not target or not target.alive or not MatchSim.isAlly(sim, seatId, target.seatId) then
+		reply = { ok = false, err = "badTarget" }
+	elseif sim.tick < seat.giftReadyTick then
+		reply = { ok = false, err = "cooldown" }
+	elseif (seat :: any)[resource] < amount then
+		reply = { ok = false, err = "resources" }
+	else
+		local t = target :: any
+		local give = math.min(amount, RulesConfig.maxResource - t[resource])
+		if give <= 0 then
+			reply = { ok = false, err = "allyFull" }
+		else
+			(seat :: any)[resource] -= give
+			t[resource] += give
+			seat.giftReadyTick = sim.tick + RulesConfig.gift.cooldownTicks
+			markUseful(sim, seat)
+			emit(
+				sim,
+				{ kind = "gift", seat = seatId, b = target.seatId, amount = give, text = resource, tick = sim.tick }
+			)
+			reply = { ok = true }
+		end
+	end
+	remember(seat, requestId, reply)
+	return reply.ok, reply.err
+end
+
 -- Movement ----------------------------------------------------------------------------------
 
 type Mover = {
@@ -1615,7 +1700,7 @@ local function enemyNear(sim: Sim, w: Worker, radius: number): boolean
 		return true -- bandits: run like from soldiers
 	end
 	for _, u in near(sim.space.units, w.x, w.z, radius, nearUnits) do
-		if u.seat ~= w.seat and math.abs(u.x - w.x) < radius and math.abs(u.z - w.z) < radius then
+		if foe(sim, u.seat, w.seat) and math.abs(u.x - w.x) < radius and math.abs(u.z - w.z) < radius then
 			if dist(u.x, u.z, w.x, w.z) < radius then
 				return true
 			end
@@ -1914,7 +1999,7 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 		local best: number? = nil
 		local bestD = radius
 		for _, o in near(sim.space.units, u.x, u.z, radius, nearUnits) do
-			if o.seat ~= u.seat and o.hp > 0 then
+			if foe(sim, o.seat, u.seat) and o.hp > 0 then
 				local d = dist(u.x, u.z, o.x, o.z)
 				if d <= bestD and leashOk(o.x, o.z) then
 					best, bestD = o.id, d
@@ -1926,7 +2011,7 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 		end
 		for _, seat in sim.seats do
 			local h = seat.hero
-			if seat.seatId ~= u.seat and heroActive(sim, h) then
+			if foe(sim, seat.seatId, u.seat) and heroActive(sim, h) then
 				local d = dist(u.x, u.z, seat.commanderX, seat.commanderZ)
 				if d <= bestD and leashOk(seat.commanderX, seat.commanderZ) then
 					best, bestD = h.id, d
@@ -1937,7 +2022,7 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 			return best
 		end
 		for _, w in near(sim.space.workers, u.x, u.z, radius, nearWorkers) do
-			if w.seat ~= u.seat and w.hp > 0 then
+			if foe(sim, w.seat, u.seat) and w.hp > 0 then
 				local d = dist(u.x, u.z, w.x, w.z)
 				if d <= bestD and leashOk(w.x, w.z) then
 					best, bestD = w.id, d
@@ -1973,7 +2058,7 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 		local best: number? = nil
 		local bestD = radius
 		for _, b in near(sim.space.buildings, u.x, u.z, radius + BUILDING_REACH, nearBuildings) do
-			if b.seat ~= u.seat and b.alive then
+			if foe(sim, b.seat, u.seat) and b.alive then
 				local d = Grid.distanceToRect(u.x, u.z, b.cx, b.cz, b.size)
 				if d <= bestD and leashOk(b.x, b.z) then
 					best, bestD = b.id, d
@@ -1991,7 +2076,7 @@ local function blockingBuilding(sim: Sim, u: Unit, reach: number): Building?
 	local best: Building? = nil
 	local bestD = reach
 	for _, b in near(sim.space.buildings, u.x, u.z, reach + BUILDING_REACH, nearBuildings) do
-		if b.seat ~= u.seat and b.alive then
+		if foe(sim, b.seat, u.seat) and b.alive then
 			local d = Grid.distanceToRect(u.x, u.z, b.cx, b.cz, b.size)
 			if d <= bestD then
 				best, bestD = b, d
@@ -2281,7 +2366,7 @@ local function heroTarget(sim: Sim, hero: Types.Hero, hx: number, hz: number): n
 		end
 	end
 	for _, o in near(sim.space.units, hx, hz, range + 2, nearUnits2) do
-		if o.seat ~= hero.seat and o.hp > 0 then
+		if foe(sim, o.seat, hero.seat) and o.hp > 0 then
 			consider(o.id, o.x, o.z)
 		end
 	end
@@ -2289,7 +2374,7 @@ local function heroTarget(sim: Sim, hero: Types.Hero, hx: number, hz: number): n
 		return best
 	end
 	for _, other in sim.seats do
-		if other.seatId ~= hero.seat and heroActive(sim, other.hero) then
+		if foe(sim, other.seatId, hero.seat) and heroActive(sim, other.hero) then
 			consider(other.hero.id, other.commanderX, other.commanderZ)
 		end
 	end
@@ -2297,7 +2382,7 @@ local function heroTarget(sim: Sim, hero: Types.Hero, hx: number, hz: number): n
 		return best
 	end
 	for _, w in near(sim.space.workers, hx, hz, range + 2, nearWorkers) do
-		if w.seat ~= hero.seat and w.hp > 0 then
+		if foe(sim, w.seat, hero.seat) and w.hp > 0 then
 			consider(w.id, w.x, w.z)
 		end
 	end
@@ -2311,7 +2396,7 @@ local function heroTarget(sim: Sim, hero: Types.Hero, hx: number, hz: number): n
 	end
 	local bestD = range
 	for _, b in near(sim.space.buildings, hx, hz, range + BUILDING_REACH, nearBuildings) do
-		if b.seat ~= hero.seat and b.alive then
+		if foe(sim, b.seat, hero.seat) and b.alive then
 			local d = Grid.distanceToRect(hx, hz, b.cx, b.cz, b.size)
 			if d <= bestD then
 				best, bestD = b.id, d
@@ -2403,7 +2488,7 @@ local function stepCombat(sim: Sim)
 						for _, o in near(sim.space.units, tx, tz, heroCfg.cleaveRadius, nearUnits2) do
 							if
 								o.id ~= target
-								and o.seat ~= seat.seatId
+								and foe(sim, o.seat, seat.seatId)
 								and o.hp > 0
 								and dist(tx, tz, o.x, o.z) <= heroCfg.cleaveRadius
 							then
@@ -2432,7 +2517,7 @@ local function stepCombat(sim: Sim)
 				local bestD = INF
 				local reach = attack.range + b.size * MapConfig.cellSize / 2 + RulesConfig.levelEffects.range[b.level]
 				for _, u in near(sim.space.units, b.x, b.z, reach, nearUnits2) do
-					if u.seat ~= b.seat and u.hp > 0 then
+					if foe(sim, u.seat, b.seat) and u.hp > 0 then
 						local d = dist(b.x, b.z, u.x, u.z)
 						if d <= reach and d < bestD then
 							best, bestD = u.id, d
@@ -2441,7 +2526,7 @@ local function stepCombat(sim: Sim)
 				end
 				if not best then
 					for _, seat in sim.seats do
-						if seat.seatId ~= b.seat and heroActive(sim, seat.hero) then
+						if foe(sim, seat.seatId, b.seat) and heroActive(sim, seat.hero) then
 							local d = dist(b.x, b.z, seat.commanderX, seat.commanderZ)
 							if d <= reach and d < bestD then
 								best, bestD = seat.hero.id, d
@@ -2451,7 +2536,7 @@ local function stepCombat(sim: Sim)
 				end
 				if not best then
 					for _, w in near(sim.space.workers, b.x, b.z, reach, nearWorkers) do
-						if w.seat ~= b.seat and w.hp > 0 then
+						if foe(sim, w.seat, b.seat) and w.hp > 0 then
 							local d = dist(b.x, b.z, w.x, w.z)
 							if d <= reach and d < bestD then
 								best, bestD = w.id, d
@@ -2497,7 +2582,7 @@ local function stepCombat(sim: Sim)
 		local best: number? = nil
 		local bestD = INF
 		for _, u in near(sim.space.units, node.x, node.z, reach, nearUnits2) do
-			if u.seat ~= owner and u.hp > 0 then
+			if foe(sim, u.seat, owner) and u.hp > 0 then
 				local d = dist(node.x, node.z, u.x, u.z)
 				if d <= reach and d < bestD then
 					best, bestD = u.id, d
@@ -2506,7 +2591,7 @@ local function stepCombat(sim: Sim)
 		end
 		if not best then
 			for _, seat in sim.seats do
-				if seat.seatId ~= owner and heroActive(sim, seat.hero) then
+				if foe(sim, seat.seatId, owner) and heroActive(sim, seat.hero) then
 					local d = dist(node.x, node.z, seat.commanderX, seat.commanderZ)
 					if d <= reach and d < bestD then
 						best, bestD = seat.hero.id, d
@@ -2590,7 +2675,7 @@ local function stepCombat(sim: Sim)
 		if o then
 			hit.damage *= 1 - o.rank * RulesConfig.veterancy.armorPerRank
 			o.hp = math.max(0, o.hp - hit.damage)
-			if hit.node == nil and sim.owner[hit.attacker] ~= o.seat then
+			if hit.node == nil and foe(sim, sim.owner[hit.attacker] or 0, o.seat) then
 				o.lastHitBy = hit.attacker
 				o.lastHitTick = sim.tick
 			end
@@ -2643,7 +2728,7 @@ local function stepCombat(sim: Sim)
 					killer = hitSeat(sim, hit)
 				end
 			end
-			if killer and killer ~= b.seat then
+			if killer and foe(sim, killer, b.seat) then
 				local ks = sim.seats[killer]
 				ks.stats.razed += 1
 				local trophy = RulesConfig.trophies[b.btype] or 0
@@ -2731,7 +2816,7 @@ local function stepCombat(sim: Sim)
 			for _, hit in hits do
 				if hit.target == u.id then
 					local killer = hitSeat(sim, hit)
-					if killer and killer ~= u.seat then
+					if killer and foe(sim, killer, u.seat) then
 						sim.seats[killer].stats.kills += 1
 						creditKill(sim, hit.attacker)
 						break
@@ -2749,7 +2834,7 @@ local function stepCombat(sim: Sim)
 		if w.hp <= 0 then
 			releaseWork(sim, w)
 			for _, hit in hits do
-				if hit.target == w.id and hitSeat(sim, hit) ~= w.seat then
+				if hit.target == w.id and foe(sim, hitSeat(sim, hit) or 0, w.seat) then
 					creditKill(sim, hit.attacker)
 					break
 				end
@@ -2771,7 +2856,7 @@ local function stepCombat(sim: Sim)
 			for _, hit in hits do
 				if hit.target == h.id then
 					local killer = hitSeat(sim, hit)
-					if killer and killer ~= seat.seatId then
+					if killer and foe(sim, killer, seat.seatId) then
 						creditKill(sim, hit.attacker)
 						local ks = sim.seats[killer]
 						ks.stats.kills += 1
@@ -2876,7 +2961,7 @@ local function heroExposed(sim: Sim, seat: Seat, x: number, z: number): boolean
 	end
 	for _, b in sim.buildings do
 		local attack = RulesConfig.buildings[b.btype].attack
-		if attack and b.alive and b.built and b.seat ~= seat.seatId then
+		if attack and b.alive and b.built and foe(sim, b.seat, seat.seatId) then
 			local reach = attack.range
 				+ b.size * MapConfig.cellSize / 2
 				+ RulesConfig.levelEffects.range[b.level]
@@ -2888,7 +2973,7 @@ local function heroExposed(sim: Sim, seat: Seat, x: number, z: number): boolean
 	end
 	for _, beacon in sim.beaconList do
 		local attack = RulesConfig.beaconAttack[beacon.level]
-		if attack and beacon.owner and beacon.owner ~= seat.seatId and beacon.status ~= "Locked" then
+		if attack and beacon.owner and foe(sim, beacon.owner, seat.seatId) and beacon.status ~= "Locked" then
 			local node = MapConfig.node(beacon.id)
 			if dist(node.x, node.z, x, z) <= beacon.radius + attack.range + cfg.towerMargin then
 				return true
@@ -2900,7 +2985,7 @@ end
 
 local function enemySquadNear(sim: Sim, seatId: number, x: number, z: number, radius: number): boolean
 	for _, u in near(sim.space.units, x, z, radius, heroUnits2) do
-		if u.seat ~= seatId and u.hp > 0 and dist(u.x, u.z, x, z) <= radius then
+		if foe(sim, u.seat, seatId) and u.hp > 0 and dist(u.x, u.z, x, z) <= radius then
 			return true
 		end
 	end
@@ -2930,7 +3015,7 @@ local function heroThink(sim: Sim, seat: Seat): (Types.HeroTask, number, number,
 		local best: Unit? = nil
 		local bestD = INF
 		for _, u in near(sim.space.units, hall.x, hall.z, cfg.defendRadius, heroUnits) do
-			if u.seat ~= seat.seatId and u.hp > 0 then
+			if foe(sim, u.seat, seat.seatId) and u.hp > 0 then
 				local d = dist(u.x, u.z, hall.x, hall.z)
 				if d <= cfg.defendRadius and d < bestD then
 					best, bestD = u, d
@@ -2942,7 +3027,7 @@ local function heroThink(sim: Sim, seat: Seat): (Types.HeroTask, number, number,
 		end
 		-- an enemy hero raiding the base alone
 		for _, other in sim.seats do
-			if other.seatId ~= seat.seatId and heroActive(sim, other.hero) then
+			if foe(sim, other.seatId, seat.seatId) and heroActive(sim, other.hero) then
 				if dist(other.commanderX, other.commanderZ, hall.x, hall.z) <= cfg.defendRadius then
 					return "Defend", other.commanderX, other.commanderZ, 4
 				end
@@ -2959,18 +3044,18 @@ local function heroThink(sim: Sim, seat: Seat): (Types.HeroTask, number, number,
 		end
 	end
 	for _, u in near(sim.space.units, hx, hz, cfg.fightRadius, heroUnits) do
-		if u.seat ~= seat.seatId and u.hp > 0 then
+		if foe(sim, u.seat, seat.seatId) and u.hp > 0 then
 			consider(u.x, u.z)
 		end
 	end
 	for _, other in sim.seats do
-		if other.seatId ~= seat.seatId and heroActive(sim, other.hero) then
+		if foe(sim, other.seatId, seat.seatId) and heroActive(sim, other.hero) then
 			consider(other.commanderX, other.commanderZ)
 		end
 	end
 	if not foeX then
 		for _, w in near(sim.space.workers, hx, hz, cfg.fightRadius, heroWorkers) do
-			if w.seat ~= seat.seatId and w.hp > 0 then
+			if foe(sim, w.seat, seat.seatId) and w.hp > 0 then
 				consider(w.x, w.z)
 			end
 		end
@@ -3013,7 +3098,11 @@ local function heroThink(sim: Sim, seat: Seat): (Types.HeroTask, number, number,
 	local beaconX: number?, beaconZ: number? = nil, nil
 	local beaconD = INF
 	for _, beacon in sim.beaconList do
-		if beacon.owner ~= seat.seatId and beacon.level < 2 and beacon.status ~= "Locked" then
+		if
+			(beacon.owner == nil or foe(sim, beacon.owner, seat.seatId))
+			and beacon.level < 2
+			and beacon.status ~= "Locked"
+		then
 			local node = MapConfig.node(beacon.id)
 			local d = dist(homeX, homeZ, node.x, node.z)
 			if
@@ -3261,10 +3350,10 @@ local function stepCargo(sim: Sim)
 		-- a ram cannot carry the crystal, so it does not count as being there
 		if
 			u.unitType ~= "Ram"
-			and not seen[u.seat]
+			and not seen[sim.teamOf[u.seat]] -- allies do not block each other
 			and dist(u.x, u.z, cargo.x, cargo.z) <= RulesConfig.cargoPickupRadius
 		then
-			seen[u.seat] = true
+			seen[sim.teamOf[u.seat]] = true
 			sides += 1
 			only = u.seat
 		end
@@ -3320,39 +3409,61 @@ local function stepBeacons(sim: Sim)
 			continue
 		end
 		local node = MapConfig.node(beacon.id)
-		local present: { [number]: boolean } = {}
+		-- Presence is counted per team: allies on one beacon are one side, not a fight.
+		-- `only` is the seat that would capture: the owner if its team holds the beacon,
+		-- else the first seat of that team with troops there, else one with a hero there.
+		local presentTeam: { [number]: boolean } = {}
 		local troops: { [number]: boolean } = {}
+		local here: { [number]: boolean } = {}
 		local sides = 0
 		local only: number? = nil
 		local r2 = beacon.radius * beacon.radius
 		for _, u in sim.units do
-			if not present[u.seat] then
+			if not here[u.seat] then
 				local dx, dz = u.x - node.x, u.z - node.z
 				if dx * dx + dz * dz <= r2 then
-					present[u.seat] = true
+					here[u.seat] = true
 					troops[u.seat] = true
-					sides += 1
-					only = u.seat
 				end
 			end
 		end
 		-- A hero standing on the beacon counts like a squad of its side.
 		for _, seat in sim.seats do
 			if
-				not present[seat.seatId]
+				not here[seat.seatId]
 				and heroActive(sim, seat.hero)
 				and dist(seat.commanderX, seat.commanderZ, node.x, node.z) <= beacon.radius
 			then
-				present[seat.seatId] = true
-				sides += 1
-				only = seat.seatId
+				here[seat.seatId] = true
 			end
 		end
+		for _, seat in sim.seats do
+			local id = seat.seatId
+			if here[id] then
+				local team = sim.teamOf[id]
+				if not presentTeam[team] then
+					presentTeam[team] = true
+					sides += 1
+					only = id
+				elseif
+					only
+					and sim.teamOf[only] == team
+					and (id == beacon.owner or (troops[id] and not troops[only]))
+				then
+					only = id
+				end
+			end
+		end
+		local ownerTeam = if beacon.owner then sim.teamOf[beacon.owner] else nil
 		if sides >= 2 then
 			-- A fight on the beacon freezes the capture where it is (no reset to zero).
 			beacon.status = "Contested"
 			beacon.scoring = false
-		elseif sides == 1 and only ~= beacon.owner and (beacon.level < 2 or troops[only :: number]) then
+		elseif
+			sides == 1
+			and sim.teamOf[only :: number] ~= ownerTeam
+			and (beacon.level < 2 or troops[only :: number])
+		then
 			-- (a fortified beacon is not taken by a hero alone: it needs a squad)
 			local challenger = only :: number
 			if beacon.progressSeat ~= challenger then
@@ -3384,7 +3495,7 @@ local function stepBeacons(sim: Sim)
 			beacon.scoring = beacon.owner ~= nil
 			-- Fortifying goes on only while the owner holds the beacon in peace.
 			local owner = beacon.owner
-			if owner and beacon.upgradeLeft > 0 and (sides == 0 or only == owner) then
+			if owner and beacon.upgradeLeft > 0 and (sides == 0 or (only ~= nil and sim.teamOf[only] == ownerTeam)) then
 				beacon.upgradeLeft -= 1
 				if beacon.upgradeLeft <= 0 then
 					beacon.upgradeLeft = 0
@@ -3408,12 +3519,20 @@ local function stepPayout(sim: Sim)
 		return
 	end
 	local sideCount = { 0, 0, 0, 0 }
-	local mult = if sim.tick > RulesConfig.lastMinuteTick then RulesConfig.lastMinuteMultiplier else 1
+	local mult = if sim.tick > sim.lastMinuteTick then RulesConfig.lastMinuteMultiplier else 1
 	for _, beacon in sim.beaconList do
 		local owner = beacon.owner
 		if owner and beacon.scoring then
 			local seat = sim.seats[owner]
 			local points = beacon.points * mult
+			if beacon.rear then
+				-- The beacon between two allied camps gives influence every other payout
+				-- (half), so a team cannot sit on a safe point (gold is paid in full).
+				beacon.rearTurn = not beacon.rearTurn
+				if not beacon.rearTurn then
+					points = 0
+				end
+			end
 			seat.score += points
 			local gold = beacon.gold + (RulesConfig.beaconLevelGold[beacon.level] or 0)
 			seat.gold = math.min(RulesConfig.maxResource, seat.gold + gold)
@@ -3442,6 +3561,27 @@ function MatchSim.aliveCount(sim: Sim): number
 		end
 	end
 	return n
+end
+
+-- Teams with at least one seat still standing (FFA: the same as aliveCount).
+function MatchSim.aliveTeams(sim: Sim): number
+	local seen: { [number]: boolean } = {}
+	local n = 0
+	for _, seat in sim.seats do
+		if seat.alive and not seen[seat.team] then
+			seen[seat.team] = true
+			n += 1
+		end
+	end
+	return n
+end
+
+function MatchSim.isFoe(sim: Sim, a: number, b: number): boolean
+	return foe(sim, a, b)
+end
+
+function MatchSim.isAlly(sim: Sim, a: number, b: number): boolean
+	return a ~= b and not foe(sim, a, b)
 end
 
 -- Squads heal at home: out of combat for a while, near their Town Hall or a Barracks / Stable.
@@ -3531,7 +3671,7 @@ local function stepRepairs(sim: Sim)
 		end
 		local threatened = false
 		for _, u in near(sim.space.units, b.x, b.z, RulesConfig.workerFleeRadius + 8, nearUnits) do
-			if u.seat ~= b.seat and dist(u.x, u.z, b.x, b.z) < RulesConfig.workerFleeRadius + 8 then
+			if foe(sim, u.seat, b.seat) and dist(u.x, u.z, b.x, b.z) < RulesConfig.workerFleeRadius + 8 then
 				threatened = true
 				break
 			end
@@ -3625,16 +3765,16 @@ function MatchSim.step(sim: Sim)
 			seat.stats.controlTicks += 1
 		end
 	end
-	if sim.tick == RulesConfig.lastMinuteTick then
+	if sim.tick == sim.lastMinuteTick then
 		emit(sim, { kind = "lastMinute", tick = sim.tick })
 	end
-	if sim.tick >= RulesConfig.matchTicks or MatchSim.aliveCount(sim) <= 1 then
+	if sim.tick >= sim.matchTicks or MatchSim.aliveTeams(sim) <= 1 then
 		sim.phase = "Finished"
 		for _, b in sim.buildings do
 			b.queue = {}
 		end
 		sim.cargo = nil
-		sim.result = Ranking.compute(sim.seats, sim.tick)
+		sim.result = Ranking.compute(sim.seats, sim.tick, ModeConfig.hasTeams(sim.mode))
 		emit(sim, { kind = "finished", tick = sim.tick })
 	end
 end

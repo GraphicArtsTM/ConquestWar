@@ -7,6 +7,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local RulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RulesConfig"))
+local ModeConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ModeConfig"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -129,7 +130,11 @@ function ResultsScreen.start()
 			return
 		end
 		busy = true
-		ClientNet.request(ClientNet.C2S.RequestQueue, {}, function(reply)
+		local again = MatchStore.results and MatchStore.results.mode
+		if ModeConfig.isMode(again) and ModeConfig.get(again).queueable then
+			MatchStore.selectedMode = again
+		end
+		ClientNet.request(ClientNet.C2S.RequestQueue, { mode = MatchStore.selectedMode }, function(reply)
 			busy = false
 			if reply.ok then
 				ResultsScreen.dismiss()
@@ -168,9 +173,12 @@ function ResultsScreen.update()
 	end
 	refs.title.Text = if mine then Lang.t("results.youPlace", mine.place) else Lang.t("results.title")
 	local subtitle = Lang.t(if #winners > 1 then "results.winners" else "results.winner", table.concat(winners, ", "))
-	if results.humansAtStart == 1 then
-		subtitle ..= "  ·  " .. Lang.t("results.vsBots")
+	local mode = ModeConfig.get(results.mode)
+	if mode.teams and mine then
+		-- 2 v 2: the result of my team, then the mode.
+		subtitle = Lang.t(if mine.place == 1 then "results.teamWon" else "results.teamLost")
 	end
+	subtitle ..= "  ·  " .. Lang.t(mode.nameKey)
 	refs.subtitle.Text = subtitle
 	for i, column in COLUMNS do
 		refs.header.cells[i].Text = Lang.t(column.key)
@@ -179,8 +187,8 @@ function ResultsScreen.update()
 		local r = refs.rows[i]
 		local isMe = entry.seatId == results.yourSeat
 		local name = if isMe then Lang.t("hud.you") else entry.name
-		if entry.mode ~= "Human" then
-			name ..= " · " .. Lang.t("hud.bot")
+		if mode.teams and mine and entry.seatId ~= mine.seatId and entry.team == mine.team then
+			name = "🤝 " .. name
 		end
 		r.cells[1].Text = "#" .. entry.place
 		r.cells[2].Text = Ui.sideSymbol(entry.side) .. "  " .. name

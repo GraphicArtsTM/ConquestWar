@@ -14,6 +14,9 @@ local BotBrain = require("../src/shared/Sim/BotBrain")
 local Ranking = require("../src/shared/Sim/Ranking")
 local NetCodec = require("../src/shared/NetCodec")
 local Locale = require("../src/shared/Locale")
+local ModeConfig = require("../src/shared/ModeConfig")
+local BotNames = require("../src/shared/BotNames")
+local Rng = require("../src/shared/Sim/Rng")
 
 type Sim = MatchSim.Sim
 
@@ -62,6 +65,11 @@ end
 
 local function newSim(seed: number?): Sim
 	return MatchSim.new({ matchId = "test", seed = seed or 1, seats = seats() })
+end
+
+-- 2 v 2: seats 1 + 2 (north, east) against 3 + 4 (south, west).
+local function teamSim(seed: number?): Sim
+	return MatchSim.new({ matchId = "team", seed = seed or 1, seats = seats(), mode = "quick_2v2" })
 end
 
 local function stepN(sim: Sim, n: number)
@@ -1501,16 +1509,241 @@ test("smart hero: the player takes the hero over and lets it go again", function
 	eq(MatchSim.setHeroAuto(sim, 1, "yes"), false, "bad value refused")
 end)
 
+-- Modes: 2 v 2, gifts, seats taken over, bot names and levels -------------------------------------
+
+test("modes: quick FFA by default, 2 v 2 puts N+E against S+W", function()
+	local ffa = newSim()
+	eq(ffa.mode.id, ModeConfig.defaultMode)
+	eq(ffa.matchTicks, RulesConfig.matchTicks, "12 minutes")
+	truthy(MatchSim.isFoe(ffa, 1, 2), "FFA: everyone is a foe")
+	eq(MatchSim.isAlly(ffa, 1, 2), false)
+	local sim = teamSim()
+	eq(sim.mode.id, "quick_2v2")
+	eq(sim.seats[1].team, sim.seats[2].team, "N and E together")
+	eq(sim.seats[3].team, sim.seats[4].team, "S and W together")
+	truthy(sim.seats[1].team ~= sim.seats[3].team, "two teams")
+	truthy(MatchSim.isAlly(sim, 1, 2), "ally")
+	eq(MatchSim.isFoe(sim, 1, 2), false)
+	truthy(MatchSim.isFoe(sim, 2, 3), "foe")
+	eq(MatchSim.isAlly(sim, 1, 1), false, "a seat is not its own ally")
+	eq(sim.matchTicks, ModeConfig.get("quick_2v2").matchTicks)
+	eq(MatchSim.aliveTeams(sim), 2)
+	eq(ModeConfig.get("nonsense").id, ModeConfig.defaultMode, "unknown mode -> default")
+	for _, id in ModeConfig.queueOrder do
+		truthy(ModeConfig.get(id).queueable, id .. " queueable")
+		truthy(ModeConfig.isMode(id), id)
+		truthy(Locale.has("ru", "mode." .. id), id .. " has a name")
+	end
+end)
+
+test("modes: allies do not fight, foes do", function()
+	local sim = teamSim(33)
+	local c = MapConfig.node("C")
+	local x, z = openSpot(sim, c.x, c.z, 0)
+	local a = MatchSim.spawnUnit(sim, sim.seats[1], "Guard", x, z)
+	local b = MatchSim.spawnUnit(sim, sim.seats[2], "Guard", openSpot(sim, x, z, 3))
+	stepN(sim, 60)
+	eq(a.hp, a.maxHp, "seat 1 untouched by its ally")
+	eq(b.hp, b.maxHp, "seat 2 untouched by its ally")
+	local foe = MatchSim.spawnUnit(sim, sim.seats[3], "Guard", openSpot(sim, x, z, -3))
+	stepN(sim, 60)
+	truthy(a.hp < a.maxHp or b.hp < b.maxHp or foe.hp < foe.maxHp, "a fight with the foe")
+	-- an ally's Town Hall does not shoot, a foe's does
+	local hall = townHall(sim, 1)
+	local guest = MatchSim.spawnUnit(sim, sim.seats[2], "Guard", openSpot(sim, hall.x, hall.z, 14))
+	for _ = 1, 40 do
+		guest.path = {}
+		MatchSim.step(sim)
+	end
+	eq(guest.hp, guest.maxHp, "the allied hall holds fire")
+	local ok, err = MatchSim.issueOrder(sim, 2, { guest.id }, "Attack", { building = hall.id })
+	eq(ok, false, "no attack order on an ally's building")
+	truthy(err ~= nil, "refused: " .. tostring(err))
+end)
+
+test("modes: allies on one beacon capture it together, foes contest it", function()
+	local function setup(sim: Sim, other: number)
+		local beacon = sim.beacons.O_NE
+		local node = MapConfig.node(beacon.id)
+		local x, z = openSpot(sim, node.x, node.z, 0)
+		local a = MatchSim.spawnUnit(sim, sim.seats[1], "Guard", x, z)
+		local b = MatchSim.spawnUnit(sim, sim.seats[other], "Guard", openSpot(sim, x, z, 2))
+		for _ = 1, 30 do
+			a.hp, b.hp = a.maxHp, b.maxHp
+			a.path, b.path = {}, {}
+			MatchSim.step(sim)
+		end
+		return beacon
+	end
+	local team = setup(teamSim(34), 2)
+	eq(team.status, "Capturing", "allies are one side")
+	truthy(team.progress > 0, "progress")
+	local ffa = setup(newSim(34), 2)
+	eq(ffa.status, "Contested", "in FFA the two seats fight over it")
+end)
+
+test("modes: the rear beacon pays half the influence in 2 v 2, full gold", function()
+	local function earn(sim: Sim): number
+		local beacon = sim.beacons.O_NE
+		beacon.owner, beacon.status, beacon.scoring = 1, "Owned", true
+		local before = sim.seats[1].stats.sidePoints
+		stepN(sim, RulesConfig.payoutIntervalTicks * 4)
+		return sim.seats[1].stats.sidePoints - before
+	end
+	local team, ffa = teamSim(35), newSim(35)
+	truthy(team.beacons.O_NE.rear, "O_NE lies between N and E")
+	truthy(team.beacons.O_SW.rear, "O_SW lies between S and W")
+	eq(team.beacons.O_SE.rear, false, "O_SE is a front beacon")
+	eq(ffa.beacons.O_NE.rear, false, "no rear beacons in FFA")
+	local half = earn(team)
+	local full = earn(ffa)
+	truthy(full > 0, "the beacon pays")
+	eq(half * 2, full, "half the influence")
+end)
+
+test("modes: 2 v 2 ends when one team is down; allies share the place", function()
+	local sim = teamSim(36)
+	sim.seats[3].alive, sim.seats[3].eliminatedTick = false, 1
+	MatchSim.step(sim)
+	eq(sim.phase, "Running", "one of two still stands")
+	sim.seats[4].alive, sim.seats[4].eliminatedTick = false, 2
+	MatchSim.step(sim)
+	eq(sim.phase, "Finished", "the team is down")
+	local result = sim.result :: Types.MatchResult
+	local placeOf = {}
+	for _, row in result.places do
+		placeOf[row.seatId] = row.place
+	end
+	eq(placeOf[1], 1)
+	eq(placeOf[2], 1, "the ally wins too")
+	eq(placeOf[3], 2)
+	eq(placeOf[4], 2)
+	local ffa = newSim(36)
+	ffa.seats[3].alive, ffa.seats[3].eliminatedTick = false, 1
+	ffa.seats[4].alive, ffa.seats[4].eliminatedTick = false, 2
+	MatchSim.step(ffa)
+	eq(ffa.phase, "Running", "FFA goes on with two seats")
+end)
+
+test("ranking: teams sum influence; every seat takes its team's place", function()
+	local sim = teamSim()
+	local s = sim.seats
+	s[1].score, s[2].score, s[3].score, s[4].score = 10, 10, 40, 1 -- 20 vs 41
+	local result = Ranking.compute(s, 7200, true)
+	eq(#result.places, 4)
+	eq(result.places[1].team, s[3].team, "the better team is listed first")
+	eq(result.places[2].team, s[3].team)
+	for _, row in result.places do
+		eq(row.place, if row.team == s[3].team then 1 else 2, "place of seat " .. row.seatId)
+	end
+	s[3].alive, s[3].eliminatedTick = false, 500
+	s[4].alive, s[4].eliminatedTick = false, 900
+	local after = Ranking.compute(s, 7200, true)
+	for _, row in after.places do
+		eq(row.place, if row.team == s[1].team then 1 else 2, "standing team first: " .. row.seatId)
+	end
+end)
+
+test("gifts: 100 gold or wood to an ally, with a cooldown; not to foes, not in FFA", function()
+	local sim = teamSim(37)
+	local me, ally = sim.seats[1], sim.seats[2]
+	me.gold, me.wood, ally.gold = 500, 500, 0
+	local ok, err = MatchSim.gift(sim, 1, 2, "gold", rid())
+	truthy(ok, "gift: " .. tostring(err))
+	eq(me.gold, 500 - RulesConfig.gift.amount)
+	eq(ally.gold, RulesConfig.gift.amount)
+	local events = MatchSim.drainEvents(sim)
+	local seen = false
+	for _, e in events do
+		if e.kind == "gift" then
+			seen = true
+			eq(e.seat, 1)
+			eq(e.b, 2)
+			eq(e.text, "gold")
+		end
+	end
+	truthy(seen, "gift event")
+	eq(select(2, MatchSim.gift(sim, 1, 2, "wood", rid())), "cooldown")
+	eq(select(2, MatchSim.gift(sim, 1, 3, "wood", rid())), "badTarget", "not to a foe")
+	eq(select(2, MatchSim.gift(sim, 1, 1, "wood", rid())), "badTarget", "not to oneself")
+	eq(select(2, MatchSim.gift(sim, 1, 2, "stone", rid())), "badRequest")
+	stepN(sim, RulesConfig.gift.cooldownTicks)
+	truthy(MatchSim.gift(sim, 1, 2, "wood", rid()), "after the cooldown")
+	stepN(sim, RulesConfig.gift.cooldownTicks)
+	me.gold = 10
+	eq(select(2, MatchSim.gift(sim, 1, 2, "gold", rid())), "resources")
+	local ffa = newSim(37)
+	ffa.seats[1].gold = 500
+	eq(select(2, MatchSim.gift(ffa, 1, 2, "gold", rid())), "badTarget", "no allies in FFA")
+end)
+
+test("join in progress: a player takes a bot's seat, the feed shows it", function()
+	local sim = newSim(38)
+	stepN(sim, 50)
+	MatchSim.drainEvents(sim)
+	truthy(MatchSim.claimSeat(sim, 2, 777, "Newcomer"), "claimed")
+	local seat = sim.seats[2]
+	eq(seat.mode, "Human")
+	eq(seat.userId, 777)
+	eq(seat.name, "Newcomer")
+	local left, joined = false, false
+	for _, e in MatchSim.drainEvents(sim) do
+		if e.kind == "seatLeft" and e.seat == 2 then
+			left = true
+		elseif e.kind == "seatJoined" and e.seat == 2 and e.text == "Newcomer" then
+			joined = true
+		end
+	end
+	truthy(left and joined, "seatLeft + seatJoined")
+	eq(MatchSim.claimSeat(sim, 2, 778, "Late"), false, "a human seat is not taken")
+	sim.seats[3].alive = false
+	eq(MatchSim.claimSeat(sim, 3, 779, "Late"), false, "nor a fallen one")
+end)
+
+test("bot names: valid Roblox usernames, all different, same seed -> same names", function()
+	local names = BotNames.generate(Rng.new(5), 500)
+	eq(#names, 500)
+	local seen: { [string]: boolean } = {}
+	for _, name in names do
+		truthy(BotNames.isValid(name), "valid: " .. name)
+		truthy(not seen[string.lower(name)], "unique: " .. name)
+		seen[string.lower(name)] = true
+	end
+	local again = BotNames.generate(Rng.new(5), 20)
+	for i = 1, 20 do
+		eq(again[i], names[i], "deterministic")
+	end
+	local taken = { [string.lower(names[1])] = true }
+	for _, name in BotNames.generate(Rng.new(5), 20, taken) do
+		truthy(name ~= names[1], "taken names are skipped")
+	end
+	for _, bad in { "ab", "a__b", "_abc", "abc_", "has space", "abcdefghijklmnopqrstu" } do
+		eq(BotNames.isValid(bad), false, bad)
+	end
+end)
+
+test("bot levels: a Warlord thinks faster and keeps more workers than a Recruit", function()
+	local low = BotBrain.new(1, "Boom", 1, 0, "Recruit") :: any
+	local high = BotBrain.new(1, "Boom", 1, 0, "Warlord") :: any
+	local default = BotBrain.new(1, "Boom", 1, 0) :: any
+	truthy(high.cfg.think < low.cfg.think, "think interval")
+	truthy(high.workerTarget > low.workerTarget, "workers")
+	eq(default.level, RulesConfig.defaultBotLevel)
+	for _, level in RulesConfig.botLevelOrder do
+		truthy(RulesConfig.botLevels[level], "config for " .. level)
+	end
+end)
+
 -- Full matches -------------------------------------------------------------------------------------
 
-local function runBotMatch(seed: number, heroes: boolean?): (Sim, { [string]: number })
+local function runBotMatch(seed: number, heroes: boolean?, mode: string?): (Sim, { [string]: number })
 	local list = seats()
 	if heroes then
 		for _, init in list do
 			init.hero = true
 		end
 	end
-	local sim = MatchSim.new({ matchId = "bots-" .. seed, seed = seed, seats = list })
+	local sim = MatchSim.new({ matchId = "bots-" .. seed, seed = seed, seats = list, mode = mode })
 	local brains = {}
 	for i = 1, 4 do
 		brains[i] = BotBrain.new(i, RulesConfig.botStyles[(i + seed) % 3 + 1], seed, 0)
@@ -1542,7 +1775,7 @@ local function runBotMatch(seed: number, heroes: boolean?): (Sim, { [string]: nu
 			end
 		end
 		guard += 1
-		assert(guard <= RulesConfig.matchTicks, "match did not end")
+		assert(guard <= sim.matchTicks, "match did not end")
 	end
 	return sim, counts
 end
@@ -1592,6 +1825,38 @@ test("full match: deterministic for the same seed", function()
 		eq(a.seats[i].stats.gathered, b.seats[i].stats.gathered, "gathered " .. i)
 		eq(a.seats[i].alive, b.seats[i].alive, "alive " .. i)
 	end
+end)
+
+test("full match: 2 v 2 bots finish with team places, the same for the same seed", function()
+	local sim, counts = runBotMatch(11, false, "quick_2v2")
+	eq(sim.phase, "Finished")
+	local result = sim.result :: Types.MatchResult
+	eq(#result.places, 4)
+	local placeOfTeam: { [number]: number } = {}
+	for _, row in result.places do
+		local p = placeOfTeam[row.team]
+		if p then
+			eq(row.place, p, "allies share the place")
+		else
+			placeOfTeam[row.team] = row.place
+		end
+	end
+	truthy((counts.capture or 0) >= 2, "beacons captured: " .. tostring(counts.capture))
+	local again = runBotMatch(11, false, "quick_2v2")
+	eq(again.tick, sim.tick, "deterministic end tick")
+	for i = 1, 4 do
+		eq(again.seats[i].score, sim.seats[i].score, "score " .. i)
+	end
+	print(
+		string.format(
+			"       2v2 seed 11 tick %d, scores %d+%d vs %d+%d",
+			sim.tick,
+			sim.seats[1].score,
+			sim.seats[2].score,
+			sim.seats[3].score,
+			sim.seats[4].score
+		)
+	)
 end)
 
 test("full match: all unit types and buildings appear across seeds", function()

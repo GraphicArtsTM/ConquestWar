@@ -7,6 +7,8 @@
 --   Control - towers and rangers, holds beacons, attacks when clearly stronger.
 -- Every bot: keeps houses ahead of population, balances gold/wood workers by need,
 -- counters what it sees, defends its camp, retreats from lost fights, brings cargo home.
+-- A difficulty level (RulesConfig.botLevels) scales how often it thinks, its economy, its
+-- waves and its counters. In 2 v 2 it never targets its ally and leaves the ally's beacons.
 
 local Types = require("../Types")
 local RulesConfig = require("../RulesConfig")
@@ -23,6 +25,8 @@ type BuildingType = Types.BuildingType
 export type Brain = {
 	seatId: number,
 	style: Types.BotStyle,
+	level: Types.BotLevel,
+	cfg: RulesConfig.BotLevelConfig,
 	rng: Rng.Rng,
 	nextThink: number,
 	plan: { BuildingType },
@@ -51,16 +55,20 @@ local WORKERS: { [Types.BotStyle]: number } = { Rush = 11, Boom = 20, Control = 
 local WAVE_SIZE: { [Types.BotStyle]: number } = { Rush = 4, Boom = 8, Control = 6 }
 local WAVE_TICK: { [Types.BotStyle]: number } = { Rush = 2400, Boom = 4400, Control = 3400 }
 
-function BotBrain.new(seatId: number, style: Types.BotStyle, seed: number, tick: number): Brain
+function BotBrain.new(seatId: number, style: Types.BotStyle, seed: number, tick: number, level: Types.BotLevel?): Brain
+	local lvl: Types.BotLevel = level or RulesConfig.defaultBotLevel
+	local cfg = RulesConfig.botLevels[lvl] or RulesConfig.botLevels[RulesConfig.defaultBotLevel]
 	return {
 		seatId = seatId,
 		style = style,
+		level = lvl,
+		cfg = cfg,
 		rng = Rng.new(seed + seatId * 1013),
 		nextThink = tick + seatId * 3,
 		plan = PLANS[style],
 		planIndex = 1,
 		counter = 0,
-		workerTarget = WORKERS[style],
+		workerTarget = math.floor(WORKERS[style] * cfg.workers + 0.5),
 		waveTarget = nil,
 		waveStartStrength = 0,
 		waveSince = 0,
@@ -341,7 +349,7 @@ local function pickUnit(brain: Brain, sim: Sim, choices: { Types.TrainType }): T
 	local counts: { [string]: number } = {}
 	local best, bestN = nil, 0
 	for _, u in sim.units do
-		if u.seat ~= brain.seatId and hall and dist(u.x, u.z, hall.x, hall.z) < 260 then
+		if MatchSim.isFoe(sim, u.seat, brain.seatId) and hall and dist(u.x, u.z, hall.x, hall.z) < 260 then
 			counts[u.unitType] = (counts[u.unitType] or 0) + 1
 			if counts[u.unitType] > bestN then
 				best, bestN = u.unitType, counts[u.unitType]
@@ -350,7 +358,7 @@ local function pickUnit(brain: Brain, sim: Sim, choices: { Types.TrainType }): T
 	end
 	if best then
 		local counter = RulesConfig.counteredBy[best :: Types.UnitType]
-		if table.find(choices, counter) and brain.rng:nextFloat() < 0.7 then
+		if table.find(choices, counter) and brain.rng:nextFloat() < brain.cfg.counter then
 			return counter
 		end
 	end
@@ -413,7 +421,7 @@ end
 local function threatNearCamp(brain: Brain, sim: Sim, hall: Building): (number?, number?, number)
 	local sx, sz, n = 0, 0, 0
 	for _, u in sim.units do
-		if u.seat ~= brain.seatId then
+		if MatchSim.isFoe(sim, u.seat, brain.seatId) then
 			local near = dist(u.x, u.z, hall.x, hall.z) < 75
 			if not near then
 				for _, b in sim.buildings do
@@ -449,7 +457,7 @@ end
 local function chooseVictim(brain: Brain, sim: Sim): number?
 	local best, bestScore = nil, math.huge
 	for _, seat in sim.seats do
-		if seat.seatId ~= brain.seatId and seat.alive then
+		if MatchSim.isFoe(sim, seat.seatId, brain.seatId) and seat.alive then
 			local neighbour = math.abs(seat.seatId - brain.seatId) % 2 == 1
 			-- Bots fight each other too: a human camp is a slightly less tempting target.
 			local score = enemyStrength(sim, seat.seatId)
@@ -540,8 +548,8 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 	end
 
 	-- 3. Start a wave?
-	local waveSize = WAVE_SIZE[brain.style]
-	if (#fighters >= waveSize and sim.tick >= WAVE_TICK[brain.style]) or #fighters >= 12 then
+	local waveSize = math.max(2, math.floor(WAVE_SIZE[brain.style] * brain.cfg.wave + 0.5))
+	if (#fighters >= waveSize and sim.tick >= WAVE_TICK[brain.style] + brain.cfg.waveShift) or #fighters >= 12 then
 		local victim = chooseVictim(brain, sim)
 		if victim and (brain.style ~= "Control" or strength > enemyStrength(sim, victim) * 1.3) then
 			brain.waveTarget = victim
@@ -572,7 +580,8 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 	local best: string? = nil
 	local bestD = math.huge
 	for _, beacon in sim.beaconList do
-		if beacon.owner ~= brain.seatId and beacon.status ~= "Locked" then
+		local mine = beacon.owner ~= nil and not MatchSim.isFoe(sim, beacon.owner, brain.seatId)
+		if not mine and beacon.status ~= "Locked" then
 			local node = MapConfig.node(beacon.id)
 			local d = dist(node.x, node.z, hall.x, hall.z) + (if beacon.isCenter then 30 else 0)
 			if d < bestD then
@@ -613,7 +622,7 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 			table.insert(free, u)
 		end
 	end
-	if #free >= 3 then
+	if #free >= 3 and brain.cfg.camps then
 		local camp: Types.Camp? = nil
 		local campD = 200
 		for _, c in sim.camps do
@@ -642,7 +651,7 @@ function BotBrain.think(brain: Brain, sim: Sim)
 	if sim.phase ~= "Running" or sim.tick < brain.nextThink then
 		return
 	end
-	brain.nextThink = sim.tick + RulesConfig.botThinkTicks
+	brain.nextThink = sim.tick + brain.cfg.think
 	local seat = sim.seats[brain.seatId]
 	if not seat.alive then
 		return
@@ -654,8 +663,12 @@ function BotBrain.think(brain: Brain, sim: Sim)
 	manageWorkers(brain, sim, hall)
 	manageBuildings(brain, sim, hall)
 	manageResearch(brain, sim, hall)
-	manageUpgrades(brain, sim)
-	manageRepairs(brain, sim)
+	if brain.cfg.upgrades then
+		manageUpgrades(brain, sim)
+	end
+	if brain.cfg.repairs then
+		manageRepairs(brain, sim)
+	end
 	manageArmy(brain, sim)
 	manageMilitary(brain, sim, hall)
 end

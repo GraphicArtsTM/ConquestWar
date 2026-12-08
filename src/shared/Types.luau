@@ -26,6 +26,7 @@ export type SquadMode = "Hold" | "MoveTo" | "Follow" | "ReturnBase" | "Attack"
 export type WorkerState = "Idle" | "ToRes" | "Gather" | "ToDrop" | "Repair"
 export type SeatMode = "Human" | "Bot" | "TakeoverBot"
 export type BotStyle = "Rush" | "Boom" | "Control"
+export type BotLevel = "Recruit" | "Soldier" | "Veteran" | "Master" | "Warlord"
 export type SimPhase = "Running" | "Finished"
 export type NodeKind = "Base" | "Beacon" | "Center"
 export type BeaconStatus = "Locked" | "Neutral" | "Owned" | "Capturing" | "Contested"
@@ -228,6 +229,8 @@ export type HeroTask = "Army" | "Defend" | "Fight" | "Heal" | "Beacon" | "Guard"
 
 export type Seat = {
 	seatId: number,
+	team: number, -- allies share a team (ModeConfig); FFA: every seat its own
+	giftReadyTick: number, -- 2 v 2: next tick a gift to the ally is allowed
 	mode: SeatMode,
 	userId: number?,
 	name: string,
@@ -270,6 +273,8 @@ export type Beacon = {
 	upgradeLeft: number,
 	upgradeTotal: number,
 	cooldown: number,
+	rear: boolean, -- between two allied camps: influence every other payout
+	rearTurn: boolean,
 }
 
 export type Cargo = {
@@ -300,6 +305,8 @@ export type SimEvent = {
 	-- "attack" from a beacon: a = 0, node = beacon id
 	-- | "campCleared" (a: camp, seat: who cleared it, text: kind, amount: gold)
 	-- | "campBack" (a: camp) | "repaired" (a: building, seat)
+	-- | "seatLeft" / "seatJoined" (seat, text: name) — a player took a bot's seat
+	-- | "gift" (seat: giver, b: ally, amount, text: "gold" | "wood")
 	kind: string,
 	a: number?,
 	b: number?,
@@ -313,6 +320,7 @@ export type SimEvent = {
 
 export type SeatResult = {
 	seatId: number,
+	team: number,
 	place: number,
 	score: number,
 	alive: boolean,
@@ -350,6 +358,7 @@ export type SimParams = {
 	matchId: string,
 	seed: number,
 	seats: { SeatInit },
+	mode: string?, -- ModeConfig id, default quick_ffa
 }
 
 -- Network payloads -------------------------------------------------------------
@@ -497,6 +506,7 @@ export type NetSnapshot = {
 	countdownEndsAt: number,
 	timeScale: number,
 	humansAtStart: number,
+	mode: string?, -- ModeConfig id
 	tutorial: boolean?,
 	goneTrees: { number }, -- tree cells already cut down
 	state: NetState,
@@ -512,12 +522,15 @@ export type NetLobbyState = {
 	inMatch: boolean,
 	matchId: string?,
 	canRejoin: boolean,
+	queueMode: string?, -- the mode this player is searching for
+	matchMode: string?, -- the mode of the running match
 }
 
 export type NetResults = {
 	matchId: string,
 	yourSeat: number?,
 	humansAtStart: number,
+	mode: string?,
 	result: MatchResult,
 }
 

@@ -7,6 +7,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
+local StarterGui = game:GetService("StarterGui")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
@@ -38,6 +39,12 @@ local MapPanel = require(Arena:WaitForChild("MapPanel"))
 local TutorialRunner = require(Arena:WaitForChild("TutorialRunner"))
 local Controller = require(Arena:WaitForChild("Controller"))
 local InputController = require(Arena:WaitForChild("InputController"))
+
+-- The match has its own table of sides (top bar): the built-in player list would show only
+-- the people on the server and so tell them from the bots (GDD section 6).
+pcall(function()
+	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+end)
 local Hud = require(Arena:WaitForChild("Hud"))
 local MenuScreen = require(Arena:WaitForChild("MenuScreen"))
 local ResultsScreen = require(Arena:WaitForChild("ResultsScreen"))
@@ -134,7 +141,7 @@ TutorialRunner.finished = function(outcome: string)
 	-- Resync with the server: lobby state and a running match (as a spectator).
 	ClientNet.send(C2S.ClientReady, { protocol = Protocol.version })
 	if outcome == "battle" then
-		ClientNet.request(C2S.RequestQueue, {}, function() end)
+		ClientNet.request(C2S.RequestQueue, { mode = MatchStore.selectedMode }, function() end)
 	end
 end
 

@@ -4,14 +4,14 @@
 
 local Protocol = {}
 
-Protocol.version = 7
+Protocol.version = 8
 Protocol.folderName = "Remotes"
 
 -- Client -> server
 Protocol.C2S = {
 	ClientReady = "ClientReady", -- { protocol }
 	RequestSnapshot = "RequestSnapshot", -- { matchId }
-	RequestQueue = "RequestQueue", -- { requestId }
+	RequestQueue = "RequestQueue", -- { requestId, mode? } (ModeConfig id, default quick_ffa)
 	CancelQueue = "CancelQueue", -- { requestId }
 	RequestRejoin = "RequestRejoin", -- { requestId }
 	ReturnToMenu = "ReturnToMenu", -- { }
@@ -25,6 +25,7 @@ Protocol.C2S = {
 	Repair = "Repair", -- { matchId, requestId, buildingId, on }
 	SetGoldWorkers = "SetGoldWorkers", -- { matchId, requestId, count }
 	HeroAuto = "HeroAuto", -- { matchId, requestId, on }: the hero acts on its own / the player drives it
+	Gift = "Gift", -- { matchId, requestId, toSeat, resource = "gold" | "wood" } (2 v 2)
 	LeaveMatch = "LeaveMatch", -- { matchId, confirmed = true }
 }
 

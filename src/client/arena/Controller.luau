@@ -523,6 +523,23 @@ function Controller.recallGroup(n: number): boolean
 	return true
 end
 
+-- 2 v 2: send the ally 100 gold or wood.
+function Controller.gift(resource: string)
+	local ally = MatchStore.allySeat()
+	if not ally or not Controller.canCommand() then
+		return
+	end
+	send(ClientNet.C2S.Gift, {
+		matchId = MatchStore.matchId(),
+		toSeat = ally,
+		resource = resource,
+	}, function(reply)
+		if not reply.ok then
+			fail(reply.err)
+		end
+	end)
+end
+
 -- The hero acts on its own (true) or the player drives it (false).
 function Controller.setHeroAuto(on: boolean, callback: ((boolean) -> ())?)
 	if not Controller.canCommand() then
