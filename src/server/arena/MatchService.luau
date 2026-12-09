@@ -1,6 +1,12 @@
 --!nonstrict
--- Match lifecycle for the single-place vertical slice:
---   local queue (per mode) -> roster closes -> 3 s countdown -> simulation -> results.
+-- Match lifecycle. The server's role (Shared/PlaceConfig) decides where the search runs:
+--   * solo (Studio, unknown place): local queue (per mode) -> roster closes -> 3 s countdown
+--     -> simulation -> results, all on this server;
+--   * lobby: the search goes to Matchmaker (MemoryStore queues, teleports to a reserved arena);
+--     custom rooms gather here and start on an arena too;
+--   * arena: one match per reserved server, from the registry record of its lineup; people who
+--     have not arrived after PlaceConfig.arrivalSeconds play as takeover bots until they come;
+--     menus and "Play again" teleport back to the lobby.
 -- Quick match (GDD section 6): when nobody else comes, bots arrive in the queue one by one
 -- under believable nicknames, like players; a player who searches while a quick match with
 -- bots is younger than 0:45 takes a bot's seat at once. A disconnected player's seat is
@@ -26,6 +32,11 @@ local Rng = require(Shared.Sim.Rng)
 
 local Net = require(script.Parent.Net)
 local ArenaBuilder = require(script.Parent.ArenaBuilder)
+local PlaceConfig = require(Shared.PlaceConfig)
+local OnlineStore = require(script.Parent.OnlineStore)
+local Matchmaker = require(script.Parent.Matchmaker)
+
+local ROLE: PlaceConfig.Role = PlaceConfig.role(game.PlaceId, RunService:IsStudio())
 
 local C2S, S2C = Protocol.C2S, Protocol.S2C
 
@@ -56,6 +67,7 @@ type Match = {
 	results: any?,
 	stream: NetCodec.EncodeStream, -- delta packets of the state
 	forceKeyframe: boolean, -- someone just took a snapshot: next packet is a keyframe
+	online: any?, -- arena: the registry record of the lineup
 }
 
 local KEYFRAME_EVERY = 20 -- packets (2 s): late joiners pick up the stream at the next one
@@ -278,7 +290,7 @@ local function lobbyStateFor(player: Player)
 			settings = room.settings,
 		}
 	end
-	return {
+	local state = {
 		phase = phase,
 		custom = custom,
 		queuedNames = names,
@@ -289,7 +301,19 @@ local function lobbyStateFor(player: Player)
 		canRejoin = canRejoin(player),
 		queueMode = myMode,
 		matchMode = if match then match.mode.id else nil,
+		teleporting = false,
 	}
+	if ROLE == "lobby" then
+		state.inQueue = Matchmaker.isQueued(player)
+		state.phase = if state.inQueue then "Queue" else "Idle"
+		state.queuedNames = Matchmaker.namesFor(player)
+		state.queueMode = Matchmaker.modeOf(player)
+		state.teleporting = Matchmaker.isTeleporting(player)
+		state.canRejoin = Matchmaker.canRejoin(player)
+	elseif ROLE == "arena" and not match then
+		state.teleporting = true -- the lineup is gathering on this arena
+	end
+	return state
 end
 
 local function sendLobbyState(player: Player)
@@ -486,7 +510,8 @@ local function startMatch(
 	players: { Player },
 	modeId: ModeConfig.ModeId,
 	botNames: { string },
-	customSettings: ModeConfig.CustomSettings?
+	customSettings: ModeConfig.CustomSettings?,
+	record: any?
 )
 	local custom = if modeId == "custom" then ModeConfig.sanitizeCustom(customSettings) else nil
 	local mode = ModeConfig.resolve(modeId, custom)
@@ -511,32 +536,64 @@ local function startMatch(
 	local inits = {}
 	local seatByUser = {}
 	local playerBySeat = {}
-	local humanSeat: { [number]: boolean } = {}
-	for i = 1, #players do
-		humanSeat[seatOrder[i]] = true
-	end
-	-- The bots that "arrived" in the queue take the free seats under those names.
-	local nextBot = 1
-	for i = 1, seatCount do
-		local name = nil
-		if not humanSeat[i] then
-			name = botNames[nextBot]
-			nextBot += 1
+	local absent: { number } = {}
+	if record then
+		-- An online lineup: seats as the coordinator laid them out (a 2 v 2 party stays
+		-- together). Someone who has not arrived plays as a takeover bot until they come.
+		local byUser: { [number]: Player } = {}
+		for _, player in players do
+			byUser[player.UserId] = player
 		end
-		if not name then
-			name = if humanSeat[i] then "" else takeBotName(taken) -- a human seat is named below
+		for i = 1, seatCount do
+			local entry = record.seats[i] or { bot = true }
+			if entry.bot or type(entry.userId) ~= "number" then
+				local name = if type(entry.name) == "string" then entry.name else takeBotName(taken)
+				inits[i] = { mode = "Bot", userId = nil, name = name, side = sideOrder[i] }
+			else
+				local player = byUser[entry.userId]
+				inits[i] = {
+					mode = if player then "Human" else "TakeoverBot",
+					userId = entry.userId,
+					name = if player then player.DisplayName else tostring(entry.name),
+					side = sideOrder[i],
+				}
+				seatByUser[entry.userId] = i
+				if player then
+					playerBySeat[i] = player
+				else
+					table.insert(absent, i)
+				end
+			end
 		end
-		inits[i] = { mode = "Bot", userId = nil, name = name, side = sideOrder[i] }
-	end
-	for i, player in players do
-		local seatId = seatOrder[i]
-		inits[seatId] = { mode = "Human", userId = player.UserId, name = player.DisplayName, side = sideOrder[seatId] }
-		seatByUser[player.UserId] = seatId
-		playerBySeat[seatId] = player
+	else
+		local humanSeat: { [number]: boolean } = {}
+		for i = 1, #players do
+			humanSeat[seatOrder[i]] = true
+		end
+		-- The bots that "arrived" in the queue take the free seats under those names.
+		local nextBot = 1
+		for i = 1, seatCount do
+			local name = nil
+			if not humanSeat[i] then
+				name = botNames[nextBot]
+				nextBot += 1
+			end
+			if not name then
+				name = if humanSeat[i] then "" else takeBotName(taken) -- a human seat is named below
+			end
+			inits[i] = { mode = "Bot", userId = nil, name = name, side = sideOrder[i] }
+		end
+		for i, player in players do
+			local seatId = seatOrder[i]
+			inits[seatId] =
+				{ mode = "Human", userId = player.UserId, name = player.DisplayName, side = sideOrder[seatId] }
+			seatByUser[player.UserId] = seatId
+			playerBySeat[seatId] = player
+		end
 	end
 
 	local match: Match = {
-		id = newId(),
+		id = if record then record.matchId else newId(),
 		mode = mode,
 		custom = custom,
 		seed = seed,
@@ -557,7 +614,11 @@ local function startMatch(
 		stream = NetCodec.newEncodeStream(),
 		forceKeyframe = true,
 		results = nil,
+		online = record,
 	}
+	for _, seatId in absent do
+		match.rejoinDeadline[seatId] = now() + RulesConfig.countdownSeconds + RulesConfig.rejoinWindowSeconds
+	end
 	match.sim.matchId = match.id
 	-- The server's beacon parts follow the map (MatchSim.new made it the active one).
 	if builtMap ~= match.sim.map then
@@ -566,7 +627,7 @@ local function startMatch(
 	end
 	local personalityIndex = rng:int(1, 3)
 	for seatId = 1, seatCount do
-		if inits[seatId].mode == "Bot" then
+		if inits[seatId].mode ~= "Human" then
 			makeBrain(match, seatId, personalityIndex)
 			personalityIndex += 1
 		end
@@ -599,6 +660,14 @@ local function finishMatch(match: Match)
 	match.finished = true
 	local result = match.sim.result
 	match.results = result
+	if ROLE == "arena" then
+		-- nobody can come back to a finished match: the lobby stops offering it
+		for userId, seatId in match.seatByUser do
+			if match.rejoinDeadline[seatId] then
+				task.spawn(OnlineStore.remove, "mm_active", tostring(userId))
+			end
+		end
+	end
 	for _, player in Players:GetPlayers() do
 		local seatId = match.seatByUser[player.UserId]
 		local wasPlaying = seatId ~= nil and not match.leftForGood[seatId] and match.playerBySeat[seatId] == player
@@ -775,6 +844,183 @@ local function joinRunning(match: Match, player: Player): boolean
 	return true
 end
 
+-- Online arena ------------------------------------------------------------------------------------
+
+-- Back to the lobby place (with a mode in `data.queue` the lobby searches again at once).
+local function toLobby(player: Player, data: { [string]: any }?)
+	task.spawn(OnlineStore.teleport, PlaceConfig.lobbyPlaceId, { player }, nil, data or {})
+end
+
+-- The lineup gathering on this arena before its match starts.
+type Gather = {
+	matchId: string?,
+	record: any?,
+	loading: boolean,
+	failed: boolean,
+	firstAt: number?,
+	players: { Player },
+}
+local function newGather(): Gather
+	return { matchId = nil, record = nil, loading = false, failed = false, firstAt = nil, players = {} }
+end
+local gather: Gather = newGather()
+
+local function inRecord(record: any, userId: number): boolean
+	for _, entry in record.seats do
+		if not entry.bot and entry.userId == userId then
+			return true
+		end
+	end
+	return false
+end
+
+local function loadRecord(matchId: string)
+	gather.loading = true
+	task.spawn(function()
+		for _ = 1, 6 do
+			local record = OnlineStore.get("mm_match", matchId)
+			if
+				type(record) == "table"
+				and type(record.seats) == "table"
+				and (record.privateId == nil or record.privateId == game.PrivateServerId)
+			then
+				gather.record = record
+				break
+			end
+			task.wait(1)
+		end
+		gather.loading = false
+		gather.failed = gather.record == nil
+	end)
+end
+
+local doRejoin -- set below (the same hand-over as the menu's "Return to the battle")
+
+local function onArenaArrival(player: Player)
+	local data = OnlineStore.joinData(player)
+	local matchId = data and data.matchId
+	if type(matchId) ~= "string" then
+		toLobby(player)
+		return
+	end
+	local match = active
+	if match then
+		if match.id == matchId and not match.finished then
+			if canRejoin(player) then
+				doRejoin(match, player)
+				task.spawn(OnlineStore.remove, "mm_active", tostring(player.UserId))
+				return
+			end
+			if data.jip == true and canJoinRunning(match, match.mode.id) and joinRunning(match, player) then
+				return
+			end
+		end
+		toLobby(player, if data.jip == true then { queue = data.mode } else nil)
+		return
+	end
+	if gather.matchId and gather.matchId ~= matchId then
+		toLobby(player)
+		return
+	end
+	gather.matchId = matchId
+	gather.firstAt = gather.firstAt or os.clock()
+	table.insert(gather.players, player)
+	if not gather.record and not gather.loading then
+		loadRecord(matchId)
+	end
+	sendLobbyState(player)
+end
+
+-- Starts the gathered lineup when everyone came or the wait is over.
+local function stepGather()
+	if active or not gather.firstAt then
+		return
+	end
+	if gather.failed then
+		for _, player in gather.players do
+			if player.Parent == Players then
+				toLobby(player)
+			end
+		end
+		gather = newGather()
+		return
+	end
+	local record = gather.record
+	if not record then
+		return
+	end
+	local present = {}
+	for _, player in gather.players do
+		if player.Parent == Players then
+			if inRecord(record, player.UserId) then
+				table.insert(present, player)
+			else
+				toLobby(player)
+			end
+		end
+	end
+	gather.players = present
+	local humans = 0
+	for _, entry in record.seats do
+		if not entry.bot then
+			humans += 1
+		end
+	end
+	if #present == 0 then
+		return
+	end
+	if #present >= humans or os.clock() - (gather.firstAt :: number) >= PlaceConfig.arrivalSeconds then
+		local modeId = if ModeConfig.isMode(record.mode) then record.mode else ModeConfig.defaultMode
+		gather = newGather()
+		startMatch(present, modeId, {}, record.custom, record)
+	end
+end
+
+-- Quick matches with bots advertise their seats for join in progress until 0:45.
+local jipPublished: string? = nil
+local lastJip = 0
+local function stepJip()
+	local match = active
+	if os.clock() - lastJip < 4 then
+		return
+	end
+	lastJip = os.clock()
+	local open = match ~= nil and match.online ~= nil and canJoinRunning(match, match.mode.id)
+	if open and match then
+		local key = "mm_jip_" .. match.mode.id
+		local free = #claimableSeats(match)
+		local routeUntil = OnlineStore.now()
+			+ (ModeConfig.joinRouteTicks - match.sim.tick) * RulesConfig.tickSeconds / timeScale()
+		local code = match.online.code
+		task.spawn(OnlineStore.updateSorted, key, match.id, 15, function(old, sortKey)
+			local value = {
+				matchId = match.id,
+				code = code,
+				free = if type(old) == "table" then math.min(old.free or free, free) else free,
+				routeUntil = routeUntil,
+			}
+			return value, sortKey or OnlineStore.now()
+		end)
+		jipPublished = key
+	elseif jipPublished and match then
+		task.spawn(OnlineStore.drop, jipPublished, match.id)
+		jipPublished = nil
+	end
+end
+
+-- A player dropped out of an online match: the lobby offers the way back for 75 s.
+local function publishRejoin(match: Match, player: Player)
+	local record = match.online
+	if record then
+		local window = RulesConfig.rejoinWindowSeconds
+		task.spawn(OnlineStore.set, "mm_active", tostring(player.UserId), {
+			matchId = match.id,
+			code = record.code,
+			untilAt = OnlineStore.now() + window,
+		}, window)
+	end
+end
+
 -- Queue ---------------------------------------------------------------------------------------
 
 local function stepQueue()
@@ -912,6 +1158,17 @@ local function onRequestQueue(player: Player, payload)
 	end
 	inResults[player] = nil
 	leaveCustom(player)
+	if ROLE == "lobby" then
+		Matchmaker.enqueue(player, modeId)
+		reply(player, requestId, true, nil)
+		broadcastLobbyState()
+		return
+	elseif ROLE == "arena" then
+		-- "Play again" on an arena: back to the lobby, which searches at once
+		reply(player, requestId, true, nil)
+		toLobby(player, { queue = modeId })
+		return
+	end
 	if not queueIndex(player) then
 		table.insert(queue, player)
 		queueSince = queueSince or now()
@@ -929,6 +1186,10 @@ end
 local function onCustomOpen(player: Player, payload)
 	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
 	if not requestId then
+		return
+	end
+	if ROLE == "arena" then
+		reply(player, requestId, false, "phase") -- custom rooms gather in the lobby
 		return
 	end
 	if controlledSeat(player) then
@@ -1003,6 +1264,19 @@ local function onCustomStart(player: Player, payload)
 		customRoom = nil
 		return
 	end
+	if ROLE == "lobby" then
+		for _, member in room.members do
+			Matchmaker.cancel(member)
+		end
+		if not Matchmaker.launchCustom(room.members, room.settings) then
+			reply(player, requestId, false, "phase")
+			return
+		end
+		customRoom = nil
+		reply(player, requestId, true, nil)
+		broadcastLobbyState()
+		return
+	end
 	customRoom = nil
 	reply(player, requestId, true, nil)
 	startMatch(room.members, "custom", {}, room.settings)
@@ -1011,6 +1285,9 @@ end
 local function onCancelQueue(player: Player, payload)
 	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
 	removeFromQueue(player)
+	if ROLE == "lobby" then
+		Matchmaker.cancel(player)
+	end
 	if requestId then
 		reply(player, requestId, true, nil)
 	end
@@ -1019,6 +1296,14 @@ end
 
 local function onRequestRejoin(player: Player, payload)
 	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	if ROLE == "lobby" then
+		if requestId then
+			local ok = Matchmaker.rejoin(player)
+			reply(player, requestId, ok, if ok then nil else "phase")
+		end
+		broadcastLobbyState()
+		return
+	end
 	local match = active
 	if not requestId or not match or not canRejoin(player) then
 		if requestId then
@@ -1026,6 +1311,11 @@ local function onRequestRejoin(player: Player, payload)
 		end
 		return
 	end
+	doRejoin(match, player)
+	reply(player, requestId, true, nil)
+end
+
+doRejoin = function(match: Match, player: Player)
 	local seatId = match.seatByUser[player.UserId]
 	-- Control returns between two steps, so the bot and the human never act in the same tick.
 	match.brains[seatId] = nil
@@ -1033,8 +1323,8 @@ local function onRequestRejoin(player: Player, payload)
 	match.playerBySeat[seatId] = player
 	MatchSim.setSeatMode(match.sim, seatId, "Human")
 	removeFromQueue(player)
+	inResults[player] = nil
 	pivotToBase(player, seatId)
-	reply(player, requestId, true, nil)
 	sendSnapshot(player)
 	broadcastLobbyState()
 end
@@ -1044,6 +1334,10 @@ local function onReturnToMenu(player: Player, _payload)
 		return
 	end
 	inResults[player] = nil
+	if ROLE == "arena" then
+		toLobby(player)
+		return
+	end
 	pivotToLobby(player)
 	sendLobbyState(player)
 end
@@ -1306,6 +1600,10 @@ local function onLeaveMatch(player: Player, payload)
 	end
 	match.leftForGood[seatId] = true
 	toTakeoverBot(match, seatId)
+	if ROLE == "arena" then
+		toLobby(player)
+		return
+	end
 	pivotToLobby(player)
 	broadcastLobbyState()
 end
@@ -1332,6 +1630,9 @@ local function onPlayerRemoving(player: Player)
 			-- Same tick: the takeover bot keeps the seat's squads, supplies and flags.
 			toTakeoverBot(match, seatId)
 			match.rejoinDeadline[seatId] = now() + RulesConfig.rejoinWindowSeconds
+			if ROLE == "arena" and not match.leftForGood[seatId] then
+				publishRejoin(match, player)
+			end
 		end
 	end
 	broadcastLobbyState()
@@ -1389,17 +1690,38 @@ function MatchService.start()
 		if player.Character then
 			onCharacterAdded(player, player.Character)
 		end
+		if ROLE == "arena" then
+			onArenaArrival(player)
+		elseif ROLE == "lobby" then
+			-- "Play again" from an arena: search the same mode at once
+			local data = OnlineStore.joinData(player)
+			local modeId = data and data.queue
+			if ModeConfig.isMode(modeId) and ModeConfig.get(modeId).queueable then
+				Matchmaker.enqueue(player, modeId)
+			end
+		end
+	end
+	print("[FourBanners] server role: " .. ROLE)
+	if ROLE == "lobby" then
+		Matchmaker.start(broadcastLobbyState)
 	end
 	Players.PlayerAdded:Connect(hook)
 	for _, player in Players:GetPlayers() do
 		hook(player)
 	end
 	Players.PlayerRemoving:Connect(onPlayerRemoving)
-	task.spawn(refillNames)
+	if ROLE == "solo" then
+		task.spawn(refillNames) -- online lineups name their bots in the lobby
+	end
 
 	local lastLobbyBroadcast = 0
 	RunService.Heartbeat:Connect(function(dt)
-		stepQueue()
+		if ROLE == "solo" then
+			stepQueue()
+		elseif ROLE == "arena" then
+			stepGather()
+			stepJip()
+		end
 		local match = active
 		if match and not match.finished then
 			stepMatch(match, dt)

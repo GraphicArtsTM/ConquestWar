@@ -17,6 +17,7 @@ local Locale = require("../src/shared/Locale")
 local ModeConfig = require("../src/shared/ModeConfig")
 local BotNames = require("../src/shared/BotNames")
 local Matchmaking = require("../src/shared/Matchmaking")
+local PlaceConfig = require("../src/shared/PlaceConfig")
 local Rng = require("../src/shared/Sim/Rng")
 
 type Sim = MatchSim.Sim
@@ -2332,6 +2333,14 @@ test("matchmaking duel: two people, never a bot", function()
 	eq(l[1].bots, 0)
 	eq(#l[1].seats, 2)
 	eq(#(Matchmaking.assemble("custom", tickets({ { 1, 0 } }), 99)), 0, "custom is not matched")
+end)
+
+test("places: the role follows the place; Studio and unknown places play alone", function()
+	eq(PlaceConfig.role(PlaceConfig.lobbyPlaceId, false), "lobby")
+	eq(PlaceConfig.role(PlaceConfig.arenaPlaceId, false), "arena")
+	eq(PlaceConfig.role(PlaceConfig.lobbyPlaceId, true), "solo", "Studio")
+	eq(PlaceConfig.role(0, false), "solo", "an unpublished place")
+	truthy(PlaceConfig.lobbyPlaceId ~= PlaceConfig.arenaPlaceId, "two places")
 end)
 
 test("locale: every key exists in EN and RU", function()

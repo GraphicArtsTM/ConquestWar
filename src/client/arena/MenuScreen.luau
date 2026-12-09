@@ -485,7 +485,14 @@ function MenuScreen.update()
 		chip.AutoButtonColor = not lobby.inQueue
 	end
 	local status = ""
-	if lobby.inQueue then
+	refs.play.Visible = not lobby.teleporting
+	if lobby.teleporting then
+		-- the lineup is complete: on the way to (or gathering on) the arena
+		status = Lang.t("menu.teleporting")
+		if #lobby.queuedNames > 0 then
+			status ..= "\n" .. table.concat(lobby.queuedNames, ", ")
+		end
+	elseif lobby.inQueue then
 		-- Everyone found so far, people and bots alike, as they arrive.
 		local names = table.concat(lobby.queuedNames, ", ")
 		local seats = ModeConfig.get(selected).seats
