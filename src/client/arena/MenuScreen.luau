@@ -1,13 +1,19 @@
 --!nonstrict
--- Slice main menu: mode switch ("Every man for himself" / "2 v 2"), big "Find match",
--- "Training", the search with everyone found so far, cancel, return to a match after a
--- disconnect, language switch. The first "Find match" of a session starts the short training
--- first. In the online beta this moves to the Lobby place.
+-- Slice main menu: mode switch ("Every man for himself" / "2 v 2" / "Ranked duel"), big
+-- "Find match", "Training", "Custom game", the search with everyone found so far, cancel,
+-- return to a match after a disconnect, language switch. The first "Find match" of a session
+-- starts the short training first. In the online beta this moves to the Lobby place.
+--
+-- Custom game room: the host picks the map, the format, the length, the bot level and two
+-- options; the others see the same settings. "Start" fills empty places with bots.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local ModeConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ModeConfig"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local ModeConfig = require(Shared:WaitForChild("ModeConfig"))
+local MapConfig = require(Shared:WaitForChild("MapConfig"))
+local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -20,7 +26,9 @@ local MenuScreen = {}
 
 local gui: ScreenGui
 local refs = {}
+local room = {} -- the custom game panel
 local busy = false
+local lastError: string? = nil -- the last refused request, shown under the buttons
 local callbacks = {
 	training = function() end,
 	needsTraining = function(): boolean
@@ -33,9 +41,247 @@ local function request(name: string, payload: { [string]: any }?)
 		return
 	end
 	busy = true
-	ClientNet.request(name, payload or {}, function()
+	lastError = nil
+	ClientNet.request(name, payload or {}, function(reply)
 		busy = false
+		if reply and reply.ok == false then
+			lastError = Lang.t("err." .. tostring(reply.err or "badRequest"))
+			MenuScreen.update()
+		end
 	end)
+end
+
+-- Panels are laid out for 440 px; a small phone screen shrinks them to fit.
+local function fitScale(target: GuiObject, width: number, height: number)
+	local scale = Ui.make("UIScale", { Parent = target }) :: UIScale
+	local function fit()
+		local size = gui.AbsoluteSize
+		if size.X <= 0 or size.Y <= 0 then
+			return
+		end
+		scale.Scale = math.clamp(math.min((size.X - 16) / width, (size.Y - 16) / height), 0.5, 1)
+	end
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
+end
+
+-- Custom game room --------------------------------------------------------------------------
+
+local ROOM_W, ROOM_H = 460, 430
+local LABEL_W = 112
+local ON = Color3.fromRGB(200, 150, 60)
+
+-- The host changes one setting; the server checks it and sends the room back to everyone.
+local function changeSetting(field: string, value: any)
+	local lobby = MatchStore.lobby
+	local custom = lobby and lobby.custom
+	if not custom or not custom.isHost then
+		return
+	end
+	local settings = table.clone(custom.settings)
+	if field == "toggle" then
+		settings[value] = not settings[value]
+	else
+		settings[field] = value
+	end
+	request(ClientNet.C2S.CustomSet, { settings = ModeConfig.sanitizeCustom(settings) })
+end
+
+-- One row: a caption on the left and up to `count` chips on the right.
+local function makeRow(parent: Instance, y: number, count: number)
+	local row = { chips = {}, values = {} }
+	row.caption = Ui.label({
+		Position = UDim2.fromOffset(0, y),
+		Size = UDim2.fromOffset(LABEL_W - 6, 36),
+		TextSize = 15,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = Ui.colors.textDim,
+		Parent = parent,
+	})
+	local gap = 4
+	local width = (ROOM_W - 28 - LABEL_W - gap * (count - 1)) / count
+	for i = 1, count do
+		local chip = Ui.button({
+			Position = UDim2.fromOffset(LABEL_W + (i - 1) * (width + gap), y),
+			Size = UDim2.fromOffset(width, 36),
+			TextSize = 14,
+			TextScaled = true,
+			TextWrapped = true,
+			Parent = parent,
+		})
+		Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 8, Parent = chip })
+		Ui.make("UIPadding", {
+			PaddingLeft = UDim.new(0, 3),
+			PaddingRight = UDim.new(0, 3),
+			Parent = chip,
+		})
+		chip.Activated:Connect(function()
+			local value = row.values[i]
+			if value ~= nil then
+				changeSetting(row.field, value)
+			end
+		end)
+		row.chips[i] = chip
+	end
+	return row
+end
+
+-- Fills a row: options[i] = { value, text, on }.
+local function showRow(row, field: string, captionKey: string, options, isHost: boolean)
+	row.field = field
+	row.caption.Text = Lang.t(captionKey)
+	for i, chip in row.chips do
+		local option = options[i]
+		chip.Visible = option ~= nil
+		row.values[i] = if option then option.value else nil
+		if option then
+			chip.Text = option.text
+			chip.BackgroundColor3 = if option.on then ON else Ui.colors.panelLight
+			chip.AutoButtonColor = isHost
+			chip.TextTransparency = if isHost or option.on then 0 else 0.35
+		end
+	end
+end
+
+local function buildRoom()
+	local panel = Ui.make("Frame", {
+		Name = "Room",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(ROOM_W, ROOM_H),
+		BackgroundColor3 = Ui.colors.panel,
+		BackgroundTransparency = 0.05,
+		Visible = false,
+		Parent = gui,
+	}, { Ui.corner(18), Ui.padding(14) })
+	fitScale(panel, ROOM_W, ROOM_H)
+	room.panel = panel
+	room.title = Ui.label({
+		Size = UDim2.new(1, 0, 0, 32),
+		FontFace = Ui.fontBold,
+		TextSize = 26,
+		Parent = panel,
+	})
+	room.people = Ui.label({
+		Position = UDim2.fromOffset(0, 34),
+		Size = UDim2.new(1, 0, 0, 40),
+		TextSize = 14,
+		TextWrapped = true,
+		TextScaled = true,
+		TextColor3 = Ui.colors.textDim,
+		Parent = panel,
+	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 9, Parent = room.people })
+	room.map = makeRow(panel, 80, 2)
+	room.format = makeRow(panel, 120, 2)
+	room.minutes = makeRow(panel, 160, #ModeConfig.customMinutes)
+	room.bots = makeRow(panel, 200, #RulesConfig.botLevelOrder)
+	room.options = makeRow(panel, 240, 2)
+	room.note = Ui.label({
+		Position = UDim2.fromOffset(0, 280),
+		Size = UDim2.new(1, 0, 0, 36),
+		TextSize = 13,
+		TextWrapped = true,
+		TextScaled = true,
+		TextColor3 = Ui.colors.textDim,
+		Parent = panel,
+	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 8, Parent = room.note })
+	room.start = Ui.button({
+		Position = UDim2.fromOffset(0, 322),
+		Size = UDim2.new(0.6, -4, 0, 52),
+		BackgroundColor3 = Color3.fromRGB(70, 150, 80),
+		TextSize = 22,
+		Parent = panel,
+	})
+	room.leave = Ui.button({
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 322),
+		Size = UDim2.new(0.4, -4, 0, 52),
+		BackgroundColor3 = Color3.fromRGB(150, 70, 60),
+		TextSize = 18,
+		Parent = panel,
+	})
+	room.status = Ui.label({
+		Position = UDim2.fromOffset(0, 378),
+		Size = UDim2.new(1, 0, 0, 24),
+		TextSize = 14,
+		TextColor3 = Color3.fromRGB(240, 150, 130),
+		Parent = panel,
+	})
+	room.start.Activated:Connect(function()
+		local lobby = MatchStore.lobby
+		if lobby and lobby.custom and lobby.custom.isHost then
+			request(ClientNet.C2S.CustomStart)
+		end
+	end)
+	room.leave.Activated:Connect(function()
+		request(ClientNet.C2S.CustomLeave)
+	end)
+end
+
+local function updateRoom(lobby, custom)
+	local settings = ModeConfig.sanitizeCustom(custom.settings)
+	local mode = ModeConfig.resolve("custom", settings)
+	local isHost = custom.isHost == true
+	local matchRunning = lobby.phase == "Running" or lobby.phase == "Countdown"
+	room.title.Text = Lang.t("mode.custom")
+	room.people.Text = Lang.t("custom.host", custom.host)
+		.. "\n"
+		.. Lang.t("custom.players", #custom.members, mode.seats, table.concat(custom.members, ", "))
+
+	local maps = {}
+	for _, key in MapConfig.mapOrder do
+		table.insert(maps, { value = key, text = Lang.t("map." .. key), on = settings.map == key })
+	end
+	showRow(room.map, "map", "custom.map", maps, isHost)
+	local formats = {}
+	for _, format in ModeConfig.customFormats[settings.map] do
+		table.insert(formats, {
+			value = format,
+			text = Lang.t("custom.format." .. format),
+			on = settings.format == format,
+		})
+	end
+	showRow(room.format, "format", "custom.format", formats, isHost)
+	local minutes = {}
+	for _, m in ModeConfig.customMinutes do
+		table.insert(minutes, { value = m, text = Lang.t("custom.min", m), on = settings.minutes == m })
+	end
+	showRow(room.minutes, "minutes", "custom.minutes", minutes, isHost)
+	local bots = {}
+	for _, level in RulesConfig.botLevelOrder do
+		table.insert(bots, {
+			value = level,
+			text = Lang.t("botLevel." .. level),
+			on = settings.botLevel == level,
+		})
+	end
+	showRow(room.bots, "botLevel", "custom.bots", bots, isHost)
+	showRow(room.options, "toggle", "custom.options", {
+		{ value = "richStart", text = Lang.t("custom.richStart"), on = settings.richStart },
+		{ value = "fastBuild", text = Lang.t("custom.fastBuild"), on = settings.fastBuild },
+	}, isHost)
+
+	local note = Lang.t("custom.mapNote." .. settings.map)
+	if #custom.members < mode.seats then
+		note ..= " " .. Lang.t("custom.botsFill", mode.seats - #custom.members)
+	end
+	room.note.Text = note
+	room.start.Visible = isHost
+	room.start.Text = Lang.t("custom.start")
+	room.start.AutoButtonColor = not matchRunning
+	room.start.BackgroundColor3 = if matchRunning then Ui.colors.panelLight else Color3.fromRGB(70, 150, 80)
+	room.leave.Text = Lang.t("custom.leave")
+	local status = lastError or ""
+	if status == "" then
+		if matchRunning then
+			status = Lang.t("custom.waitMatch")
+		elseif not isHost then
+			status = Lang.t("custom.waitHost")
+		end
+	end
+	room.status.Text = status
 end
 
 -- options: { training: () -> (), needsTraining: () -> boolean }
@@ -60,6 +306,7 @@ function MenuScreen.start(options)
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(18) })
 	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(440, 396), Parent = panel })
+	fitScale(panel, 440, 396)
 	refs.title = Ui.label({
 		Size = UDim2.new(1, 0, 0, 40),
 		FontFace = Ui.fontBold,
@@ -124,11 +371,19 @@ function MenuScreen.start(options)
 		Parent = panel,
 	})
 	refs.training = Ui.button({
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 236),
-		Size = UDim2.fromOffset(260, 48),
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(0.5, -4, 0, 236),
+		Size = UDim2.fromOffset(176, 48),
 		BackgroundColor3 = Ui.colors.panelLight,
-		TextSize = 18,
+		TextSize = 17,
+		Parent = panel,
+	})
+	refs.custom = Ui.button({
+		AnchorPoint = Vector2.new(0, 0),
+		Position = UDim2.new(0.5, 4, 0, 236),
+		Size = UDim2.fromOffset(176, 48),
+		BackgroundColor3 = Ui.colors.panelLight,
+		TextSize = 17,
 		Parent = panel,
 	})
 	refs.status = Ui.label({
@@ -181,12 +436,16 @@ function MenuScreen.start(options)
 		end
 		callbacks.training()
 	end)
+	refs.custom.Activated:Connect(function()
+		request(ClientNet.C2S.CustomOpen)
+	end)
 	refs.rejoin.Activated:Connect(function()
 		request(ClientNet.C2S.RequestRejoin)
 	end)
 	refs.language.Activated:Connect(function()
 		Lang.toggle()
 	end)
+	buildRoom()
 end
 
 function MenuScreen.update()
@@ -204,6 +463,14 @@ function MenuScreen.update()
 	end
 	local matchRunning = lobby.phase == "Running" or lobby.phase == "Countdown"
 	refs.backdrop.BackgroundTransparency = if matchRunning then 0.8 else 0.45
+	local custom = lobby.custom
+	local inRoom = custom ~= nil and custom.member == true
+	room.panel.Visible = inRoom
+	refs.panel.Visible = not inRoom
+	if inRoom then
+		updateRoom(lobby, custom)
+		return
+	end
 	refs.title.Text = Lang.t("game.title")
 	refs.subtitle.Text = Lang.t("menu.hint")
 	refs.language.Text = Lang.t("menu.language")
@@ -221,18 +488,30 @@ function MenuScreen.update()
 	if lobby.inQueue then
 		-- Everyone found so far, people and bots alike, as they arrive.
 		local names = table.concat(lobby.queuedNames, ", ")
-		status = Lang.t("menu.found", #lobby.queuedNames, names)
+		local seats = ModeConfig.get(selected).seats
+		status = Lang.t("menu.found", #lobby.queuedNames, seats, names)
+		if selected == "ranked_duel" and #lobby.queuedNames < seats then
+			status = Lang.t("menu.waitOpponent")
+		end
 		if matchRunning then
 			status ..= "\n" .. Lang.t("menu.matchRunning")
 		end
 	elseif matchRunning then
 		status = Lang.t("menu.matchRunning")
 	end
+	if lastError then
+		status = lastError .. (if status ~= "" then "\n" .. status else "")
+	end
 	refs.status.Text = status
 	refs.rejoin.Visible = lobby.canRejoin == true
 	refs.rejoin.Text = Lang.t("menu.rejoin")
 	refs.training.Visible = not refs.rejoin.Visible
 	refs.training.Text = "🎓 " .. Lang.t("menu.training")
+	refs.custom.Visible = not refs.rejoin.Visible
+	-- Someone is gathering a custom game: the button joins it.
+	refs.custom.Text = if custom
+		then "⚙ " .. Lang.t("custom.join", #custom.members)
+		else "⚙ " .. Lang.t("mode.custom")
 end
 
 return MenuScreen

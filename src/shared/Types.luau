@@ -58,6 +58,9 @@ export type Mine = {
 
 export type World = {
 	seed: number,
+	map: string, -- MapConfig key
+	-- shallow ford cells: open ground (terrain 0) that slows everyone down
+	slow: { [number]: boolean },
 	w: number, -- cells per side
 	cell: number, -- studs per cell
 	half: number, -- half arena size in studs
@@ -358,7 +361,8 @@ export type SimParams = {
 	matchId: string,
 	seed: number,
 	seats: { SeatInit },
-	mode: string?, -- ModeConfig id, default quick_ffa
+	mode: string?, -- ModeConfig id, default quick_ffa (the mode picks the map)
+	custom: any?, -- custom game settings (ModeConfig.CustomSettings), only with mode "custom"
 }
 
 -- Network payloads -------------------------------------------------------------
@@ -507,6 +511,8 @@ export type NetSnapshot = {
 	timeScale: number,
 	humansAtStart: number,
 	mode: string?, -- ModeConfig id
+	map: string?, -- MapConfig key (default valley)
+	custom: any?, -- ModeConfig.CustomSettings of a custom game
 	tutorial: boolean?,
 	goneTrees: { number }, -- tree cells already cut down
 	state: NetState,
@@ -524,6 +530,8 @@ export type NetLobbyState = {
 	canRejoin: boolean,
 	queueMode: string?, -- the mode this player is searching for
 	matchMode: string?, -- the mode of the running match
+	-- the server's custom game room: { host, isHost, member, members = { names }, settings }
+	custom: any?,
 }
 
 export type NetResults = {
@@ -531,6 +539,7 @@ export type NetResults = {
 	yourSeat: number?,
 	humansAtStart: number,
 	mode: string?,
+	custom: any?, -- custom game settings (rules of the match)
 	result: MatchResult,
 }
 

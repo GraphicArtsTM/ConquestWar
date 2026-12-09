@@ -21,6 +21,23 @@ export type Mode = {
 	joinInProgress: boolean,
 	-- most bots a match of this mode may start with (nil = any number)
 	maxBots: number?,
+	-- MapConfig key of the arena
+	map: string,
+	-- local queue only: a bot fills the empty seat after this many seconds (nil = never).
+	-- The ranked duel has none online (a duel against a bot would farm rating); Studio
+	-- uses RulesConfig.botFill.studioFirst so the mode can be tried alone.
+	botAfter: number?,
+}
+
+-- Settings of a custom game (the host's screen). Sent with the lobby state, the snapshot and
+-- the results so every client resolves the same rules.
+export type CustomSettings = {
+	map: string, -- MapConfig key
+	format: string, -- "ffa" | "teams" (valley only) | "duel" (isthmus only)
+	minutes: number,
+	botLevel: string, -- RulesConfig.botLevelOrder
+	richStart: boolean, -- twice the starting gold and wood
+	fastBuild: boolean, -- construction, training and research x1.5
 }
 
 local ModeConfig = {}
@@ -42,6 +59,8 @@ ModeConfig.modes = {
 		queueable = true,
 		joinInProgress = true,
 		maxBots = nil,
+		map = "valley",
+		botAfter = nil,
 	},
 	quick_2v2 = {
 		id = "quick_2v2",
@@ -53,6 +72,8 @@ ModeConfig.modes = {
 		queueable = true,
 		joinInProgress = true,
 		maxBots = nil,
+		map = "valley",
+		botAfter = nil,
 	},
 	ranked_ffa = {
 		id = "ranked_ffa",
@@ -64,6 +85,8 @@ ModeConfig.modes = {
 		queueable = false,
 		joinInProgress = false,
 		maxBots = 1, -- 2 after a long wait of two players (GDD section 6)
+		map = "valley",
+		botAfter = nil,
 	},
 	ranked_duel = {
 		id = "ranked_duel",
@@ -71,10 +94,12 @@ ModeConfig.modes = {
 		seats = 2,
 		teams = nil,
 		matchTicks = 10 * MINUTE,
-		ranked = true,
-		queueable = false, -- needs the duel map (ROADMAP stage 3, part 2)
+		ranked = true, -- the rating itself comes with ROADMAP stage 6
+		queueable = true,
 		joinInProgress = false,
 		maxBots = 0,
+		map = "isthmus",
+		botAfter = nil,
 	},
 	custom = {
 		id = "custom",
@@ -86,6 +111,8 @@ ModeConfig.modes = {
 		queueable = false,
 		joinInProgress = false,
 		maxBots = nil,
+		map = "valley",
+		botAfter = nil,
 	},
 	training = {
 		id = "training",
@@ -97,11 +124,13 @@ ModeConfig.modes = {
 		queueable = false,
 		joinInProgress = false,
 		maxBots = nil,
+		map = "valley",
+		botAfter = nil,
 	},
 } :: { [ModeId]: Mode }
 
 ModeConfig.defaultMode = "quick_ffa" :: ModeId
-ModeConfig.queueOrder = { "quick_ffa", "quick_2v2" } :: { ModeId }
+ModeConfig.queueOrder = { "quick_ffa", "quick_2v2", "ranked_duel" } :: { ModeId }
 
 -- Join in progress: the server routes a player to a bot's seat until 0:45 and accepts the
 -- arrival until 1:00 (in the single place both happen at once, so 0:45 is the limit).
@@ -152,6 +181,69 @@ end
 
 function ModeConfig.lastMinuteTick(mode: Mode): number
 	return mode.matchTicks - MINUTE
+end
+
+-- Custom game ---------------------------------------------------------------------------------
+
+ModeConfig.customMinutes = { 8, 10, 12, 14, 16 }
+-- formats each map offers (first = default)
+ModeConfig.customFormats = {
+	valley = { "ffa", "teams" },
+	isthmus = { "duel" },
+} :: { [string]: { string } }
+
+function ModeConfig.defaultCustom(): CustomSettings
+	return {
+		map = "valley",
+		format = "ffa",
+		minutes = 12,
+		botLevel = RulesConfig.defaultBotLevel,
+		richStart = false,
+		fastBuild = false,
+	}
+end
+
+-- Cleans settings that came over the network: anything unknown falls back to the default,
+-- and the format always fits the map.
+function ModeConfig.sanitizeCustom(raw: any): CustomSettings
+	local out = ModeConfig.defaultCustom()
+	if type(raw) ~= "table" then
+		return out
+	end
+	if raw.map == "valley" or raw.map == "isthmus" then
+		out.map = raw.map
+	end
+	local formats = ModeConfig.customFormats[out.map]
+	out.format = if table.find(formats, raw.format) then raw.format else formats[1]
+	if table.find(ModeConfig.customMinutes, raw.minutes) then
+		out.minutes = raw.minutes
+	end
+	if table.find(RulesConfig.botLevelOrder, raw.botLevel) then
+		out.botLevel = raw.botLevel
+	end
+	out.richStart = raw.richStart == true
+	out.fastBuild = raw.fastBuild == true
+	return out
+end
+
+-- The rules of a match: the mode itself, or for a custom game the mode built from its settings.
+function ModeConfig.resolve(id: any, custom: any): Mode
+	local mode = ModeConfig.get(id)
+	if mode.id ~= "custom" then
+		return mode
+	end
+	local c = ModeConfig.sanitizeCustom(custom)
+	local out = table.clone(mode)
+	out.map = c.map
+	out.matchTicks = c.minutes * MINUTE
+	if c.format == "duel" then
+		out.seats, out.teams = 2, nil
+	elseif c.format == "teams" then
+		out.seats, out.teams = 4, TEAMS_2V2
+	else
+		out.seats, out.teams = 4, nil
+	end
+	return out
 end
 
 return ModeConfig

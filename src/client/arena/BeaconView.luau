@@ -164,11 +164,16 @@ local function makeMarker(id: string, clickable: boolean)
 	}
 end
 
-function BeaconView.start(targetCallback: (string) -> ())
-	onTarget = targetCallback
-	folder = Instance.new("Folder")
-	folder.Name = "FB_Beacons"
-	folder.Parent = Workspace
+local builtMap: string? = nil
+
+-- Rings, markers and towers for the beacons of the active map (rebuilt when the map changes).
+local function buildEntries()
+	for _, entry in beacons do
+		entry.marker.billboard:Destroy()
+	end
+	beacons = {}
+	folder:ClearAllChildren()
+	builtMap = MapConfig.key
 	for _, id in MapConfig.beaconIds do
 		local node = MapConfig.node(id)
 		local entry = {
@@ -187,6 +192,14 @@ function BeaconView.start(targetCallback: (string) -> ())
 		entry.progress.CFrame = CFrame.new(node.x, -50, node.z) * FLAT
 		beacons[id] = entry
 	end
+end
+
+function BeaconView.start(targetCallback: (string) -> ())
+	onTarget = targetCallback
+	folder = Instance.new("Folder")
+	folder.Name = "FB_Beacons"
+	folder.Parent = Workspace
+	buildEntries()
 end
 
 -- Fortification of a beacon (levels 2 and 3), beside the beacon's pillar or crystal:
@@ -438,6 +451,9 @@ function BeaconView.highlight(id: string?)
 end
 
 function BeaconView.update(dt: number)
+	if builtMap ~= MapConfig.key then
+		buildEntries()
+	end
 	local state = MatchStore.state
 	local now = os.clock()
 	local inMatch = state ~= nil
@@ -472,7 +488,7 @@ function BeaconView.update(dt: number)
 		local ringColor = ownerColor
 		local text
 		if status == "Locked" then
-			local left = (RulesConfig.centerOpenTick - MatchStore.estimateTick()) * RulesConfig.tickSeconds
+			local left = (MapConfig.centerOpenTick - MatchStore.estimateTick()) * RulesConfig.tickSeconds
 			text = "🔒 " .. Lang.t("ring.Locked", Lang.formatTime(left))
 			ringColor = Color3.fromRGB(120, 120, 130)
 		elseif status == "Contested" then

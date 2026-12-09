@@ -1326,6 +1326,7 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 	end
 	for seatId, badge in refs.badges do
 		local seat = state.seats[seatId]
+		badge.frame.Visible = seat ~= nil -- a duel has two seats
 		if seat then
 			local ally = mySeatId ~= nil and seatId ~= mySeatId and MatchStore.isAlly(mySeatId, seatId)
 			local color = Ui.sideColor(seat.side)
@@ -1361,7 +1362,7 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 	end
 
 	local notice = ""
-	local toCenter = (RulesConfig.centerOpenTick - tick) * RulesConfig.tickSeconds
+	local toCenter = (MapConfig.centerOpenTick - tick) * RulesConfig.tickSeconds
 	local cargoIn = nil
 	if not state.cargo then
 		for _, spawnTick in RulesConfig.cargoSpawnTicks do

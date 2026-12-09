@@ -17,6 +17,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
+local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -58,6 +59,10 @@ local AUTUMN = {
 	Color3.fromRGB(204, 128, 52),
 	Color3.fromRGB(214, 160, 60),
 	Color3.fromRGB(184, 92, 46),
+}
+local BIRCH_AUTUMN = {
+	Color3.fromRGB(226, 186, 72),
+	Color3.fromRGB(214, 168, 58),
 }
 local BARK = Color3.fromRGB(96, 70, 48)
 
@@ -113,7 +118,20 @@ local function isEdge(world, cx: number, cz: number): boolean
 	)
 end
 
+-- The isthmus in late autumn: pines along the sea, many birches, oaks mostly turned.
+local autumnMap = false
+local coastShape = nil -- WorldGen shape of the isthmus (coasts), nil on the valley
+
 local function species(cx: number, cz: number, edge: boolean): string
+	if coastShape then
+		local x, z = MapConfig.cellCenter(cx, cz)
+		if WorldGen.shore(coastShape, x, z) < 34 or noise(cx, cz, 12, 5) < 0.22 then
+			return "Fir"
+		elseif noise(cx, cz, 7, 6) > (if edge then 0.5 else 0.7) then
+			return "Birch"
+		end
+		return "Oak"
+	end
 	local fromWall = math.min(cx, cz, W - 1 - cx, W - 1 - cz)
 	if fromWall < 4 or noise(cx, cz, 12, 5) < 0.36 then
 		return "Fir"
@@ -206,12 +224,20 @@ local function makeTree(parent: Instance, i: number, x: number, z: number, kind:
 		local s = 3.2 + r1 * 1.0
 		table.insert(
 			parts,
-			blob(parent, Vector3.new(s, s * 1.5, s), CFrame.new(x, h + s * 0.6, z) * turn, pick(BIRCH, r2), true)
+			blob(
+				parent,
+				Vector3.new(s, s * 1.5, s),
+				CFrame.new(x, h + s * 0.6, z) * turn,
+				if autumnMap and r1 > 0.3 then pick(BIRCH_AUTUMN, r2) else pick(BIRCH, r2),
+				true
+			)
 		)
 	else
 		local h = 2.2 + r3 * 1.0
 		local s = 5.2 + r1 * 1.4
-		local autumn = noise(cx, cz, 10, 8) > 0.8 and r3 > 0.35
+		local autumn = if autumnMap
+			then noise(cx, cz, 10, 8) > 0.38 or r3 > 0.8
+			else noise(cx, cz, 10, 8) > 0.8 and r3 > 0.35
 		local color = if autumn then pick(AUTUMN, r2) else pick(OAK, r2)
 		table.insert(
 			parts,
@@ -461,6 +487,9 @@ end
 function WorldView.rebuild(world)
 	clear()
 	currentWorld = world
+	local layout = WorldGen.layout(world.seed)
+	coastShape = layout.shape
+	autumnMap = layout.kind == "isthmus"
 	TerrainView.build(world)
 	GroundHeight.reset()
 	local root = Instance.new("Folder")

@@ -1,6 +1,9 @@
 --!strict
 -- Per-match terrain generator. The same seed gives the same world on the server, on
--- every client and in the tests. Features are described once for the northern quarter
+-- every client and in the tests. It draws the active map (MapConfig.use): the valley or
+-- the isthmus (see `isthmusLayout` below for the duel map).
+--
+-- Valley: features are described once for the northern quarter
 -- and rotated by 90/180/270 degrees, so all four camps get identical surroundings:
 --   * a clearing around the Town Hall with a gold mine, ringed by forest;
 --   * three exits (paths) through the ring: to the center and to both side beacons;
@@ -86,7 +89,26 @@ end
 
 export type Landmark = { x: number, z: number, yaw: number, kind: string }
 
+-- The isthmus' shape: the coasts, the river and the forest round the camps (the numbers the
+-- terrain and the client's picture both need).
+export type Shape = {
+	riverW: number, -- half width of the river
+	m1: number, -- meanders between the islands (vanish at the islands and in the middle)
+	m2: number,
+	m3: number, -- meander between an island and the sea
+	waist: number, -- half width of the land at the river
+	wide: number, -- half width of the land by the camps
+	coastPhase: { number },
+	coastAmp: { number },
+	cliffPhase: { number },
+	ringWave: { number },
+}
+
 export type Layout = {
+	kind: string, -- "valley" or "isthmus"
+	shape: Shape?,
+	-- decoration only (client): piers, boats, watch towers
+	props: { Landmark },
 	clear: { Circle },
 	paths: { Path },
 	groves: { Circle },
@@ -155,7 +177,7 @@ end
 --   * the open field holds a rich gold vein on one side of the main road and an old ruin on
 --     the other; groves and rock outcrops are placed off the roads so they frame them;
 --   * dense forest along the arena edge, mountains beyond it (client terrain).
-function WorldGen.layout(seed: number): Layout
+local function valleyLayout(seed: number): Layout
 	local rng = Rng.new(seed * 7919 + 13)
 	local function range(lo: number, hi: number): number
 		return lo + rng:nextFloat() * (hi - lo)
@@ -367,7 +389,371 @@ function WorldGen.layout(seed: number): Layout
 		edgeBand = edgeBand,
 		mines = mines,
 		landmarks = landmarks,
+		kind = "valley",
+		shape = nil,
+		props = {},
 	}
+end
+
+-- Isthmus (duel) ---------------------------------------------------------------------------------
+--
+-- A strip of land between two seas, wide by the camps and narrow in the middle (an hourglass),
+-- with a river across its waist. Two camps, north and south; the southern half is the northern
+-- one turned by 180 degrees. Level design of the northern half:
+--   * the camp in a clearing ringed by an uneven forest (it bulges and thins, no circle);
+--     three exits: the main road to the ford, the west road to the west island, a trail east;
+--   * the river: deep, crossed only on the narrow bridges of the two islands (a side beacon on
+--     each) and in the wide shallow ford in the middle (slow: RulesConfig.fordSpeedFactor),
+--     whose dry islet holds the center;
+--   * the rich vein on the bank by the western island - each player's greedy flank is the
+--     one by its own island (the south's is the east);
+--   * an old ruin (bandit camp) and an expansion mine on the eastern coast;
+--   * sandy beaches with coastal pines, rocky headlands, sea stacks offshore, a pier with a
+--     boat on the west coast and a watch tower on an eastern headland (decoration);
+--   * groves, forest tongues, rock outcrops and a pond off the roads.
+
+local ISLAND_R = 21 -- dry island round a side beacon
+local CHANNEL_R = 35 -- water round the island (bridges cross it)
+local FORD_HX, FORD_HZ = 50, 26 -- half axes of the shallow ford round the center
+local ISLET_R = 13 -- dry islet in the middle of the ford
+
+local function smoothstep(a: number, b: number, t: number): number
+	t = math.clamp((t - a) / (b - a), 0, 1)
+	return t * t * (3 - 2 * t)
+end
+
+-- Center line of the river: z at x. Odd in x (a 180-degree turn maps it onto itself); passes
+-- through the middle and both islands, whatever the meanders.
+function WorldGen.riverZ(shape: Shape, x: number): number
+	local isle = MapConfig.isthmusIsland
+	local z = isle.z * math.sin(-x * math.pi / (-2 * isle.x))
+	z += shape.m1 * math.sin(x * math.pi / -isle.x) + shape.m2 * math.sin(x * math.pi / (-isle.x / 2))
+	local ax = math.abs(x)
+	if ax > -isle.x then
+		z += math.sign(x) * shape.m3 * math.sin((ax + isle.x) * math.pi / 80)
+	end
+	return z
+end
+
+-- Half width of the land on the west (east = false) or east coast of the NORTHERN half at z < 0.
+local function coastAt(shape: Shape, z: number, east: boolean): number
+	local az = math.abs(z)
+	local base = shape.waist + (shape.wide - shape.waist) * smoothstep(30, 200, az)
+	local k = if east then 3 else 1
+	local wig = shape.coastAmp[k] * math.sin(az / 23 + shape.coastPhase[k])
+		+ shape.coastAmp[k + 1] * math.sin(az / 9 + shape.coastPhase[k + 1])
+	return base + wig * smoothstep(0, 50, az)
+end
+
+-- Rocky stretches of the coast: headlands, not the whole shore.
+local function cliffyAt(shape: Shape, z: number, east: boolean): boolean
+	return math.abs(z) > 60 and math.sin(math.abs(z) / 31 + shape.cliffPhase[if east then 2 else 1]) > 0.45
+end
+
+-- Distance from a point to the sea shore (positive on land, negative at sea) and whether the
+-- nearer shore is rocky. Works on both halves.
+function WorldGen.shore(shape: Shape, x: number, z: number): (number, boolean)
+	if z > 0 then
+		x, z = -x, -z
+	end
+	local west = x + coastAt(shape, z, false)
+	local east = coastAt(shape, z, true) - x
+	if east < west then
+		return east, cliffyAt(shape, z, true)
+	end
+	return west, cliffyAt(shape, z, false)
+end
+
+-- Inside the shallow ford round the center (the islet included).
+function WorldGen.inFord(x: number, z: number): boolean
+	return (x / FORD_HX) ^ 2 + (z / FORD_HZ) ^ 2 <= 1
+end
+
+-- Deep river water before roads are cut through it (bridges stand where roads cross it).
+function WorldGen.riverAt(shape: Shape, x: number, z: number): boolean
+	local isle = MapConfig.isthmusIsland
+	for side = -1, 1, 2 do
+		local d2 = (x - isle.x * side) ^ 2 + (z - isle.z * side) ^ 2
+		if d2 <= CHANNEL_R * CHANNEL_R then
+			return d2 > ISLAND_R * ISLAND_R
+		end
+	end
+	return math.abs(z - WorldGen.riverZ(shape, x)) <= shape.riverW
+end
+
+local function turnCircle(c: Circle): Circle
+	return { x = -c.x, z = -c.z, r = c.r }
+end
+
+local function turnPath(p: Path): Path
+	return rotatePath(p, 2)
+end
+
+local function isthmusLayout(seed: number): Layout
+	local rng = Rng.new(seed * 7919 + 29)
+	local function range(lo: number, hi: number): number
+		return lo + rng:nextFloat() * (hi - lo)
+	end
+	local th = MapConfig.townHallCell
+	local tx, tz = MapConfig.rectCenter(th.cx, th.cz, MapConfig.townHallSize)
+	local isle = MapConfig.isthmusIsland
+	local wx, wz = isle.x, isle.z
+	local ex, ez = -wx, -wz
+	local shape: Shape = {
+		riverW = 0,
+		m1 = range(-9, 9),
+		m2 = range(-5, 5),
+		m3 = range(4, 9),
+		waist = range(150, 160),
+		wide = range(226, 236),
+		coastPhase = { range(0, math.pi * 2), range(0, math.pi * 2), range(0, math.pi * 2), range(0, math.pi * 2) },
+		coastAmp = { range(6, 12), range(4, 8), range(6, 12), range(4, 8) },
+		cliffPhase = { range(0, math.pi * 2), range(0, math.pi * 2) },
+		ringWave = {},
+	}
+
+	local baseMine = { cx = th.cx - 8, cz = th.cz - 4, expansion = false, gold = RulesConfig.mineGold }
+	local bmx, bmz = MapConfig.rectCenter(baseMine.cx, baseMine.cz, 3)
+	-- the rich vein on the bank by the western island, the expansion mine on the east coast
+	local vx, vz = range(-140, -124), range(-62, -52)
+	local veinCx, veinCz = MapConfig.cellOf(vx, vz)
+	local veinMine = { cx = veinCx - 1, cz = veinCz - 1, expansion = false, gold = RulesConfig.veinGold }
+	local vmx, vmz = MapConfig.rectCenter(veinMine.cx, veinMine.cz, 3)
+	local ruin = { x = range(92, 108), z = range(-122, -106), yaw = range(0, math.pi), kind = "Ruin" }
+	local expZ = range(-150, -136)
+	local expX = coastAt(shape, expZ, true) - range(26, 32)
+	local expCx, expCz = MapConfig.cellOf(expX, expZ)
+	local expMine = { cx = expCx - 1, cz = expCz - 1, expansion = true, gold = RulesConfig.expansionMineGold }
+	local emx, emz = MapConfig.rectCenter(expMine.cx, expMine.cz, 3)
+
+	local cClear: { Circle } = {
+		{ x = tx, z = tz, r = 44 },
+		{ x = bmx, z = bmz, r = 12 },
+		{ x = vmx, z = vmz, r = 12 },
+		{ x = emx, z = emz, r = 15 },
+		{ x = ruin.x, z = ruin.z, r = 16 },
+		{ x = wx, z = wz, r = ISLAND_R },
+	}
+	local wiggle = range(-14, 14)
+	local junction = { x = tx + wiggle, z = -118 } -- where the east trail leaves the main road
+	local cPaths: { Path } = {
+		-- main road: camp to the ford
+		{
+			pts = smooth({
+				{ x = tx, z = tz + 20 },
+				junction,
+				{ x = wiggle * 0.3, z = -64 },
+				{ x = 0, z = -FORD_HZ - 4 },
+			}, 3),
+			width = range(6, 7),
+			kind = "main",
+		},
+		-- west road: camp to the western island, over its northern bridge
+		{
+			pts = smooth({
+				{ x = tx - 16, z = tz + 8 },
+				{ x = range(-76, -64), z = range(-150, -138) },
+				{ x = wx + range(-6, 6), z = range(-70, -60) },
+				{ x = wx, z = wz },
+			}, 3),
+			width = range(4.4, 5),
+			kind = "main",
+		},
+		-- trail: main road to the eastern island, over its northern bridge
+		{
+			pts = smooth(
+				{ junction, { x = range(54, 66), z = range(-92, -80) }, { x = ex - 4, z = -64 }, { x = ex, z = ez } },
+				3
+			),
+			width = 3.6,
+			kind = "trail",
+		},
+		-- trail: camp to the ruin and on to the expansion mine by the sea
+		{
+			pts = smooth({
+				{ x = tx + 16, z = tz + 8 },
+				{ x = range(56, 70), z = range(-168, -156) },
+				{ x = ruin.x - 10, z = ruin.z - 12 },
+			}, 2),
+			width = 3.6,
+			kind = "trail",
+		},
+		{ pts = { { x = ruin.x, z = ruin.z }, { x = emx, z = emz } }, width = 3.4, kind = "trail" },
+		-- trail: west road to the rich vein
+		{ pts = smooth({ { x = wx + 8, z = -84 }, { x = vmx + 6, z = vmz - 10 } }, 1), width = 3.4, kind = "trail" },
+	}
+	shape.riverW = range(8.5, 10)
+
+	local allPaths: { Path } = {}
+	local allClear: { Circle } = {}
+	for _, p in cPaths do
+		table.insert(allPaths, p)
+		table.insert(allPaths, turnPath(p))
+	end
+	for _, c in cClear do
+		table.insert(allClear, c)
+		table.insert(allClear, turnCircle(c))
+	end
+	table.insert(allClear, { x = 0, z = 0, r = ISLET_R })
+	local function landOk(x: number, z: number, r: number): boolean
+		return x > -coastAt(shape, z, false) + r + 14 and x < coastAt(shape, z, true) - r - 14
+	end
+	local function freeSpot(r: number): (number?, number?)
+		for _ = 1, 30 do
+			local z = -range(46, 232)
+			local x = range(-coastAt(shape, z, false), coastAt(shape, z, true))
+			if
+				distanceToPaths(allPaths, x, z) > r * 0.8 + 5
+				and not insideCircles(allClear, x, z, r * 0.6 + 4)
+				and landOk(x, z, r)
+				and math.abs(z - WorldGen.riverZ(shape, x)) > r + shape.riverW + 10
+				and (x / (FORD_HX + r + 8)) ^ 2 + (z / (FORD_HZ + r + 8)) ^ 2 > 1
+			then
+				return x, z
+			end
+		end
+		return nil, nil
+	end
+
+	local cGroves: { Circle } = {}
+	for _ = 1, 10 do
+		local r = range(9, 20)
+		local x, z = freeSpot(r)
+		if x and z then
+			table.insert(cGroves, { x = x, z = z, r = r })
+		end
+	end
+	for _ = 1, 2 do
+		local x, z = freeSpot(13)
+		if x and z then
+			local a = range(0, math.pi * 2)
+			for j = 0, 3 do
+				local px, pz = x + math.cos(a) * j * 11, z + math.sin(a) * j * 11
+				if distanceToPaths(allPaths, px, pz) > 12 then
+					table.insert(cGroves, { x = px, z = pz, r = range(7, 10) })
+				end
+			end
+		end
+	end
+	local cRocks: { Circle } = {}
+	for _ = 1, 4 do
+		local r = range(4, 7)
+		local x, z = freeSpot(r + 3)
+		if x and z then
+			table.insert(cRocks, { x = x, z = z, r = r })
+			local a = range(0, math.pi * 2)
+			table.insert(cRocks, { x = x + math.cos(a) * r * 1.1, z = z + math.sin(a) * r * 1.1, r = r * 0.6 })
+		end
+	end
+	local cPonds: { Circle } = {}
+	do
+		local x, z = freeSpot(10)
+		if x and z then
+			table.insert(cPonds, { x = x, z = z, r = range(6, 9) })
+		end
+	end
+	local ringInner = range(54, 60)
+	local ringThickness = range(14, 20)
+	shape.ringWave =
+		{ range(4, 8), range(0, math.pi * 2), range(3, 6), range(0, math.pi * 2), range(3, 6), range(0, math.pi * 2) }
+	local edgeBand = range(10, 16)
+
+	-- Sea stacks off the rocky headlands, a pier with a boat on the west beach, a watch tower
+	-- on an eastern headland (the last two are decoration only).
+	local cStacks: { Circle } = {}
+	local props: { Landmark } = {}
+	for i = 1, 3 do
+		local east = i % 2 == 0
+		local z = -range(70, 220)
+		if cliffyAt(shape, z, east) then
+			local off = range(8, 18)
+			local x = if east then coastAt(shape, z, true) + off else -coastAt(shape, z, false) - off
+			table.insert(cStacks, { x = x, z = z, r = range(3, 5.5) })
+		end
+	end
+	-- the pier: the first stretch of sandy west coast from a random start
+	local start = range(0, 60)
+	for k = 0, 40 do
+		local z = -50 - (start + k * 4) % 165
+		if
+			not cliffyAt(shape, z, false)
+			and not cliffyAt(shape, z - 12, false)
+			and not cliffyAt(shape, z + 12, false)
+		then
+			table.insert(props, { x = -coastAt(shape, z, false) + 3, z = z, yaw = 0, kind = "Pier" })
+			break
+		end
+	end
+	-- the watch tower: the first rocky stretch of the east coast (one always exists there)
+	start = range(0, 60)
+	local yaw = range(0, math.pi)
+	for k = 0, 40 do
+		local z = -70 - (start + k * 4) % 150
+		if cliffyAt(shape, z, true) then
+			table.insert(props, { x = coastAt(shape, z, true) - 3, z = z, yaw = yaw, kind = "Watchtower" })
+			break
+		end
+	end
+
+	local groves, rocks, ponds = {}, {}, {}
+	for _, c in cGroves do
+		table.insert(groves, c)
+		table.insert(groves, turnCircle(c))
+	end
+	for _, c in cRocks do
+		table.insert(rocks, c)
+		table.insert(rocks, turnCircle(c))
+	end
+	for _, c in cStacks do
+		table.insert(rocks, c)
+		table.insert(rocks, turnCircle(c))
+	end
+	for _, c in cPonds do
+		table.insert(ponds, c)
+		table.insert(ponds, turnCircle(c))
+	end
+	local mines = {}
+	for _, m in { baseMine, veinMine, expMine } do
+		table.insert(mines, m)
+		local cx, cz = MapConfig.rotateRect(m.cx, m.cz, 3, 2)
+		table.insert(mines, { cx = cx, cz = cz, expansion = m.expansion, gold = m.gold })
+	end
+	local landmarks: { Landmark } = { ruin, { x = -ruin.x, z = -ruin.z, yaw = ruin.yaw + math.pi, kind = ruin.kind } }
+	local allProps: { Landmark } = {}
+	for _, p in props do
+		table.insert(allProps, p)
+		table.insert(allProps, { x = -p.x, z = -p.z, yaw = p.yaw + math.pi, kind = p.kind })
+	end
+	return {
+		kind = "isthmus",
+		shape = shape,
+		props = allProps,
+		clear = allClear,
+		paths = allPaths,
+		groves = groves,
+		rocks = rocks,
+		ponds = ponds,
+		streams = {},
+		ringCenters = { { x = tx, z = tz, r = ringInner }, { x = -tx, z = -tz, r = ringInner } },
+		ringThickness = ringThickness,
+		edgeBand = edgeBand,
+		mines = mines,
+		landmarks = landmarks,
+	}
+end
+
+-- Layout of the active map for a seed (the last one is remembered: the client asks often).
+local cachedKey: string? = nil
+local cachedSeed: number? = nil
+local cachedLayout: Layout? = nil
+
+function WorldGen.layout(seed: number): Layout
+	if cachedLayout and cachedSeed == seed and cachedKey == MapConfig.key then
+		return cachedLayout
+	end
+	local layout = if MapConfig.key == "isthmus" then isthmusLayout(seed) else valleyLayout(seed)
+	cachedKey, cachedSeed, cachedLayout = MapConfig.key, seed, layout
+	return layout
 end
 
 local function insideAny(list: { Circle }, x: number, z: number, scale: number): boolean
@@ -414,7 +800,59 @@ export type Crossing = { x: number, z: number, dirX: number, dirZ: number, lengt
 -- long bridge, so no two bridges ever overlap.
 local MERGE_DISTANCE = 14
 
+-- Isthmus: walk every road in 1-stud steps; each run over deep river water is one bridge
+-- (the ford needs none).
+local function isthmusCrossings(layout: Layout): { Crossing }
+	local shape = layout.shape :: Shape
+	local out: { Crossing } = {}
+	for _, p in layout.paths do
+		local runStart: { x: number, z: number }? = nil
+		local runEnd = { x = 0, z = 0 }
+		local function close()
+			local a = runStart
+			if a then
+				local dx, dz = runEnd.x - a.x, runEnd.z - a.z
+				local len = math.sqrt(dx * dx + dz * dz)
+				if len >= 1 then
+					table.insert(out, {
+						x = (a.x + runEnd.x) / 2,
+						z = (a.z + runEnd.z) / 2,
+						dirX = dx / len,
+						dirZ = dz / len,
+						length = len + 8,
+						width = math.min(p.width * 2 + 1, 14),
+					})
+				end
+			end
+			runStart = nil
+		end
+		local pts = p.pts
+		for i = 1, #pts - 1 do
+			local a, b = pts[i], pts[i + 1]
+			local dx, dz = b.x - a.x, b.z - a.z
+			local steps = math.max(1, math.ceil(math.sqrt(dx * dx + dz * dz)))
+			for k = 0, steps - 1 do
+				local t = k / steps
+				local x, z = a.x + dx * t, a.z + dz * t
+				if WorldGen.riverAt(shape, x, z) and not WorldGen.inFord(x, z) then
+					if not runStart then
+						runStart = { x = x, z = z }
+					end
+					runEnd = { x = x, z = z }
+				else
+					close()
+				end
+			end
+		end
+		close()
+	end
+	return out
+end
+
 function WorldGen.crossings(layout: Layout): { Crossing }
+	if layout.kind == "isthmus" then
+		return isthmusCrossings(layout)
+	end
 	local raw: { Crossing } = {}
 	for _, s in layout.streams do
 		for i = 1, #s.pts - 1 do
@@ -541,18 +979,100 @@ local function terrainAt(layout: Layout, seed: number, cx: number, cz: number): 
 	return 0
 end
 
+-- Terrain of one cell of the northern half of the isthmus (FORD: shallow, walkable but slow).
+local FORD = 4
+
+local function isthmusTerrainAt(layout: Layout, seed: number, cx: number, cz: number): number
+	local shape = layout.shape :: Shape
+	local x, z = MapConfig.cellCenter(cx, cz)
+	local n = valueNoise(cx, cz, seed)
+	local shore, rocky = WorldGen.shore(shape, x, z)
+	if shore < (n - 0.5) * 6 then
+		-- the sea, with a stack of rock here and there off the headlands
+		return if insideAny(layout.rocks, x, z, 0.85 + 0.3 * n) then 2 else 3
+	end
+	if math.abs(x) > HALF - MapConfig.cellSize or math.abs(z) > HALF - MapConfig.cellSize then
+		return 2 -- the arena wall where land meets the edge
+	end
+	if rocky and shore < 7 + n * 4 then
+		return 2 -- a rocky headland
+	end
+	if WorldGen.inFord(x, z) and x * x + z * z > ISLET_R * ISLET_R * (0.8 + 0.4 * n) then
+		return FORD
+	end
+	if insideAny(layout.clear, x, z, 1) or onPath(layout.paths, x, z, (n - 0.5) * 3) then
+		return 0
+	end
+	if WorldGen.riverAt(shape, x, z) then
+		return 3
+	end
+	if insideAny(layout.rocks, x, z, 0.85 + 0.3 * n) then
+		return 2
+	end
+	if insideAny(layout.ponds, x, z, 0.85 + 0.3 * n) then
+		return 3
+	end
+	if shore < 12 + n * 6 then
+		return 0 -- sandy beach: no trees
+	end
+	if HALF - math.abs(z) < layout.edgeBand + n * 8 then
+		return 1
+	end
+	-- The forest round the camp is no circle: it bulges and thins with the angle.
+	local w = shape.ringWave
+	for _, ring in layout.ringCenters do
+		local dx, dz = x - ring.x, z - ring.z
+		if ring.z > 0 then
+			dx, dz = -dx, -dz -- the southern ring is the northern one turned
+		end
+		local d = math.sqrt(dx * dx + dz * dz)
+		local a = math.atan2(dz, dx)
+		local inner = ring.r + (n - 0.5) * 6 + w[1] * math.sin(2 * a + w[2]) + w[3] * math.sin(3 * a + w[4])
+		local thick = layout.ringThickness + w[5] * math.sin(2 * a + w[6])
+		if d >= inner and d <= inner + thick then
+			return 1
+		end
+	end
+	if insideAny(layout.groves, x, z, 0.8 + 0.4 * n) then
+		return 1
+	end
+	if shore < 30 + n * 10 and hash(cx, cz, seed + 91) > 0.8 then
+		return 1 -- sparse coastal pines
+	end
+	if hash(cx, cz, seed + 77) > 0.994 then
+		return 1
+	end
+	return 0
+end
+
 function WorldGen.generate(seed: number): World
 	local layout = WorldGen.layout(seed)
 	local n = W * W
 	local terrain: { number } = table.create(n, 0)
-	for cz = 0, W - 1 do
-		for cx = 0, W - 1 do
-			local x, z = MapConfig.cellCenter(cx, cz)
-			if inNorth(x, z) then
-				local value = terrainAt(layout, seed, cx, cz)
-				for k = 0, 3 do
-					local rx, rz = MapConfig.rotateCell(cx, cz, k)
-					terrain[MapConfig.index(rx, rz)] = value
+	local slow: { [number]: boolean } = {}
+	if layout.kind == "isthmus" then
+		-- the northern half, turned by 180 degrees for the southern one
+		for cz = 0, W // 2 - 1 do
+			for cx = 0, W - 1 do
+				local value = isthmusTerrainAt(layout, seed, cx, cz)
+				local i, j = MapConfig.index(cx, cz), MapConfig.index(W - 1 - cx, W - 1 - cz)
+				if value == FORD then
+					slow[i], slow[j] = true, true
+					value = 0
+				end
+				terrain[i], terrain[j] = value, value
+			end
+		end
+	else
+		for cz = 0, W - 1 do
+			for cx = 0, W - 1 do
+				local x, z = MapConfig.cellCenter(cx, cz)
+				if inNorth(x, z) then
+					local value = terrainAt(layout, seed, cx, cz)
+					for k = 0, 3 do
+						local rx, rz = MapConfig.rotateCell(cx, cz, k)
+						terrain[MapConfig.index(rx, rz)] = value
+					end
 				end
 			end
 		end
@@ -598,6 +1118,8 @@ function WorldGen.generate(seed: number): World
 	end
 	return {
 		seed = seed,
+		map = MapConfig.key,
+		slow = slow,
 		w = W,
 		cell = MapConfig.cellSize,
 		half = HALF,

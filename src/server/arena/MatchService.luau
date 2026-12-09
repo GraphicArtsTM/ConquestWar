@@ -25,6 +25,7 @@ local BotBrain = require(Shared.Sim.BotBrain)
 local Rng = require(Shared.Sim.Rng)
 
 local Net = require(script.Parent.Net)
+local ArenaBuilder = require(script.Parent.ArenaBuilder)
 
 local C2S, S2C = Protocol.C2S, Protocol.S2C
 
@@ -36,6 +37,7 @@ local BROADCAST_INTERVAL = 0.1
 type Match = {
 	id: string,
 	mode: ModeConfig.Mode,
+	custom: ModeConfig.CustomSettings?,
 	seed: number,
 	sim: MatchSim.Sim,
 	humansAtStart: number,
@@ -68,6 +70,28 @@ local fill: Fill? = nil
 local nameRng = Random.new()
 local active: Match? = nil
 local inResults: { [Player]: boolean } = {}
+local builtMap = MapConfig.key -- the map the server's arena parts (beacons, anchors) show
+
+-- The custom game being gathered on this server: the host sets it up, others join, the host
+-- starts it (empty seats get bots). One room per server, like the one match.
+type CustomRoom = { host: Player, settings: ModeConfig.CustomSettings, members: { Player } }
+local customRoom: CustomRoom? = nil
+
+local function leaveCustom(player: Player)
+	local room = customRoom
+	if not room then
+		return
+	end
+	local index = table.find(room.members, player)
+	if index then
+		table.remove(room.members, index)
+	end
+	if #room.members == 0 then
+		customRoom = nil
+	elseif room.host == player then
+		room.host = room.members[1]
+	end
+end
 
 local function now(): number
 	return Workspace:GetServerTimeNow()
@@ -227,7 +251,7 @@ local function lobbyStateFor(player: Player)
 	end
 	local current = fill
 	if current and myMode == current.mode then
-		local free = math.max(0, 4 - #arrivals)
+		local free = math.max(0, ModeConfig.get(myMode).seats - #arrivals)
 		for i = 1, math.min(free, #current.bots) do
 			table.insert(arrivals, current.bots[i])
 		end
@@ -239,8 +263,24 @@ local function lobbyStateFor(player: Player)
 	for _, row in arrivals do
 		table.insert(names, row.name)
 	end
+	local room = customRoom
+	local custom = nil
+	if room then
+		local memberNames = {}
+		for _, member in room.members do
+			table.insert(memberNames, member.DisplayName)
+		end
+		custom = {
+			host = room.host.DisplayName,
+			isHost = room.host == player,
+			member = table.find(room.members, player) ~= nil,
+			members = memberNames,
+			settings = room.settings,
+		}
+	end
 	return {
 		phase = phase,
+		custom = custom,
 		queuedNames = names,
 		inQueue = queueIndex(player) ~= nil,
 		queueDeadline = nil,
@@ -274,6 +314,8 @@ local function snapshotFor(match: Match, player: Player)
 		timeScale = timeScale(),
 		humansAtStart = match.humansAtStart,
 		mode = match.mode.id,
+		map = match.sim.map,
+		custom = match.custom,
 		goneTrees = NetCodec.encodeCells(match.sim.goneTrees),
 		state = NetCodec.encode(MatchSim.toNetState(match.sim)),
 	}
@@ -418,6 +460,14 @@ local function updateCommanders(match: Match, dt: number)
 				match.lastCommander[seatId] = accepted
 				local look = root.CFrame.LookVector
 				MatchSim.setCommander(match.sim, seatId, accepted.X, accepted.Z, look.X, look.Z)
+				-- wading through the ford slows the avatar like everyone else
+				if seat.hero.alive then
+					local want = RulesConfig.commanderWalkSpeed * MatchSim.slowAt(match.sim, accepted.X, accepted.Z)
+					local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+					if humanoid and humanoid.WalkSpeed > 0 and math.abs(humanoid.WalkSpeed - want) > 0.01 then
+						humanoid.WalkSpeed = want
+					end
+				end
 			end
 		end
 	end
@@ -427,15 +477,28 @@ end
 
 local function makeBrain(match: Match, seatId: number, styleIndex: number)
 	local style = RulesConfig.botStyles[(styleIndex - 1) % #RulesConfig.botStyles + 1]
-	match.brains[seatId] = BotBrain.new(seatId, style, match.seed, match.sim.tick, botLevel())
+	local custom = match.custom
+	local level = if custom then custom.botLevel :: any else botLevel()
+	match.brains[seatId] = BotBrain.new(seatId, style, match.seed, match.sim.tick, level)
 end
 
-local function startMatch(players: { Player }, modeId: ModeConfig.ModeId, botNames: { string })
-	local mode = ModeConfig.get(modeId)
+local function startMatch(
+	players: { Player },
+	modeId: ModeConfig.ModeId,
+	botNames: { string },
+	customSettings: ModeConfig.CustomSettings?
+)
+	local custom = if modeId == "custom" then ModeConfig.sanitizeCustom(customSettings) else nil
+	local mode = ModeConfig.resolve(modeId, custom)
+	local seatCount = mode.seats
 	local seed = Random.new():NextInteger(1, 2 ^ 31 - 2)
 	local rng = Rng.new(seed)
-	local seatOrder = Rng.shuffled(rng, { 1, 2, 3, 4 })
-	local sideOrder = Rng.shuffled(rng, { 1, 2, 3, 4 })
+	local seatIds = {}
+	for i = 1, seatCount do
+		table.insert(seatIds, i)
+	end
+	local seatOrder = Rng.shuffled(rng, seatIds)
+	local sideOrder = Rng.shuffled(rng, seatIds)
 	local taken: { [string]: boolean } = {}
 	for _, player in players do
 		taken[string.lower(player.DisplayName)] = true
@@ -454,7 +517,7 @@ local function startMatch(players: { Player }, modeId: ModeConfig.ModeId, botNam
 	end
 	-- The bots that "arrived" in the queue take the free seats under those names.
 	local nextBot = 1
-	for i = 1, 4 do
+	for i = 1, seatCount do
 		local name = nil
 		if not humanSeat[i] then
 			name = botNames[nextBot]
@@ -475,8 +538,9 @@ local function startMatch(players: { Player }, modeId: ModeConfig.ModeId, botNam
 	local match: Match = {
 		id = newId(),
 		mode = mode,
+		custom = custom,
 		seed = seed,
-		sim = MatchSim.new({ matchId = "", seed = seed, seats = inits, mode = mode.id }),
+		sim = MatchSim.new({ matchId = "", seed = seed, seats = inits, mode = mode.id, custom = custom }),
 		humansAtStart = #players,
 		countdownEndsAt = now() + RulesConfig.countdownSeconds,
 		started = false,
@@ -495,8 +559,13 @@ local function startMatch(players: { Player }, modeId: ModeConfig.ModeId, botNam
 		results = nil,
 	}
 	match.sim.matchId = match.id
+	-- The server's beacon parts follow the map (MatchSim.new made it the active one).
+	if builtMap ~= match.sim.map then
+		ArenaBuilder.build()
+		builtMap = match.sim.map
+	end
 	local personalityIndex = rng:int(1, 3)
-	for seatId = 1, 4 do
+	for seatId = 1, seatCount do
 		if inits[seatId].mode == "Bot" then
 			makeBrain(match, seatId, personalityIndex)
 			personalityIndex += 1
@@ -506,10 +575,20 @@ local function startMatch(players: { Player }, modeId: ModeConfig.ModeId, botNam
 	inResults = {}
 	for _, player in players do
 		removeFromQueue(player)
+		leaveCustom(player)
 		pivotToBase(player, seatByUser[player.UserId])
 	end
 	fill = nil
-	print(string.format("[FourBanners] match %s (%s): %d human(s), seed %d", match.id, mode.id, #players, seed))
+	print(
+		string.format(
+			"[FourBanners] match %s (%s on %s): %d human(s), seed %d",
+			match.id,
+			mode.id,
+			match.sim.map,
+			#players,
+			seed
+		)
+	)
 	for _, player in Players:GetPlayers() do
 		sendSnapshot(player)
 	end
@@ -531,6 +610,7 @@ local function finishMatch(match: Match)
 			yourSeat = if wasPlaying then seatId else nil,
 			humansAtStart = match.humansAtStart,
 			mode = match.mode.id,
+			custom = match.custom,
 			result = result,
 		})
 	end
@@ -708,9 +788,11 @@ local function stepQueue()
 	end
 	-- The mode of the oldest search leads; people searching for it fill the roster first.
 	local leadMode = queueModeOf[queue[1]] or ModeConfig.defaultMode
+	local mode = ModeConfig.get(leadMode)
+	local seatCount = mode.seats
 	local humans = {}
 	for _, player in queue do
-		if queueModeOf[player] == leadMode and #humans < 4 then
+		if queueModeOf[player] == leadMode and #humans < seatCount then
 			table.insert(humans, player)
 		end
 	end
@@ -723,9 +805,18 @@ local function stepQueue()
 		current = { mode = leadMode, bots = {}, nextAt = (queueJoinedAt[queue[1]] or t) + first }
 		fill = current
 	end
-	local need = 4 - #humans
+	local need = seatCount - #humans
+	-- How many bots this mode takes: the ranked duel none (it waits for a real opponent), except
+	-- after its optional wait (`botAfter`) and in Studio, where one person tries every mode.
+	local botCap = mode.maxBots or need
+	if botCap < need then
+		local waited = t - (queueJoinedAt[queue[1]] or t)
+		if studio or (mode.botAfter ~= nil and waited >= mode.botAfter) then
+			botCap = need
+		end
+	end
 	-- Bots arrive one by one, like players finding the match.
-	if need > #current.bots and t >= current.nextAt then
+	if math.min(need, botCap) > #current.bots and t >= current.nextAt then
 		local taken: { [string]: boolean } = {}
 		for _, player in Players:GetPlayers() do
 			taken[string.lower(player.DisplayName)] = true
@@ -739,7 +830,7 @@ local function stepQueue()
 		current.nextAt = t + gap
 		broadcastLobbyState()
 	end
-	if #humans + #current.bots >= 4 then
+	if #humans + #current.bots >= seatCount then
 		local botNames = {}
 		for i = 1, need do
 			table.insert(botNames, current.bots[i].name)
@@ -781,6 +872,7 @@ local function onClientReady(player: Player, payload)
 				yourSeat = match.seatByUser[player.UserId],
 				humansAtStart = match.humansAtStart,
 				mode = match.mode.id,
+				custom = match.custom,
 				result = match.results,
 			})
 		end
@@ -805,6 +897,7 @@ local function onRequestQueue(player: Player, payload)
 		modeId = payload.mode
 	end
 	inResults[player] = nil
+	leaveCustom(player)
 	if not queueIndex(player) then
 		table.insert(queue, player)
 		queueSince = queueSince or now()
@@ -815,6 +908,90 @@ local function onRequestQueue(player: Player, payload)
 	pivotToLobby(player)
 	reply(player, requestId, true, nil)
 	broadcastLobbyState()
+end
+
+-- Custom game -----------------------------------------------------------------------------------
+
+local function onCustomOpen(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	if not requestId then
+		return
+	end
+	if controlledSeat(player) then
+		reply(player, requestId, false, "phase")
+		return
+	end
+	local room = customRoom
+	if not room then
+		customRoom = { host = player, settings = ModeConfig.defaultCustom(), members = { player } }
+	elseif not table.find(room.members, player) then
+		if #room.members >= ModeConfig.resolve("custom", room.settings).seats then
+			reply(player, requestId, false, "roomFull")
+			return
+		end
+		table.insert(room.members, player)
+	end
+	removeFromQueue(player)
+	inResults[player] = nil
+	reply(player, requestId, true, nil)
+	broadcastLobbyState()
+end
+
+local function onCustomSet(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	if not requestId then
+		return
+	end
+	local room = customRoom
+	if not room or room.host ~= player then
+		reply(player, requestId, false, "notHost")
+		return
+	end
+	local settings = ModeConfig.sanitizeCustom(payload.settings)
+	if #room.members > ModeConfig.resolve("custom", settings).seats then
+		reply(player, requestId, false, "roomFull")
+		return
+	end
+	room.settings = settings
+	reply(player, requestId, true, nil)
+	broadcastLobbyState()
+end
+
+local function onCustomLeave(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	leaveCustom(player)
+	if requestId then
+		reply(player, requestId, true, nil)
+	end
+	broadcastLobbyState()
+end
+
+local function onCustomStart(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	if not requestId then
+		return
+	end
+	local room = customRoom
+	if not room or room.host ~= player then
+		reply(player, requestId, false, "notHost")
+		return
+	end
+	if active and not active.finished then
+		reply(player, requestId, false, "phase") -- one match per server: wait for this one to end
+		return
+	end
+	for i = #room.members, 1, -1 do
+		if room.members[i].Parent ~= Players then
+			table.remove(room.members, i)
+		end
+	end
+	if #room.members == 0 then
+		customRoom = nil
+		return
+	end
+	customRoom = nil
+	reply(player, requestId, true, nil)
+	startMatch(room.members, "custom", {}, room.settings)
 end
 
 local function onCancelQueue(player: Player, payload)
@@ -1101,6 +1278,7 @@ end
 
 local function onPlayerRemoving(player: Player)
 	removeFromQueue(player)
+	leaveCustom(player)
 	inResults[player] = nil
 	snapshotTimes[player] = nil
 	local match = active
@@ -1153,6 +1331,10 @@ function MatchService.start()
 	Net.on(C2S.Gift, onGift)
 	Net.on(C2S.LeaveMatch, onLeaveMatch)
 	Net.on(C2S.RequestSnapshot, onRequestSnapshot)
+	Net.on(C2S.CustomOpen, onCustomOpen)
+	Net.on(C2S.CustomSet, onCustomSet)
+	Net.on(C2S.CustomLeave, onCustomLeave)
+	Net.on(C2S.CustomStart, onCustomStart)
 
 	local function hook(player: Player)
 		player.CharacterAdded:Connect(function(character)

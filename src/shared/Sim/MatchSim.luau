@@ -79,6 +79,9 @@ export type Sim = {
 	teamOf: { [number]: number }, -- seat -> team (FFA: every seat its own team)
 	matchTicks: number,
 	lastMinuteTick: number,
+	map: string, -- MapConfig key (MapConfig.use(sim.map) before touching map data)
+	centerOpenTick: number,
+	custom: ModeConfig.CustomSettings?, -- custom game settings
 }
 
 -- Spatial buckets (RulesConfig.bucketSize studs): a search for targets near a point looks at
@@ -549,8 +552,13 @@ MatchSim.townHallOf = townHallOf
 -- Construction -----------------------------------------------------------------------------
 
 function MatchSim.new(params: Types.SimParams): Sim
-	assert(#params.seats == 4, "a match has exactly four seats")
-	local mode = ModeConfig.get(params.mode)
+	local mode = ModeConfig.resolve(params.mode, params.custom)
+	local custom = if mode.id == "custom" then ModeConfig.sanitizeCustom(params.custom) else nil
+	local map = MapConfig.use(mode.map)
+	assert(
+		#params.seats == mode.seats and mode.seats == map.seats,
+		string.format("%s on %s takes %d seats, got %d", mode.id, map.key, map.seats, #params.seats)
+	)
 	local world = WorldGen.generate(params.seed)
 	local sim: Sim = {
 		matchId = params.matchId,
@@ -592,7 +600,14 @@ function MatchSim.new(params: Types.SimParams): Sim
 		teamOf = {},
 		matchTicks = mode.matchTicks,
 		lastMinuteTick = ModeConfig.lastMinuteTick(mode),
+		map = map.key,
+		centerOpenTick = map.centerOpenTick,
+		custom = custom,
 	}
+	if custom and custom.fastBuild then
+		sim.speed = 1.5
+	end
+	local startFactor = if custom and custom.richStart then 2 else 1
 	for _, mine in world.mines do
 		sim.mineById[mine.id] = mine
 		sim.mineWorkers[mine.id] = 0
@@ -611,8 +626,8 @@ function MatchSim.new(params: Types.SimParams): Sim
 			side = init.side,
 			baseId = MapConfig.baseIdBySeat[i],
 			score = 0,
-			gold = RulesConfig.startGold,
-			wood = RulesConfig.startWood,
+			gold = RulesConfig.startGold * startFactor,
+			wood = RulesConfig.startWood * startFactor,
 			pop = 0,
 			popCap = 0,
 			goldWorkers = RulesConfig.startGoldWorkers,
@@ -1501,6 +1516,13 @@ type Mover = {
 	pathRev: number,
 }
 
+-- The shallow ford slows everyone who wades through it.
+local function slowAt(sim: Sim, x: number, z: number): number
+	local cx, cz = MapConfig.cellOf(x, z)
+	return if sim.world.slow[MapConfig.index(cx, cz)] then RulesConfig.fordSpeedFactor else 1
+end
+MatchSim.slowAt = slowAt
+
 local function moveAlong(m: Mover, speed: number)
 	local budget = speed * TICK
 	local path = m.path
@@ -1744,7 +1766,7 @@ local function stepWorker(sim: Sim, w: Worker)
 		end
 		if Grid.distanceToRect(w.x, w.z, b.cx, b.cz, b.size) > cfg.reach then
 			if #w.path > 0 then
-				moveAlong(w :: any, RulesConfig.workerSpeed)
+				moveAlong(w :: any, RulesConfig.workerSpeed * slowAt(sim, w.x, w.z))
 			elseif sim.tick >= w.retryTick and takeSearch(sim) then
 				w.retryTick = sim.tick + RulesConfig.workerRetryTicks
 				w.path = Grid.findPath(sim.world, w.x, w.z, b.x, b.z, 4000)
@@ -1781,7 +1803,7 @@ local function stepWorker(sim: Sim, w: Worker)
 	end
 	if w.state == "ToRes" or w.state == "ToDrop" then
 		if #w.path > 0 then
-			moveAlong(w :: any, RulesConfig.workerSpeed)
+			moveAlong(w :: any, RulesConfig.workerSpeed * slowAt(sim, w.x, w.z))
 			if #w.path > 0 then
 				return
 			end
@@ -2101,7 +2123,7 @@ end
 
 local function stepUnit(sim: Sim, u: Unit, index: number)
 	local stats = RulesConfig.units[u.unitType]
-	local speed = stats.speed
+	local speed = stats.speed * slowAt(sim, u.x, u.z)
 	if carrierOf(sim, u) then
 		speed *= RulesConfig.carrierSpeedFactor
 	end
@@ -2292,7 +2314,7 @@ local function eliminate(sim: Sim, seat: Seat)
 			demoteBeacon(beacon)
 			beacon.owner = nil
 			beacon.scoring = false
-			beacon.status = if beacon.isCenter and sim.tick <= RulesConfig.centerOpenTick then "Locked" else "Neutral"
+			beacon.status = if beacon.isCenter and sim.tick <= sim.centerOpenTick then "Locked" else "Neutral"
 		end
 	end
 	emit(sim, { kind = "eliminated", seat = seat.seatId, tick = sim.tick })
@@ -3166,7 +3188,7 @@ local function heroWalk(sim: Sim, seat: Seat)
 	if h.goalX and h.goalZ and dist(x, z, h.goalX, h.goalZ) <= h.stop then
 		table.clear(path)
 	end
-	local budget = RulesConfig.hero.autoSpeed * TICK
+	local budget = RulesConfig.hero.autoSpeed * TICK * slowAt(sim, x, z)
 	while budget > 1e-6 and #path > 0 do
 		local wp = path[1]
 		local dx, dz = wp.x - x, wp.z - z
@@ -3396,8 +3418,8 @@ end
 MatchSim.captureNeed = captureNeed
 
 local function stepBeacons(sim: Sim)
-	local centerLocked = sim.tick <= RulesConfig.centerOpenTick
-	if sim.tick == RulesConfig.centerOpenTick then
+	local centerLocked = sim.tick <= sim.centerOpenTick
+	if sim.tick == sim.centerOpenTick then
 		emit(sim, { kind = "centerOpen", node = "C", tick = sim.tick })
 	end
 	for _, beacon in sim.beaconList do
@@ -3731,6 +3753,7 @@ function MatchSim.step(sim: Sim)
 	if sim.phase ~= "Running" then
 		return
 	end
+	MapConfig.use(sim.map) -- the map data of this match (tests may run several maps in turn)
 	sim.tick += 1
 	sim.searches = RulesConfig.searchesPerTick
 	stepBuildings(sim)

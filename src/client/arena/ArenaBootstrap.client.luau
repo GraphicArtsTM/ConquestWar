@@ -163,6 +163,8 @@ commanderRing.Parent = Workspace
 -- While the training runs locally, server match messages are ignored (lobby still updates).
 -- Packed fields (buffers) become plain tables before the store sees them.
 local function decodeSnapshot(snapshot)
+	-- the map first: beacon ids in the packed state are the map's
+	MapConfig.use(snapshot.map)
 	if typeof(snapshot.state) == "table" and snapshot.state.sq ~= nil then
 		snapshot.state = NetCodec.decode(snapshot.state)
 	end

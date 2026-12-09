@@ -108,6 +108,7 @@ local function buildWorld(snapshot)
 end
 
 function MatchStore.applySnapshot(snapshot)
+	MapConfig.use(snapshot.map) -- no map: the valley (the training too)
 	local isNew = MatchStore.snapshot == nil or MatchStore.snapshot.matchId ~= snapshot.matchId
 	MatchStore.snapshot = snapshot
 	if isNew then
@@ -183,7 +184,8 @@ end
 
 -- Mode of the current match (ModeConfig): its length and teams.
 function MatchStore.mode(): ModeConfig.Mode
-	return ModeConfig.get(if MatchStore.snapshot then MatchStore.snapshot.mode else nil)
+	local snapshot = MatchStore.snapshot
+	return ModeConfig.resolve(if snapshot then snapshot.mode else nil, if snapshot then snapshot.custom else nil)
 end
 
 function MatchStore.matchTicks(): number

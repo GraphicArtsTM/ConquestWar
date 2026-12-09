@@ -6,6 +6,8 @@
 --   * flowers in a few meadow patches, never across the whole field;
 --   * small stones around rock outcrops, reeds along the water;
 --   * one old ruin per sector as a landmark (WorldGen landmarks).
+-- The isthmus gets its own pieces from CoastDecor: stone bridges, island forts, the ford's
+-- shallow water, a pier and a watch tower per half, driftwood and pebbles on the beaches.
 -- Only bridge decks collide (the commander walks over them); the rest is decoration.
 -- Decoration under a new building is removed.
 
@@ -19,6 +21,7 @@ local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local TerrainView = require(script.Parent.TerrainView)
+local CoastDecor = require(script.Parent.CoastDecor)
 
 local DecorView = {}
 
@@ -273,17 +276,39 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 	seenBuildings = {}
 	local layout = WorldGen.layout(world.seed)
 
+	local shape = layout.shape -- the isthmus
 	local bridges = Instance.new("Folder")
 	bridges.Name = "Bridges"
 	bridges.Parent = parent
-	for _, b in WorldGen.crossings(layout) do
-		bridge(bridges, b)
+	local crossings = WorldGen.crossings(layout)
+	for _, b in crossings do
+		if shape then
+			CoastDecor.stoneBridge(bridges, b)
+		else
+			bridge(bridges, b)
+		end
 	end
 	local landmarks = Instance.new("Folder")
 	landmarks.Name = "Landmarks"
 	landmarks.Parent = parent
 	for _, lm in layout.landmarks do
 		ruin(landmarks, lm)
+	end
+	if shape then
+		for _, id in MapConfig.beaconIds do
+			local node = MapConfig.node(id)
+			if node.kind == "Beacon" then
+				CoastDecor.islandRuins(landmarks, node, crossings)
+			end
+		end
+		CoastDecor.ford(landmarks, world, layout)
+		for _, prop in layout.props do
+			if prop.kind == "Pier" then
+				CoastDecor.pier(landmarks, prop)
+			elseif prop.kind == "Watchtower" then
+				CoastDecor.watchtower(landmarks, prop)
+			end
+		end
 	end
 
 	local decor = Instance.new("Folder")
@@ -308,6 +333,11 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 				return true
 			end
 		end
+		for _, prop in layout.props do
+			if (x - prop.x) ^ 2 + (z - prop.z) ^ 2 < 16 * 16 then
+				return true
+			end
+		end
 		return false
 	end
 
@@ -323,8 +353,18 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 			z += (rand(i, 21) - 0.5) * CELL * 0.5
 			local r = rand(i, 22)
 			local item, arg = nil, nil
-			if not nearHome(x, z) and not nearLandmark(x, z) and WorldGen.pathDistance(layout.paths, x, z) > 1 then
-				if around(world, cx, cz, 3) then
+			local shore = if shape then WorldGen.shore(shape, x, z) else math.huge
+			if world.slow[i] then
+				item = nil -- the ford: CoastDecor dressed it
+			elseif not nearHome(x, z) and not nearLandmark(x, z) and WorldGen.pathDistance(layout.paths, x, z) > 1 then
+				if shore < 12 then
+					-- the beach: driftwood and pebbles, now and then
+					if r < 0.03 then
+						item = CoastDecor.driftwood
+					elseif r < 0.07 then
+						item = CoastDecor.pebbles
+					end
+				elseif around(world, cx, cz, 3) then
 					if r < 0.4 then
 						item = reeds
 					end
@@ -337,7 +377,7 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 						item = bush
 					end
 				elseif noise(cx, cz, 6, 31) > 0.74 then
-					if r < 0.3 then
+					if r < (if shape then 0.12 else 0.3) then -- late autumn: few flowers
 						item = flowers
 						arg = FLOWERS[1 + math.floor(noise(cx, cz, 14, 32) * #FLOWERS) % #FLOWERS]
 					end

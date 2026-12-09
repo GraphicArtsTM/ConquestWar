@@ -47,7 +47,7 @@ function Placement.check(
 	for z = cz, cz + size - 1 do
 		for x = cx, cx + size - 1 do
 			local i = MapConfig.index(x, z)
-			if world.terrain[i] ~= 0 or world.occ[i] ~= 0 then
+			if world.terrain[i] ~= 0 or world.occ[i] ~= 0 or world.slow[i] then
 				return false, "blocked"
 			end
 		end

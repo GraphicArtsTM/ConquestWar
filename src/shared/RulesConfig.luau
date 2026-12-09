@@ -82,7 +82,8 @@ RulesConfig.tickSeconds = 0.1
 RulesConfig.ticksPerSecond = 10
 RulesConfig.matchTicks = 7200 -- 12:00
 RulesConfig.payoutIntervalTicks = 100 -- every 10 s
-RulesConfig.centerOpenTick = 1200 -- 2:00
+RulesConfig.centerOpenTick = 1200 -- 2:00 (valley; every map sets its own: MapConfig)
+RulesConfig.fordSpeedFactor = 0.7 -- the isthmus ford: 30 % slower
 RulesConfig.lastMinuteTick = 6600 -- 11:00
 RulesConfig.countdownSeconds = 3
 

@@ -173,7 +173,7 @@ function ResultsScreen.update()
 	end
 	refs.title.Text = if mine then Lang.t("results.youPlace", mine.place) else Lang.t("results.title")
 	local subtitle = Lang.t(if #winners > 1 then "results.winners" else "results.winner", table.concat(winners, ", "))
-	local mode = ModeConfig.get(results.mode)
+	local mode = ModeConfig.resolve(results.mode, results.custom)
 	if mode.teams and mine then
 		-- 2 v 2: the result of my team, then the mode.
 		subtitle = Lang.t(if mine.place == 1 then "results.teamWon" else "results.teamLost")
@@ -182,6 +182,9 @@ function ResultsScreen.update()
 	refs.subtitle.Text = subtitle
 	for i, column in COLUMNS do
 		refs.header.cells[i].Text = Lang.t(column.key)
+	end
+	for i, r in refs.rows do
+		r.frame.Visible = places[i] ~= nil -- a duel has two rows
 	end
 	for i, entry in places do
 		local r = refs.rows[i]

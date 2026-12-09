@@ -1,8 +1,19 @@
 --!strict
--- Fixed geometry of the arena: the cell grid, the four camps and the five beacons.
--- Terrain (forests, rocks, ponds, mines) is generated per match by Sim/WorldGen with
--- 90-degree rotational symmetry, so every camp has the same chances.
--- Plan coordinates are X/Z, north is -Z. Seat 1..4 -> camp N, E, S, W.
+-- Fixed geometry of the arenas: the cell grid (the same 128 x 128 cells for every map) and,
+-- per map, the camps and the beacons. Terrain (forests, rocks, water, mines) is generated per
+-- match by Sim/WorldGen with the map's rotational symmetry, so every camp has the same chances.
+-- Plan coordinates are X/Z, north is -Z.
+--
+-- Maps:
+--   valley  "Valley of Beacons" - 4 camps (seat 1..4 -> N, E, S, W), 90-degree symmetry,
+--           four side beacons on the diagonals and the center.
+--   isthmus "Isthmus" (duel)    - 2 camps (seat 1, 2 -> N, S), 180-degree symmetry, a strip of
+--           land between two seas cut by a river: beacons on two river islands and on the
+--           islet in the middle of the ford.
+--
+-- One map is active at a time (`MapConfig.use`): the fields below (nodes, townHalls,
+-- beaconIds...) always describe the active map. The server runs one match at a time, a
+-- client shows one match, and MatchSim switches to its map whenever it steps.
 
 local Types = require("./Types")
 
@@ -18,9 +29,6 @@ MapConfig.groundY = 0
 MapConfig.sideBeaconRadius = 18
 MapConfig.centerRadius = 22
 MapConfig.lobby = { x = 0, z = 340 } -- spawn platform outside the arena walls
-
--- Town Hall of the northern camp (footprint min corner, cells). Other camps are rotations.
-MapConfig.townHallCell = { cx = 62, cz = 11 }
 MapConfig.townHallSize = 5
 
 local W = MapConfig.gridSize
@@ -85,63 +93,152 @@ function MapConfig.rectCenter(cx: number, cz: number, size: number): (number, nu
 	return -MapConfig.halfSize + (cx + size / 2) * c, -MapConfig.halfSize + (cz + size / 2) * c
 end
 
-local nodes: { MapNode } = {}
-local nodeById: { [string]: MapNode } = {}
+export type MapDef = {
+	key: string,
+	nameKey: string,
+	seats: number,
+	-- quarter turns between neighbouring camps: 1 (four camps) or 2 (two camps)
+	turn: number,
+	-- Town Hall of the northern camp (footprint min corner, cells); the others are rotations
+	townHallCell: { cx: number, cz: number },
+	townHalls: { { cx: number, cz: number } },
+	nodes: { MapNode },
+	nodeById: { [string]: MapNode },
+	baseIdBySeat: { string },
+	beaconIds: { string },
+	-- the center opens (and can be captured) after this tick
+	centerOpenTick: number,
+}
 
-local function addNode(node: MapNode)
-	table.insert(nodes, node)
-	nodeById[node.id] = node
+local function newMap(key: string, seats: number, hallCx: number, hallCz: number, openTick: number): MapDef
+	local map: MapDef = {
+		key = key,
+		nameKey = "map." .. key,
+		seats = seats,
+		turn = 4 // seats,
+		townHallCell = { cx = hallCx, cz = hallCz },
+		townHalls = {},
+		nodes = {},
+		nodeById = {},
+		baseIdBySeat = {},
+		beaconIds = {},
+		centerOpenTick = openTick,
+	}
+	local center: MapNode =
+		{ id = "C", x = 0, z = 0, kind = "Center", radius = MapConfig.centerRadius, nameKey = "node.C" }
+	table.insert(map.nodes, center)
+	map.nodeById.C = center
+	local dirs = if seats == 4 then { "N", "E", "S", "W" } else { "N", "S" }
+	for i = 1, seats do
+		local k = (i - 1) * map.turn
+		local hx, hz = MapConfig.rotateRect(hallCx, hallCz, MapConfig.townHallSize, k)
+		map.townHalls[i] = { cx = hx, cz = hz }
+		local bx, bz = MapConfig.rectCenter(hx, hz, MapConfig.townHallSize)
+		local base: MapNode = {
+			id = "B_" .. dirs[i],
+			x = bx,
+			z = bz,
+			kind = "Base",
+			seat = i,
+			radius = 24,
+			nameKey = "node.Base",
+		}
+		table.insert(map.nodes, base)
+		map.nodeById[base.id] = base
+		map.baseIdBySeat[i] = base.id
+	end
+	return map
 end
 
-addNode({ id = "C", x = 0, z = 0, kind = "Center", radius = MapConfig.centerRadius, nameKey = "node.C" })
-
-local DIRS = { "N", "E", "S", "W" }
-local DIAGONALS = { "NE", "SE", "SW", "NW" }
-MapConfig.townHalls = {} :: { { cx: number, cz: number } }
-
-for k = 0, 3 do
-	local hx, hz = MapConfig.rotateRect(MapConfig.townHallCell.cx, MapConfig.townHallCell.cz, MapConfig.townHallSize, k)
-	MapConfig.townHalls[k + 1] = { cx = hx, cz = hz }
-	local bx, bz = MapConfig.rectCenter(hx, hz, MapConfig.townHallSize)
-	addNode({
-		id = "B_" .. DIRS[k + 1],
-		x = bx,
-		z = bz,
-		kind = "Base",
-		seat = k + 1,
-		radius = 24,
-		nameKey = "node.Base",
-	})
-	local ox, oz = MapConfig.rotate(120, -120, k)
-	addNode({
-		id = "O_" .. DIAGONALS[k + 1],
-		x = ox,
-		z = oz,
+local function addBeacon(map: MapDef, id: string, x: number, z: number)
+	local node: MapNode = {
+		id = id,
+		x = x,
+		z = z,
 		kind = "Beacon",
 		radius = MapConfig.sideBeaconRadius,
-		nameKey = "node.O_" .. DIAGONALS[k + 1],
-	})
+		nameKey = "node." .. id,
+	}
+	table.insert(map.nodes, node)
+	map.nodeById[id] = node
+	table.insert(map.beaconIds, id)
 end
 
-MapConfig.nodes = nodes
-MapConfig.nodeById = nodeById
-MapConfig.baseIdBySeat = { "B_N", "B_E", "B_S", "B_W" }
-MapConfig.beaconIds = { "O_NE", "O_SE", "O_SW", "O_NW", "C" }
+-- Valley of Beacons: four camps, side beacons on the diagonals, the center opens at 2:00.
+local valley = newMap("valley", 4, 62, 11, 1200)
+for k, diag in { "NE", "SE", "SW", "NW" } do
+	local x, z = MapConfig.rotate(120, -120, k - 1)
+	addBeacon(valley, "O_" .. diag, x, z)
+end
+table.insert(valley.beaconIds, "C")
+
+-- Isthmus: two camps, a beacon on each river island (west and east, a 180-degree turn of
+-- each other) and the center on the islet in the ford, open at 1:30. The camps sit closer
+-- to the middle than in the valley: the first fight comes sooner.
+local isthmus = newMap("isthmus", 2, 62, 20, 900)
+MapConfig.isthmusIsland = { x = -104, z = 12 } -- the western island; the eastern is (104, -12)
+addBeacon(isthmus, "O_W", MapConfig.isthmusIsland.x, MapConfig.isthmusIsland.z)
+addBeacon(isthmus, "O_E", -MapConfig.isthmusIsland.x, -MapConfig.isthmusIsland.z)
+table.insert(isthmus.beaconIds, "C")
+
+MapConfig.maps = { valley = valley, isthmus = isthmus } :: { [string]: MapDef }
+MapConfig.mapOrder = { "valley", "isthmus" }
+MapConfig.defaultMap = "valley"
+
+-- The active map (see the header). Fields mirrored from it for the many callers.
+MapConfig.current = valley
+MapConfig.key = valley.key
+MapConfig.seats = valley.seats
+MapConfig.turn = valley.turn
+MapConfig.townHallCell = valley.townHallCell
+MapConfig.townHalls = valley.townHalls
+MapConfig.nodes = valley.nodes
+MapConfig.nodeById = valley.nodeById
+MapConfig.baseIdBySeat = valley.baseIdBySeat
+MapConfig.beaconIds = valley.beaconIds
+MapConfig.centerOpenTick = valley.centerOpenTick
+
+function MapConfig.isMap(key: any): boolean
+	return type(key) == "string" and (MapConfig.maps :: any)[key] ~= nil
+end
+
+function MapConfig.get(key: any): MapDef
+	return (MapConfig.maps :: any)[key] or MapConfig.maps[MapConfig.defaultMap]
+end
+
+-- Makes `key` the active map (unknown keys -> the default map). Cheap: a few assignments.
+function MapConfig.use(key: any): MapDef
+	local map = MapConfig.get(key)
+	if MapConfig.current ~= map then
+		MapConfig.current = map
+		MapConfig.key = map.key
+		MapConfig.seats = map.seats
+		MapConfig.turn = map.turn
+		MapConfig.townHallCell = map.townHallCell
+		MapConfig.townHalls = map.townHalls
+		MapConfig.nodes = map.nodes
+		MapConfig.nodeById = map.nodeById
+		MapConfig.baseIdBySeat = map.baseIdBySeat
+		MapConfig.beaconIds = map.beaconIds
+		MapConfig.centerOpenTick = map.centerOpenTick
+	end
+	return map
+end
 
 function MapConfig.node(id: string): MapNode
-	local node = nodeById[id]
+	local node = MapConfig.nodeById[id]
 	assert(node, "unknown node " .. tostring(id))
 	return node
 end
 
 function MapConfig.isBeacon(id: string): boolean
-	local node = nodeById[id]
+	local node = MapConfig.nodeById[id]
 	return node ~= nil and (node.kind == "Beacon" or node.kind == "Center")
 end
 
 -- Direction (unit vector) from a seat's camp towards the center: used for the camera.
 function MapConfig.forwardOfSeat(seat: number): (number, number)
-	local base = MapConfig.node(MapConfig.baseIdBySeat[seat])
+	local base = MapConfig.node(MapConfig.baseIdBySeat[seat] or MapConfig.baseIdBySeat[1])
 	local len = math.sqrt(base.x * base.x + base.z * base.z)
 	return -base.x / len, -base.z / len
 end

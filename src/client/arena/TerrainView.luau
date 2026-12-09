@@ -8,6 +8,12 @@
 -- The terrain is only a picture: the simulation still works on the 4-stud cell grid, and
 -- WorldView adds invisible walls where water and rock block the commander.
 --
+-- The isthmus (duel map) adds: the sea on both sides with a sandy floor near the shore and a
+-- dark one further out, sandy beaches, sea cliffs on the rocky headlands, the shallow ford
+-- (a sandy bed; DecorView lays the shallow water over it, so avatars wade, not swim), and its
+-- own late-autumn palette. Outside the arena: the sea on the west and east, hills, rocky
+-- islets and mountains to the north and south.
+--
 -- One voxel is one cell (4 studs), so the arena is a 128 x 4 x 128 voxel block.
 --   layer 1 (y -8..-4): bed      layer 2 (y -4..0): surface
 --   layer 3 (y 0..4):   mounds   layer 4 (y 4..8):  cliffs
@@ -28,7 +34,7 @@ local HALF = MapConfig.halfSize
 local LAYERS = 4
 local M = Enum.Material
 
-local outskirtsBuilt = false
+local outskirtsKey: string? = nil -- the map the ground outside the arena was built for
 
 -- Smooth value noise in [0, 1) on a coarse lattice (`scale` cells), for organic patches.
 local function rand(i: number, salt: number): number
@@ -51,20 +57,45 @@ local function noise(cx: number, cz: number, scale: number, salt: number): numbe
 	return top + (bottom - top) * fz
 end
 
+-- Palettes: the valley in summer, the isthmus in late autumn by the sea.
+local LOOKS = {
+	valley = {
+		grass = Color3.fromRGB(110, 150, 76),
+		leafy = Color3.fromRGB(84, 122, 60),
+		ground = Color3.fromRGB(150, 122, 86),
+		sand = Color3.fromRGB(178, 158, 118),
+		mud = Color3.fromRGB(104, 88, 66),
+		rock = Color3.fromRGB(132, 128, 122),
+		water = Color3.fromRGB(46, 112, 140),
+		waves = 0.06,
+	},
+	isthmus = {
+		grass = Color3.fromRGB(134, 146, 74),
+		leafy = Color3.fromRGB(104, 112, 60),
+		ground = Color3.fromRGB(140, 110, 78),
+		sand = Color3.fromRGB(214, 198, 152),
+		mud = Color3.fromRGB(96, 84, 66),
+		rock = Color3.fromRGB(124, 122, 120),
+		water = Color3.fromRGB(36, 108, 126),
+		waves = 0.12,
+	},
+}
+
 local function setLook(terrain: Terrain)
+	local look = LOOKS[MapConfig.key] or LOOKS.valley
 	pcall(function()
-		terrain:SetMaterialColor(M.Grass, Color3.fromRGB(110, 150, 76))
-		terrain:SetMaterialColor(M.LeafyGrass, Color3.fromRGB(84, 122, 60))
-		terrain:SetMaterialColor(M.Ground, Color3.fromRGB(150, 122, 86))
-		terrain:SetMaterialColor(M.Sand, Color3.fromRGB(178, 158, 118))
+		terrain:SetMaterialColor(M.Grass, look.grass)
+		terrain:SetMaterialColor(M.LeafyGrass, look.leafy)
+		terrain:SetMaterialColor(M.Ground, look.ground)
+		terrain:SetMaterialColor(M.Sand, look.sand)
 		terrain:SetMaterialColor(M.Cobblestone, Color3.fromRGB(150, 144, 132))
-		terrain:SetMaterialColor(M.Mud, Color3.fromRGB(104, 88, 66))
-		terrain:SetMaterialColor(M.Rock, Color3.fromRGB(132, 128, 122))
+		terrain:SetMaterialColor(M.Mud, look.mud)
+		terrain:SetMaterialColor(M.Rock, look.rock)
 		terrain:SetMaterialColor(M.Slate, Color3.fromRGB(110, 108, 104))
-		terrain.WaterColor = Color3.fromRGB(46, 112, 140)
+		terrain.WaterColor = look.water
 		terrain.WaterTransparency = 0.55
 		terrain.WaterReflectance = 0.35
-		terrain.WaterWaveSize = 0.06
+		terrain.WaterWaveSize = look.waves
 		terrain.WaterWaveSpeed = 6
 		-- short blades: tall decoration grass hid the figures' legs
 		terrain.GrassLength = 0.35
@@ -173,10 +204,8 @@ local function groundCells(layout): { [number]: string }
 	for _, lm in layout.landmarks do
 		disc(lm.x, lm.z, 9, "paved", 4)
 	end
-	local th = MapConfig.townHallCell
-	for k = 0, 3 do
-		local cx, cz = MapConfig.rotateRect(th.cx, th.cz, MapConfig.townHallSize, k)
-		local x, z = MapConfig.rectCenter(cx, cz, MapConfig.townHallSize)
+	for _, th in MapConfig.townHalls do
+		local x, z = MapConfig.rectCenter(th.cx, th.cz, MapConfig.townHallSize)
 		disc(x, z, 15, "yard", 8)
 	end
 	return cells
@@ -184,6 +213,7 @@ end
 
 local function buildArena(terrain: Terrain, world)
 	local layout = WorldGen.layout(world.seed)
+	local shape = layout.shape -- the isthmus: coasts and the sea
 	local roads = roadKinds(layout)
 	local bridges = bridgeCells(layout)
 	local hard = groundCells(layout)
@@ -213,8 +243,27 @@ local function buildArena(terrain: Terrain, world)
 			local bed, top, topOcc = M.Ground, M.Grass, 1
 			local mound, moundOcc, cliff, cliffOcc = M.Air, 0, M.Air, 0
 			local border = cx == 0 or cz == 0 or cx == W - 1 or cz == W - 1
+			local shore = math.huge
+			if shape then
+				local px, pz = MapConfig.cellCenter(cx, cz)
+				shore = WorldGen.shore(shape, px, pz)
+			end
 			if t == 3 or bridges[i] then
 				bed, top = M.Mud, M.Water
+				if shore < 0 then
+					-- the sea: a sandy floor by the shore, dark deep water further out
+					bed = if shore > -14 - noise(cx, cz, 3, 17) * 8 then M.Sand else M.Mud
+				end
+			elseif world.slow[i] then
+				bed, top, topOcc = M.Sand, M.Sand, 0.85 -- the ford's bed under the shallow water
+			elseif t == 2 and shore < 14 then
+				-- sea cliffs on the headlands, stacks of rock out at sea
+				top = M.Rock
+				mound, moundOcc = M.Rock, 1
+				cliff, cliffOcc = M.Rock, 0.35 + 0.6 * noise(cx, cz, 2, 19)
+				if shore < 0 then
+					bed = M.Sand
+				end
 			elseif t == 2 then
 				top = M.Rock
 				local rocks, total = countAround(world, cx, cz, 2, 1)
@@ -232,6 +281,8 @@ local function buildArena(terrain: Terrain, world)
 				top = M.Cobblestone
 			elseif roads[i] or hard[i] then
 				top = if roads[i] == "trail" and not hard[i] then M.Sand else M.Ground
+			elseif t == 0 and shore < 13 + noise(cx, cz, 4, 23) * 6 then
+				top = M.Sand -- the beach
 			elseif t == 1 then
 				top = M.LeafyGrass
 			else
@@ -252,10 +303,92 @@ local function buildArena(terrain: Terrain, world)
 	terrain:WriteVoxels(region, 4, materials, occupancy)
 end
 
--- Ground beyond the arena and a ring of mountains (same for every match). The lobby
+local OUTER = HALF + 220
+
+-- Empties everything outside the arena (before the other map's outskirts are built).
+local function clearOutskirts(terrain: Terrain)
+	local far = OUTER + 60
+	local slabs = {
+		{ x = 0, z = -(HALF + far) / 2, sx = far * 2, sz = far - HALF },
+		{ x = 0, z = (HALF + far) / 2, sx = far * 2, sz = far - HALF },
+		{ x = -(HALF + far) / 2, z = 0, sx = far - HALF, sz = HALF * 2 },
+		{ x = (HALF + far) / 2, z = 0, sx = far - HALF, sz = HALF * 2 },
+	}
+	for _, s in slabs do
+		terrain:FillBlock(CFrame.new(s.x, 60, s.z), Vector3.new(s.sx, 160, s.sz), M.Air)
+	end
+end
+
+-- Isthmus: the sea on the west and east (with rocky islets), land with hills and mountains
+-- to the north and south only. The lobby platform keeps a clear spot.
+local function buildSeaOutskirts(terrain: Terrain)
+	local outer = OUTER
+	local land = HALF - 40 -- land beyond the north and south edges reaches this far sideways
+	-- sea floor everywhere, water on top of it
+	local floors = {
+		{ x = 0, z = -(HALF + outer) / 2, sx = outer * 2, sz = outer - HALF },
+		{ x = 0, z = (HALF + outer) / 2, sx = outer * 2, sz = outer - HALF },
+		{ x = -(HALF + outer) / 2, z = 0, sx = outer - HALF, sz = HALF * 2 },
+		{ x = (HALF + outer) / 2, z = 0, sx = outer - HALF, sz = HALF * 2 },
+	}
+	for _, s in floors do
+		terrain:FillBlock(CFrame.new(s.x, -10, s.z), Vector3.new(s.sx, 8, s.sz), M.Mud)
+		terrain:FillBlock(CFrame.new(s.x, -3, s.z), Vector3.new(s.sx, 6, s.sz), M.Water)
+	end
+	-- the land north and south, its coast frayed by grassy and sandy blobs
+	for _, sign in { -1, 1 } do
+		local z = sign * (HALF + outer) / 2
+		terrain:FillBlock(CFrame.new(0, -6, z), Vector3.new(land * 2, 12, outer - HALF), M.Grass)
+		for k = 0, 9 do
+			local bz = sign * (HALF + 10 + k * (outer - HALF) / 10)
+			for _, side in { -1, 1 } do
+				local r = 14 + rand(k * 2 + (side + 1) / 2, 61 + sign) * 16
+				local bx = side * (land + rand(k, 62 + sign) * 10)
+				terrain:FillBall(Vector3.new(bx, -8, bz), r + 4, M.Sand)
+				terrain:FillBall(Vector3.new(bx - side * 6, -6, bz), r, M.Grass)
+			end
+		end
+	end
+	local lobby = MapConfig.lobby
+	local function nearLobby(x: number, z: number, margin: number): boolean
+		return math.abs(x - lobby.x) < 50 + margin and math.abs(z - lobby.z) < 40 + margin
+	end
+	-- hills at the foot of the north and south edges, mountains beyond them
+	for k = 0, 23 do
+		for _, sign in { -1, 1 } do
+			local x = -land + 20 + k * (land * 2 - 40) / 23
+			local n1, n2 = rand(k, 41 + sign), rand(k, 42 + sign)
+			local hz = sign * (HALF + 24)
+			if not nearLobby(x, hz, 30) then
+				terrain:FillBall(Vector3.new(x, -4, hz), 14 + n1 * 10, M.Grass)
+			end
+			local mz = sign * (HALF + 80 + n2 * 50)
+			if not nearLobby(x, mz, 60) and math.abs(x) < land - 30 then
+				local r = 30 + n1 * 24
+				terrain:FillBall(Vector3.new(x, -r * 0.35, mz), r, M.Grass)
+				terrain:FillBall(Vector3.new(x, r * 0.25, mz), r * 0.55, if n2 > 0.5 then M.Rock else M.Slate)
+			end
+		end
+	end
+	-- rocky islets out at sea
+	for k = 0, 13 do
+		local side = if k % 2 == 0 then -1 else 1
+		local x = side * (HALF + 30 + rand(k, 71) * 150)
+		local z = (rand(k, 72) - 0.5) * (HALF * 2 + 200)
+		local r = 5 + rand(k, 73) * 12
+		terrain:FillBall(Vector3.new(x, -3, z), r, M.Rock)
+		if r > 11 then
+			terrain:FillBall(Vector3.new(x + r * 0.3, r * 0.2, z), r * 0.55, M.Grass)
+		end
+	end
+	terrain:FillBlock(CFrame.new(lobby.x, 2, lobby.z), Vector3.new(112, 28, 88), M.Air)
+	terrain:FillBlock(CFrame.new(lobby.x, -10, lobby.z), Vector3.new(112, 4, 88), M.Ground)
+end
+
+-- Ground beyond the arena and a ring of mountains (the valley). The lobby
 -- platform keeps a clear spot.
-local function buildOutskirts(terrain: Terrain)
-	local outer = HALF + 220
+local function buildValleyOutskirts(terrain: Terrain)
+	local outer = OUTER
 	local slabs = {
 		{ x = 0, z = -(HALF + outer) / 2, sx = outer * 2, sz = outer - HALF },
 		{ x = 0, z = (HALF + outer) / 2, sx = outer * 2, sz = outer - HALF },
@@ -302,9 +435,25 @@ function TerrainView.paintFootprint(cx: number, cz: number, size: number)
 	GroundHeight.invalidate(x, z, side)
 end
 
+-- The ground outside the arena for the active map (rebuilt when the map changes).
+local function buildOutskirts(terrain: Terrain)
+	if outskirtsKey == MapConfig.key then
+		return
+	end
+	if outskirtsKey ~= nil then
+		clearOutskirts(terrain)
+	end
+	outskirtsKey = MapConfig.key
+	if MapConfig.key == "isthmus" then
+		buildSeaOutskirts(terrain)
+	else
+		buildValleyOutskirts(terrain)
+	end
+end
+
 -- Mountains and hills around the arena, built once at start so the lobby looks finished.
 function TerrainView.prepare()
-	if outskirtsBuilt then
+	if outskirtsKey ~= nil then
 		return
 	end
 	local terrain = Workspace.Terrain
@@ -312,7 +461,6 @@ function TerrainView.prepare()
 		setLook(terrain)
 		buildOutskirts(terrain)
 	end)
-	outskirtsBuilt = true
 	if not ok then
 		warn("[FourBanners] terrain outskirts: " .. tostring(err))
 	end
@@ -323,10 +471,7 @@ function TerrainView.build(world): boolean
 	local terrain = Workspace.Terrain
 	local ok, err = pcall(function()
 		setLook(terrain)
-		if not outskirtsBuilt then
-			buildOutskirts(terrain)
-			outskirtsBuilt = true
-		end
+		buildOutskirts(terrain)
 		buildArena(terrain, world)
 	end)
 	if not ok then

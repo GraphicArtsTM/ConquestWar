@@ -651,6 +651,7 @@ function BotBrain.think(brain: Brain, sim: Sim)
 	if sim.phase ~= "Running" or sim.tick < brain.nextThink then
 		return
 	end
+	MapConfig.use(sim.map)
 	brain.nextThink = sim.tick + brain.cfg.think
 	local seat = sim.seats[brain.seatId]
 	if not seat.alive then

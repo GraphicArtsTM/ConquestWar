@@ -47,9 +47,9 @@ local function truthy(value: any, label: string?)
 	end
 end
 
-local function seats(): { Types.SeatInit }
+local function seats(count: number?): { Types.SeatInit }
 	local list: { Types.SeatInit } = {}
-	for i = 1, 4 do
+	for i = 1, count or 4 do
 		-- no heroes unless a test asks for one (driveHero, or seats with heroes)
 		table.insert(list, { mode = "Bot", userId = nil, name = "Seat " .. i, side = i, hero = false })
 	end
@@ -70,6 +70,21 @@ end
 -- 2 v 2: seats 1 + 2 (north, east) against 3 + 4 (south, west).
 local function teamSim(seed: number?): Sim
 	return MatchSim.new({ matchId = "team", seed = seed or 1, seats = seats(), mode = "quick_2v2" })
+end
+
+-- A ranked duel: two seats on the isthmus (north and south shore).
+local function duelSim(seed: number?): Sim
+	return MatchSim.new({ matchId = "duel", seed = seed or 1, seats = seats(2), mode = "ranked_duel" })
+end
+
+-- Runs fn with another map active, then puts the valley back (the other tests expect it).
+local function withMap(key: string, fn: () -> ())
+	MapConfig.use(key)
+	local ok, err = pcall(fn)
+	MapConfig.use("valley")
+	if not ok then
+		error(err, 0)
+	end
 end
 
 local function stepN(sim: Sim, n: number)
@@ -228,6 +243,93 @@ test("world: every camp reaches the center and every other camp", function()
 			truthy(found2, string.format("seed %d seat %d -> next camp", seed, seatId))
 		end
 	end
+end)
+
+-- The isthmus (duel map) ----------------------------------------------------------------------------
+
+test("isthmus: 180-degree symmetry of terrain, ford and mines; two seats, three beacons", function()
+	withMap("isthmus", function()
+		eq(MapConfig.key, "isthmus")
+		eq(MapConfig.seats, 2, "two seats")
+		eq(MapConfig.centerOpenTick, 90 * RulesConfig.ticksPerSecond, "the center opens at 1:30")
+		truthy(MapConfig.isBeacon("O_W") and MapConfig.isBeacon("O_E") and MapConfig.isBeacon("C"), "beacons")
+		eq(MapConfig.isBeacon("O_NE"), false, "no valley beacons here")
+		for _, seed in { 1, 77, 1234 } do
+			local world = WorldGen.generate(seed)
+			eq(world.map, "isthmus")
+			local W = world.w
+			local fordCells = 0
+			for cz = 0, W - 1 do
+				for cx = 0, W - 1 do
+					local i = MapConfig.index(cx, cz)
+					local rx, rz = MapConfig.rotateCell(cx, cz, 2)
+					local j = MapConfig.index(rx, rz)
+					if world.terrain[i] ~= world.terrain[j] or (world.slow[i] == true) ~= (world.slow[j] == true) then
+						error(string.format("seed %d: cell %d,%d differs from its turned twin", seed, cx, cz))
+					end
+					if world.slow[i] then
+						fordCells += 1
+						eq(world.terrain[i], 0, "the ford is walkable ground")
+					end
+				end
+			end
+			truthy(fordCells > 40, string.format("seed %d: a real ford (%d cells)", seed, fordCells))
+			eq(#world.mines, 6, "base mine, vein and expansion per shore")
+		end
+	end)
+end)
+
+test("isthmus: four stone bridges and a ford join the shores; mines and camps reachable", function()
+	withMap("isthmus", function()
+		for _, seed in { 5, 64, 2024 } do
+			local world = WorldGen.generate(seed)
+			local layout = WorldGen.layout(seed)
+			eq(layout.kind, "isthmus")
+			local crossings = WorldGen.crossings(layout)
+			eq(#crossings, 4, string.format("seed %d: bridges", seed))
+			for _, b in crossings do
+				local cx, cz = MapConfig.cellOf(b.x, b.z)
+				eq(world.terrain[MapConfig.index(cx, cz)], 0, "a bridge carries a walkable road")
+				eq(WorldGen.inFord(b.x, b.z), false, "no bridge over the ford")
+			end
+			eq(#layout.landmarks, 2, "one ruin per shore")
+			local kinds: { [string]: number } = {}
+			for _, p in layout.props do
+				kinds[p.kind] = (kinds[p.kind] or 0) + 1
+			end
+			eq(kinds.Pier, 2, "a pier per shore")
+			eq(kinds.Watchtower, 2, "a watchtower per shore")
+			local center = MapConfig.node("C")
+			local starts = {}
+			for seatId = 1, 2 do
+				local base = MapConfig.node(MapConfig.baseIdBySeat[seatId])
+				local fx, fz = MapConfig.forwardOfSeat(seatId)
+				starts[seatId] = { x = base.x + fx * 14, z = base.z + fz * 14 }
+			end
+			local s1, s2 = starts[1], starts[2]
+			-- reaches a cell within 3 cells of (x, z)
+			local function reaches(x: number, z: number): boolean
+				local tx, tz = MapConfig.cellOf(x, z)
+				return Grid.searchFrom(world, s1.x, s1.z, function(cell: number): boolean
+					local cx, cz = MapConfig.cellOfIndex(cell)
+					return math.abs(cx - tx) <= 3 and math.abs(cz - tz) <= 3
+				end, 60000) ~= nil
+			end
+			truthy(reaches(center.x, center.z), string.format("seed %d: north -> center", seed))
+			truthy(reaches(s2.x, s2.z), string.format("seed %d: north -> south camp", seed))
+			for _, mine in world.mines do
+				local path = Grid.searchFrom(world, s1.x, s1.z, function(cell: number): boolean
+					return Grid.touchesOcc(world, cell, mine.id)
+				end, 60000)
+				truthy(path, string.format("seed %d: mine %d reachable", seed, mine.id))
+			end
+			for _, id in { "O_W", "O_E" } do
+				local node = MapConfig.node(id)
+				truthy(reaches(node.x, node.z), string.format("seed %d: island beacon %s reachable", seed, id))
+			end
+		end
+	end)
+	eq(MapConfig.key, "valley", "the valley is back")
 end)
 
 -- Start and economy ------------------------------------------------------------------------------
@@ -1734,10 +1836,115 @@ test("bot levels: a Warlord thinks faster and keeps more workers than a Recruit"
 	end
 end)
 
+-- Duel and custom game ------------------------------------------------------------------------------
+
+test("duel: two seats on the isthmus, the ford slows and takes no buildings", function()
+	local sim = duelSim(3)
+	eq(sim.map, "isthmus")
+	eq(#sim.seats, 2)
+	eq(sim.centerOpenTick, 90 * RulesConfig.ticksPerSecond)
+	eq(sim.mode.ranked, true)
+	eq(ModeConfig.get("ranked_duel").maxBots, 0, "no bots in the online duel queue")
+	truthy(MatchSim.isFoe(sim, 1, 2), "the two are foes")
+	local fordIndex: number? = nil
+	for i = 1, #sim.world.terrain do
+		if sim.world.slow[i] then
+			fordIndex = i
+			break
+		end
+	end
+	truthy(fordIndex, "a ford cell")
+	local fcx, fcz = MapConfig.cellOfIndex(fordIndex :: number)
+	local fx, fz = MapConfig.cellCenter(fcx, fcz)
+	eq(MatchSim.slowAt(sim, fx, fz), RulesConfig.fordSpeedFactor, "slow on the ford")
+	local hall = townHall(sim, 1)
+	eq(MatchSim.slowAt(sim, hall.x, hall.z + 40), 1, "full speed on land")
+	local ok = Placement.check(sim.world, sim.buildings, 1, "Tower", fcx, fcz)
+	eq(ok, false, "no tower on the ford")
+	-- a spot that is fine on land is refused once the ford covers it
+	local spot: { number }? = nil
+	for dz = -12, 12, 3 do
+		for dx = -12, 12, 3 do
+			local cx, cz = MapConfig.cellOf(hall.x + dx * 4, hall.z + dz * 4)
+			if not spot and Placement.check(sim.world, sim.buildings, 1, "Tower", cx, cz) then
+				spot = { cx, cz }
+			end
+		end
+	end
+	truthy(spot, "a free spot near the Town Hall")
+	local s = spot :: { number }
+	local index = MapConfig.index(s[1], s[2])
+	sim.world.slow[index] = true
+	local ok2, err2 = Placement.check(sim.world, sim.buildings, 1, "Tower", s[1], s[2])
+	eq(ok2, false)
+	eq(err2, "blocked")
+	sim.world.slow[index] = nil
+	-- the center beacon stays shut until 1:30, then opens
+	local center = sim.beacons["C"]
+	truthy(center, "center beacon")
+	stepN(sim, 10)
+	eq(center.status, "Locked", "closed at the start")
+	stepN(sim, sim.centerOpenTick - sim.tick + 2)
+	truthy(center.status ~= "Locked", "open after 1:30")
+	MapConfig.use("valley")
+end)
+
+test("custom game: settings are cleaned, the mode follows them", function()
+	local d = ModeConfig.sanitizeCustom(nil)
+	eq(d.map, "valley")
+	eq(d.format, "ffa")
+	eq(d.minutes, 12)
+	local c = ModeConfig.sanitizeCustom({
+		map = "isthmus",
+		format = "ffa",
+		minutes = 11,
+		botLevel = "Nope",
+		richStart = "yes",
+		fastBuild = true,
+	})
+	eq(c.map, "isthmus")
+	eq(c.format, "duel", "the isthmus is a duel map")
+	eq(c.minutes, 12, "an odd length falls back")
+	eq(c.botLevel, RulesConfig.defaultBotLevel)
+	eq(c.richStart, false, "only true turns an option on")
+	eq(c.fastBuild, true)
+	eq(ModeConfig.sanitizeCustom({ map = "moon" }).map, "valley")
+	local teams = ModeConfig.resolve("custom", { map = "valley", format = "teams", minutes = 8 })
+	eq(teams.seats, 4)
+	truthy(teams.teams, "2 v 2 teams")
+	eq(teams.matchTicks, 8 * 60 * RulesConfig.ticksPerSecond)
+	local duel = ModeConfig.resolve("custom", { map = "isthmus" })
+	eq(duel.seats, 2)
+	eq(duel.map, "isthmus")
+	eq(ModeConfig.resolve("quick_ffa", { map = "isthmus" }).map, "valley", "settings only shape custom games")
+	eq(ModeConfig.get("custom").seats, 4, "resolve does not change the base mode")
+
+	local sim = MatchSim.new({
+		matchId = "custom",
+		seed = 4,
+		seats = seats(2),
+		mode = "custom",
+		custom = { map = "isthmus", format = "duel", minutes = 8, richStart = true, fastBuild = true },
+	})
+	eq(sim.map, "isthmus")
+	eq(sim.matchTicks, 8 * 60 * RulesConfig.ticksPerSecond)
+	eq(sim.seats[1].gold, RulesConfig.startGold * 2, "rich start")
+	eq(sim.seats[1].wood, RulesConfig.startWood * 2)
+	eq(sim.speed, 1.5, "fast building")
+	local plain = MatchSim.new({ matchId = "custom2", seed = 4, seats = seats(), mode = "custom" })
+	eq(plain.map, "valley")
+	eq(plain.seats[1].gold, RulesConfig.startGold)
+	local wrong = pcall(function()
+		MatchSim.new({ matchId = "bad", seed = 1, seats = seats(), mode = "ranked_duel" })
+	end)
+	eq(wrong, false, "four seats do not fit a duel")
+	MapConfig.use("valley")
+end)
+
 -- Full matches -------------------------------------------------------------------------------------
 
 local function runBotMatch(seed: number, heroes: boolean?, mode: string?): (Sim, { [string]: number })
-	local list = seats()
+	local list = seats(ModeConfig.resolve(mode or ModeConfig.defaultMode, nil).seats)
 	if heroes then
 		for _, init in list do
 			init.hero = true
@@ -1745,13 +1952,13 @@ local function runBotMatch(seed: number, heroes: boolean?, mode: string?): (Sim,
 	end
 	local sim = MatchSim.new({ matchId = "bots-" .. seed, seed = seed, seats = list, mode = mode })
 	local brains = {}
-	for i = 1, 4 do
+	for i = 1, #list do
 		brains[i] = BotBrain.new(i, RulesConfig.botStyles[(i + seed) % 3 + 1], seed, 0)
 	end
 	local counts: { [string]: number } = {}
 	local guard = 0
 	while sim.phase == "Running" do
-		for i = 1, 4 do
+		for i = 1, #list do
 			BotBrain.think(brains[i], sim)
 		end
 		MatchSim.step(sim)
@@ -1859,6 +2066,25 @@ test("full match: 2 v 2 bots finish with team places, the same for the same seed
 	)
 end)
 
+test("full match: a duel on the isthmus finishes, the same for the same seed", function()
+	local sim, counts = runBotMatch(21, true, "ranked_duel")
+	eq(sim.phase, "Finished")
+	local result = sim.result :: Types.MatchResult
+	eq(#result.places, 2)
+	truthy((counts.House or 0) >= 2, "houses: " .. tostring(counts.House))
+	truthy((counts.Barracks or 0) >= 2, "barracks: " .. tostring(counts.Barracks))
+	truthy((counts.capture or 0) >= 1, "beacons captured: " .. tostring(counts.capture))
+	local again = runBotMatch(21, true, "ranked_duel")
+	eq(again.tick, sim.tick, "deterministic end tick")
+	for i = 1, 2 do
+		eq(again.seats[i].score, sim.seats[i].score, "score " .. i)
+	end
+	print(
+		string.format("       duel seed 21 tick %d, scores %d vs %d", sim.tick, sim.seats[1].score, sim.seats[2].score)
+	)
+	MapConfig.use("valley")
+end)
+
 test("full match: all unit types and buildings appear across seeds", function()
 	local total: { [string]: number } = {}
 	for seed = 1, 4 do
@@ -1883,6 +2109,21 @@ test("locale: every key exists in EN and RU", function()
 		truthy(Locale.has("ru", "research." .. rid0), "research name " .. rid0)
 	end
 	eq(Locale.format(75), "1:15")
+	for _, key in MapConfig.mapOrder do
+		truthy(Locale.has("ru", "map." .. key), "map name " .. key)
+		truthy(Locale.has("en", "custom.mapNote." .. key), "map note " .. key)
+		for _, format in ModeConfig.customFormats[key] do
+			truthy(Locale.has("ru", "custom.format." .. format), "format " .. format)
+		end
+	end
+	for _, level in RulesConfig.botLevelOrder do
+		truthy(Locale.has("ru", "botLevel." .. level), "bot level " .. level)
+	end
+	for _, map in MapConfig.mapOrder do
+		for _, id in MapConfig.get(map).beaconIds do
+			truthy(Locale.has("ru", "node." .. id), "beacon name " .. id)
+		end
+	end
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

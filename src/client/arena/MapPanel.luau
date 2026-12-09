@@ -31,6 +31,7 @@ local TERRAIN_COLORS = {
 	[1] = Color3.fromRGB(46, 96, 52),
 	[2] = Color3.fromRGB(128, 124, 118),
 	[3] = Color3.fromRGB(70, 130, 190),
+	[4] = Color3.fromRGB(128, 184, 204), -- the shallow ford
 }
 
 local gui: ScreenGui
@@ -119,17 +120,18 @@ local function rebuildTerrain()
 	local c = MapConfig.cellSize
 	local half = MapConfig.halfSize
 	local function blockType(bx: number, bz: number): number
-		local counts = { 0, 0, 0 }
+		local counts = { 0, 0, 0, 0 }
 		for z = bz * BLOCK, bz * BLOCK + BLOCK - 1 do
 			for x = bx * BLOCK, bx * BLOCK + BLOCK - 1 do
-				local t = world.terrain[z * W + x + 1]
+				local i = z * W + x + 1
+				local t = if world.slow[i] then 4 else world.terrain[i]
 				if t > 0 then
 					counts[t] += 1
 				end
 			end
 		end
 		local best, bestCount = 0, BLOCK * BLOCK // 2 - 1
-		for t = 1, 3 do
+		for t = 1, 4 do
 			if counts[t] > bestCount then
 				best, bestCount = t, counts[t]
 			end
@@ -335,6 +337,7 @@ function MapPanel.start()
 	end)
 	MatchStore.worldChanged:connect(function()
 		terrainDirty = true
+		terrainBuiltAt = -math.huge -- a new world (maybe another map): redraw at once
 	end)
 	MatchStore.treesCut:connect(function()
 		terrainDirty = true
