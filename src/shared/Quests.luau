@@ -171,12 +171,12 @@ end
 function Quests.refresh(state: State, userId: number, now: number): boolean
 	local changed = false
 	local day, week = Quests.day(now), Quests.week(now)
-	if state.day ~= day then
+	if state.day < day then
 		state.day = day
 		state.daily = pick(Quests.daily, seedOf(userId, day, 1), Quests.perPeriod)
 		changed = true
 	end
-	if state.week ~= week then
+	if state.week < week then
 		state.week = week
 		state.weekly = pick(Quests.weekly, seedOf(userId, week, 2), Quests.perPeriod)
 		changed = true
@@ -262,11 +262,22 @@ end
 
 -- Counts one qualified public match (refreshing the lists to the match's time first). Returns
 -- the quests it completed with their rewards; the caller pays the Embers and keys.
+--
+-- A match that ended before the lists moved on (it finished at 23:59, its result was written
+-- after midnight, when the player already saw the new day's quests) counts only for the lists
+-- of its own day and week: it never brings back an old list over the current one.
 function Quests.count(state: State, userId: number, m: Counted, at: number): { Done }
-	Quests.refresh(state, userId, at)
+	local day, week = Quests.day(at), Quests.week(at)
+	if day > state.day or week > state.week then
+		Quests.refresh(state, userId, at)
+	end
 	local out: { Done } = {}
-	advance(state.daily, false, m, out, state)
-	advance(state.weekly, true, m, out, state)
+	if state.day == day then
+		advance(state.daily, false, m, out, state)
+	end
+	if state.week == week then
+		advance(state.weekly, true, m, out, state)
+	end
 	return out
 end
 

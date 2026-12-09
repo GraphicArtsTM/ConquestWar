@@ -391,6 +391,7 @@ end
 
 function MatchStore.applyProfile(profile)
 	MatchStore.profile = profile
+	MatchStore.profileAt = os.clock() -- the profile's timers count down from here
 	MatchStore.profileChanged:fire(profile)
 end
 

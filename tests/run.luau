@@ -2286,6 +2286,16 @@ test("quests: progress from matches, rewards once, distinct modes", function()
 	eq(#done, 1, "three modes played (a duel's first place is no top 3 of four)")
 	eq(done[1].id, "modes3")
 	eq(done[1].fieldKeys, 1, "the first weekly quest also gives a field key")
+
+	-- a match of yesterday, written after the lists moved on, never brings yesterday's back
+	local today = Quests.newState()
+	Quests.refresh(today, 1, 11 * 86400 + 30)
+	today.daily[1].progress = 1
+	local before = today.daily[1].id
+	Quests.count(today, 1, match("quick_ffa", 1, 1, 10), 10 * 86400 + 86000)
+	eq(today.day, 11, "still today's list")
+	eq(today.daily[1].id, before)
+	eq(today.daily[1].progress, 1, "today's progress is kept, yesterday's match does not count for it")
 end)
 
 test("login streak: day by day, a missed day starts again, full weeks raise day 7", function()

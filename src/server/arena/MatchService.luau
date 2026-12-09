@@ -1767,7 +1767,11 @@ function MatchService.start()
 	Net.on(C2S.CustomLeave, onCustomLeave)
 	Net.on(C2S.CustomStart, onCustomStart)
 	Net.on(C2S.RequestProfile, function(player)
+		if not Net.allow(player) then
+			return
+		end
 		Net.send(S2C.Profile, player, ProfileService.view(player))
+		ProfileService.refresh(player) -- a newer stored copy (or a retried load) follows by itself
 	end)
 	-- The training was finished or skipped: remembered in the profile, so a return from an
 	-- arena (a new client session in the lobby) does not start it again.

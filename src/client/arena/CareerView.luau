@@ -45,7 +45,6 @@ local tab = "career"
 local dirty = true
 local busy = false
 local message: string? = nil -- the last answer of a claim or a replacement
-local profileAt = 0 -- os.clock() when the shown profile arrived (timers count down from it)
 
 local function stepName(profile): string
 	return Lang.t("progress.step." .. tostring(profile.step or "recruit"))
@@ -63,8 +62,9 @@ local function duration(seconds: number): string
 	return Lang.t("time.s", seconds)
 end
 
+-- Seconds since the shown profile arrived (its timers count down from then).
 local function since(): number
-	return os.clock() - profileAt
+	return os.clock() - (MatchStore.profileAt or os.clock())
 end
 
 -- "✦ 100", "🗝 field key", ... of one level reward.
@@ -735,7 +735,6 @@ function CareerView.start()
 	buildDaily(pages.daily)
 
 	MatchStore.profileChanged:connect(function()
-		profileAt = os.clock()
 		dirty = true
 	end)
 	Lang.changed:connect(function()
@@ -761,8 +760,26 @@ function CareerView.isOpen(): boolean
 end
 
 local lastTimer = 0
+local askedAt = -math.huge
+-- A new day (or week) began while the menu was open: the quests, the daily reward and the
+-- boost change on the server, so ask for the profile again (at most every 20 s).
+local function expired(profile): boolean
+	local left = since()
+	local quests = profile.quests or {}
+	local login = profile.login or {}
+	return (quests.untilDay and quests.untilDay - left <= 0)
+		or (login.untilNext and not login.canClaim and login.untilNext - left <= 0)
+		or ((profile.boostLeft or 0) > 0 and profile.boostLeft - left <= 0)
+		or false
+end
+
 -- Called every frame by the menu: the panel lives only while the menu is shown.
 function CareerView.update(menuVisible: boolean)
+	local profile = MatchStore.profile
+	if menuVisible and profile and profile.loaded and os.clock() - askedAt > 20 and expired(profile) then
+		askedAt = os.clock()
+		ClientNet.send(ClientNet.C2S.RequestProfile, {})
+	end
 	if not gui.Enabled then
 		return
 	end

@@ -25,6 +25,9 @@ local store = nil
 local memory: { [string]: any }? = nil -- Studio fallback
 local cache: { [number]: any } = {} -- userId -> Profile.Data (last confirmed write or read)
 local loading: { [number]: boolean } = {}
+local writes: { [number]: number } = {} -- userId -> count of finished writes (a read older than a write is dropped)
+local readAt: { [number]: number } = {} -- userId -> os.clock() of the last refresh read
+local REFRESH_SECONDS = 15
 local changed: (Player) -> () = function(_player: Player) end
 
 local function now(): number
@@ -87,6 +90,16 @@ local function update(userId: number, transform: (Profile.Data) -> any): (boolea
 	return false, nil, nil
 end
 
+-- Every write bumps the counter as it starts and as it ends, so a refresh read that overlaps
+-- one in any way is dropped.
+local rawUpdate = update
+update = function(userId: number, transform: (Profile.Data) -> any): (boolean, any, any)
+	writes[userId] = (writes[userId] or 0) + 1
+	local ok, data, result = rawUpdate(userId, transform)
+	writes[userId] = (writes[userId] or 0) + 1
+	return ok, data, result
+end
+
 function ProfileService.view(player: Player): { [string]: any }
 	local data = cache[player.UserId]
 	if not data then
@@ -108,6 +121,35 @@ local function load(player: Player)
 		cache[player.UserId] = data
 	end
 	changed(player)
+end
+
+-- Reads the stored profile again (no write): the menu asks when the Career panel opens, so a
+-- reward an arena wrote after the player came back to the lobby shows up, and a failed load is
+-- tried again. At most once per REFRESH_SECONDS per player.
+function ProfileService.refresh(player: Player)
+	local userId = player.UserId
+	if loading[userId] or (readAt[userId] and os.clock() - readAt[userId] < REFRESH_SECONDS) then
+		return
+	end
+	readAt[userId] = os.clock()
+	if not cache[userId] then
+		task.spawn(load, player) -- the first load failed: try again (it creates a new record)
+		return
+	end
+	if memory then
+		return -- the cache is the store itself
+	end
+	local before = writes[userId] or 0
+	task.spawn(function()
+		local ok, stored = pcall(function()
+			return store:GetAsync(key(userId))
+		end)
+		-- dropped when a write of this server finished meanwhile (its copy is newer)
+		if ok and stored ~= nil and (writes[userId] or 0) == before and player.Parent == Players then
+			cache[userId] = Profile.migrate(stored, now())
+			changed(player)
+		end
+	end)
 end
 
 -- Applies a finished match to one player's profile (once per matchId). Works without a
@@ -223,6 +265,8 @@ function ProfileService.start(onChanged: (Player) -> ())
 	Players.PlayerRemoving:Connect(function(player)
 		cache[player.UserId] = nil
 		loading[player.UserId] = nil
+		readAt[player.UserId] = nil
+		writes[player.UserId] = nil
 	end)
 end
 
