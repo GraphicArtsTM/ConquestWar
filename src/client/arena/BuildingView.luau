@@ -41,6 +41,7 @@ type Spec = {
 	rot: CFrame?,
 	wedge: boolean?, -- a WedgePart: tall at +Z, sloping down towards -Z
 	roof: boolean?, -- owner's colour muted towards old slate, so roofs do not glare
+	smoke: boolean?, -- chimney top: soft smoke rises from it while the camera is near
 }
 
 local function v(x: number, y: number, z: number): Vector3
@@ -78,12 +79,23 @@ local function team(size: Vector3, pos: Vector3, tint: number, material: Enum.Ma
 	return { size = size, pos = pos, tint = tint, material = material, rot = rot }
 end
 
--- A gable roof of two wedges: ridge along X, eaves at height `y`, centred on depth `z`.
-local function gable(list: { Spec }, width: number, height: number, depth: number, y: number, z: number, tint: number)
+-- A gable roof of two wedges: ridge along X, eaves at height `y`, centred on depth `z`
+-- (and on `x`, 0 if not given).
+local function gable(
+	list: { Spec },
+	width: number,
+	height: number,
+	depth: number,
+	y: number,
+	z: number,
+	tint: number,
+	x: number?
+)
 	local half = depth / 2
+	local cx = x or 0
 	table.insert(list, {
 		size = v(width, height, half),
-		pos = v(0, y + height / 2, z - half / 2),
+		pos = v(cx, y + height / 2, z - half / 2),
 		tint = tint,
 		material = Enum.Material.Slate,
 		wedge = true,
@@ -91,7 +103,7 @@ local function gable(list: { Spec }, width: number, height: number, depth: numbe
 	})
 	table.insert(list, {
 		size = v(width, height, half),
-		pos = v(0, y + height / 2, z + half / 2),
+		pos = v(cx, y + height / 2, z + half / 2),
 		tint = tint,
 		material = Enum.Material.Slate,
 		wedge = true,
@@ -100,8 +112,42 @@ local function gable(list: { Spec }, width: number, height: number, depth: numbe
 	})
 end
 
+-- Courses of darker tiles across both slopes of a gable roof (same arguments as gable).
+local function roofBands(
+	list: { Spec },
+	width: number,
+	height: number,
+	depth: number,
+	y: number,
+	z: number,
+	count: number,
+	x: number?
+)
+	local half = depth / 2
+	local angle = math.atan2(height, half)
+	for _, s in { -1, 1 } do
+		for k = 1, count do
+			local t = k / (count + 1)
+			table.insert(list, {
+				size = v(width + 0.15, 0.24, 0.5),
+				pos = v(x or 0, y + height * t + 0.14, z + s * half * (1 - t)),
+				tint = 0.5,
+				material = Enum.Material.Slate,
+				roof = true,
+				rot = CFrame.Angles(s * angle, 0, 0),
+			})
+		end
+	end
+	-- the ridge beam
+	table.insert(list, box(v(width + 0.4, 0.5, 0.5), v(x or 0, y + height + 0.05, z), DARKWOOD))
+end
+
 -- A standing barrel / post: a cylinder turned upright.
 local UPRIGHT = CFrame.Angles(0, 0, math.rad(90))
+-- A disc (shield, target) facing -Z: a cylinder turned so its axis runs along Z.
+local FACING = CFrame.Angles(0, math.rad(90), 0)
+-- A log lying along Z.
+local ALONG_Z = CFrame.Angles(0, math.rad(90), 0)
 
 local function design(build: ({ Spec }) -> ()): { Spec }
 	local list: { Spec } = {}
@@ -112,227 +158,445 @@ end
 local COBBLE = Enum.Material.Cobblestone
 local PLANKS = Enum.Material.WoodPlanks
 local CLOTH = Enum.Material.Fabric
+local METAL = Enum.Material.Metal
+local GLOW = Enum.Material.Neon
+local CYL = Enum.PartType.Cylinder
+local BALL = Enum.PartType.Ball
+
+local GOLD = Color3.fromRGB(214, 176, 72)
+local CANVAS = Color3.fromRGB(198, 182, 146)
+local SOIL = Color3.fromRGB(96, 72, 50)
+local SPROUT = Color3.fromRGB(104, 150, 66)
+local HORSE = Color3.fromRGB(124, 84, 54)
+
+-- Props, each a few chunky pieces ------------------------------------------------------------
+
+-- A window in a wall facing -Z (at depth z): dark opening, sill and two shutters in the
+-- owner's colour.
+local function window(list: { Spec }, x: number, y: number, z: number, w: number, h: number)
+	table.insert(list, box(v(w, h, 0.2), v(x, y, z), GLASS))
+	table.insert(list, box(v(w + 0.5, 0.22, 0.45), v(x, y - h / 2 - 0.1, z - 0.1), DARKWOOD))
+	for _, s in { -1, 1 } do
+		table.insert(list, team(v(w * 0.5, h, 0.14), v(x + s * w * 0.78, y, z - 0.08), 0.85, PLANKS))
+	end
+end
+
+local function barrel(list: { Spec }, x: number, z: number, y: number?)
+	local base = y or 0
+	table.insert(list, box(v(1.4, 1.15, 1.15), v(x, base + 0.7, z), WOOD, PLANKS, { shape = CYL, rot = UPRIGHT }))
+	table.insert(list, box(v(0.16, 1.22, 1.22), v(x, base + 0.95, z), IRON, METAL, { shape = CYL, rot = UPRIGHT }))
+	table.insert(list, box(v(0.16, 1.22, 1.22), v(x, base + 0.42, z), IRON, METAL, { shape = CYL, rot = UPRIGHT }))
+end
+
+local function crate(list: { Spec }, x: number, y: number, z: number, s: number, turn: number?)
+	local rot = CFrame.Angles(0, turn or 0, 0)
+	table.insert(list, box(v(s, s, s), v(x, y + s / 2, z), WOOD, PLANKS, { rot = rot }))
+	table.insert(list, box(v(s + 0.08, 0.2, s + 0.08), v(x, y + s * 0.85, z), DARKWOOD, nil, { rot = rot }))
+end
+
+local function sack(list: { Spec }, x: number, y: number, z: number)
+	table.insert(list, box(v(1.1, 0.9, 0.9), v(x, y + 0.45, z), CANVAS, CLOTH, { shape = BALL }))
+end
+
+-- A hand cart: plank bed on two wheels with handles towards -Z.
+local function cart(list: { Spec }, x: number, z: number, load: Color3?)
+	table.insert(list, box(v(1.9, 0.35, 2.6), v(x, 1.05, z), WOOD, PLANKS))
+	table.insert(list, box(v(1.9, 0.6, 0.2), v(x, 1.45, z + 1.2), DARKWOOD, PLANKS))
+	for _, s in { -1, 1 } do
+		table.insert(list, box(v(0.3, 1.5, 1.5), v(x + s * 1.1, 0.75, z + 0.3), DARKWOOD, nil, { shape = CYL }))
+		table.insert(
+			list,
+			box(v(0.16, 0.16, 1.4), v(x + s * 0.7, 0.8, z - 1.8), DARKWOOD, nil, {
+				rot = CFrame.Angles(math.rad(-14), 0, 0),
+			})
+		)
+	end
+	if load then
+		table.insert(list, box(v(1.5, 0.7, 2), v(x, 1.55, z), load, CLOTH))
+	end
+end
+
+-- A lamp post with a glowing lantern.
+local function lantern(list: { Spec }, x: number, z: number, h: number)
+	table.insert(list, box(v(0.3, h, 0.3), v(x, h / 2, z), DARKWOOD))
+	table.insert(list, box(v(0.9, 0.2, 0.2), v(x + 0.35, h - 0.2, z), DARKWOOD))
+	table.insert(list, box(v(0.45, 0.6, 0.45), v(x + 0.7, h - 0.65, z), EMBER, GLOW))
+end
+
+-- A tall pole with a flag in the owner's colour.
+local function flagPole(list: { Spec }, x: number, z: number, h: number, y: number?)
+	local base = y or 0
+	table.insert(list, box(v(0.32, h, 0.32), v(x, base + h / 2, z), DARKWOOD))
+	table.insert(list, team(v(0.14, h * 0.28, h * 0.4), v(x, base + h * 0.84, z + h * 0.2), 1.1, CLOTH))
+	table.insert(list, box(v(0.45, 0.45, 0.45), v(x, base + h + 0.2, z), GOLD, METAL, { shape = BALL }))
+end
+
+-- A round shield in the owner's colour with an iron boss, facing -Z (turned by `turn`).
+local function shield(list: { Spec }, x: number, y: number, z: number, turn: number?)
+	local rot = CFrame.Angles(0, turn or 0, 0) * FACING
+	local boss = CFrame.Angles(0, turn or 0, 0):VectorToWorldSpace(v(0, 0, -0.15))
+	table.insert(list, team(v(0.2, 1.5, 1.5), v(x, y, z), 1.0, PLANKS, rot))
+	table.insert(list, box(v(0.4, 0.4, 0.4), v(x, y, z) + boss, IRON, METAL, { shape = BALL }))
+end
+
+-- A straw training dummy.
+local function dummy(list: { Spec }, x: number, z: number)
+	table.insert(list, box(v(0.35, 2.8, 0.35), v(x, 1.4, z), DARKWOOD))
+	table.insert(list, box(v(1, 1.4, 0.7), v(x, 2.2, z), STRAW, CLOTH))
+	table.insert(list, box(v(2.1, 0.35, 0.35), v(x, 2.6, z), STRAW, CLOTH))
+	table.insert(list, box(v(0.8, 0.8, 0.8), v(x, 3.3, z), STRAW, CLOTH, { shape = BALL }))
+end
+
+-- A rack of spears between two posts (front towards -Z).
+local function spearRack(list: { Spec }, x: number, z: number)
+	for _, s in { -1, 1 } do
+		table.insert(list, box(v(0.3, 2.4, 0.3), v(x + s * 1.2, 1.2, z), DARKWOOD))
+	end
+	table.insert(list, box(v(2.8, 0.25, 0.35), v(x, 2.2, z), DARKWOOD))
+	table.insert(list, box(v(2.8, 0.25, 0.35), v(x, 0.6, z), DARKWOOD))
+	for k = 0, 3 do
+		local sx = x - 0.9 + k * 0.6
+		table.insert(list, box(v(0.12, 3.4, 0.12), v(sx, 1.7, z - 0.1), WOOD))
+		table.insert(list, box(v(0.2, 0.5, 0.08), v(sx, 3.6, z - 0.1), BLADE, METAL))
+	end
+end
+
+-- A low fence of two rails along a line from (x0, z0) to (x1, z1).
+local function fence(list: { Spec }, x0: number, z0: number, x1: number, z1: number, posts: number)
+	local dx, dz = x1 - x0, z1 - z0
+	local len = math.sqrt(dx * dx + dz * dz)
+	local rot = CFrame.Angles(0, math.atan2(-dz, dx), 0)
+	for _, y in { 0.55, 1.1 } do
+		table.insert(list, box(v(len, 0.18, 0.18), v((x0 + x1) / 2, y, (z0 + z1) / 2), WOOD, nil, { rot = rot }))
+	end
+	for k = 0, posts - 1 do
+		local t = if posts > 1 then k / (posts - 1) else 0.5
+		table.insert(list, box(v(0.3, 1.5, 0.3), v(x0 + dx * t, 0.75, z0 + dz * t), DARKWOOD))
+	end
+end
+
+-- A chimney stack from `y0` to `y1`, with a cap and a smoking top.
+local function chimney(list: { Spec }, x: number, z: number, y0: number, y1: number, w: number)
+	table.insert(list, box(v(w, y1 - y0, w), v(x, (y0 + y1) / 2, z), SOOT, Enum.Material.Brick))
+	table.insert(list, box(v(w + 0.4, 0.4, w + 0.4), v(x, y1 + 0.2, z), DARKSTONE, COBBLE))
+	table.insert(list, box(v(w * 0.6, 0.12, w * 0.6), v(x, y1 + 0.46, z), SOOT, nil, { smoke = true }))
+end
 
 local DESIGNS: { [string]: { Spec } } = {
-	-- 20 x 20: a stone keep with a timbered hall, two front towers, a gate and banners.
+	-- 20 x 20: a hall on a stone plinth, stone below and timber frame above, two front towers
+	-- with banners, steps up to the gate, a weathervane and a flag on the ridge, a yard of
+	-- barrels, crates, sacks, hay and lamp posts.
 	TownHall = design(function(d)
-		table.insert(d, box(v(19, 1.2, 19), v(0, 0.6, 0), STONE, COBBLE))
-		table.insert(d, box(v(15, 6, 12), v(0, 4.2, 1.5), STONE, COBBLE))
-		table.insert(d, box(v(14, 5, 11), v(0, 9.7, 1.5), PLASTER, Enum.Material.Plaster))
-		table.insert(d, box(v(14.4, 0.5, 11.4), v(0, 7.3, 1.5), DARKWOOD, PLANKS))
-		table.insert(d, box(v(14.4, 0.5, 11.4), v(0, 12.2, 1.5), DARKWOOD, PLANKS))
-		for _, x in { -7, -2.4, 2.4, 7 } do
-			table.insert(d, box(v(0.6, 5, 0.6), v(x, 9.7, -4.05), DARKWOOD))
+		table.insert(d, box(v(17, 1.4, 14), v(0, 0.7, 1.5), DARKSTONE, COBBLE))
+		for k = 0, 2 do
+			local depth = 3 - k
+			table.insert(
+				d,
+				box(v(6.4 - k * 0.5, 0.47 * (k + 1), depth), v(0, 0.235 * (k + 1), -5.5 - depth / 2), STONE, COBBLE)
+			)
 		end
-		gable(d, 15.6, 3.8, 12.6, 12.45, 1.5, 0.8)
-		table.insert(d, box(v(15.8, 0.5, 0.5), v(0, 16.3, 1.5), DARKWOOD))
-		-- front towers with crenels and pointed caps
-		for _, x in { -7.8, 7.8 } do
-			table.insert(d, box(v(4.4, 14, 4.4), v(x, 8.2, -5.8), DARKSTONE, COBBLE))
-			table.insert(d, team(v(5.2, 1, 5.2), v(x, 15.7, -5.8), 0.9))
-			d[#d + 1] = {
-				size = v(5.2, 3, 2.6),
-				pos = v(x, 17.7, -7.1),
-				tint = 0.75,
-				material = Enum.Material.Slate,
-				wedge = true,
-				roof = true,
-			}
-			d[#d + 1] = {
-				size = v(5.2, 3, 2.6),
-				pos = v(x, 17.7, -4.5),
-				tint = 0.75,
-				material = Enum.Material.Slate,
-				wedge = true,
-				roof = true,
-				rot = CFrame.Angles(0, math.pi, 0),
-			}
-			table.insert(d, box(v(1, 1.6, 0.2), v(x, 11, -8.05), GLASS))
+		-- stone ground floor, jettied timber upper floor
+		table.insert(d, box(v(15, 5.2, 12), v(0, 4, 1.5), STONE, COBBLE))
+		table.insert(d, box(v(15.6, 0.6, 12.6), v(0, 6.9, 1.5), DARKWOOD, PLANKS))
+		table.insert(d, box(v(15.2, 4.6, 12.2), v(0, 9.5, 1.5), PLASTER, Enum.Material.Plaster))
+		table.insert(d, box(v(15.6, 0.5, 12.6), v(0, 12.05, 1.5), DARKWOOD, PLANKS))
+		for _, x in { -3.7, 0, 3.7 } do
+			table.insert(d, box(v(0.55, 4.6, 0.3), v(x, 9.5, -4.65), DARKWOOD))
 		end
-		-- gate, steps, torches, windows, banners
-		table.insert(d, box(v(4.8, 5.6, 0.4), v(0, 4, -4.4), DARKSTONE, COBBLE))
-		table.insert(d, box(v(3.6, 4.6, 0.3), v(0, 3.5, -4.7), DARKWOOD, PLANKS))
-		table.insert(d, box(v(6, 0.6, 1.8), v(0, 1.5, -5.6), STONE, COBBLE))
-		for _, x in { -2.8, 2.8 } do
-			table.insert(d, box(v(0.4, 0.7, 0.4), v(x, 5, -4.85), EMBER, Enum.Material.Neon))
-		end
-		for _, x in { -4.6, 0, 4.6 } do
-			table.insert(d, box(v(1.4, 1.8, 0.2), v(x, 10, -4.05), GLASS))
-		end
-		for _, x in { -4.2, 4.2 } do
-			table.insert(d, team(v(1.8, 3.6, 0.15), v(x, 4.6, -4.75), 1.05, CLOTH))
-		end
-		-- flag on the roof
-		table.insert(d, box(v(0.35, 8, 0.35), v(0, 20, 1.5), DARKWOOD))
-		table.insert(d, team(v(0.15, 2.4, 3.6), v(0, 22.6, 3.3), 1.1, CLOTH))
-	end),
-
-	-- 8 x 8: a timber-framed cottage with a chimney.
-	House = design(function(d)
-		-- tall walls under a low roof, so the house reads as a house from the camera above
-		table.insert(d, box(v(6.2, 0.7, 5.4), v(0, 0.35, 0.3), STONE, COBBLE))
-		table.insert(d, box(v(5.8, 3.7, 5), v(0, 2.55, 0.3), PLASTER, Enum.Material.Plaster))
-		table.insert(d, box(v(6, 0.3, 5.2), v(0, 4.4, 0.3), DARKWOOD, PLANKS))
-		for _, x in { -2.9, 2.9 } do
-			for _, z in { -2.2, 2.8 } do
-				table.insert(d, box(v(0.35, 3.7, 0.35), v(x, 2.55, z), DARKWOOD))
+		for _, x in { -7.75, 7.75 } do
+			for _, z in { -1.5, 1.5, 4.5 } do
+				table.insert(d, box(v(0.3, 4.6, 0.55), v(x, 9.5, z), DARKWOOD))
 			end
 		end
-		for _, x in { -2.1, 2.3 } do
-			table.insert(
-				d,
-				box(v(0.25, 2.6, 0.15), v(x, 3, -2.32), DARKWOOD, nil, {
-					rot = CFrame.Angles(0, 0, math.rad(if x < 0 then 35 else -35)),
-				})
-			)
+		window(d, -1.85, 9.6, -4.72, 1.4, 2)
+		window(d, 1.85, 9.6, -4.72, 1.4, 2)
+		for _, x in { -4.1, 4.1 } do
+			table.insert(d, box(v(1, 1.8, 0.2), v(x, 4.6, -4.55), GLASS))
 		end
-		gable(d, 6.6, 2.2, 5.8, 4.55, 0.3, 0.85)
-		table.insert(d, box(v(6.8, 0.3, 0.3), v(0, 6.8, 0.3), DARKWOOD))
-		table.insert(d, box(v(0.9, 3.2, 0.9), v(1.9, 6, 1.5), SOOT, Enum.Material.Brick))
-		table.insert(d, box(v(1.3, 2.6, 0.2), v(-0.7, 2, -2.3), DARKWOOD, PLANKS))
-		table.insert(d, box(v(1, 1, 0.2), v(1.3, 2.6, -2.3), GLASS))
-		table.insert(d, box(v(1.4, 0.25, 0.35), v(1.3, 2, -2.45), DARKWOOD))
-		table.insert(d, box(v(0.2, 1, 1), v(-2.95, 2.6, 0.3), GLASS))
-		table.insert(d, box(v(0.2, 1, 1), v(2.95, 2.6, 0.3), GLASS))
-		table.insert(d, box(v(1.6, 0.8, 0.8), v(-2.4, 0.4, -3.3), WOOD, PLANKS, { shape = Enum.PartType.Cylinder }))
+		-- roof with courses of tiles, a ridge beam, chimney, weathervane and the big flag
+		gable(d, 16.4, 5, 13.4, 12.3, 1.5, 0.85)
+		roofBands(d, 16.4, 5, 13.4, 12.3, 1.5, 2)
+		chimney(d, 4.6, 5.2, 14, 18.6, 1.6)
+		table.insert(d, box(v(0.22, 2.6, 0.22), v(-4.5, 18.6, 1.5), IRON, METAL))
+		table.insert(d, box(v(0.16, 0.16, 2.4), v(-4.5, 19.5, 1.5), IRON, METAL))
+		table.insert(d, box(v(0.1, 0.8, 0.8), v(-4.5, 19.5, 2.5), IRON, METAL))
+		table.insert(d, box(v(0.4, 0.4, 0.4), v(-4.5, 20, 1.5), GOLD, METAL, { shape = BALL }))
+		flagPole(d, 0, 1.5, 8, 17)
+		-- front towers: stone shafts, a band and battlement in the owner's colour, pointed caps
+		for _, x in { -7.4, 7.4 } do
+			table.insert(d, box(v(5.2, 1.6, 5.2), v(x, 0.8, -5.5), DARKSTONE, COBBLE))
+			table.insert(d, box(v(4.6, 14, 4.6), v(x, 8.6, -5.5), STONE, COBBLE))
+			table.insert(d, box(v(5, 0.5, 5), v(x, 10.2, -5.5), DARKSTONE, COBBLE))
+			table.insert(d, team(v(5.6, 1, 5.6), v(x, 16, -5.5), 0.9, Enum.Material.Slate))
+			gable(d, 5.8, 4.4, 5.8, 16.5, -5.5, 0.75, x)
+			table.insert(d, box(v(0.25, 2.4, 0.25), v(x, 22, -5.5), DARKWOOD))
+			table.insert(d, team(v(0.12, 1, 1.6), v(x, 22.6, -4.7), 1.1, CLOTH))
+			table.insert(d, box(v(0.2, 1.8, 0.5), v(x + (if x < 0 then -2.35 else 2.35), 8, -5.5), GLASS))
+			table.insert(d, box(v(0.2, 1.8, 0.5), v(x + (if x < 0 then -2.35 else 2.35), 13, -5.5), GLASS))
+			-- a long banner down the tower's front, hung from a gilded bar
+			table.insert(d, team(v(2.2, 5.6, 0.15), v(x, 9.2, -7.88), 1.05, CLOTH))
+			table.insert(d, box(v(2.7, 0.3, 0.3), v(x, 12.1, -7.9), GOLD, METAL))
+			table.insert(d, team(v(1.1, 1.1, 0.15), v(x, 6, -7.88), 1.05, CLOTH, CFrame.Angles(0, 0, math.rad(45))))
+		end
+		-- gate in a stone frame, iron bands, torches
+		table.insert(d, box(v(0.8, 4.8, 0.7), v(-2.1, 3.8, -4.75), DARKSTONE, COBBLE))
+		table.insert(d, box(v(0.8, 4.8, 0.7), v(2.1, 3.8, -4.75), DARKSTONE, COBBLE))
+		table.insert(d, box(v(5, 0.9, 0.75), v(0, 6.25, -4.75), DARKSTONE, COBBLE))
+		table.insert(d, box(v(3.4, 4.4, 0.3), v(0, 3.6, -4.65), DARKWOOD, PLANKS))
+		for _, y in { 2.6, 4.6 } do
+			table.insert(d, box(v(3.4, 0.22, 0.1), v(0, y, -4.85), IRON, METAL))
+		end
+		for _, x in { -3.1, 3.1 } do
+			table.insert(d, box(v(0.25, 0.8, 0.5), v(x, 4.6, -4.75), IRON, METAL))
+			table.insert(d, box(v(0.45, 0.7, 0.45), v(x, 5.25, -4.95), EMBER, GLOW))
+		end
+		-- the yard: barrels, crates, a lamp post, sacks and a cart
+		barrel(d, -6.2, -9.1)
+		barrel(d, -7.5, -9.2)
+		barrel(d, -9.3, -1.6)
+		crate(d, 9.2, 0, -1.6, 1.4, 0.2)
+		crate(d, 9.25, 0, 0, 1.2, -0.3)
+		crate(d, 9.2, 1.4, -1.5, 1, 0.6)
+		sack(d, 9.2, 0, 2)
+		sack(d, 9.1, 0, 3.1)
+		sack(d, 9.2, 0.8, 2.5)
+		lantern(d, -3.9, -9.2, 3.6)
+		lantern(d, 3.4, -9.2, 3.6)
+		table.insert(d, box(v(1.4, 1, 1.8), v(-9.2, 0.5, 2.4), STRAW, CLOTH))
+		table.insert(d, box(v(1.4, 1, 1.8), v(-9.2, 0.5, 4.4), STRAW, CLOTH))
+		table.insert(d, box(v(1.4, 1, 1.8), v(-9.2, 1.5, 3.4), STRAW, CLOTH))
 	end),
 
-	-- 12 x 12: a plank warehouse with an open front shed full of crates, barrels and sacks.
+	-- 8 x 8: a timber-framed cottage with a smoking chimney, a fenced vegetable bed in front
+	-- and a stack of firewood at the side.
+	House = design(function(d)
+		local hx, hz = -0.5, 1
+		table.insert(d, box(v(5.6, 0.7, 4.8), v(hx, 0.35, hz), STONE, COBBLE))
+		table.insert(d, box(v(5.2, 3.4, 4.4), v(hx, 2.4, hz), PLASTER, Enum.Material.Plaster))
+		table.insert(d, box(v(5.5, 0.3, 4.7), v(hx, 4.25, hz), DARKWOOD, PLANKS))
+		for _, sx in { -1, 1 } do
+			for _, sz in { -1, 1 } do
+				table.insert(d, box(v(0.4, 3.4, 0.4), v(hx + sx * 2.6, 2.4, hz + sz * 2.2), DARKWOOD))
+			end
+		end
+		gable(d, 6.4, 2.9, 5.8, 4.4, hz, 0.85, hx)
+		roofBands(d, 6.4, 2.9, 5.8, 4.4, hz, 1, hx)
+		chimney(d, hx + 1.6, hz + 1.3, 3.9, 7.6, 0.9)
+		table.insert(d, box(v(1.2, 2.3, 0.2), v(hx - 1.2, 1.85, hz - 2.25), DARKWOOD, PLANKS))
+		table.insert(d, box(v(1.7, 0.25, 0.8), v(hx - 1.2, 0.12, hz - 2.8), STONE, COBBLE))
+		window(d, hx + 1.2, 2.6, hz - 2.25, 0.9, 1)
+		table.insert(d, box(v(0.2, 1, 1), v(hx - 2.65, 2.6, hz + 0.3), GLASS))
+		-- vegetable bed behind a little fence
+		table.insert(d, box(v(3.4, 0.3, 1.7), v(1.9, 0.15, -2.9), SOIL, Enum.Material.Ground))
+		for k = 0, 2 do
+			table.insert(d, box(v(3, 0.45, 0.3), v(1.9, 0.45, -3.4 + k * 0.5), SPROUT, Enum.Material.Grass))
+		end
+		fence(d, 0, -3.9, 3.8, -3.9, 3)
+		fence(d, 3.8, -3.9, 3.8, -1.9, 2)
+		-- firewood stack and a rain barrel
+		for k, c in { { 2.85, 0.32 }, { 3.5, 0.32 }, { 3.17, 0.88 } } do
+			table.insert(
+				d,
+				box(v(2.6, 0.62, 0.62), v(c[1], c[2], 1.4 + k * 0.05), WOOD, nil, { shape = CYL, rot = ALONG_Z })
+			)
+		end
+		barrel(d, -3.5, -1.8)
+	end),
+
+	-- 12 x 12: a plank warehouse on a raised floor, double doors under an awning, a yard of
+	-- crates, barrels, sacks and a hand cart.
 	Storehouse = design(function(d)
-		table.insert(d, box(v(10.5, 0.6, 9.5), v(0, 0.3, 0.8), DARKWOOD, PLANKS))
-		table.insert(d, box(v(9.6, 3.8, 6), v(0, 2.5, 2.4), WOOD, PLANKS))
-		for _, x in { -4.6, 4.6 } do
-			table.insert(d, box(v(0.5, 3.8, 0.5), v(x, 2.5, -3), DARKWOOD))
+		table.insert(d, box(v(10.6, 0.8, 7.4), v(0, 0.4, 2.2), DARKWOOD, PLANKS))
+		table.insert(d, box(v(9.8, 4.2, 6.6), v(0, 2.9, 2.4), WOOD, PLANKS))
+		for _, x in { -4.9, 4.9 } do
+			for _, z in { -0.9, 5.7 } do
+				table.insert(d, box(v(0.6, 4.4, 0.6), v(x, 3, z), DARKWOOD))
+			end
 		end
-		table.insert(d, box(v(10, 0.4, 0.5), v(0, 4.2, -3), DARKWOOD))
-		gable(d, 10.6, 2.6, 9.4, 4.4, 1.2, 0.8)
-		table.insert(d, box(v(2.6, 3, 0.2), v(0, 2.1, -0.65), DARKWOOD, PLANKS))
-		for _, c in { { -3.2, 1.4, -1.6 }, { -1.5, 1.4, -2 }, { -2.4, 3, -1.8 } } do
-			table.insert(d, box(v(1.6, 1.6, 1.6), v(c[1], c[2], c[3]), WOOD, PLANKS))
-		end
-		for _, c in { { 2.4, -1.8 }, { 3.7, -1 } } do
+		table.insert(d, box(v(10.2, 0.45, 7), v(0, 5.1, 2.4), DARKWOOD, PLANKS))
+		gable(d, 11, 3.6, 8.2, 5.2, 2.4, 0.8)
+		roofBands(d, 11, 3.6, 8.2, 5.2, 2.4, 1)
+		-- double doors with cross braces, an awning in the owner's colour, a sign board
+		table.insert(d, box(v(3.2, 3.4, 0.25), v(0, 2.5, -0.95), DARKWOOD, PLANKS))
+		for _, s in { -1, 1 } do
 			table.insert(
 				d,
-				box(v(1.5, 1.3, 1.3), v(c[1], 1.35, c[2]), Color3.fromRGB(150, 110, 72), PLANKS, {
-					shape = Enum.PartType.Cylinder,
-					rot = UPRIGHT,
+				box(v(0.22, 2.9, 0.12), v(s * 0.8, 2.5, -1.1), WOOD, nil, {
+					rot = CFrame.Angles(0, 0, math.rad(s * 32)),
 				})
 			)
 		end
-		table.insert(d, box(v(1.1, 1.1, 1.1), v(1.1, 1.15, -2.6), STRAW, CLOTH, { shape = Enum.PartType.Ball }))
-		table.insert(d, team(v(1.6, 2.2, 0.15), v(3.4, 3, -3.3), 1.05, CLOTH))
+		table.insert(d, team(v(4.2, 0.25, 1.6), v(0, 4.6, -1.6), 0.95, CLOTH, CFrame.Angles(math.rad(-18), 0, 0)))
+		window(d, -3.3, 3, -0.95, 1, 1.1)
+		window(d, 3.3, 3, -0.95, 1, 1.1)
+		-- the yard
+		crate(d, -3.7, 0, -2.8, 1.6, 0.1)
+		crate(d, -3.6, 0, -4.6, 1.4, -0.25)
+		crate(d, -3.6, 1.6, -2.9, 1.2, 0.5)
+		barrel(d, 2.8, -2.4)
+		barrel(d, 4.1, -2.9)
+		barrel(d, 3.4, -2.6, 1.4)
+		sack(d, -1.6, 0, -2.6)
+		sack(d, -1.4, 0, -3.6)
+		cart(d, 0.4, -3.4, CANVAS)
+		table.insert(d, team(v(1.4, 1.9, 0.15), v(4.95, 3.2, -1.25), 1.05, CLOTH))
 	end),
 
-	-- 16 x 16: a long brick hall with a fenced training yard and straw dummies.
+	-- 16 x 16: a brick barracks hall under a steep tiled roof, shields on the wall, a fenced
+	-- training yard with dummies, an archery butt and a rack of spears.
 	Barracks = design(function(d)
-		table.insert(d, box(v(15, 0.6, 9.8), v(0, 0.3, 2.6), STONE, COBBLE))
-		table.insert(d, box(v(14, 4.6, 9), v(0, 2.9, 2.6), BRICK, Enum.Material.Brick))
-		table.insert(d, box(v(14.4, 0.4, 9.4), v(0, 5.2, 2.6), DARKWOOD, PLANKS))
-		gable(d, 15, 3, 10, 5.4, 2.6, 0.75)
-		table.insert(d, box(v(15.2, 0.4, 0.4), v(0, 8.5, 2.6), DARKWOOD))
-		table.insert(d, box(v(2.4, 3.4, 0.3), v(0, 2.3, -2), DARKWOOD, PLANKS))
-		for _, x in { -4.4, 4.4 } do
-			table.insert(d, box(v(1.2, 1.2, 0.2), v(x, 3.4, -1.95), GLASS))
+		table.insert(d, box(v(14.6, 0.8, 8.6), v(0, 0.4, 3.4), STONE, COBBLE))
+		table.insert(d, box(v(14, 4.4, 8), v(0, 3, 3.4), BRICK, Enum.Material.Brick))
+		table.insert(d, box(v(14.4, 0.5, 8.4), v(0, 5.35, 3.4), DARKWOOD, PLANKS))
+		for _, x in { -7, 7 } do
+			for _, z in { -0.6, 7.4 } do
+				table.insert(d, box(v(0.7, 4.4, 0.7), v(x, 3, z), DARKWOOD))
+			end
 		end
-		-- yard fence
-		table.insert(d, box(v(14.6, 0.3, 0.3), v(0, 1.2, -7.4), WOOD))
-		for _, x in { -7.2, -3.6, 3.6, 7.2 } do
-			table.insert(d, box(v(0.4, 1.8, 0.4), v(x, 0.9, -7.4), DARKWOOD))
+		gable(d, 15.4, 4.6, 9.6, 5.6, 3.4, 0.8)
+		roofBands(d, 15.4, 4.6, 9.6, 5.6, 3.4, 2)
+		chimney(d, 5, 6, 6, 10.6, 1.3)
+		-- door, windows, shields of the garrison
+		table.insert(d, box(v(2.6, 3.6, 0.3), v(0, 2.6, -0.65), DARKWOOD, PLANKS))
+		table.insert(d, box(v(3.4, 0.55, 0.45), v(0, 4.6, -0.7), DARKSTONE, COBBLE))
+		window(d, -4.6, 3.3, -0.65, 1.2, 1.4)
+		window(d, 4.6, 3.3, -0.65, 1.2, 1.4)
+		for _, x in { -2.4, 2.4 } do
+			shield(d, x, 3.4, -0.75)
 		end
-		-- training dummies
-		for _, x in { -4.2, 4.2 } do
-			table.insert(d, box(v(0.4, 2.6, 0.4), v(x, 1.3, -4.8), DARKWOOD))
-			table.insert(d, box(v(1.9, 0.35, 0.35), v(x, 2.2, -4.8), STRAW, CLOTH))
-			table.insert(d, box(v(0.9, 1.3, 0.6), v(x, 2.3, -4.8), STRAW, CLOTH))
-			table.insert(d, box(v(0.75, 0.75, 0.75), v(x, 3.3, -4.8), STRAW, CLOTH, { shape = Enum.PartType.Ball }))
-		end
+		-- the training yard
+		fence(d, -7.4, -7.4, -1.8, -7.4, 3)
+		fence(d, 1.8, -7.4, 7.4, -7.4, 3)
+		fence(d, -7.4, -7.4, -7.4, -1.6, 3)
+		fence(d, 7.4, -7.4, 7.4, -1.6, 3)
+		dummy(d, -5, -4.6)
+		dummy(d, -2.7, -3.4)
+		spearRack(d, 4.3, -2.4)
+		shield(d, 6.2, 0.9, -3.4, math.rad(-30))
+		shield(d, 6.4, 0.9, -4.6, math.rad(-60))
+		-- archery butt
+		table.insert(d, box(v(0.4, 2.4, 2.4), v(4, 1.8, -5.6), STRAW, CLOTH, { shape = CYL, rot = FACING }))
+		table.insert(d, team(v(0.42, 1.1, 1.1), v(4, 1.8, -5.65), 1.0, CLOTH, FACING))
+		table.insert(
+			d,
+			box(v(0.3, 2.2, 0.3), v(4, 0.9, -5), DARKWOOD, nil, { rot = CFrame.Angles(math.rad(20), 0, 0) })
+		)
 		-- banners at the door
-		for _, x in { -7.3, 7.3 } do
-			table.insert(d, box(v(0.3, 6.6, 0.3), v(x, 3.3, -2.4), DARKWOOD))
-			table.insert(d, team(v(0.15, 2.4, 1.8), v(x, 5.3, -1.45), 1.1, CLOTH))
-		end
-		-- a rack of spears
-		table.insert(d, box(v(2.4, 0.25, 0.3), v(2.5, 2.4, -2.35), DARKWOOD))
-		for k = 0, 3 do
-			table.insert(d, box(v(0.12, 3.2, 0.12), v(1.6 + k * 0.6, 1.6, -2.4), DARKWOOD))
-		end
+		flagPole(d, -7.4, -1.2, 7)
+		flagPole(d, 7.4, -1.2, 7)
 	end),
 
-	-- 16 x 16: an open-front stable with stalls, a paddock, hay and a water trough.
+	-- 16 x 16: an open-front stable with stalls, a paddock with a horse, hay and a trough.
 	Stable = design(function(d)
 		table.insert(d, box(v(14, 4, 6.6), v(0, 2, 4), WOOD, PLANKS))
 		for _, x in { -6.8, -2.3, 2.3, 6.8 } do
-			table.insert(d, box(v(0.5, 4, 0.5), v(x, 2, -0.9), DARKWOOD))
+			table.insert(d, box(v(0.6, 4, 0.6), v(x, 2, -0.9), DARKWOOD))
 		end
 		for _, x in { -4.5, 0, 4.5 } do
 			table.insert(d, box(v(0.3, 2, 3.6), v(x, 1, 1.2), DARKWOOD, PLANKS))
 		end
-		table.insert(d, box(v(14.2, 0.4, 0.4), v(0, 4, -0.9), DARKWOOD))
-		gable(d, 15, 2.8, 9.4, 4.2, 2.6, 0.8)
+		table.insert(d, box(v(14.4, 0.5, 0.5), v(0, 4.1, -0.9), DARKWOOD))
+		gable(d, 15, 3.8, 9.4, 4.2, 2.6, 0.8)
+		roofBands(d, 15, 3.8, 9.4, 4.2, 2.6, 1)
+		table.insert(d, box(v(2.4, 1.6, 0.2), v(0, 1, 7.35), STRAW, CLOTH))
 		-- paddock
-		for _, y in { 0.9, 1.7 } do
-			table.insert(d, box(v(14.4, 0.25, 0.25), v(0, y, -7.2), WOOD))
-			for _, x in { -7.1, 7.1 } do
-				table.insert(d, box(v(0.25, 0.25, 6), v(x, y, -4.2), WOOD))
+		fence(d, -7.2, -7.2, 7.2, -7.2, 5)
+		fence(d, -7.2, -7.2, -7.2, -1.4, 3)
+		fence(d, 7.2, -7.2, 7.2, -1.4, 3)
+		-- a horse in the paddock, with a saddle cloth in the owner's colour
+		local hx, hz = 2.2, -4.4
+		table.insert(d, box(v(2.8, 1.3, 1.1), v(hx, 2.15, hz), HORSE))
+		for _, lx in { -1.05, 1.05 } do
+			for _, lz in { -0.35, 0.35 } do
+				table.insert(d, box(v(0.32, 1.5, 0.32), v(hx + lx, 0.75, hz + lz), HORSE))
 			end
 		end
-		for _, x in { -7.1, -3.5, 3.5, 7.1 } do
-			table.insert(d, box(v(0.4, 2.2, 0.4), v(x, 1.1, -7.2), DARKWOOD))
-		end
+		table.insert(
+			d,
+			box(v(0.7, 1.4, 0.7), v(hx + 1.55, 3, hz), HORSE, nil, { rot = CFrame.Angles(0, 0, math.rad(-30)) })
+		)
+		table.insert(d, box(v(1.1, 0.55, 0.55), v(hx + 2.15, 3.55, hz), HORSE))
+		table.insert(
+			d,
+			box(v(0.25, 1.2, 0.25), v(hx - 1.5, 2, hz), DARKWOOD, nil, { rot = CFrame.Angles(0, 0, math.rad(20)) })
+		)
+		table.insert(d, team(v(1.3, 0.2, 1.25), v(hx, 2.86, hz), 1.05, CLOTH))
 		-- hay and water
 		table.insert(d, box(v(1.8, 1.1, 1.1), v(-4.6, 0.55, -3.4), STRAW, CLOTH))
 		table.insert(d, box(v(1.8, 1.1, 1.1), v(-4.3, 1.65, -3.3), STRAW, CLOTH))
 		table.insert(d, box(v(1.8, 1.1, 1.1), v(-2.6, 0.55, -3.6), STRAW, CLOTH))
-		table.insert(d, box(v(3, 0.8, 1), v(2.4, 0.4, -3.8), DARKWOOD, PLANKS))
-		table.insert(d, box(v(2.6, 0.1, 0.7), v(2.4, 0.82, -3.8), WATER, Enum.Material.Glass))
+		table.insert(d, box(v(3, 0.8, 1), v(-2.6, 0.4, -6), DARKWOOD, PLANKS))
+		table.insert(d, box(v(2.6, 0.1, 0.7), v(-2.6, 0.82, -6), WATER, Enum.Material.Glass))
 		table.insert(d, team(v(1.6, 2, 0.15), v(0, 3, 0.65), 1.05, CLOTH))
+		flagPole(d, -7.2, -1, 6.5)
 	end),
 
-	-- 12 x 12: a stone smithy with a tall chimney, an open workshop, anvil and glowing hearth.
+	-- 12 x 12: a stone smithy with a smoking chimney, an open workshop under a lean-to roof,
+	-- anvil, glowing hearth, quench barrel, grindstone, ore and a rack of blades.
 	Forge = design(function(d)
-		table.insert(d, box(v(10, 4, 7.6), v(0, 2, 2), DARKSTONE, COBBLE))
-		gable(d, 10.6, 2.2, 8.4, 4, 2, 0.7)
-		table.insert(d, box(v(2.4, 8, 2.4), v(3.3, 6, 3.2), SOOT, Enum.Material.Brick))
-		table.insert(d, box(v(3, 0.5, 3), v(3.3, 10.25, 3.2), DARKSTONE, COBBLE))
-		table.insert(d, box(v(1.6, 0.2, 1.6), v(3.3, 10.55, 3.2), EMBER, Enum.Material.Neon))
-		-- workshop lean-to
+		table.insert(d, box(v(10.4, 0.6, 8), v(0, 0.3, 2), DARKSTONE, COBBLE))
+		table.insert(d, box(v(10, 4, 7.6), v(0, 2.6, 2), STONE, COBBLE))
+		table.insert(d, box(v(10.3, 0.4, 7.9), v(0, 4.8, 2), DARKWOOD, PLANKS))
+		gable(d, 10.8, 3.4, 8.6, 5, 2, 0.75)
+		roofBands(d, 10.8, 3.4, 8.6, 5, 2, 1)
+		chimney(d, 3.3, 3.4, 4, 11, 2.2)
+		window(d, -3, 3, -1.85, 1.1, 1.2)
+		-- workshop lean-to on four posts
 		for _, x in { -4.6, 4.6 } do
-			table.insert(d, box(v(0.4, 3.4, 0.4), v(x, 1.7, -5.2), DARKWOOD))
+			table.insert(d, box(v(0.5, 3.6, 0.5), v(x, 1.8, -5.2), DARKWOOD))
 		end
-		table.insert(d, team(v(10, 0.35, 3.8), v(0, 3.6, -3.6), 0.6, PLANKS, CFrame.Angles(math.rad(-10), 0, 0)))
-		-- anvil, hearth, quench barrel, a rack of blades
+		table.insert(d, box(v(10, 0.4, 0.4), v(0, 3.6, -5.2), DARKWOOD))
+		table.insert(d, {
+			size = v(10.4, 0.4, 4.2),
+			pos = v(0, 4.05, -3.5),
+			tint = 0.8,
+			material = Enum.Material.Slate,
+			roof = true,
+			rot = CFrame.Angles(math.rad(-14), 0, 0),
+		})
+		-- anvil, hearth, quench barrel, grindstone, ore, a rack of blades
 		table.insert(d, box(v(0.8, 1, 0.8), v(-1.6, 0.5, -3.8), DARKSTONE))
-		table.insert(d, box(v(1.8, 0.45, 0.8), v(-1.6, 1.2, -3.8), IRON, Enum.Material.Metal))
-		table.insert(d, box(v(2.2, 1.4, 1.6), v(2, 0.7, -3.4), SOOT, Enum.Material.Brick))
-		table.insert(d, box(v(1.6, 0.3, 1.1), v(2, 1.45, -3.4), EMBER, Enum.Material.Neon))
+		table.insert(d, box(v(1.8, 0.45, 0.8), v(-1.6, 1.2, -3.8), IRON, METAL))
+		table.insert(d, box(v(2.2, 1.4, 1.6), v(2, 0.7, -3.2), SOOT, Enum.Material.Brick))
+		table.insert(d, box(v(1.6, 0.3, 1.1), v(2, 1.45, -3.2), EMBER, GLOW))
+		barrel(d, -3.7, -4.4)
 		table.insert(
 			d,
-			box(v(1.3, 1.2, 1.2), v(-3.7, 0.65, -4.4), DARKWOOD, PLANKS, {
-				shape = Enum.PartType.Cylinder,
-				rot = UPRIGHT,
-			})
+			box(v(0.06, 1.05, 1.05), v(-3.7, 1.42, -4.4), WATER, Enum.Material.Glass, { shape = CYL, rot = UPRIGHT })
 		)
-		table.insert(
-			d,
-			box(v(0.06, 1.05, 1.05), v(-3.7, 1.28, -4.4), WATER, Enum.Material.Glass, {
-				shape = Enum.PartType.Cylinder,
-				rot = UPRIGHT,
-			})
-		)
+		table.insert(d, box(v(0.4, 1.4, 1.4), v(3.9, 0.95, -5.6), STONE, Enum.Material.Slate, { shape = CYL }))
+		table.insert(d, box(v(1.2, 0.9, 0.3), v(3.9, 0.45, -5.6), DARKWOOD))
+		for k = 0, 3 do
+			local a = k * 1.7
+			table.insert(
+				d,
+				box(
+					v(0.9, 0.7, 0.9),
+					v(-4.2 + math.cos(a) * 0.6, 0.35, -2.7 + math.sin(a) * 0.5),
+					IRON,
+					Enum.Material.Slate,
+					{
+						rot = CFrame.Angles(a, a * 0.6, 0),
+					}
+				)
+			)
+		end
 		for k = 0, 2 do
-			table.insert(d, box(v(0.12, 1.6, 0.35), v(-2.6 + k * 0.5, 2.2, -1.95), BLADE, Enum.Material.Metal))
+			table.insert(d, box(v(0.12, 1.6, 0.35), v(-0.4 + k * 0.5, 2.2, -1.95), BLADE, METAL))
 		end
 	end),
 
-	-- 8 x 8: a round-cornered stone tower with merlons, arrow slits and a pointed roof.
+	-- 8 x 8: a stone tower on a flared base with a wooden door, arrow slits, a battlement in
+	-- the owner's colour, a pointed roof and a pennant.
 	Tower = design(function(d)
-		table.insert(d, box(v(7, 2, 7), v(0, 1, 0), DARKSTONE, COBBLE))
+		table.insert(d, box(v(7.2, 2, 7.2), v(0, 1, 0), DARKSTONE, COBBLE))
 		table.insert(d, box(v(6, 10.5, 6), v(0, 7.25, 0), STONE, COBBLE))
+		table.insert(d, box(v(6.4, 0.5, 6.4), v(0, 6, 0), DARKSTONE, COBBLE))
 		table.insert(d, box(v(7.6, 1, 7.6), v(0, 12.9, 0), DARKSTONE, COBBLE))
 		for _, x in { -3.15, 0, 3.15 } do
 			for _, z in { -3.15, 0, 3.15 } do
 				if x ~= 0 or z ~= 0 then
-					table.insert(d, box(v(1.3, 1.4, 1.3), v(x, 14.1, z), STONE, COBBLE))
+					table.insert(d, team(v(1.4, 1.4, 1.4), v(x, 14.1, z), 0.85, COBBLE))
 				end
 			end
 		end
@@ -341,13 +605,29 @@ local DESIGNS: { [string]: { Spec } } = {
 				table.insert(d, box(v(0.4, 2.2, 0.4), v(x, 14.5, z), DARKWOOD))
 			end
 		end
-		gable(d, 6, 3.2, 6, 15.6, 0, 0.85)
-		table.insert(d, box(v(0.5, 1.6, 0.2), v(0, 5.5, -3.05), GLASS))
+		gable(d, 6.2, 3.6, 6.2, 15.6, 0, 0.85)
+		table.insert(d, box(v(1.6, 2.6, 0.25), v(0, 3.3, -3.05), DARKWOOD, PLANKS))
+		table.insert(d, box(v(2.2, 0.4, 0.4), v(0, 4.8, -3.1), DARKSTONE))
+		table.insert(d, box(v(0.5, 1.6, 0.2), v(0, 8.6, -3.05), GLASS))
 		table.insert(d, box(v(0.2, 1.6, 0.5), v(-3.05, 8.5, 0), GLASS))
 		table.insert(d, box(v(0.2, 1.6, 0.5), v(3.05, 8.5, 0), GLASS))
-		table.insert(d, team(v(2.2, 3, 0.15), v(0, 9.6, -3.12), 1.1, CLOTH))
-		table.insert(d, box(v(0.25, 3, 0.25), v(0, 20, 0), DARKWOOD))
-		table.insert(d, team(v(0.12, 1.4, 2), v(0, 20.8, 1.05), 1.1, CLOTH))
+		table.insert(d, team(v(2.2, 3, 0.15), v(0, 10.6, -3.12), 1.1, CLOTH))
+		table.insert(d, box(v(0.25, 3, 0.25), v(0, 20.5, 0), DARKWOOD))
+		table.insert(d, team(v(0.12, 1.4, 2), v(0, 21.3, 1.05), 1.1, CLOTH))
+		table.insert(
+			d,
+			box(
+				v(1.3, 1, 1.1),
+				v(-3.4, 0.5, -3.3),
+				DARKSTONE,
+				Enum.Material.Slate,
+				{ rot = CFrame.Angles(0.2, 0.5, 0) }
+			)
+		)
+		table.insert(
+			d,
+			box(v(0.9, 0.7, 0.8), v(3.5, 0.35, -2.9), STONE, Enum.Material.Slate, { rot = CFrame.Angles(0, 0.9, 0.2) })
+		)
 	end),
 
 	Palisade = {
@@ -393,8 +673,6 @@ local rallyMarks = nil -- flag + ground ring at the selected building's rally po
 -- Level 2: stone corner pillars with pennants at the front, a gilded finial on the roof.
 -- Level 3: pillars at all four corners with gold caps, banners, and a second gilded finial.
 -- Towers also get a timber hoarding (level 2) and stone buttresses and a crown (level 3).
-local GOLD = Color3.fromRGB(214, 176, 72)
-local BALL = Enum.PartType.Ball
 local ROMAN = { "", "II", "III" }
 
 local function topOf(specs: { Spec }): number
@@ -558,6 +836,42 @@ local LOD_FAR_ON = 200
 local LOD_FAR_OFF = 175
 local nextLodCheck = 0
 
+-- Soft grey smoke from a chimney top, a few puffs a second (shown only near the camera).
+local SMOKE_SIZE = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.8), NumberSequenceKeypoint.new(1, 3.2) })
+local SMOKE_FADE = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.45),
+	NumberSequenceKeypoint.new(0.6, 0.75),
+	NumberSequenceKeypoint.new(1, 1),
+})
+
+local function chimneySmoke(part: BasePart): ParticleEmitter
+	local e = Instance.new("ParticleEmitter")
+	e.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	e.Color = ColorSequence.new(Color3.fromRGB(206, 202, 196))
+	e.Size = SMOKE_SIZE
+	e.Transparency = SMOKE_FADE
+	e.Lifetime = NumberRange.new(3, 4.5)
+	e.Rate = 2.5
+	e.Speed = NumberRange.new(2.5, 3.5)
+	e.SpreadAngle = Vector2.new(12, 12)
+	e.Acceleration = Vector3.new(0.8, 0.4, 0.3)
+	e.Rotation = NumberRange.new(0, 360)
+	e.RotSpeed = NumberRange.new(-20, 20)
+	e.EmissionDirection = Enum.NormalId.Top
+	e.LightInfluence = 0.8
+	e.Parent = part
+	return e
+end
+
+local function setSmoking(visual, on: boolean)
+	if visual.smoking ~= on then
+		visual.smoking = on
+		for _, e in visual.emitters do
+			e.Enabled = on
+		end
+	end
+end
+
 local function createVisual(b)
 	local stats = RulesConfig.buildings[b.btype]
 	local x, z = MapConfig.rectCenter(b.cx, b.cz, stats.size)
@@ -578,6 +892,7 @@ local function createVisual(b)
 	end
 	local origin = CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0)
 	local details = {}
+	local emitters = {}
 	for _, spec in specs do
 		local p = newPart(model, if spec.wedge then "WedgePart" else "Part")
 		p.Size = spec.size
@@ -597,16 +912,30 @@ local function createVisual(b)
 		if spec.size.Magnitude < LOD_DETAIL_SIZE then
 			table.insert(details, p) -- small trim: hidden when the camera is far
 		end
+		if spec.smoke then
+			table.insert(emitters, chimneySmoke(p))
+		end
 		table.insert(parts, p)
 		table.insert(bases, cf)
 	end
-	-- Foundation plate in the owner's colour: shows the footprint clearly.
+	-- A platform in the owner's colour edged with a stone curb: shows the footprint and the
+	-- owner at a glance, even from far away.
 	local span = stats.size * MapConfig.cellSize
 	local plate = newPart(model)
-	plate.Size = Vector3.new(span - 0.4, 0.3, span - 0.4)
-	plate.CFrame = CFrame.new(x, 0.15, z)
-	plate.Color = scaleColor(color, 0.6)
+	plate.Size = Vector3.new(span - 0.8, 0.4, span - 0.8)
+	plate.CFrame = origin * CFrame.new(0, 0.2, 0)
+	plate.Color = scaleColor(color, 0.72)
 	plate.Material = Enum.Material.Slate
+	if b.btype ~= "Palisade" then
+		for k = 0, 3 do
+			local curb = newPart(model)
+			curb.Size = Vector3.new(span - 0.2, 0.6, 0.6)
+			curb.CFrame = origin * CFrame.Angles(0, k * math.pi / 2, 0) * CFrame.new(0, 0.3, span / 2 - 0.3)
+			curb.Color = DARKSTONE
+			curb.Material = Enum.Material.Cobblestone
+			curb.CastShadow = false
+		end
+	end
 	-- Scaffold (only while building): four posts.
 	local scaffold = {}
 	for k = 0, 3 do
@@ -653,6 +982,8 @@ local function createVisual(b)
 		parts = parts,
 		bases = bases,
 		details = details,
+		emitters = emitters,
+		smoking = true,
 		far = false,
 		scaffold = scaffold,
 		anchor = anchor,
@@ -820,6 +1151,7 @@ local function updateLod(now: number)
 				part.LocalTransparencyModifier = if far then 1 else 0
 			end
 		end
+		setSmoking(visual, not far and not visual.scaffoldShown and not visual.dyingSince)
 	end
 end
 

@@ -255,7 +255,20 @@ local function buildArena(terrain: Terrain, world)
 					bed = if shore > -14 - noise(cx, cz, 3, 17) * 8 then M.Sand else M.Mud
 				end
 			elseif world.slow[i] then
-				bed, top, topOcc = M.Sand, M.Sand, 0.85 -- the ford's bed under the shallow water
+				-- the ford: clear shallow water over sand along the river's line, a ragged strip
+				-- of wet sand beside it, then trodden meadow
+				bed = M.Sand
+				local edge = if shape then WorldGen.riverEdge(shape, MapConfig.cellCenter(cx, cz)) else 0
+				local wobble = noise(cx, cz, 3, 41)
+				if edge < 1 + wobble * 3 then
+					top = M.Water
+				elseif edge < 5 + wobble * 5 then
+					top, topOcc = M.Sand, 0.8
+				elseif wobble > 0.55 then
+					top, topOcc = M.Mud, 0.85
+				else
+					top, topOcc = M.LeafyGrass, 0.9
+				end
 			elseif t == 2 and shore < 14 then
 				-- sea cliffs on the headlands, stacks of rock out at sea
 				top = M.Rock

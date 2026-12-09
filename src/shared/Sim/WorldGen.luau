@@ -481,6 +481,13 @@ function WorldGen.riverAt(shape: Shape, x: number, z: number): boolean
 	return math.abs(z - WorldGen.riverZ(shape, x)) <= shape.riverW
 end
 
+-- Distance from (x, z) to the bank of the river's line, negative in the water. The views use
+-- it to show open water only along the river's line through the ford (the sim treats the
+-- whole ford alike: shallow, walkable, slow).
+function WorldGen.riverEdge(shape: Shape, x: number, z: number): number
+	return math.abs(z - WorldGen.riverZ(shape, x)) - shape.riverW
+end
+
 local function turnCircle(c: Circle): Circle
 	return { x = -c.x, z = -c.z, r = c.r }
 end

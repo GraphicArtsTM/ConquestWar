@@ -4,13 +4,13 @@
 --     parapets with cap stones and a lantern post at each end;
 --   * on each island, the broken ring wall of an old fort round the beacon, open where the
 --     bridges land;
---   * the shallow water of the ford (thin translucent sheets over the sandy bed, so avatars
---     wade through it), stepping stones along the road and reeds along its edge;
+--   * the ford: stepping stones along the road, boulders and lily pads in the shallow water,
+--     reeds with cattails where the water meets the bank, pebbles on the wet sand;
 --   * a fishing pier with a moored rowboat, crates and a net rack on the west beach of each
 --     half, and a stone watch tower on a rocky headland;
 --   * driftwood and pebbles on the beaches.
 -- Part counts are kept small (about 300 in all) so phones keep their frame rate: no lights,
--- few shadows, merged water sheets.
+-- few shadows.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -20,14 +20,11 @@ local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
 
 local CoastDecor = {}
 
-local CELL = MapConfig.cellSize
-local W = MapConfig.gridSize
 
 local STONE = Color3.fromRGB(162, 154, 140)
 local STONE_DARK = Color3.fromRGB(120, 114, 104)
 local PLANK = Color3.fromRGB(118, 86, 58)
 local PLANK_DARK = Color3.fromRGB(84, 62, 42)
-local SHALLOW = Color3.fromRGB(70, 150, 160)
 local LANTERN = Color3.fromRGB(255, 196, 110)
 
 local function rand(i: number, salt: number): number
@@ -173,34 +170,14 @@ end
 
 -- The ford ----------------------------------------------------------------------------------
 
--- Shallow water over the ford cells (one sheet per row run), stepping stones, reeds.
+-- Stepping stones, boulders, lily pads, reeds and pebbles of the ford (its water is terrain).
 function CoastDecor.ford(parent: Instance, world, layout)
 	local model = Instance.new("Model")
 	model.Name = "Ford"
 	model.Parent = parent
-	local half = MapConfig.halfSize
-	for cz = 0, W - 1 do
-		local start = nil
-		for cx = 0, W do
-			local wet = cx < W and world.slow[MapConfig.index(cx, cz)] == true
-			if wet and not start then
-				start = cx
-			elseif not wet and start then
-				local x0, x1 = -half + start * CELL, -half + cx * CELL
-				local _, z = MapConfig.cellCenter(0, cz)
-				newPart({
-					Name = "Shallows",
-					Size = Vector3.new(x1 - x0 + 1.5, 0.2, CELL + 0.02),
-					CFrame = CFrame.new((x0 + x1) / 2, 0.05, z),
-					Color = SHALLOW,
-					Material = Enum.Material.SmoothPlastic,
-					Reflectance = 0.12,
-					Transparency = 0.38,
-					Parent = model,
-				})
-				start = nil
-			end
-		end
+	local shape = layout.shape
+	if not shape then
+		return
 	end
 	-- stepping stones beside the line of the main road, through the water to the islet
 	local stones = 0
@@ -209,52 +186,106 @@ function CoastDecor.ford(parent: Instance, world, layout)
 			local last = p.pts[#p.pts]
 			if WorldGen.inFord(last.x, last.z * 0.8) then
 				local dir = if last.z < 0 then 1 else -1
-				for k = 0, 4 do
-					local z = last.z + dir * (3 + k * 3.2)
+				for k = 0, 5 do
+					local z = last.z + dir * (2 + k * 3)
 					local x = last.x + (if k % 2 == 0 then -2.6 else 2.6) + (rand(k + stones, 9) - 0.5)
-					local s = 1.6 + rand(k + stones, 10) * 0.8
-					newPart({
-						Name = "SteppingStone",
-						Size = Vector3.new(s, 0.7, s * 0.85),
-						CFrame = CFrame.new(x, 0.15, z) * CFrame.Angles(0, rand(k + stones, 11) * 3, 0),
-						Color = STONE_DARK,
-						Material = Enum.Material.Slate,
-						Parent = model,
-					})
+					if WorldGen.riverEdge(shape, x, z) < 2 then
+						local s = 1.8 + rand(k + stones, 10) * 0.8
+						newPart({
+							Name = "SteppingStone",
+							Size = Vector3.new(s, 4.4, s * 0.85),
+							CFrame = CFrame.new(x, -1.8, z) * CFrame.Angles(0, rand(k + stones, 11) * 3, 0),
+							Color = STONE,
+							Material = Enum.Material.Slate,
+							Parent = model,
+						})
+					end
 				end
-				stones += 5
+				stones += 6
 			end
 		end
 	end
-	-- reeds where the ford meets the dry bank
-	local made = 0
+	-- along the ford: boulders and lily pads in the water, reeds where water meets the bank,
+	-- pebbles on the wet sand (one look-up per cell, capped so phones keep their frame rate)
+	local reeds, lilies, rocks, pebbles = 0, 0, 0, 0
 	for i in world.slow do
 		local cx, cz = MapConfig.cellOfIndex(i)
-		local edge = false
-		for _, d in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
-			local nx, nz = cx + d[1], cz + d[2]
-			if MapConfig.inGrid(nx, nz) then
-				local j = MapConfig.index(nx, nz)
-				if not world.slow[j] and world.terrain[j] == 0 then
-					edge = true
-				end
-			end
-		end
-		if edge and rand(i, 31) < 0.35 and made < 24 then
-			made += 1
-			local x, z = MapConfig.cellCenter(cx, cz)
-			for k = 1, 3 do
-				local h = 1.8 + rand(i, 32 + k) * 1.3
-				local ox, oz = (rand(i, 35 + k) - 0.5) * 2.6, (rand(i, 38 + k) - 0.5) * 2.6
+		local x, z = MapConfig.cellCenter(cx, cz)
+		local edge = WorldGen.riverEdge(shape, x, z)
+		local r = rand(i, 31)
+		if edge > -1.5 and edge < 3 and r < 0.4 and reeds < 36 then
+			reeds += 1
+			for k = 1, 4 do
+				local h = 2 + rand(i, 32 + k) * 1.6
+				local ox, oz = (rand(i, 35 + k) - 0.5) * 3, (rand(i, 38 + k) - 0.5) * 3
+				local tilt = CFrame.Angles(ox * 0.07, 0, oz * 0.07)
+				local base = CFrame.new(x + ox, -0.4, z + oz) * tilt
 				newPart({
 					Name = "Reed",
-					Size = Vector3.new(0.15, h, 0.15),
-					CFrame = CFrame.new(x + ox, h / 2, z + oz) * CFrame.Angles(ox * 0.08, 0, oz * 0.08),
-					Color = Color3.fromRGB(150, 140, 78),
+					Size = Vector3.new(0.18, h, 0.18),
+					CFrame = base * CFrame.new(0, h / 2, 0),
+					Color = if k % 2 == 0 then Color3.fromRGB(112, 132, 64) else Color3.fromRGB(150, 140, 78),
 					Material = Enum.Material.Grass,
 					Parent = model,
 				})
+				if k == 1 then
+					newPart({
+						Name = "Cattail",
+						Size = Vector3.new(0.32, 0.8, 0.32),
+						CFrame = base * CFrame.new(0, h - 0.2, 0),
+						Color = Color3.fromRGB(96, 64, 40),
+						Material = Enum.Material.Fabric,
+						Parent = model,
+					})
+				end
 			end
+		elseif edge < -3 and r < 0.07 and lilies < 14 then
+			lilies += 1
+			for k = 1, 3 do
+				local s = 1 + rand(i, 41 + k) * 0.8
+				newPart({
+					Name = "LilyPad",
+					Shape = Enum.PartType.Cylinder,
+					Size = Vector3.new(0.08, s, s),
+					CFrame = CFrame.new(x + (rand(i, 44 + k) - 0.5) * 3, 0.06, z + (rand(i, 47 + k) - 0.5) * 3)
+						* CFrame.Angles(0, 0, math.rad(90)),
+					Color = Color3.fromRGB(84, 132, 64),
+					Material = Enum.Material.SmoothPlastic,
+					Parent = model,
+				})
+			end
+			if r < 0.03 then
+				newPart({
+					Name = "Lily",
+					Size = Vector3.new(0.45, 0.3, 0.45),
+					CFrame = CFrame.new(x, 0.2, z) * CFrame.Angles(0, math.rad(45), 0),
+					Color = Color3.fromRGB(240, 214, 224),
+					Material = Enum.Material.SmoothPlastic,
+					Parent = model,
+				})
+			end
+		elseif edge < 0 and r > 0.93 and rocks < 10 then
+			rocks += 1
+			local s = 2 + rand(i, 51) * 1.6
+			newPart({
+				Name = "Boulder",
+				Size = Vector3.new(s, 4.6, s * 0.8),
+				CFrame = CFrame.new(x, -1.9 + rand(i, 52) * 0.4, z) * CFrame.Angles(0.15, rand(i, 53) * 3, 0.1),
+				Color = STONE_DARK,
+				Material = Enum.Material.Slate,
+				Parent = model,
+			})
+			newPart({
+				Name = "Moss",
+				Size = Vector3.new(s * 0.7, 0.3, s * 0.55),
+				CFrame = CFrame.new(x, 0.55, z) * CFrame.Angles(0, rand(i, 53) * 3, 0),
+				Color = Color3.fromRGB(96, 124, 62),
+				Material = Enum.Material.Grass,
+				Parent = model,
+			})
+		elseif edge > 3 and edge < 9 and r > 0.88 and pebbles < 10 then
+			pebbles += 1
+			CoastDecor.pebbles(model, x, z, i)
 		end
 	end
 end

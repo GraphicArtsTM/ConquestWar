@@ -55,7 +55,7 @@ local LOD_FIGURES = 2 -- figures kept by a far squad (the rest are hidden, not f
 local LEASH = 15 -- a figure never strays further than this from its squad centre
 local FIGHT_MEMORY = 2.2 -- seconds a squad keeps fighting after its last attack event
 local RUN = { Guard = 14, Ranger = 14, Rider = 22, Ram = 10 }
-local DUEL = { Guard = 2.2, Rider = 3.0 } -- how close a melee figure stands to its foe
+local DUEL = { Guard = 2.8, Rider = 3.8 } -- how close a melee figure stands to its foe
 local SWING_TIME = { Guard = 0.55, Rider = 0.5, Ranger = 1.0, Ram = 0.6 }
 local SWING_PERIOD = { Guard = 1.05, Rider = 1.5, Ranger = 1.6, Ram = 1.2 }
 local IMPACT = { Guard = 0.56, Rider = 0.45, Ranger = 0.6, Ram = 0.5 } -- share of the swing
@@ -78,9 +78,10 @@ local FORMATION = {
 		Vector3.new(2.7, 0, 0.6),
 	},
 }
--- Figures are drawn 20% larger than their designs below; the ranks open up to match.
-local FIGURE_SCALE = 1.2
-local FORMATION_SPACING = 1.15
+-- Figures are drawn 55% larger than their designs below (readable on a phone from the RTS
+-- camera); the ranks open up to match.
+local FIGURE_SCALE = 1.55
+local FORMATION_SPACING = 1.45
 for _, slots in FORMATION do
 	for k, v in slots do
 		slots[k] = v * FORMATION_SPACING
@@ -135,6 +136,7 @@ local DESIGNS: { [string]: { PartSpec } } = {
 		spec(Vector3.new(0.9, 0.9, 0.9), CFrame.new(0, 2.95, 0), { color = SKIN, shape = Enum.PartType.Ball }),
 		spec(Vector3.new(1.0, 0.5, 1.0), CFrame.new(0, 3.3, 0), { color = METAL, material = Enum.Material.Metal }),
 		spec(Vector3.new(0.16, 0.38, 0.85), CFrame.new(0, 3.68, 0.05), { tint = 1.25 }), -- crest
+		spec(Vector3.new(1.7, 0.36, 0.95), CFrame.new(0, 2.42, 0), { tint = 1.1 }), -- pauldrons: the side seen from above
 		spec(
 			Vector3.new(0.38, 1.2, 0.4),
 			CFrame.new(0.84, 2.05, 0),
@@ -172,6 +174,7 @@ local DESIGNS: { [string]: { PartSpec } } = {
 		spec(Vector3.new(1.14, 0.2, 0.74), CFrame.new(0, 1.12, 0), { color = LEATHER }),
 		spec(Vector3.new(0.85, 0.85, 0.85), CFrame.new(0, 2.9, 0), { color = SKIN, shape = Enum.PartType.Ball }),
 		spec(Vector3.new(0.98, 0.72, 0.98), CFrame.new(0, 3.18, 0.08), { tint = 0.65 }), -- hood
+		spec(Vector3.new(1.4, 0.3, 0.9), CFrame.new(0, 2.42, 0), { tint = 1.1 }), -- cape collar
 		spec(
 			Vector3.new(0.42, 1.3, 0.42),
 			CFrame.new(0.3, 2.2, 0.5) * CFrame.Angles(0.25, 0, -0.2),
@@ -494,8 +497,21 @@ local function createVisual(squad)
 	anchor.Transparency = 1
 	anchor.Parent = folder
 	visual.anchor = anchor
+	-- A soft disc in the side colour under every squad: whose squad it is, seen from afar.
+	local radius = if squad.unitType == "Ram" then 6.5 else 6
+	local disc = Instance.new("CylinderHandleAdornment")
+	disc.Adornee = anchor
+	disc.Radius = radius - 0.3
+	disc.InnerRadius = radius - 1.1
+	disc.Height = 0.08
+	disc.CFrame = CFrame.new(0, -8.35, 0) * CFrame.Angles(math.rad(90), 0, 0)
+	disc.AlwaysOnTop = true
+	disc.ZIndex = 1
+	disc.Color3 = color
+	disc.Transparency = 0.55
+	disc.Parent = anchor
+	visual.disc = disc
 	-- Selection ring: drawn over the terrain's grass, hangs under the anchor (8.5 above ground).
-	local radius = if squad.unitType == "Ram" then 5 else 4.5
 	local ring = Instance.new("CylinderHandleAdornment")
 	ring.Adornee = anchor
 	ring.Radius = radius
@@ -1258,6 +1274,7 @@ function SquadView.update(dt: number)
 					end
 				end
 				visual.ring.Visible = false
+				visual.disc.Visible = false
 			end
 		end
 	end
