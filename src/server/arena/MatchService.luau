@@ -35,6 +35,8 @@ local ArenaBuilder = require(script.Parent.ArenaBuilder)
 local PlaceConfig = require(Shared.PlaceConfig)
 local OnlineStore = require(script.Parent.OnlineStore)
 local Matchmaker = require(script.Parent.Matchmaker)
+local ProfileService = require(script.Parent.ProfileService)
+local Progress = require(Shared.Progress)
 
 local ROLE: PlaceConfig.Role = PlaceConfig.role(game.PlaceId, RunService:IsStudio())
 
@@ -68,6 +70,7 @@ type Match = {
 	stream: NetCodec.EncodeStream, -- delta packets of the state
 	forceKeyframe: boolean, -- someone just took a snapshot: next packet is a keyframe
 	online: any?, -- arena: the registry record of the lineup
+	joinTick: { [number]: number }, -- seat -> tick a player took it over from a bot
 }
 
 local KEYFRAME_EVERY = 20 -- packets (2 s): late joiners pick up the stream at the next one
@@ -615,6 +618,7 @@ local function startMatch(
 		forceKeyframe = true,
 		results = nil,
 		online = record,
+		joinTick = {},
 	}
 	for _, seatId in absent do
 		match.rejoinDeadline[seatId] = now() + RulesConfig.countdownSeconds + RulesConfig.rejoinWindowSeconds
@@ -674,6 +678,7 @@ local function finishMatch(match: Match)
 		if wasPlaying then
 			inResults[player] = true
 		end
+		local paying = wasPlaying and result ~= nil and match.mode.id ~= "custom"
 		Net.send(S2C.Results, player, {
 			matchId = match.id,
 			yourSeat = if wasPlaying then seatId else nil,
@@ -681,7 +686,44 @@ local function finishMatch(match: Match)
 			mode = match.mode.id,
 			custom = match.custom,
 			result = result,
+			rewardPending = paying,
 		})
+		if paying and result then
+			-- The profile write: once per matchId, wherever it runs (GDD section 11).
+			local seat = match.sim.seats[seatId]
+			local row = nil
+			for _, r in result.places do
+				if r.seatId == seatId then
+					row = r
+				end
+			end
+			local minutes = 0
+			for _ in seat.stats.usefulMinutes do
+				minutes += 1
+			end
+			local seatTicks = (seat.eliminatedTick or result.endTick) - (match.joinTick[seatId] or 0)
+			local entry = {
+				matchId = match.id,
+				mode = match.mode.id,
+				place = if row then row.place else match.mode.seats,
+				seats = match.mode.seats,
+				qualified = Progress.qualified(seat.stats.controlTicks, seatTicks, minutes, true),
+				at = DateTime.now().UnixTimestamp,
+				captures = if row then row.captures else 0,
+				kills = if row then row.kills else 0,
+				razed = if row then row.razed else 0,
+				deliveries = if row then row.deliveries else 0,
+				gathered = if row then row.gathered else 0,
+			}
+			local userId = player.UserId
+			task.spawn(function()
+				local applied = ProfileService.applyMatch(userId, entry)
+				local target = Players:GetPlayerByUserId(userId)
+				if target then
+					Net.send(S2C.Reward, target, applied or { matchId = match.id, failed = true })
+				end
+			end)
+		end
 	end
 	if result then
 		local line = {}
@@ -825,6 +867,7 @@ local function joinRunning(match: Match, player: Player): boolean
 	match.rejoinDeadline[seatId] = nil
 	match.seatByUser[player.UserId] = seatId
 	match.playerBySeat[seatId] = player
+	match.joinTick[seatId] = match.sim.tick
 	removeFromQueue(player)
 	inResults[player] = nil
 	pivotToBase(player, seatId)
@@ -1151,6 +1194,7 @@ local function onClientReady(player: Player, payload)
 			})
 		end
 	end
+	Net.send(S2C.Profile, player, ProfileService.view(player))
 end
 
 local function onRequestQueue(player: Player, payload)
@@ -1696,6 +1740,12 @@ function MatchService.start()
 	Net.on(C2S.CustomSet, onCustomSet)
 	Net.on(C2S.CustomLeave, onCustomLeave)
 	Net.on(C2S.CustomStart, onCustomStart)
+	Net.on(C2S.RequestProfile, function(player)
+		Net.send(S2C.Profile, player, ProfileService.view(player))
+	end)
+	ProfileService.start(function(player)
+		Net.send(S2C.Profile, player, ProfileService.view(player))
+	end)
 
 	local function hook(player: Player)
 		player.CharacterAdded:Connect(function(character)

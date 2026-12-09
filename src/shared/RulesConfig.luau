@@ -350,6 +350,8 @@ RulesConfig.talk = {
 	botAnswerTicks = 30, -- an ally bot answers within ~3 s
 }
 RulesConfig.rejoinWindowSeconds = 75
+-- Modes open by player level (Shared/Progress). Off in the closed beta: everyone tries everything.
+RulesConfig.enforceUnlocks = false
 
 -- Network
 -- Hero: the player's avatar fights too, about as well as one squad. Towers and Town Halls

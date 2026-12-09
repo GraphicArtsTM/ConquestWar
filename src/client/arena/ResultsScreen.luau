@@ -15,6 +15,7 @@ local Lang = require(Common:WaitForChild("Lang"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
+local CareerView = require(script.Parent.CareerView)
 
 local ResultsScreen = {}
 
@@ -105,13 +106,17 @@ function ResultsScreen.start()
 	for i = 1, 4 do
 		refs.rows[i] = row(tableFrame, 26 + (i - 1) * 40, 36)
 	end
+	-- The career reward of this match: "+115 XP · +120 ✦ · Level 4!" once the server saved it.
 	refs.note = Ui.label({
-		Position = UDim2.new(0, 0, 1, -86),
-		Size = UDim2.new(1, 0, 0, 22),
-		TextSize = 13,
+		Position = UDim2.new(0, 0, 1, -88),
+		Size = UDim2.new(1, 0, 0, 24),
+		TextSize = 16,
+		FontFace = Ui.fontBold,
 		TextColor3 = Ui.colors.textDim,
+		TextWrapped = false,
 		Parent = panel,
 	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 9, Parent = refs.note })
 	refs.again = Ui.button({
 		Position = UDim2.new(0, 0, 1, -58),
 		Size = UDim2.new(0.62, -6, 0, 58),
@@ -212,7 +217,7 @@ function ResultsScreen.update()
 		r.cells[8].Text = tostring(entry.deliveries or 0)
 		r.frame.BackgroundTransparency = if isMe then 0.2 else 0.7
 	end
-	refs.note.Text = Lang.t("results.rewardsLater")
+	refs.note.Text, refs.note.TextColor3 = CareerView.rewardText(results)
 	refs.again.Text = Lang.t("results.playAgain")
 	refs.menu.Text = Lang.t("results.menu")
 end

@@ -18,6 +18,8 @@ local ModeConfig = require("../src/shared/ModeConfig")
 local BotNames = require("../src/shared/BotNames")
 local Matchmaking = require("../src/shared/Matchmaking")
 local PlaceConfig = require("../src/shared/PlaceConfig")
+local Progress = require("../src/shared/Progress")
+local Profile = require("../src/shared/Profile")
 local Rng = require("../src/shared/Sim/Rng")
 
 type Sim = MatchSim.Sim
@@ -2357,6 +2359,114 @@ test("places: the role follows the place; Studio and unknown places play alone",
 	eq(PlaceConfig.role(PlaceConfig.lobbyPlaceId, true), "solo", "Studio")
 	eq(PlaceConfig.role(0, false), "solo", "an unpublished place")
 	truthy(PlaceConfig.lobbyPlaceId ~= PlaceConfig.arenaPlaceId, "two places")
+end)
+
+-- Progress and profile (GDD section 8, 11) ------------------------------------------------------
+
+test("progress: level curve 2 = 100, 5 = 550, 10 = 1800, 20 = 6175, then 900 a level", function()
+	eq(Progress.xpForLevel(1), 0)
+	eq(Progress.xpForLevel(2), 100)
+	eq(Progress.xpForLevel(5), 550)
+	eq(Progress.xpForLevel(10), 1800)
+	eq(Progress.xpForLevel(20), 6175)
+	eq(Progress.xpForLevel(21), 6175 + 900)
+	eq(Progress.xpForLevel(100), 6175 + 900 * 80)
+	local level, into, need = Progress.levelOf(560)
+	eq(level, 5)
+	eq(into, 10)
+	eq(need, Progress.xpForLevel(6) - 550)
+	eq(Progress.step(1), "recruit")
+	eq(Progress.step(5), "sentry")
+	eq(Progress.step(10), "captain")
+	eq(Progress.step(20), "marshal")
+	eq(Progress.step(50), "warlord")
+	eq(Progress.step(100), "keeper")
+	eq(Progress.levelReward(3).embers, 100)
+	eq(Progress.levelReward(5).fieldKeys, 1)
+	eq(Progress.levelReward(10).items, 1)
+	eq(Progress.levelReward(25).royalKeys, 1)
+	eq(Progress.levelReward(25).embers, 1500)
+	eq(Progress.levelReward(100).title, "keeper")
+	eq(Progress.levelReward(101).embers, 125)
+end)
+
+test("progress: match rewards by mode and place, ranked +20%, first win of the day +100", function()
+	local r = Progress.matchReward("quick_ffa", 1, false)
+	eq(r.xp, 120)
+	eq(r.embers, 130)
+	eq(Progress.matchReward("quick_ffa", 4, true).xp, 70, "first win needs a win")
+	eq(Progress.matchReward("quick_2v2", 1, false).embers, 120)
+	eq(Progress.matchReward("quick_2v2", 2, false).xp, 80)
+	eq(Progress.matchReward("ranked_duel", 1, false).xp, 120, "100 + 20%")
+	eq(Progress.matchReward("ranked_ffa", 2, false).embers, 132, "110 + 20%")
+	local first = Progress.matchReward("quick_ffa", 1, true)
+	eq(first.xp, 220)
+	truthy(first.firstWin)
+	eq(Progress.matchReward("custom", 1, true).xp, 0, "custom games give nothing")
+end)
+
+test("progress: participation needs half the time (180 s min), 3 useful minutes, staying", function()
+	local tps = RulesConfig.ticksPerSecond
+	truthy(Progress.qualified(400 * tps, 720 * tps, 3, true), "a full match")
+	truthy(not Progress.qualified(300 * tps, 720 * tps, 3, true), "less than half")
+	truthy(not Progress.qualified(720 * tps, 720 * tps, 2, true), "two useful minutes")
+	truthy(not Progress.qualified(720 * tps, 720 * tps, 5, false), "left before the result")
+	truthy(Progress.qualified(120 * tps, 120 * tps, 3, true), "knocked out at 2:00, played all of it")
+end)
+
+test("profile: a result applies once; levels give track rewards; migration keeps data", function()
+	local data = Profile.new(0)
+	local entry: Profile.MatchEntry = {
+		matchId = "m1",
+		mode = "quick_ffa",
+		place = 1,
+		seats = 4,
+		qualified = true,
+		at = 86400 * 10 + 5,
+		captures = 3,
+		kills = 7,
+		razed = 2,
+		deliveries = 1,
+		gathered = 900,
+	}
+	local applied = Profile.applyMatch(data, entry) :: any
+	truthy(applied, "applied")
+	eq(applied.xp, 220, "a win + first win of the day")
+	eq(applied.levelFrom, 1)
+	eq(applied.levelTo, 2, "220 xp: level 2 (level 3 needs 225)")
+	eq(data.embers, 230 + 100, "match + the level 2 reward")
+	eq(Profile.applyMatch(data, entry), nil, "the same match never pays twice")
+	eq(data.stats.quick_ffa.matches, 1)
+	eq(data.stats.quick_ffa.kills, 7)
+	eq(#data.history, 1)
+	-- a second win the same day: no first-win bonus
+	local second = table.clone(entry)
+	second.matchId = "m2"
+	eq((Profile.applyMatch(data, second) :: any).xp, 120)
+	-- not qualified: counted in stats, no reward
+	local afk = table.clone(entry)
+	afk.matchId = "m3"
+	afk.qualified = false
+	eq((Profile.applyMatch(data, afk) :: any).xp, 0)
+	eq(data.stats.quick_ffa.matches, 3)
+	-- history keeps the last 20
+	for i = 1, 30 do
+		local e = table.clone(entry)
+		e.matchId = "h" .. i
+		Profile.applyMatch(data, e)
+	end
+	eq(#data.history, Profile.historySize)
+	eq(data.history[1].matchId, "h30", "newest first")
+	-- migration fills what is missing and keeps what is there
+	local old = { xp = 640, embers = 55, keys = { field = 2 } }
+	local migrated = Profile.migrate(old, 0)
+	eq(migrated.xp, 640)
+	eq(migrated.embers, 55)
+	eq(migrated.keys.field, 2)
+	eq(migrated.keys.royal, 0)
+	eq(#migrated.processed, 0)
+	eq(Profile.migrate(nil, 0).xp, 0)
+	eq(Profile.view(migrated).level, 5)
 end)
 
 test("locale: every key exists in EN and RU", function()

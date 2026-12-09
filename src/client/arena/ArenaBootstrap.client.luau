@@ -48,6 +48,7 @@ end)
 local Hud = require(Arena:WaitForChild("Hud"))
 local SocialView = require(Arena:WaitForChild("SocialView"))
 local MenuScreen = require(Arena:WaitForChild("MenuScreen"))
+local CareerView = require(Arena:WaitForChild("CareerView"))
 local ResultsScreen = require(Arena:WaitForChild("ResultsScreen"))
 
 local S2C, C2S = ClientNet.S2C, ClientNet.C2S
@@ -110,6 +111,7 @@ MapPanel.onWorldTap = function(point: Vector3)
 end
 Hud.start()
 SocialView.start()
+CareerView.start()
 MenuScreen.start({
 	training = startTraining,
 	needsTraining = function(): boolean
@@ -228,6 +230,14 @@ ClientNet.on(S2C.Results, function(results)
 		return
 	end
 	MatchStore.applyResults(results)
+end)
+
+ClientNet.on(S2C.Profile, function(profile)
+	MatchStore.applyProfile(profile)
+end)
+
+ClientNet.on(S2C.Reward, function(reward)
+	MatchStore.applyReward(reward)
 end)
 
 ClientNet.on(S2C.LobbyState, function(lobby)

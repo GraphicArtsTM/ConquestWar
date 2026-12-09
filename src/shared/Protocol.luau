@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 10
+Protocol.version = 11
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -33,6 +33,7 @@ Protocol.C2S = {
 	CustomSet = "CustomSet", -- { requestId, settings = ModeConfig.CustomSettings } (host)
 	CustomLeave = "CustomLeave", -- { requestId }
 	CustomStart = "CustomStart", -- { requestId } (host): empty seats get bots
+	RequestProfile = "RequestProfile", -- { }: the server answers with S2C.Profile
 }
 
 -- Server -> client
@@ -42,7 +43,9 @@ Protocol.S2C = {
 	State = "State", -- NetCodec-packed NetState, ~10 Hz
 	Events = "Events", -- { matchId, events = { SimEvent } }
 	CommandResult = "CommandResult", -- { requestId, ok, err?, ... }
-	Results = "Results", -- NetResults
+	Results = "Results", -- NetResults (+ rewardPending when this player's reward is being saved)
+	Profile = "Profile", -- Profile.view of the player's own profile ({ loaded = false } until read)
+	Reward = "Reward", -- Profile.Applied of a finished match (or { matchId, failed = true })
 }
 
 Protocol.maxRequestIdLength = 40

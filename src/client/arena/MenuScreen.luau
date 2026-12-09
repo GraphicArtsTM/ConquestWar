@@ -21,8 +21,12 @@ local Lang = require(Common:WaitForChild("Lang"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
+local CareerView = require(script.Parent.CareerView)
 
 local MenuScreen = {}
+
+local STRIP_H = 58 -- the profile strip above the menu
+local PANEL_H = 396 + STRIP_H
 
 local gui: ScreenGui
 local refs = {}
@@ -300,18 +304,29 @@ function MenuScreen.start(options)
 		Name = "Panel",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(440, 396),
+		Size = UDim2.fromOffset(440, PANEL_H),
 		BackgroundColor3 = Ui.colors.panel,
 		BackgroundTransparency = 0.05,
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(18) })
-	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(440, 396), Parent = panel })
-	fitScale(panel, 440, 396)
+	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(440, PANEL_H), Parent = panel })
+	fitScale(panel, 440, PANEL_H)
+	-- Level, experience and Embers on top; the menu itself below.
+	refs.profile = CareerView.strip(panel, function()
+		CareerView.open()
+	end)
+	local body = Ui.make("Frame", {
+		Name = "Body",
+		Position = UDim2.fromOffset(0, STRIP_H),
+		Size = UDim2.new(1, 0, 1, -STRIP_H),
+		BackgroundTransparency = 1,
+		Parent = panel,
+	})
 	refs.title = Ui.label({
 		Size = UDim2.new(1, 0, 0, 40),
 		FontFace = Ui.fontBold,
 		TextSize = 32,
-		Parent = panel,
+		Parent = body,
 	})
 	refs.banners = Ui.label({
 		Position = UDim2.fromOffset(0, 40),
@@ -329,7 +344,7 @@ function MenuScreen.start(options)
 			Ui.sideColor(4):ToHex(),
 			Ui.sideSymbol(4)
 		),
-		Parent = panel,
+		Parent = body,
 	})
 	refs.subtitle = Ui.label({
 		Position = UDim2.fromOffset(0, 66),
@@ -338,7 +353,7 @@ function MenuScreen.start(options)
 		TextScaled = true, -- the rules line is long: shrink it to fit (at most 15 px)
 		TextWrapped = true,
 		TextColor3 = Ui.colors.textDim,
-		Parent = panel,
+		Parent = body,
 	})
 	Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = refs.subtitle })
 	-- Mode switch: one chip per queueable mode.
@@ -350,7 +365,7 @@ function MenuScreen.start(options)
 			Position = UDim2.new(0.5, (i - (#queueModes + 1) / 2) * 134, 0, 112),
 			Size = UDim2.fromOffset(128, 34),
 			TextSize = 15,
-			Parent = panel,
+			Parent = body,
 		})
 		chip.Activated:Connect(function()
 			local lobby = MatchStore.lobby
@@ -368,7 +383,7 @@ function MenuScreen.start(options)
 		Size = UDim2.fromOffset(260, 72),
 		BackgroundColor3 = Color3.fromRGB(70, 150, 80),
 		TextSize = 28,
-		Parent = panel,
+		Parent = body,
 	})
 	refs.training = Ui.button({
 		AnchorPoint = Vector2.new(1, 0),
@@ -376,7 +391,7 @@ function MenuScreen.start(options)
 		Size = UDim2.fromOffset(176, 48),
 		BackgroundColor3 = Ui.colors.panelLight,
 		TextSize = 17,
-		Parent = panel,
+		Parent = body,
 	})
 	refs.custom = Ui.button({
 		AnchorPoint = Vector2.new(0, 0),
@@ -384,13 +399,13 @@ function MenuScreen.start(options)
 		Size = UDim2.fromOffset(176, 48),
 		BackgroundColor3 = Ui.colors.panelLight,
 		TextSize = 17,
-		Parent = panel,
+		Parent = body,
 	})
 	refs.status = Ui.label({
 		Position = UDim2.fromOffset(0, 288),
 		Size = UDim2.new(1, 0, 0, 40),
 		TextSize = 15,
-		Parent = panel,
+		Parent = body,
 	})
 	-- Takes the place of "Training" while a return to the match is possible.
 	refs.rejoin = Ui.button({
@@ -399,13 +414,13 @@ function MenuScreen.start(options)
 		Size = UDim2.fromOffset(260, 48),
 		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
 		Visible = false,
-		Parent = panel,
+		Parent = body,
 	})
 	refs.language = Ui.button({
 		Position = UDim2.new(0, 0, 1, -36),
 		Size = UDim2.fromOffset(110, 36),
 		TextSize = 14,
-		Parent = panel,
+		Parent = body,
 	})
 	refs.slice = Ui.label({
 		AnchorPoint = Vector2.new(1, 1),
@@ -414,7 +429,7 @@ function MenuScreen.start(options)
 		TextSize = 12,
 		TextColor3 = Ui.colors.textDim,
 		TextXAlignment = Enum.TextXAlignment.Right,
-		Parent = panel,
+		Parent = body,
 	})
 	refs.backdrop = backdrop
 	refs.panel = panel
@@ -458,6 +473,7 @@ function MenuScreen.update()
 		and lobby ~= nil
 		and not lobby.inMatch
 	gui.Enabled = visible
+	CareerView.update(visible and not (lobby.custom and lobby.custom.member))
 	if not visible then
 		return
 	end
@@ -471,6 +487,7 @@ function MenuScreen.update()
 		updateRoom(lobby, custom)
 		return
 	end
+	refs.profile.update(MatchStore.profile)
 	refs.title.Text = Lang.t("game.title")
 	refs.subtitle.Text = Lang.t("menu.hint")
 	refs.language.Text = Lang.t("menu.language")

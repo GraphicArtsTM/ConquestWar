@@ -1,0 +1,153 @@
+--!nonstrict
+-- Player profiles in DataStore (GDD section 11), shared by the lobby and the arenas. Every
+-- change is one UpdateAsync with a pure transform from Shared/Profile, so two servers never
+-- overwrite each other and a match result applies once per matchId (no session lock needed:
+-- nothing is ever written blindly from a cached copy). The cached copy only feeds the menu.
+--
+-- Studio without "Studio Access to API Services" (or any DataStore failure there) falls back
+-- to an in-memory store, so the flow can be tried alone; live servers never fall back: a
+-- failed load leaves the profile unknown and the menu says so, nothing is overwritten.
+
+local DataStoreService = game:GetService("DataStoreService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Profile = require(Shared.Profile)
+
+local ProfileService = {}
+
+local STORE_NAME = "profiles_v1"
+local RETRIES = 4
+
+local store = nil
+local memory: { [string]: any }? = nil -- Studio fallback
+local cache: { [number]: any } = {} -- userId -> Profile.Data (last confirmed write or read)
+local loading: { [number]: boolean } = {}
+local changed: (Player) -> () = function(_player: Player) end
+
+local function now(): number
+	return DateTime.now().UnixTimestampMillis / 1000
+end
+
+local function key(userId: number): string
+	return "u_" .. userId
+end
+
+local function useMemory(reason: any)
+	if not memory then
+		memory = {}
+		warn("[FourBanners] profiles kept in memory for this Studio session: " .. tostring(reason))
+	end
+end
+
+-- One atomic update. `transform(data)` changes the migrated profile in place and returns a
+-- value for the caller (or false to write nothing). Returns (ok, data, result).
+local function update(userId: number, transform: (Profile.Data) -> any): (boolean, any, any)
+	local result = nil
+	local function apply(old)
+		local data = Profile.migrate(old, now())
+		local r = transform(data)
+		if r == false then
+			result = false
+			return nil -- nothing to write
+		end
+		result = r
+		return data
+	end
+	if memory then
+		local data = apply(memory[key(userId)])
+		if data then
+			memory[key(userId)] = data
+		end
+		return true, data or Profile.migrate(memory[key(userId)], now()), result
+	end
+	for attempt = 1, RETRIES do
+		local ok, data = pcall(function()
+			return store:UpdateAsync(key(userId), apply)
+		end)
+		if ok then
+			if data == nil then
+				-- nothing written: read the current value for the cache
+				local okRead, current = pcall(function()
+					return store:GetAsync(key(userId))
+				end)
+				data = if okRead then Profile.migrate(current, now()) else nil
+			end
+			return data ~= nil, data, result
+		end
+		if RunService:IsStudio() then
+			useMemory(data)
+			return update(userId, transform)
+		end
+		warn("[FourBanners] profile update failed (" .. attempt .. "): " .. tostring(data))
+		task.wait(attempt * 1.5 + math.random())
+	end
+	return false, nil, nil
+end
+
+function ProfileService.view(player: Player): { [string]: any }
+	local data = cache[player.UserId]
+	if not data then
+		return { loaded = false, failed = not loading[player.UserId] }
+	end
+	local v = Profile.view(data)
+	v.loaded = true
+	return v
+end
+
+local function load(player: Player)
+	loading[player.UserId] = true
+	-- a read-modify-write that only migrates: creates the record for a new player
+	local ok, data = update(player.UserId, function(_d)
+		return true
+	end)
+	loading[player.UserId] = nil
+	if ok and data and player.Parent == Players then
+		cache[player.UserId] = data
+	end
+	changed(player)
+end
+
+-- Applies a finished match to one player's profile (once per matchId). Works without a
+-- loaded copy: the update reads the stored record itself. Returns the applied reward.
+function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): Profile.Applied?
+	local ok, data, applied = update(userId, function(d)
+		return Profile.applyMatch(d, entry) or false
+	end)
+	if ok and data then
+		cache[userId] = if Players:GetPlayerByUserId(userId) then data else nil
+		local player = Players:GetPlayerByUserId(userId)
+		if player then
+			changed(player)
+		end
+	end
+	return if ok and applied then applied else nil
+end
+
+function ProfileService.start(onChanged: (Player) -> ())
+	changed = onChanged
+	local ok, err = pcall(function()
+		store = DataStoreService:GetDataStore(STORE_NAME)
+	end)
+	if not ok then
+		if RunService:IsStudio() then
+			useMemory(err)
+		else
+			warn("[FourBanners] DataStore unavailable: " .. tostring(err))
+		end
+	end
+	Players.PlayerAdded:Connect(function(player)
+		task.spawn(load, player)
+	end)
+	for _, player in Players:GetPlayers() do
+		task.spawn(load, player)
+	end
+	Players.PlayerRemoving:Connect(function(player)
+		cache[player.UserId] = nil
+		loading[player.UserId] = nil
+	end)
+end
+
+return ProfileService

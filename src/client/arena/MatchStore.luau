@@ -22,6 +22,8 @@ MatchStore.state = nil -- latest NetState (decoded)
 MatchStore.stateAt = 0 -- os.clock() when it arrived
 MatchStore.results = nil -- NetResults once finished
 MatchStore.lobby = nil -- NetLobbyState
+MatchStore.profile = nil -- Profile.view of my profile ({ loaded = false } until the server read it)
+MatchStore.reward = nil -- Profile.Applied of my last finished match (or { matchId, failed = true })
 MatchStore.world = nil -- World of this match (terrain, trees, occupancy) for placement and views
 
 MatchStore.matchStarted = Signal.new() -- (snapshot) new match id
@@ -29,6 +31,8 @@ MatchStore.stateChanged = Signal.new() -- (state)
 MatchStore.eventsReceived = Signal.new() -- (events)
 MatchStore.resultsReceived = Signal.new() -- (results)
 MatchStore.lobbyChanged = Signal.new() -- (lobby)
+MatchStore.profileChanged = Signal.new() -- (profile)
+MatchStore.rewardReceived = Signal.new() -- (reward)
 MatchStore.worldChanged = Signal.new() -- (world) a new world was generated
 MatchStore.treesCut = Signal.new() -- (cells)
 
@@ -383,6 +387,25 @@ end
 
 function MatchStore.isTutorial(): boolean
 	return MatchStore.snapshot ~= nil and MatchStore.snapshot.tutorial == true
+end
+
+function MatchStore.applyProfile(profile)
+	MatchStore.profile = profile
+	MatchStore.profileChanged:fire(profile)
+end
+
+function MatchStore.applyReward(reward)
+	MatchStore.reward = reward
+	MatchStore.rewardReceived:fire(reward)
+end
+
+-- The reward of a match, once the server saved it (nil while it is still being saved).
+function MatchStore.rewardFor(matchId: string?)
+	local reward = MatchStore.reward
+	if reward and matchId and reward.matchId == matchId then
+		return reward
+	end
+	return nil
 end
 
 function MatchStore.clear()
