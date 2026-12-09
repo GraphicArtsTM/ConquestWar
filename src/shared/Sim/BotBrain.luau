@@ -477,9 +477,16 @@ local function chooseVictim(brain: Brain, sim: Sim): number?
 	return best
 end
 
-local function say(brain: Brain, sim: Sim, phrase: string)
+-- A request id of the bot's own command. The tick is part of it: a seat's reply cache outlives
+-- its brain (a takeover bot gets a fresh brain after every disconnect), and an id seen before
+-- would just return the cached old reply instead of acting.
+local function botRequestId(brain: Brain, sim: Sim): string
 	brain.saidCount += 1
-	MatchSim.say(sim, brain.seatId, phrase, "bot" .. brain.seatId .. "s" .. brain.saidCount)
+	return "bot" .. brain.seatId .. "t" .. sim.tick .. "n" .. brain.saidCount
+end
+
+local function say(brain: Brain, sim: Sim, phrase: string)
+	MatchSim.say(sim, brain.seatId, phrase, botRequestId(brain, sim))
 end
 
 -- Team modes: answer an ally's fresh signal ("ok" and the free squads go there, "no" with no army).
@@ -533,8 +540,7 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 	if tx and tz and threats > 0 then
 		if not brain.defending and threats >= 2 and MatchSim.hasAlly(sim, brain.seatId) then
 			-- ask the allies for help (their bots answer, players see the mark)
-			brain.saidCount += 1
-			MatchSim.signal(sim, brain.seatId, "help", tx, tz, "bot" .. brain.seatId .. "s" .. brain.saidCount)
+			MatchSim.signal(sim, brain.seatId, "help", tx, tz, botRequestId(brain, sim))
 		end
 		brain.defending = true
 		if sim.tick - brain.lastOrderTick >= 40 or dist(tx, tz, brain.lastGoalX, brain.lastGoalZ) > 20 then

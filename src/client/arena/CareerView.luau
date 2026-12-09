@@ -115,6 +115,7 @@ function CareerView.strip(parent: Instance, onCareer: () -> ())
 		FontFace = Ui.fontBold,
 		TextColor3 = Ui.colors.accent,
 		TextWrapped = false,
+		TextScaled = true,
 		Parent = frame,
 	})
 	Ui.make("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 9, Parent = embers })
@@ -123,6 +124,7 @@ function CareerView.strip(parent: Instance, onCareer: () -> ())
 		Position = UDim2.new(1, 0, 0, 4),
 		Size = UDim2.fromOffset(74, 40),
 		TextSize = 14,
+		TextScaled = true,
 		Parent = frame,
 	})
 	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 8, Parent = career })
@@ -339,8 +341,8 @@ function CareerView.start()
 			TextColor3 = color,
 			FontFace = if bold then Ui.fontBold else Ui.font,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			TextTruncate = Enum.TextTruncate.AtEnd,
 			TextWrapped = false,
+			TextScaled = true,
 			Parent = panel,
 		})
 		Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 9, Parent = l })
@@ -429,6 +431,8 @@ function CareerView.rewardText(results): (string, Color3)
 	if reward then
 		if reward.failed then
 			return Lang.t("reward.failed"), Ui.colors.bad
+		elseif reward.duplicate then
+			return Lang.t("reward.saved"), Ui.colors.textDim
 		elseif not reward.qualified then
 			return Lang.t("reward.notQualified"), Ui.colors.textDim
 		end

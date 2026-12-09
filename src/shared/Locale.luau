@@ -365,6 +365,7 @@ local strings: { [string]: { [string]: string } } = {
 		["reward.levelUp"] = "Level {1}!",
 		["reward.pending"] = "Saving your reward…",
 		["reward.failed"] = "The reward could not be saved",
+		["reward.saved"] = "The reward of this match is already in your career",
 		["reward.notQualified"] = "No reward: you took too little part in this match",
 		["reward.custom"] = "Custom games give no career rewards",
 
@@ -758,6 +759,7 @@ local strings: { [string]: { [string]: string } } = {
 		["reward.levelUp"] = "Новый уровень {1}!",
 		["reward.pending"] = "Награда сохраняется…",
 		["reward.failed"] = "Награду сохранить не удалось",
+		["reward.saved"] = "Награда за этот матч уже в карьере",
 		["reward.notQualified"] = "Без награды: вы слишком мало участвовали в матче",
 		["reward.custom"] = "Своя игра не даёт наград карьеры",
 

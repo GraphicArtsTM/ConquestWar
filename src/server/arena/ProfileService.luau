@@ -111,19 +111,51 @@ local function load(player: Player)
 end
 
 -- Applies a finished match to one player's profile (once per matchId). Works without a
--- loaded copy: the update reads the stored record itself. Returns the applied reward.
-function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): Profile.Applied?
+-- loaded copy: the update reads the stored record itself. Returns the applied reward, or
+-- { matchId, duplicate = true } when an earlier attempt (a write that answered too late)
+-- already applied it.
+function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): any
+	local duplicate = false
 	local ok, data, applied = update(userId, function(d)
-		return Profile.applyMatch(d, entry) or false
+		local a = Profile.applyMatch(d, entry)
+		duplicate = a == nil
+		return a or false
 	end)
 	if ok and data then
-		cache[userId] = if Players:GetPlayerByUserId(userId) then data else nil
 		local player = Players:GetPlayerByUserId(userId)
+		cache[userId] = if player then data else nil
 		if player then
 			changed(player)
 		end
 	end
-	return if ok and applied then applied else nil
+	if ok and applied then
+		return applied
+	elseif ok and duplicate then
+		return { matchId = entry.matchId, duplicate = true }
+	end
+	return nil
+end
+
+-- The training was finished or skipped: written once.
+function ProfileService.markTutorialDone(player: Player)
+	local data = cache[player.UserId]
+	if not data or data.tutorialDone then
+		return -- unknown profile (still loading or failed) or already marked
+	end
+	data.tutorialDone = true -- at once, so repeated messages do not write again
+	task.spawn(function()
+		local ok, stored = update(player.UserId, function(d)
+			if d.tutorialDone then
+				return false
+			end
+			d.tutorialDone = true
+			return true
+		end)
+		if ok and stored and player.Parent == Players then
+			cache[player.UserId] = stored
+			changed(player)
+		end
+	end)
 end
 
 function ProfileService.start(onChanged: (Player) -> ())

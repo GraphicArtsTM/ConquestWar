@@ -71,6 +71,7 @@ type Match = {
 	forceKeyframe: boolean, -- someone just took a snapshot: next packet is a keyframe
 	online: any?, -- arena: the registry record of the lineup
 	joinTick: { [number]: number }, -- seat -> tick a player took it over from a bot
+	rewardPending: { [number]: boolean }, -- userId -> the profile write of this match is under way
 }
 
 local KEYFRAME_EVERY = 20 -- packets (2 s): late joiners pick up the stream at the next one
@@ -85,6 +86,7 @@ local fill: Fill? = nil
 local nameRng = Random.new()
 local active: Match? = nil
 local inResults: { [Player]: boolean } = {}
+local leaving: { [Player]: boolean } = {} -- arena: on the way back to the lobby
 local builtMap = MapConfig.key -- the map the server's arena parts (beacons, anchors) show
 
 -- The custom game being gathered on this server: the host sets it up, others join, the host
@@ -313,8 +315,8 @@ local function lobbyStateFor(player: Player)
 		state.queueMode = Matchmaker.modeOf(player)
 		state.teleporting = Matchmaker.isTeleporting(player)
 		state.canRejoin = Matchmaker.canRejoin(player)
-	elseif ROLE == "arena" and not match then
-		state.teleporting = true -- the lineup is gathering on this arena
+	elseif ROLE == "arena" and (not match or leaving[player]) then
+		state.teleporting = true -- the lineup is gathering here, or the player is leaving for the lobby
 	end
 	return state
 end
@@ -619,6 +621,7 @@ local function startMatch(
 		results = nil,
 		online = record,
 		joinTick = {},
+		rewardPending = {},
 	}
 	for _, seatId in absent do
 		match.rejoinDeadline[seatId] = now() + RulesConfig.countdownSeconds + RulesConfig.rejoinWindowSeconds
@@ -702,11 +705,13 @@ local function finishMatch(match: Match)
 				minutes += 1
 			end
 			local seatTicks = (seat.eliminatedTick or result.endTick) - (match.joinTick[seatId] or 0)
+			-- places are counted among sides: two teams in 2 v 2, every seat otherwise
+			local sides = if match.mode.teams then 2 else match.mode.seats
 			local entry = {
 				matchId = match.id,
 				mode = match.mode.id,
-				place = if row then row.place else match.mode.seats,
-				seats = match.mode.seats,
+				place = if row then row.place else sides,
+				seats = sides,
 				qualified = Progress.qualified(seat.stats.controlTicks, seatTicks, minutes, true),
 				at = DateTime.now().UnixTimestamp,
 				captures = if row then row.captures else 0,
@@ -716,8 +721,10 @@ local function finishMatch(match: Match)
 				gathered = if row then row.gathered else 0,
 			}
 			local userId = player.UserId
+			match.rewardPending[userId] = true
 			task.spawn(function()
 				local applied = ProfileService.applyMatch(userId, entry)
+				match.rewardPending[userId] = nil
 				local target = Players:GetPlayerByUserId(userId)
 				if target then
 					Net.send(S2C.Reward, target, applied or { matchId = match.id, failed = true })
@@ -891,7 +898,10 @@ end
 
 -- Back to the lobby place (with a mode in `data.queue` the lobby searches again at once).
 local function toLobby(player: Player, data: { [string]: any }?)
+	leaving[player] = true
+	sendLobbyState(player)
 	local function failed(p: Player)
+		leaving[p] = nil
 		if active then
 			sendLobbyState(p) -- the menu stays usable; "Find match" tries again
 		else
@@ -1191,6 +1201,7 @@ local function onClientReady(player: Player, payload)
 				mode = match.mode.id,
 				custom = match.custom,
 				result = match.results,
+				rewardPending = match.rewardPending[player.UserId] == true,
 			})
 		end
 	end
@@ -1217,8 +1228,8 @@ local function onRequestQueue(player: Player, payload)
 	inResults[player] = nil
 	leaveCustom(player)
 	if ROLE == "lobby" then
-		Matchmaker.enqueue(player, modeId)
-		reply(player, requestId, true, nil)
+		local ok = Matchmaker.enqueue(player, modeId)
+		reply(player, requestId, ok, if ok then nil else "phase")
 		broadcastLobbyState()
 		return
 	elseif ROLE == "arena" then
@@ -1250,7 +1261,7 @@ local function onCustomOpen(player: Player, payload)
 		reply(player, requestId, false, "phase") -- custom rooms gather in the lobby
 		return
 	end
-	if controlledSeat(player) then
+	if controlledSeat(player) or (ROLE == "lobby" and Matchmaker.isTeleporting(player)) then
 		reply(player, requestId, false, "phase")
 		return
 	end
@@ -1265,6 +1276,9 @@ local function onCustomOpen(player: Player, payload)
 		table.insert(room.members, player)
 	end
 	removeFromQueue(player)
+	if ROLE == "lobby" then
+		Matchmaker.cancel(player) -- a room member is not searching at the same time
+	end
 	inResults[player] = nil
 	reply(player, requestId, true, nil)
 	broadcastLobbyState()
@@ -1680,6 +1694,7 @@ local function onPlayerRemoving(player: Player)
 	removeFromQueue(player)
 	leaveCustom(player)
 	inResults[player] = nil
+	leaving[player] = nil
 	snapshotTimes[player] = nil
 	local match = active
 	if match and not match.finished then
@@ -1742,6 +1757,11 @@ function MatchService.start()
 	Net.on(C2S.CustomStart, onCustomStart)
 	Net.on(C2S.RequestProfile, function(player)
 		Net.send(S2C.Profile, player, ProfileService.view(player))
+	end)
+	-- The training was finished or skipped: remembered in the profile, so a return from an
+	-- arena (a new client session in the lobby) does not start it again.
+	Net.on(C2S.TutorialDone, function(player)
+		ProfileService.markTutorialDone(player)
 	end)
 	ProfileService.start(function(player)
 		Net.send(S2C.Profile, player, ProfileService.view(player))

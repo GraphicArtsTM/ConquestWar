@@ -2235,6 +2235,21 @@ test("matchmaking quick: 4+0 at once, 3+1, 2+2, 1+3 after bots arrive one by one
 	eq(t.gap, RulesConfig.botFill.gapMax)
 end)
 
+test("matchmaking quick: every group's bots arrive by that group's own timing", function()
+	-- seven people: the first four start at once; the other three wait for one bot, which comes
+	-- by the timing of the second group (the one the lobby shows to its people)
+	local seven = tickets({ { 1, 0 }, { 2, 1 }, { 3, 2 }, { 4, 3 }, { 5, 10 }, { 6, 11 }, { 7, 12 } })
+	local function timing(oldest: Matchmaking.Ticket): Matchmaking.QuickTiming
+		return if oldest.userId == 5 then { firstDelay = 30, gap = 2 } else TIMING
+	end
+	local l, rest = Matchmaking.assemble("quick_ffa", seven, 39.9, timing)
+	eq(#l, 1, "the second group waits for its own first bot (10 + 30 s)")
+	eq(#rest, 3)
+	l = Matchmaking.assemble("quick_ffa", seven, 40, timing)
+	eq(#l, 2, "then it starts with one bot")
+	eq(l[2].bots, 1)
+end)
+
 test("matchmaking 2 v 2: a party plays on one team, singles balance the teams", function()
 	local list: { Matchmaking.Ticket } = {
 		{ userId = 1, joinedAt = 0 },
@@ -2412,6 +2427,11 @@ test("progress: participation needs half the time (180 s min), 3 useful minutes,
 	truthy(not Progress.qualified(720 * tps, 720 * tps, 2, true), "two useful minutes")
 	truthy(not Progress.qualified(720 * tps, 720 * tps, 5, false), "left before the result")
 	truthy(Progress.qualified(120 * tps, 120 * tps, 3, true), "knocked out at 2:00, played all of it")
+	truthy(
+		Progress.qualified(100 * tps, 100 * tps, 2, true),
+		"a duel over at 1:40: two useful minutes are all there were"
+	)
+	truthy(not Progress.qualified(100 * tps, 100 * tps, 1, true), "a duel over at 1:40 with one useful minute")
 end)
 
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()

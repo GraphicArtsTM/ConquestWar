@@ -114,6 +114,7 @@ function ResultsScreen.start()
 		FontFace = Ui.fontBold,
 		TextColor3 = Ui.colors.textDim,
 		TextWrapped = false,
+		TextScaled = true,
 		Parent = panel,
 	})
 	Ui.make("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 9, Parent = refs.note })

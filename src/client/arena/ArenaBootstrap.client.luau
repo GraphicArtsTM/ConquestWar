@@ -115,12 +115,25 @@ CareerView.start()
 MenuScreen.start({
 	training = startTraining,
 	needsTraining = function(): boolean
+		local profile = MatchStore.profile
+		if profile and profile.loaded and profile.tutorialDone then
+			return false -- done in an earlier session (the lobby is a new session after every match)
+		end
 		return not TutorialRunner.seen
 	end,
 })
 ResultsScreen.start()
 InputController.start()
 TutorialRunner.init()
+TutorialRunner.onSeen = function()
+	ClientNet.send(C2S.TutorialDone, {})
+end
+-- Seen before the profile was read (the server could not store it yet): tell it again.
+MatchStore.profileChanged:connect(function(profile)
+	if TutorialRunner.seen and profile and profile.loaded and not profile.tutorialDone then
+		ClientNet.send(C2S.TutorialDone, {})
+	end
+end)
 
 -- Every event source (server or the local training sim) goes through the store.
 MatchStore.eventsReceived:connect(function(events)

@@ -111,8 +111,14 @@ end
 
 -- Public: search ------------------------------------------------------------------------------------
 
-function Matchmaker.enqueue(player: Player, modeId: ModeConfig.ModeId, joinedAt: number?)
+-- Starts (or keeps) the player's search. Refused while the player is already on the way to a
+-- match (an assignment was taken, or a custom game launched): a second ticket would put them
+-- into another lineup they never reach.
+function Matchmaker.enqueue(player: Player, modeId: ModeConfig.ModeId, joinedAt: number?): boolean
 	local old = queued[player]
+	if old and (old.teleporting or old.mode == "custom") and joinedAt == nil then
+		return false
+	end
 	if old and old.mode ~= modeId then
 		OnlineStore.drop(queueName(old.mode), tostring(player.UserId))
 	end
@@ -125,6 +131,7 @@ function Matchmaker.enqueue(player: Player, modeId: ModeConfig.ModeId, joinedAt:
 	queued[player] = entry
 	task.spawn(writeTicket, player, entry)
 	changed()
+	return true
 end
 
 function Matchmaker.cancel(player: Player)
@@ -226,7 +233,9 @@ end
 -- Launch ------------------------------------------------------------------------------------------
 
 -- Reserves an arena, writes the registry and the assignments. `seats[i]` is a ticket-like table
--- { userId, name } for a person or { bot = true, name } for a bot. Returns the match id.
+-- { userId, name, joinedAt? } for a person or { bot = true, name } for a bot. Returns the match id.
+-- Every assignment names the mode and the search (joinedAt) it answers, so a lobby never acts
+-- on an answer to a search the player has cancelled or replaced.
 local function launch(modeId: ModeConfig.ModeId, seats: { any }, custom: any?): string?
 	local code, privateId = OnlineStore.reserve(PlaceConfig.arenaPlaceId)
 	if not code then
@@ -247,7 +256,12 @@ local function launch(modeId: ModeConfig.ModeId, seats: { any }, custom: any?): 
 	end
 	for _, seat in seats do
 		if not seat.bot then
-			OnlineStore.set("mm_assign", tostring(seat.userId), { matchId = matchId, code = code }, ASSIGN_TTL)
+			OnlineStore.set("mm_assign", tostring(seat.userId), {
+				matchId = matchId,
+				code = code,
+				mode = modeId,
+				joinedAt = seat.joinedAt,
+			}, ASSIGN_TTL)
 			OnlineStore.drop(queueName(modeId), tostring(seat.userId))
 		end
 	end
@@ -316,7 +330,7 @@ local function routeLone(modeId: ModeConfig.ModeId, ticket: Matchmaking.Ticket):
 				OnlineStore.set(
 					"mm_assign",
 					tostring(ticket.userId),
-					{ matchId = v.matchId, code = v.code, jip = true },
+					{ matchId = v.matchId, code = v.code, jip = true, mode = modeId, joinedAt = ticket.joinedAt },
 					ASSIGN_TTL
 				)
 				OnlineStore.drop(queueName(modeId), tostring(ticket.userId))
@@ -336,13 +350,7 @@ local function coordinate()
 				if mode.joinInProgress and #tickets == 1 and routeLone(modeId, tickets[1]) then
 					continue
 				end
-				local oldest = tickets[1]
-				for _, other in tickets do
-					if other.joinedAt < oldest.joinedAt then
-						oldest = other
-					end
-				end
-				local lineups = Matchmaking.assemble(modeId, tickets, t, timingFor(oldest))
+				local lineups = Matchmaking.assemble(modeId, tickets, t, timingFor)
 				local byUser = {}
 				for _, ticket in tickets do
 					byUser[ticket.userId] = ticket
@@ -363,7 +371,7 @@ local function coordinate()
 					for i, userId in lineup.seats do
 						local ticket = byUser[userId]
 						if ticket then
-							seats[i] = { userId = ticket.userId, name = ticket.name }
+							seats[i] = { userId = ticket.userId, name = ticket.name, joinedAt = ticket.joinedAt }
 						else
 							seats[i] = { bot = true, name = names[nextName] or ("player" .. i) }
 							nextName += 1
@@ -378,14 +386,37 @@ end
 
 -- Local loop -----------------------------------------------------------------------------------------
 
+-- Does an assignment answer this search (and not an older, cancelled one)?
+local function answers(assign: any, entry: Local): boolean
+	if assign.mode ~= entry.mode then
+		return false
+	end
+	if entry.mode == "custom" then
+		return true
+	end
+	return type(assign.joinedAt) == "number" and math.abs(assign.joinedAt - entry.joinedAt) < 0.01
+end
+
 local function pollAssignments()
+	-- a copy: the loop yields (MemoryStore calls) while handlers add and remove searches
+	local list = {}
 	for player, entry in queued do
+		table.insert(list, { player = player, entry = entry })
+	end
+	for _, item in list do
+		local player, entry = item.player, item.entry
+		if queued[player] ~= entry then
+			continue -- cancelled or replaced meanwhile
+		end
 		if player.Parent ~= Players then
 			queued[player] = nil
 			task.spawn(OnlineStore.drop, queueName(entry.mode), tostring(player.UserId))
 		elseif not entry.teleporting then
 			local assign = OnlineStore.get("mm_assign", tostring(player.UserId))
-			if type(assign) == "table" and assign.matchId then
+			if type(assign) == "table" and assign.matchId and not answers(assign, entry) then
+				-- an answer to an older search: the arena plays that seat with a bot
+				OnlineStore.remove("mm_assign", tostring(player.UserId))
+			elseif queued[player] == entry and type(assign) == "table" and assign.matchId then
 				entry.teleporting = true
 				OnlineStore.remove("mm_assign", tostring(player.UserId))
 				changed()

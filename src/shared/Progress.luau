@@ -131,13 +131,15 @@ end
 
 -- Participation (GDD): the player drove the seat at least half of their time in the match
 -- (at least 180 s, or until they were knocked out), gave useful orders in three different
--- minutes and stayed to the result. Times in ticks.
+-- minutes (fewer when their time in the match was shorter: a duel won at 2:30 asks for
+-- three, one lost at 1:40 for two) and stayed to the result. Times in ticks.
 function Progress.qualified(controlTicks: number, seatTicks: number, usefulMinutes: number, stayed: boolean): boolean
 	if not stayed or seatTicks <= 0 then
 		return false
 	end
 	local need = math.min(seatTicks, math.max(seatTicks * 0.5, 180 * RulesConfig.ticksPerSecond))
-	return controlTicks >= need and usefulMinutes >= 3
+	local minutes = math.clamp(math.ceil(seatTicks / (60 * RulesConfig.ticksPerSecond)), 1, 3)
+	return controlTicks >= need and usefulMinutes >= minutes
 end
 
 -- The UTC day number of a unix time (a new day starts at 00:00 UTC).

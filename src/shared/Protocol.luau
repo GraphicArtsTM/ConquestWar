@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 11
+Protocol.version = 12
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -34,6 +34,7 @@ Protocol.C2S = {
 	CustomLeave = "CustomLeave", -- { requestId }
 	CustomStart = "CustomStart", -- { requestId } (host): empty seats get bots
 	RequestProfile = "RequestProfile", -- { }: the server answers with S2C.Profile
+	TutorialDone = "TutorialDone", -- { }: the training was finished or skipped (kept in the profile)
 }
 
 -- Server -> client

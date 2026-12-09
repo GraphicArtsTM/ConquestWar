@@ -191,11 +191,13 @@ end
 
 -- Quick modes ---------------------------------------------------------------------------------------
 
+-- `timing` is one timing for every group, or a function of the group's oldest ticket (the
+-- lobby shows each group's bots arriving by that group's own timing).
 local function assembleQuick(
 	mode: ModeConfig.Mode,
 	list: { Ticket },
 	now: number,
-	timing: QuickTiming
+	timing: QuickTiming | (Ticket) -> QuickTiming
 ): ({ Lineup }, { Ticket })
 	local lineups: { Lineup } = {}
 	local rest = list
@@ -209,7 +211,8 @@ local function assembleQuick(
 			end
 		end
 		local need = mode.seats - count
-		local shown = Matchmaking.botsShown(rest[1].joinedAt, now, need, timing)
+		local groupTiming = if type(timing) == "function" then timing(rest[1]) else timing
+		local shown = Matchmaking.botsShown(rest[1].joinedAt, now, need, groupTiming)
 		if count + shown < mode.seats then
 			break
 		end
@@ -323,12 +326,13 @@ end
 -- Entry point --------------------------------------------------------------------------------------
 
 -- The lineups of one mode's queue that start now, and the searches that keep waiting.
--- `timing` is the quick-match bot timing of the current group (Matchmaking.quickTiming).
+-- `timing` is the quick-match bot timing (Matchmaking.quickTiming), or a function that gives the
+-- timing of a group from its oldest ticket.
 function Matchmaking.assemble(
 	modeId: ModeConfig.ModeId,
 	tickets: { Ticket },
 	now: number,
-	timing: QuickTiming?
+	timing: (QuickTiming | (Ticket) -> QuickTiming)?
 ): ({ Lineup }, { Ticket })
 	local mode = ModeConfig.get(modeId)
 	local list = sorted(tickets)

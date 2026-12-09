@@ -92,7 +92,7 @@ end
 -- Signals in the world ---------------------------------------------------------------------
 
 local function signalSeconds(): number
-	return RulesConfig.talk.signalLifeTicks / 10 / math.max(MatchStore.timeScale(), 0.1)
+	return RulesConfig.talk.signalLifeTicks / RulesConfig.ticksPerSecond / math.max(MatchStore.timeScale(), 0.1)
 end
 
 local function placeMark(kind: string, x: number, z: number, seatId: number)

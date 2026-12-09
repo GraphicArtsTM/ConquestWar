@@ -6,8 +6,8 @@
 --   s0 intro -> s1 train a worker -> s2 build a house -> s3 build barracks
 --   -> s4 train soldiers -> s5 capture a beacon -> s6 a weak enemy squad attacks the
 --   Town Hall -> s7 "To battle" / "Menu".
--- "Skip" is always available. The "seen" flag lives for the session only; it moves to the
--- player profile together with progression (stage 4).
+-- "Skip" is always available. Once the training was finished or skipped, `onSeen` tells the
+-- server, which keeps it in the profile (the lobby is a new client session after every match).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -31,7 +31,17 @@ local BeaconView = require(script.Parent.BeaconView)
 
 local TutorialRunner = {}
 
-TutorialRunner.seen = false -- this session
+TutorialRunner.seen = false -- this session (the profile remembers it across places)
+TutorialRunner.onSeen = nil :: (() -> ())? -- set by the bootstrap: report it to the server
+
+local function markSeen()
+	if not TutorialRunner.seen then
+		TutorialRunner.seen = true
+		if TutorialRunner.onSeen then
+			TutorialRunner.onSeen()
+		end
+	end
+end
 TutorialRunner.finished = nil :: ((string) -> ())? -- set by the bootstrap: ("battle" | "menu")
 
 local MY_SEAT = 1
@@ -324,7 +334,7 @@ function TutorialRunner.goTo(newStep: number)
 			TutorialRunner.goTo(FINAL)
 		end
 	elseif step == FINAL then
-		TutorialRunner.seen = true
+		markSeen()
 	end
 end
 
@@ -455,7 +465,7 @@ function TutorialRunner.stop(outcome: string)
 	if not sim then
 		return
 	end
-	TutorialRunner.seen = true
+	markSeen()
 	sim = nil
 	step = -1
 	local character = player().Character

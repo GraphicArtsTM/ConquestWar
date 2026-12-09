@@ -211,6 +211,7 @@ function Profile.view(data: Data): { [string]: any }
 		titles = data.titles,
 		stats = data.stats,
 		history = data.history,
+		tutorialDone = data.tutorialDone,
 	}
 end
 
