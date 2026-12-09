@@ -46,6 +46,7 @@ pcall(function()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
 end)
 local Hud = require(Arena:WaitForChild("Hud"))
+local SocialView = require(Arena:WaitForChild("SocialView"))
 local MenuScreen = require(Arena:WaitForChild("MenuScreen"))
 local ResultsScreen = require(Arena:WaitForChild("ResultsScreen"))
 
@@ -75,6 +76,7 @@ local function resetViews()
 	CampView.clear()
 	QueueView.clear()
 	Hud.reset()
+	SocialView.reset()
 	Controller.resetForMatch()
 end
 
@@ -107,6 +109,7 @@ MapPanel.onWorldTap = function(point: Vector3)
 	InputController.tapPoint(point)
 end
 Hud.start()
+SocialView.start()
 MenuScreen.start({
 	training = startTraining,
 	needsTraining = function(): boolean
@@ -124,6 +127,7 @@ MatchStore.eventsReceived:connect(function(events)
 	BeaconView.onEvents(events)
 	CampView.onEvents(events)
 	Hud.onEvents(events)
+	SocialView.onEvents(events)
 	Fx.onEvents(events)
 	HeroView.onEvents(events)
 end)
@@ -259,6 +263,7 @@ local VIEWS = {
 	{ "QueueView", QueueView.update },
 	{ "MapPanel", MapPanel.update },
 	{ "Hud", Hud.update },
+	{ "SocialView", SocialView.update },
 	{ "TutorialRunner", TutorialRunner.update },
 	{ "MenuScreen", MenuScreen.update },
 	{ "ResultsScreen", ResultsScreen.update },

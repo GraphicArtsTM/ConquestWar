@@ -36,6 +36,8 @@ MatchStore.treesCut = Signal.new() -- (cells)
 -- and the map's warning ping. Set by the HUD from the events.
 MatchStore.alertAt = nil :: Vector3?
 MatchStore.alertTime = -math.huge
+-- Ally signals on the field ({ seat, kind, x, z, untilAt }): SocialView adds them, the map shows them.
+MatchStore.signals = {} :: { { seat: number, kind: string, x: number, z: number, untilAt: number } }
 
 local BUFFER = 24
 local RENDER_DELAY_TICKS = 1.5
@@ -390,6 +392,7 @@ function MatchStore.clear()
 	buffer = {}
 	buildingById = {}
 	occBuildings = {}
+	table.clear(MatchStore.signals)
 end
 
 return MatchStore

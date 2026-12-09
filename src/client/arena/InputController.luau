@@ -39,6 +39,7 @@ local CampView = require(script.Parent.CampView)
 local MapPanel = require(script.Parent.MapPanel)
 local BuildMode = require(script.Parent.BuildMode)
 local Hud = require(script.Parent.Hud)
+local Social = require(script.Parent.SocialView)
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -115,6 +116,10 @@ function InputController.tapPoint(point: Vector3)
 		return
 	end
 	local x, z = point.X, point.Z
+	if Controller.signalPick then
+		Controller.signal(Controller.signalPick, x, z)
+		return
+	end
 	if Controller.rallyPick then
 		Controller.setRally(Controller.rallyPick, x, z)
 		return
@@ -316,6 +321,9 @@ function InputController.start()
 			elseif key == Enum.KeyCode.Space then
 				CameraController.recenter()
 				return
+			elseif key == Enum.KeyCode.Tab then
+				Social.toggleBoard()
+				return
 			end
 			if not inMatch() then
 				return
@@ -348,6 +356,10 @@ function InputController.start()
 				Hud.goToAlert()
 			elseif key == Enum.KeyCode.Q then
 				Hud.toggleHero()
+			elseif key == Enum.KeyCode.T then
+				Social.togglePhrases()
+			elseif key == Enum.KeyCode.V then
+				Social.toggleSignals()
 			elseif key == Enum.KeyCode.H then
 				local th = MatchStore.myTownHall()
 				if th then
@@ -358,6 +370,10 @@ function InputController.start()
 			elseif key == Enum.KeyCode.Escape then
 				if BuildMode.isActive() then
 					BuildMode.cancel()
+				elseif Controller.signalPick then
+					Controller.pickSignal(nil)
+				elseif Social.closeAll() then
+					return
 				elseif Controller.rallyPick then
 					Controller.cancelRally()
 				elseif Controller.selectedBuildingId or Hud.panelsOpen() then
@@ -411,6 +427,8 @@ function InputController.start()
 		then
 			if BuildMode.isActive() then
 				BuildMode.cancel()
+			elseif Controller.signalPick then
+				Controller.pickSignal(nil)
 			elseif Controller.rallyPick then
 				Controller.cancelRally()
 			else

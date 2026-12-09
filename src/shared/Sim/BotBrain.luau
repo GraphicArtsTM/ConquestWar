@@ -41,6 +41,9 @@ export type Brain = {
 	lastGoalX: number,
 	lastGoalZ: number,
 	towerSide: number,
+	answered: { [number]: number }, -- ally seat -> tick of the last signal we answered
+	assist: { x: number, z: number, untilTick: number }?, -- an ally's signal we are answering
+	saidCount: number,
 }
 
 local BotBrain = {}
@@ -77,6 +80,9 @@ function BotBrain.new(seatId: number, style: Types.BotStyle, seed: number, tick:
 		lastGoalX = 0,
 		lastGoalZ = 0,
 		towerSide = 1,
+		answered = {},
+		assist = nil,
+		saidCount = 0,
 	}
 end
 
@@ -471,6 +477,38 @@ local function chooseVictim(brain: Brain, sim: Sim): number?
 	return best
 end
 
+local function say(brain: Brain, sim: Sim, phrase: string)
+	brain.saidCount += 1
+	MatchSim.say(sim, brain.seatId, phrase, "bot" .. brain.seatId .. "s" .. brain.saidCount)
+end
+
+-- Team modes: answer an ally's fresh signal ("ok" and the free squads go there, "no" with no army).
+local function readSignals(brain: Brain, sim: Sim, fighters: { Unit })
+	local talk = RulesConfig.talk
+	for _, other in sim.seats do
+		local s = other.signal
+		if
+			s
+			and other.seatId ~= brain.seatId
+			and brain.answered[other.seatId] ~= s.tick
+			and MatchSim.isAlly(sim, brain.seatId, other.seatId)
+			and sim.tick - s.tick >= talk.botAnswerTicks
+		then
+			brain.answered[other.seatId] = s.tick
+			if sim.tick - s.tick <= talk.signalLifeTicks then
+				if #fighters > 0 then
+					brain.assist = { x = s.x, z = s.z, untilTick = s.tick + talk.signalLifeTicks }
+					brain.waveTarget = nil
+					brain.lastOrderTick = -1000
+					say(brain, sim, "ok")
+				else
+					say(brain, sim, "no")
+				end
+			end
+		end
+	end
+end
+
 local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 	local army = myUnits(sim, brain.seatId)
 	local cargo = sim.cargo
@@ -493,6 +531,11 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 	-- 1. Defend the camp.
 	local tx, tz, threats = threatNearCamp(brain, sim, hall)
 	if tx and tz and threats > 0 then
+		if not brain.defending and threats >= 2 and MatchSim.hasAlly(sim, brain.seatId) then
+			-- ask the allies for help (their bots answer, players see the mark)
+			brain.saidCount += 1
+			MatchSim.signal(sim, brain.seatId, "help", tx, tz, "bot" .. brain.seatId .. "s" .. brain.saidCount)
+		end
 		brain.defending = true
 		if sim.tick - brain.lastOrderTick >= 40 or dist(tx, tz, brain.lastGoalX, brain.lastGoalZ) > 20 then
 			brain.lastGoalX, brain.lastGoalZ = tx, tz
@@ -511,7 +554,30 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 		brain.lastOrderTick = -1000
 	end
 
-	-- 2. An attack wave in progress.
+	-- 2. An ally's signal: the squads (but rams) hold the marked point until it fades.
+	readSignals(brain, sim, fighters)
+	local assist = brain.assist
+	if assist then
+		if sim.tick >= assist.untilTick then
+			brain.assist = nil
+			brain.lastOrderTick = -1000
+		else
+			if sim.tick - brain.lastOrderTick >= 60 then
+				local going = {}
+				for _, u in fighters do
+					if u.unitType ~= "Ram" and dist(u.x, u.z, assist.x, assist.z) > 14 then
+						table.insert(going, u)
+					end
+				end
+				if #going > 0 then
+					order(brain, sim, going, "MoveTo", { x = assist.x, z = assist.z })
+				end
+			end
+			return
+		end
+	end
+
+	-- 3. An attack wave in progress.
 	if brain.waveTarget then
 		local victim = sim.seats[brain.waveTarget]
 		local victimHall = MatchSim.townHallOf(sim, brain.waveTarget)
@@ -547,7 +613,7 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 		end
 	end
 
-	-- 3. Start a wave?
+	-- 4. Start a wave?
 	local waveSize = math.max(2, math.floor(WAVE_SIZE[brain.style] * brain.cfg.wave + 0.5))
 	if (#fighters >= waveSize and sim.tick >= WAVE_TICK[brain.style] + brain.cfg.waveShift) or #fighters >= 12 then
 		local victim = chooseVictim(brain, sim)
@@ -560,7 +626,7 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 		end
 	end
 
-	-- 4. Cargo on the ground: the nearest pair of squads fetch it.
+	-- 5. Cargo on the ground: the nearest pair of squads fetch it.
 	if cargo and not cargo.carrier and sim.tick - brain.lastOrderTick >= 30 then
 		table.sort(fighters, function(a, b)
 			return dist(a.x, a.z, cargo.x, cargo.z) < dist(b.x, b.z, cargo.x, cargo.z)
@@ -573,7 +639,7 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 		end
 	end
 
-	-- 5. Hold beacons: go for the nearest one we do not own.
+	-- 6. Hold beacons: go for the nearest one we do not own.
 	if sim.tick - brain.lastOrderTick < 80 then
 		return
 	end

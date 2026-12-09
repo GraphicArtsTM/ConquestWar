@@ -25,6 +25,9 @@ Ui.colors = {
 	disabled = Color3.fromRGB(90, 90, 96),
 }
 
+-- Ally signal icons (RulesConfig.talk.signals).
+Ui.signalIcons = { attack = "⚔", defend = "🛡", help = "🆘" }
+
 function Ui.sideColor(side: number?): Color3
 	local info = side and RulesConfig.sides[side]
 	if not info then

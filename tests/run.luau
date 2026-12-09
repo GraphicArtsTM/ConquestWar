@@ -1781,6 +1781,74 @@ test("gifts: 100 gold or wood to an ally, with a cooldown; not to foes, not in F
 	eq(select(2, MatchSim.gift(ffa, 1, 2, "gold", rid())), "badTarget", "no allies in FFA")
 end)
 
+test("talk: fixed phrases only, with a cooldown; everyone sees them", function()
+	local sim = newSim(41)
+	truthy(MatchSim.say(sim, 1, "hello", rid()), "hello")
+	local events = MatchSim.drainEvents(sim)
+	eq(#events, 1)
+	eq(events[1].kind, "say")
+	eq(events[1].seat, 1)
+	eq(events[1].text, "hello")
+	eq(select(2, MatchSim.say(sim, 1, "gg", rid())), "cooldown")
+	eq(select(2, MatchSim.say(sim, 2, "free text", rid())), "badRequest", "no free text")
+	eq(select(2, MatchSim.say(sim, 2, 5, rid())), "badRequest")
+	stepN(sim, RulesConfig.talk.cooldownTicks)
+	truthy(MatchSim.say(sim, 1, "gg", rid()), "after the cooldown")
+end)
+
+test("signals: team modes only, a point on the map, a cooldown", function()
+	local ffa = newSim(42)
+	eq(select(2, MatchSim.signal(ffa, 1, "attack", 0, 0, rid())), "badTarget", "no allies in FFA")
+	local sim = teamSim(42)
+	truthy(MatchSim.signal(sim, 1, "attack", 10, 9999, rid()), "attack")
+	local signal = sim.seats[1].signal :: any
+	eq(signal.kind, "attack")
+	eq(signal.z, MapConfig.halfSize, "clamped to the map")
+	local events = MatchSim.drainEvents(sim)
+	eq(events[1].kind, "signal")
+	eq(events[1].x, 10)
+	eq(select(2, MatchSim.signal(sim, 1, "help", 0, 0, rid())), "cooldown")
+	eq(select(2, MatchSim.signal(sim, 2, "dance", 0, 0, rid())), "badRequest")
+	eq(select(2, MatchSim.signal(sim, 2, "help", 0 / 0, 0, rid())), "badRequest", "NaN")
+end)
+
+test("signals: an ally bot answers, its squads head to the marked point", function()
+	local sim = teamSim(43)
+	local brain = BotBrain.new(2, "Boom", 43, 0)
+	local hall = townHall(sim, 2)
+	local guard = unitsOf(sim, 2)[1]
+	truthy(guard, "the bot has a guard")
+	-- a point between the bot's camp and the center
+	local px, pz = hall.x * 0.6, hall.z * 0.6
+	local before = math.sqrt((guard.x - px) ^ 2 + (guard.z - pz) ^ 2)
+	truthy(MatchSim.signal(sim, 1, "defend", px, pz, rid()), "signal")
+	local answered = false
+	for _ = 1, 400 do
+		BotBrain.think(brain, sim)
+		MatchSim.step(sim)
+		for _, e in MatchSim.drainEvents(sim) do
+			if e.kind == "say" and e.seat == 2 then
+				eq(e.text, "ok")
+				answered = true
+			end
+		end
+	end
+	truthy(answered, "the bot says ok")
+	local after = math.sqrt((guard.x - px) ^ 2 + (guard.z - pz) ^ 2)
+	truthy(after < 20 and after < before, string.format("guard went to the point: %.1f -> %.1f", before, after))
+	-- an enemy bot ignores it
+	local foe = BotBrain.new(3, "Boom", 43, sim.tick)
+	sim.seats[1].signalReadyTick = 0
+	truthy(MatchSim.signal(sim, 1, "attack", px, pz, rid()), "second signal")
+	for _ = 1, 60 do
+		BotBrain.think(foe, sim)
+		MatchSim.step(sim)
+		for _, e in MatchSim.drainEvents(sim) do
+			truthy(not (e.kind == "say" and e.seat == 3), "a foe does not answer")
+		end
+	end
+end)
+
 test("join in progress: a player takes a bot's seat, the feed shows it", function()
 	local sim = newSim(38)
 	stepN(sim, 50)

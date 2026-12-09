@@ -629,8 +629,22 @@ local function flushState(match: Match)
 	match.forceKeyframe = false
 	Net.broadcast(S2C.State, NetCodec.encodeDelta(match.stream, MatchSim.toNetState(match.sim), keyframe))
 	if #match.pendingEvents > 0 then
-		Net.broadcast(S2C.Events, { matchId = match.id, events = match.pendingEvents })
+		-- Signals go to the signalling seat's team only; everything else to everyone.
+		local public, signals = {}, {}
+		for _, event in match.pendingEvents do
+			table.insert(if event.kind == "signal" then signals else public, event)
+		end
 		match.pendingEvents = {}
+		if #public > 0 then
+			Net.broadcast(S2C.Events, { matchId = match.id, events = public })
+		end
+		for _, event in signals do
+			for seatId, player in match.playerBySeat do
+				if player and (seatId == event.seat or MatchSim.isAlly(match.sim, seatId, event.seat)) then
+					Net.send(S2C.Events, player, { matchId = match.id, events = { event } })
+				end
+			end
+		end
 	end
 end
 
@@ -1237,6 +1251,36 @@ local function onGift(player: Player, payload)
 	reply(player, requestId, ok, err, { kind = "gift" })
 end
 
+-- A quick phrase from the fixed list (no free text).
+local function onSay(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "say")
+	if not requestId or not match or not seatId then
+		return
+	end
+	if type(payload.phrase) ~= "string" or not table.find(RulesConfig.talk.phrases, payload.phrase) then
+		reply(player, requestId, false, "badRequest", { kind = "say" })
+		return
+	end
+	local ok, err = MatchSim.say(match.sim, seatId, payload.phrase, requestId)
+	reply(player, requestId, ok, err, { kind = "say" })
+end
+
+-- Team modes: a mark for the allies.
+local function onSignal(player: Player, payload)
+	local requestId, match, seatId = commandContext(player, payload, "signal")
+	if not requestId or not match or not seatId then
+		return
+	end
+	local half = MapConfig.halfSize
+	local x, z = Net.num(payload.x, -half, half), Net.num(payload.z, -half, half)
+	if not x or not z or type(payload.kind) ~= "string" or not table.find(RulesConfig.talk.signals, payload.kind) then
+		reply(player, requestId, false, "badRequest", { kind = "signal" })
+		return
+	end
+	local ok, err = MatchSim.signal(match.sim, seatId, payload.kind, x, z, requestId)
+	reply(player, requestId, ok, err, { kind = "signal" })
+end
+
 local function onSetGoldWorkers(player: Player, payload)
 	local requestId, match, seatId = commandContext(player, payload, "jobs")
 	if not requestId or not match or not seatId then
@@ -1329,6 +1373,8 @@ function MatchService.start()
 	Net.on(C2S.SetGoldWorkers, onSetGoldWorkers)
 	Net.on(C2S.HeroAuto, onHeroAuto)
 	Net.on(C2S.Gift, onGift)
+	Net.on(C2S.Say, onSay)
+	Net.on(C2S.Signal, onSignal)
 	Net.on(C2S.LeaveMatch, onLeaveMatch)
 	Net.on(C2S.RequestSnapshot, onRequestSnapshot)
 	Net.on(C2S.CustomOpen, onCustomOpen)

@@ -234,6 +234,9 @@ export type Seat = {
 	seatId: number,
 	team: number, -- allies share a team (ModeConfig); FFA: every seat its own
 	giftReadyTick: number, -- 2 v 2: next tick a gift to the ally is allowed
+	talkReadyTick: number, -- next tick a quick phrase is allowed
+	signalReadyTick: number, -- next tick a signal is allowed
+	signal: SeatSignal?, -- the seat's last signal to its allies
 	mode: SeatMode,
 	userId: number?,
 	name: string,
@@ -298,6 +301,13 @@ export type CommandReply = {
 	id: number?,
 }
 
+export type SeatSignal = {
+	kind: string, -- "attack" | "defend" | "help"
+	x: number,
+	z: number,
+	tick: number,
+}
+
 export type SimEvent = {
 	-- "attack" | "hitBuilding" | "death" | "workerDeath" | "spawn" | "worker" | "capture" | "centerOpen"
 	-- | "payout" | "lastMinute" | "placed" | "built" | "razed" | "research" | "trees" | "mineEmpty"
@@ -310,6 +320,8 @@ export type SimEvent = {
 	-- | "campBack" (a: camp) | "repaired" (a: building, seat)
 	-- | "seatLeft" / "seatJoined" (seat, text: name) — a player took a bot's seat
 	-- | "gift" (seat: giver, b: ally, amount, text: "gold" | "wood")
+	-- | "say" (seat, text: phrase id from RulesConfig.talk.phrases)
+	-- | "signal" (seat, text: "attack" | "defend" | "help", x, z) — sent to the seat's team only
 	kind: string,
 	a: number?,
 	b: number?,
@@ -318,6 +330,8 @@ export type SimEvent = {
 	node: string?,
 	text: string?,
 	cells: { number }?,
+	x: number?,
+	z: number?,
 	tick: number,
 }
 

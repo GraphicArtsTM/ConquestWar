@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 9
+Protocol.version = 10
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -26,6 +26,8 @@ Protocol.C2S = {
 	SetGoldWorkers = "SetGoldWorkers", -- { matchId, requestId, count }
 	HeroAuto = "HeroAuto", -- { matchId, requestId, on }: the hero acts on its own / the player drives it
 	Gift = "Gift", -- { matchId, requestId, toSeat, resource = "gold" | "wood" } (2 v 2)
+	Say = "Say", -- { matchId, requestId, phrase } (RulesConfig.talk.phrases)
+	Signal = "Signal", -- { matchId, requestId, kind = "attack" | "defend" | "help", x, z } (team modes)
 	LeaveMatch = "LeaveMatch", -- { matchId, confirmed = true }
 	CustomOpen = "CustomOpen", -- { requestId }: open the server's custom game room or join it
 	CustomSet = "CustomSet", -- { requestId, settings = ModeConfig.CustomSettings } (host)

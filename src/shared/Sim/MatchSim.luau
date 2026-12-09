@@ -620,6 +620,8 @@ function MatchSim.new(params: Types.SimParams): Sim
 			seatId = i,
 			team = sim.teamOf[i],
 			giftReadyTick = 0,
+			talkReadyTick = 0,
+			signalReadyTick = 0,
 			mode = init.mode,
 			userId = init.userId,
 			name = init.name,
@@ -1499,6 +1501,68 @@ function MatchSim.gift(sim: Sim, seatId: number, toSeat: any, resource: any, req
 			)
 			reply = { ok = true }
 		end
+	end
+	remember(seat, requestId, reply)
+	return reply.ok, reply.err
+end
+
+-- A quick phrase: everyone in the match sees it in the feed.
+function MatchSim.say(sim: Sim, seatId: number, phrase: any, requestId: string): (boolean, string?)
+	local seat, err = commandSeat(sim, seatId)
+	if not seat then
+		return false, err
+	end
+	local old = cached(seat, requestId)
+	if old then
+		return old.ok, old.err
+	end
+	local reply: CommandReply
+	if type(phrase) ~= "string" or not table.find(RulesConfig.talk.phrases, phrase) then
+		reply = { ok = false, err = "badRequest" }
+	elseif sim.tick < seat.talkReadyTick then
+		reply = { ok = false, err = "cooldown" }
+	else
+		seat.talkReadyTick = sim.tick + RulesConfig.talk.cooldownTicks
+		emit(sim, { kind = "say", seat = seatId, text = phrase, tick = sim.tick })
+		reply = { ok = true }
+	end
+	remember(seat, requestId, reply)
+	return reply.ok, reply.err
+end
+
+-- Team modes: mark a point for the allies ("attack" here, "defend" here, "help" here).
+-- Ally bots answer: their free squads head to the point (BotBrain).
+function MatchSim.signal(sim: Sim, seatId: number, kind: any, x: any, z: any, requestId: string): (boolean, string?)
+	local seat, err = commandSeat(sim, seatId)
+	if not seat then
+		return false, err
+	end
+	local old = cached(seat, requestId)
+	if old then
+		return old.ok, old.err
+	end
+	local reply: CommandReply
+	if
+		type(kind) ~= "string"
+		or not table.find(RulesConfig.talk.signals, kind)
+		or type(x) ~= "number"
+		or type(z) ~= "number"
+		or x ~= x
+		or z ~= z
+	then
+		reply = { ok = false, err = "badRequest" }
+	elseif not MatchSim.hasAlly(sim, seatId) then
+		reply = { ok = false, err = "badTarget" }
+	elseif sim.tick < seat.signalReadyTick then
+		reply = { ok = false, err = "cooldown" }
+	else
+		local half = MapConfig.halfSize
+		local px = math.floor(math.clamp(x, -half, half) * 10 + 0.5) / 10
+		local pz = math.floor(math.clamp(z, -half, half) * 10 + 0.5) / 10
+		seat.signalReadyTick = sim.tick + RulesConfig.talk.signalCooldownTicks
+		seat.signal = { kind = kind, x = px, z = pz, tick = sim.tick }
+		emit(sim, { kind = "signal", seat = seatId, text = kind, x = px, z = pz, tick = sim.tick })
+		reply = { ok = true }
 	end
 	remember(seat, requestId, reply)
 	return reply.ok, reply.err
@@ -3600,6 +3664,16 @@ end
 
 function MatchSim.isFoe(sim: Sim, a: number, b: number): boolean
 	return foe(sim, a, b)
+end
+
+-- Does the seat have a living teammate?
+function MatchSim.hasAlly(sim: Sim, seatId: number): boolean
+	for _, other in sim.seats do
+		if other.seatId ~= seatId and other.alive and MatchSim.isAlly(sim, seatId, other.seatId) then
+			return true
+		end
+	end
+	return false
 end
 
 function MatchSim.isAlly(sim: Sim, a: number, b: number): boolean

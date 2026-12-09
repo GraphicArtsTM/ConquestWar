@@ -340,6 +340,15 @@ RulesConfig.gift = {
 	amount = 100,
 	cooldownTicks = 300, -- 30 s
 }
+-- Quick phrases (no free text: every line is a fixed, localized phrase) and signals to allies.
+RulesConfig.talk = {
+	phrases = { "hello", "gl", "gg", "ok", "no", "thanks", "sorry", "nice" },
+	cooldownTicks = 20, -- 2 s between phrases
+	signals = { "attack", "defend", "help" },
+	signalCooldownTicks = 40, -- 4 s between signals
+	signalLifeTicks = 300, -- a signal stays on the map (and bots answer it) for 30 s
+	botAnswerTicks = 30, -- an ally bot answers within ~3 s
+}
 RulesConfig.rejoinWindowSeconds = 75
 
 -- Network

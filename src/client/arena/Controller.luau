@@ -540,6 +540,47 @@ function Controller.gift(resource: string)
 	end)
 end
 
+-- A quick phrase (RulesConfig.talk.phrases) for everyone in the match.
+function Controller.say(phrase: string)
+	if not Controller.canCommand() then
+		return
+	end
+	send(ClientNet.C2S.Say, { matchId = MatchStore.matchId(), phrase = phrase }, function(reply)
+		if not reply.ok then
+			fail(reply.err)
+		end
+	end)
+end
+
+-- Team modes: pick a signal kind, then the next tap on the world (or the map) places it.
+Controller.signalPick = nil :: string?
+
+function Controller.pickSignal(kind: string?)
+	Controller.signalPick = if Controller.signalPick == kind then nil else kind
+	if Controller.signalPick then
+		Controller.rallyPick = nil
+		Controller.toast:fire(Lang.t("signal.pick"), "info")
+	end
+end
+
+function Controller.signal(kind: string, x: number, z: number)
+	Controller.signalPick = nil
+	if not Controller.canCommand() then
+		return
+	end
+	local limit = MapConfig.halfSize - 2
+	send(ClientNet.C2S.Signal, {
+		matchId = MatchStore.matchId(),
+		kind = kind,
+		x = math.clamp(x, -limit, limit),
+		z = math.clamp(z, -limit, limit),
+	}, function(reply)
+		if not reply.ok then
+			fail(reply.err)
+		end
+	end)
+end
+
 -- The hero acts on its own (true) or the player drives it (false).
 function Controller.setHeroAuto(on: boolean, callback: ((boolean) -> ())?)
 	if not Controller.canCommand() then

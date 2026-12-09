@@ -46,6 +46,7 @@ local terrainForward = ""
 local beaconDots: { [string]: any } = {}
 local campDots: { [number]: any } = {} -- bandit camps: ⚔ with the reward, or the return timer
 local alertRing: Frame? = nil
+local signalMarks: { TextLabel } = {} -- ally signals (MatchStore.signals)
 local buildingDots: { [number]: Frame } = {}
 local squadDots: { [number]: Frame } = {}
 local mineDots: { [number]: Frame } = {}
@@ -194,6 +195,12 @@ end
 
 local function tapAt(px: number, py: number)
 	local x, z = toWorld(px, py)
+	-- Placing an ally signal: the tap marks the point, whatever the map mode.
+	if Controller.signalPick then
+		MapPanel.setOpen(false)
+		Controller.signal(Controller.signalPick, x, z)
+		return
+	end
 	if mode == "Inspect" then
 		CameraController.inspect(Vector3.new(x, 0, z))
 		MapPanel.setOpen(false)
@@ -433,6 +440,33 @@ function MapPanel.update()
 		alertRing.Visible = true
 	else
 		alertRing.Visible = false
+	end
+
+	-- Ally signals: an icon in the signal's colour, pulsing.
+	for i, signal in MatchStore.signals do
+		local mark = signalMarks[i]
+		if not mark or not mark.Parent then
+			mark = Ui.label({
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Size = UDim2.fromOffset(26, 26),
+				TextSize = 20,
+				ZIndex = 10,
+				BackgroundTransparency = 0.2,
+				Parent = refs.area,
+			})
+			Ui.corner(13).Parent = mark
+			signalMarks[i] = mark
+		end
+		local seat = MatchStore.seat(signal.seat)
+		mark.Text = Ui.signalIcons[signal.kind] or "📍"
+		mark.BackgroundColor3 = Ui.sideColor(seat and seat.side)
+		local pulse = 24 + (math.sin(os.clock() * 6) + 1) * 3
+		mark.Size = UDim2.fromOffset(pulse, pulse)
+		placeAt(mark, signal.x, signal.z)
+		mark.Visible = true
+	end
+	for i = #MatchStore.signals + 1, #signalMarks do
+		signalMarks[i].Visible = false
 	end
 
 	-- Mines
