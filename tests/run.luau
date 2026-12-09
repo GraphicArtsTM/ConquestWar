@@ -2335,6 +2335,22 @@ test("matchmaking duel: two people, never a bot", function()
 	eq(#(Matchmaking.assemble("custom", tickets({ { 1, 0 } }), 99)), 0, "custom is not matched")
 end)
 
+test("online lineup: an absent person starts as a takeover bot and takes the seat back", function()
+	local inits = seats()
+	inits[2] = { mode = "TakeoverBot", userId = 222, name = "Late", side = 2 }
+	local sim = MatchSim.new({ matchId = "online", seed = 5, seats = inits, mode = "quick_ffa" })
+	local brain = BotBrain.new(2, "Boom", 5, 0)
+	for _ = 1, 200 do
+		BotBrain.think(brain, sim)
+		MatchSim.step(sim)
+	end
+	truthy(#workersOf(sim, 2) > RulesConfig.startWorkers, "the takeover bot plays the seat")
+	MatchSim.setSeatMode(sim, 2, "Human")
+	eq(sim.seats[2].mode, "Human")
+	eq(sim.seats[2].userId, 222)
+	stepN(sim, 10)
+end)
+
 test("places: the role follows the place; Studio and unknown places play alone", function()
 	eq(PlaceConfig.role(PlaceConfig.lobbyPlaceId, false), "lobby")
 	eq(PlaceConfig.role(PlaceConfig.arenaPlaceId, false), "arena")

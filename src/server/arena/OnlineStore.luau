@@ -13,6 +13,7 @@
 --   mm_lease      HashMap    "coordinator" -> { jobId, until }     (one coordinator at a time)
 
 local MemoryStoreService = game:GetService("MemoryStoreService")
+local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
 
 local OnlineStore = {}
@@ -143,9 +144,59 @@ function OnlineStore.reserve(placeId: number): (string?, string?)
 	return code, privateId
 end
 
+-- Teleports that started but may still fail on the way (TeleportInitFailed comes later).
+type Pending = { placeId: number, options: TeleportOptions, retries: number, onFail: ((Player) -> ())? }
+local pending: { [Player]: Pending } = {}
+local hooked = false
+
+local function hookFailures()
+	if hooked then
+		return
+	end
+	hooked = true
+	TeleportService.TeleportInitFailed:Connect(function(player: Player, result, message)
+		local entry = pending[player]
+		if not entry then
+			return
+		end
+		warnSometimes("teleport failed", tostring(result) .. " " .. tostring(message))
+		local retry = entry.retries < 2
+			and result ~= Enum.TeleportResult.Unauthorized
+			and result ~= Enum.TeleportResult.GameEnded
+		if retry then
+			entry.retries += 1
+			task.wait(1.5)
+			if player.Parent == Players and pending[player] == entry then
+				local ok = pcall(function()
+					return TeleportService:TeleportAsync(entry.placeId, { player }, entry.options)
+				end)
+				if ok then
+					return
+				end
+			end
+		end
+		pending[player] = nil
+		if entry.onFail and player.Parent == Players then
+			entry.onFail(player)
+		end
+	end)
+	Players.PlayerRemoving:Connect(function(player)
+		pending[player] = nil -- gone: the teleport (or a disconnect) took them
+	end)
+end
+
 -- Sends players to a place (a reserved server when `code` is given) with a small data table.
--- Retries a failed start twice; returns whether the teleport was started.
-function OnlineStore.teleport(placeId: number, players: { Player }, code: string?, data: { [string]: any }): boolean
+-- A start that throws is retried twice; a teleport that fails later (TeleportInitFailed) is
+-- retried twice with the same options, then `onFail(player)` is called for that player.
+-- Returns whether the teleport was started.
+function OnlineStore.teleport(
+	placeId: number,
+	players: { Player },
+	code: string?,
+	data: { [string]: any },
+	onFail: ((Player) -> ())?
+): boolean
+	hookFailures()
 	local options = Instance.new("TeleportOptions")
 	if code then
 		options.ReservedServerAccessCode = code
@@ -156,6 +207,9 @@ function OnlineStore.teleport(placeId: number, players: { Player }, code: string
 			return TeleportService:TeleportAsync(placeId, players, options)
 		end)
 		if ok then
+			for _, player in players do
+				pending[player] = { placeId = placeId, options = options, retries = 0, onFail = onFail }
+			end
 			return true
 		end
 		warnSometimes("teleport", err)

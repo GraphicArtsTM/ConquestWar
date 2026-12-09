@@ -204,9 +204,20 @@ function Matchmaker.rejoin(player: Player): boolean
 	rejoinOf[player] = nil
 	Matchmaker.cancel(player)
 	task.spawn(function()
-		if not OnlineStore.teleport(PlaceConfig.arenaPlaceId, { player }, entry.code, { matchId = entry.matchId }) then
-			rejoinOf[player] = entry
+		local function back(p: Player)
+			rejoinOf[p] = entry
 			changed()
+		end
+		if
+			not OnlineStore.teleport(
+				PlaceConfig.arenaPlaceId,
+				{ player },
+				entry.code,
+				{ matchId = entry.matchId },
+				back
+			)
+		then
+			back(player)
 		end
 	end)
 	return true
@@ -379,15 +390,24 @@ local function pollAssignments()
 				OnlineStore.remove("mm_assign", tostring(player.UserId))
 				changed()
 				task.spawn(function()
+					-- a failed teleport puts the player back in the search with the time already waited
+					local function back(p: Player)
+						if p.Parent == Players and entry.mode ~= "custom" then
+							Matchmaker.enqueue(p, entry.mode, entry.joinedAt)
+						elseif p.Parent == Players then
+							queued[p] = nil
+							changed()
+						end
+					end
 					local ok = OnlineStore.teleport(
 						PlaceConfig.arenaPlaceId,
 						{ player },
 						assign.code,
-						{ matchId = assign.matchId, jip = assign.jip == true, mode = entry.mode }
+						{ matchId = assign.matchId, jip = assign.jip == true, mode = entry.mode },
+						back
 					)
-					if not ok and player.Parent == Players then
-						-- back to the search with the time already waited
-						Matchmaker.enqueue(player, entry.mode, entry.joinedAt)
+					if not ok then
+						back(player)
 					end
 				end)
 			elseif OnlineStore.now() - entry.refreshedAt >= TICKET_REFRESH then

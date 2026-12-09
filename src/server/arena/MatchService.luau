@@ -848,7 +848,21 @@ end
 
 -- Back to the lobby place (with a mode in `data.queue` the lobby searches again at once).
 local function toLobby(player: Player, data: { [string]: any }?)
-	task.spawn(OnlineStore.teleport, PlaceConfig.lobbyPlaceId, { player }, nil, data or {})
+	local function failed(p: Player)
+		if active then
+			sendLobbyState(p) -- the menu stays usable; "Find match" tries again
+		else
+			-- nothing to do on an arena without its match: a fresh join lands in the lobby
+			p:Kick(
+				"Could not return to the lobby. Please join again. / Не удалось вернуться в лобби, зайдите снова."
+			)
+		end
+	end
+	task.spawn(function()
+		if not OnlineStore.teleport(PlaceConfig.lobbyPlaceId, { player }, nil, data or {}, failed) then
+			failed(player)
+		end
+	end)
 end
 
 -- The lineup gathering on this arena before its match starts.

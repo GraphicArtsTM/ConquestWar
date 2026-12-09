@@ -17,7 +17,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 local ModeConfig = require(Shared:WaitForChild("ModeConfig"))
 
-local Common = script.Parent.Parent:WaitForChild("common")
+local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
 
