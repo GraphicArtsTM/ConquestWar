@@ -20,7 +20,6 @@ local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
 
 local CoastDecor = {}
 
-
 local STONE = Color3.fromRGB(162, 154, 140)
 local STONE_DARK = Color3.fromRGB(120, 114, 104)
 local PLANK = Color3.fromRGB(118, 86, 58)

@@ -4,15 +4,22 @@
 --     water under them);
 --   * bushes along forest edges, so woods fade into the meadow instead of a hard line;
 --   * flowers in a few meadow patches, never across the whole field;
---   * small stones around rock outcrops, reeds along the water;
---   * one old ruin per sector as a landmark (WorldGen landmarks).
+--   * small stones and mossy boulders around rock outcrops, reeds, lily pads and a few
+--     plank jetties along the water;
+--   * stumps, fallen logs and mushrooms at the forest edge, a lone boulder or bush in the
+--     meadow now and then;
+--   * wheel ruts along the main roads and edge stones along every road;
+--   * one old ruin per sector as a landmark (WorldGen landmarks), with rubble and ivy.
+-- Small pieces are grouped in chunks of the map and hidden while their chunk is far from
+-- the camera (level of detail), so phones draw about as many parts as before.
 -- The isthmus gets its own pieces from CoastDecor: stone bridges, island forts, the ford's
--- shallow water, a pier and a watch tower per half, driftwood and pebbles on the beaches.
+-- stones, reeds and lilies, a pier and a watch tower per half, driftwood and pebbles on beaches.
 -- Only bridge decks collide (the commander walks over them); the rest is decoration.
 -- Decoration under a new building is removed.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
@@ -27,17 +34,30 @@ local DecorView = {}
 
 local CELL = MapConfig.cellSize
 local W = MapConfig.gridSize
-local byCell: { [number]: Instance } = {} -- decoration standing on a cell
+local byCell: { [number]: { Instance } } = {} -- decoration standing on a cell
 local seenBuildings: { [number]: boolean } = {}
 
 local PLANK = Color3.fromRGB(122, 88, 56)
 local PLANK_DARK = Color3.fromRGB(92, 66, 44)
 local STONE = Color3.fromRGB(150, 144, 134)
+local MOSS = Color3.fromRGB(92, 124, 60)
+local BARK = Color3.fromRGB(96, 70, 48)
+local CUT = Color3.fromRGB(196, 164, 112)
+local RUT = Color3.fromRGB(92, 72, 52)
 local FLOWERS = {
 	Color3.fromRGB(236, 214, 96),
 	Color3.fromRGB(240, 240, 232),
 	Color3.fromRGB(176, 132, 220),
+	Color3.fromRGB(226, 112, 96),
 }
+local CAPS = { Color3.fromRGB(196, 64, 48), Color3.fromRGB(168, 120, 76), Color3.fromRGB(222, 200, 160) }
+
+-- Level of detail: small decoration hides while its chunk of the map is far from the camera.
+local LOD_CHUNK = 64
+local LOD_FAR_ON = 240
+local LOD_FAR_OFF = 215
+local chunks: { [number]: { x: number, z: number, parts: { BasePart }, far: boolean } } = {}
+local nextLodCheck = 0
 
 local function rand(i: number, salt: number): number
 	local x = math.sin(i * 12.9898 + salt * 78.233) * 43758.5453
@@ -143,14 +163,202 @@ local function bush(parent, x, z, i)
 end
 
 local function flowers(parent, x, z, i, color)
-	for k = 1, 3 do
-		local ox, oz = (rand(i, 52 + k) - 0.5) * 3, (rand(i, 57 + k) - 0.5) * 3
+	for k = 1, 5 do
+		local ox, oz = (rand(i, 52 + k) - 0.5) * 3.4, (rand(i, 57 + k) - 0.5) * 3.4
 		newPart({
 			Name = "Flower",
-			Size = Vector3.new(0.5, 0.5, 0.5),
-			CFrame = CFrame.new(x + ox, 0.35, z + oz) * CFrame.Angles(0, k, 0),
-			Color = color,
+			Size = Vector3.new(0.55, 0.45, 0.55),
+			CFrame = CFrame.new(x + ox, 0.4, z + oz) * CFrame.Angles(0, k, 0),
+			Color = if k == 5 then FLOWERS[1 + (i % #FLOWERS)] else color,
 			Material = Enum.Material.SmoothPlastic,
+			Parent = parent,
+		})
+	end
+end
+
+-- A tree stump: bark, a pale cut top, a root.
+local function stump(parent, x, z, i)
+	local h = 0.8 + rand(i, 61) * 0.6
+	local d = 1.1 + rand(i, 62) * 0.5
+	newPart({
+		Name = "Stump",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(h, d, d),
+		CFrame = CFrame.new(x, h / 2, z) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = BARK,
+		Material = Enum.Material.Wood,
+		Parent = parent,
+	})
+	newPart({
+		Name = "Cut",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.1, d - 0.2, d - 0.2),
+		CFrame = CFrame.new(x, h + 0.03, z) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = CUT,
+		Material = Enum.Material.Wood,
+		Parent = parent,
+	})
+end
+
+-- A fallen log with moss along its back and a broken branch.
+local function fallenLog(parent, x, z, i)
+	local len = 4 + rand(i, 63) * 2.5
+	local yaw = rand(i, 64) * math.pi
+	local base = CFrame.new(x, 0.45, z) * CFrame.Angles(0, yaw, 0)
+	newPart({
+		Name = "Log",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(len, 0.95, 0.95),
+		CFrame = base,
+		Color = BARK,
+		Material = Enum.Material.Wood,
+		Parent = parent,
+	})
+	newPart({
+		Name = "Moss",
+		Size = Vector3.new(len * 0.6, 0.2, 0.6),
+		CFrame = base * CFrame.new(-len * 0.1, 0.45, 0),
+		Color = MOSS,
+		Material = Enum.Material.Grass,
+		Parent = parent,
+	})
+	newPart({
+		Name = "Branch",
+		Size = Vector3.new(0.25, 1.3, 0.25),
+		CFrame = base * CFrame.new(len * 0.25, 0.7, 0) * CFrame.Angles(0.5, 0, 0.3),
+		Color = BARK,
+		Material = Enum.Material.Wood,
+		Parent = parent,
+	})
+end
+
+-- Two or three mushrooms: pale stems under round caps.
+local function mushrooms(parent, x, z, i)
+	local cap = CAPS[1 + math.floor(rand(i, 65) * #CAPS)]
+	for k = 1, 2 + math.floor(rand(i, 66) * 2) do
+		local ox, oz = (rand(i, 66 + k) - 0.5) * 1.6, (rand(i, 69 + k) - 0.5) * 1.6
+		local s = 0.5 + rand(i, 72 + k) * 0.4
+		newPart({
+			Name = "Stem",
+			Size = Vector3.new(0.22, s, 0.22),
+			CFrame = CFrame.new(x + ox, s / 2, z + oz),
+			Color = Color3.fromRGB(232, 222, 200),
+			Material = Enum.Material.SmoothPlastic,
+			Parent = parent,
+		})
+		newPart({
+			Name = "Cap",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(s * 1.3, s * 0.6, s * 1.3),
+			CFrame = CFrame.new(x + ox, s, z + oz),
+			Color = cap,
+			Material = Enum.Material.SmoothPlastic,
+			Parent = parent,
+		})
+	end
+end
+
+-- A big boulder with a cushion of moss on top.
+local function boulder(parent, x, z, i)
+	local s = 2.4 + rand(i, 75) * 1.8
+	local turn = CFrame.Angles(rand(i, 76) * 0.3, rand(i, 77) * 3, rand(i, 78) * 0.2)
+	newPart({
+		Name = "Boulder",
+		Size = Vector3.new(s * 1.2, s * 0.8, s),
+		CFrame = CFrame.new(x, s * 0.3, z) * turn,
+		Color = Color3.fromRGB(132, 128, 120),
+		Material = Enum.Material.Slate,
+		CastShadow = true,
+		Parent = parent,
+	})
+	newPart({
+		Name = "Moss",
+		Size = Vector3.new(s * 0.8, 0.3, s * 0.65),
+		CFrame = CFrame.new(x, s * 0.7, z) * turn,
+		Color = MOSS,
+		Material = Enum.Material.Grass,
+		Parent = parent,
+	})
+	newPart({
+		Name = "Pebble",
+		Size = Vector3.new(s * 0.35, s * 0.25, s * 0.3),
+		CFrame = CFrame.new(x + s * 0.7, s * 0.08, z + s * 0.3) * turn,
+		Color = STONE,
+		Material = Enum.Material.Slate,
+		Parent = parent,
+	})
+end
+
+-- Lily pads on the water, `dir` points from the bank into the water.
+local function lilies(parent, x, z, i, dir)
+	for k = 1, 3 do
+		local s = 0.9 + rand(i, 101 + k) * 0.7
+		local reach = 3 + rand(i, 104 + k) * 3
+		newPart({
+			Name = "LilyPad",
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(0.08, s, s),
+			CFrame = CFrame.new(
+				x + dir.X * reach + (rand(i, 107 + k) - 0.5) * 2.5,
+				0.05,
+				z + dir.Z * reach + (rand(i, 110 + k) - 0.5) * 2.5
+			) * CFrame.Angles(0, 0, math.rad(90)),
+			Color = Color3.fromRGB(84, 132, 64),
+			Material = Enum.Material.SmoothPlastic,
+			Parent = parent,
+		})
+	end
+	if rand(i, 113) < 0.5 then
+		newPart({
+			Name = "Lily",
+			Size = Vector3.new(0.45, 0.3, 0.45),
+			CFrame = CFrame.new(x + dir.X * 4, 0.2, z + dir.Z * 4) * CFrame.Angles(0, math.rad(45), 0),
+			Color = Color3.fromRGB(240, 214, 224),
+			Material = Enum.Material.SmoothPlastic,
+			Parent = parent,
+		})
+	end
+end
+
+-- A short plank jetty from the bank out over the water (`dir` points into the water).
+local function jetty(parent, x, z, i, dir)
+	local base = CFrame.lookAt(Vector3.new(x, 0, z), Vector3.new(x + dir.X, 0, z + dir.Z))
+	newPart({
+		Name = "Jetty",
+		Size = Vector3.new(2.6, 0.3, 7),
+		CFrame = base * CFrame.new(0, 0.55, -3.2),
+		Color = PLANK,
+		Material = Enum.Material.WoodPlanks,
+		CastShadow = true,
+		Parent = parent,
+	})
+	for _, sx in { -1.15, 1.15 } do
+		for _, sz in { -2, -6.4 } do
+			newPart({
+				Name = "Post",
+				Size = Vector3.new(0.4, 3, 0.4),
+				CFrame = base * CFrame.new(sx, -0.6, sz),
+				Color = PLANK_DARK,
+				Material = Enum.Material.Wood,
+				Parent = parent,
+			})
+		end
+	end
+	newPart({
+		Name = "Bollard",
+		Size = Vector3.new(0.5, 1.2, 0.5),
+		CFrame = base * CFrame.new(1, 1.2, -6.4),
+		Color = PLANK_DARK,
+		Material = Enum.Material.Wood,
+		Parent = parent,
+	})
+	if rand(i, 115) < 0.6 then
+		newPart({
+			Name = "Basket",
+			Size = Vector3.new(0.9, 0.7, 0.9),
+			CFrame = base * CFrame.new(-0.6, 1.05, -4.6),
+			Color = Color3.fromRGB(176, 140, 88),
+			Material = Enum.Material.Fabric,
 			Parent = parent,
 		})
 	end
@@ -256,6 +464,145 @@ local function ruin(parent, lm)
 	block("Block", Vector3.new(2.4, 1.6, 2.4), CFrame.new(7.8, 0.8, -6.6) * CFrame.Angles(0, 0.4, 0.1), dark)
 	block("Block", Vector3.new(1.8, 1.2, 1.8), CFrame.new(9.6, 0.6, 2.2) * CFrame.Angles(0.2, 0.9, 0), stone)
 	block("Block", Vector3.new(2.6, 1.3, 1.6), CFrame.new(-4, 0.65, 8.2) * CFrame.Angles(0, -0.5, 0.15), dark)
+	-- rubble, ivy on the wall and moss on the fallen stones
+	for k = 1, 6 do
+		local a = k * 1.05
+		local s = 0.6 + (k % 3) * 0.3
+		block(
+			"Rubble",
+			Vector3.new(s * 1.3, s * 0.7, s),
+			CFrame.new(math.cos(a) * 9.5, s * 0.3, math.sin(a) * 7.2) * CFrame.Angles(a, a * 0.7, 0),
+			if k % 2 == 0 then dark else stone,
+			Enum.Material.Slate,
+			false
+		)
+	end
+	local ivy = Color3.fromRGB(78, 116, 56)
+	block("Ivy", Vector3.new(0.2, 3, 4.6), CFrame.new(-7.85, 2.3, 1.2), ivy, Enum.Material.Grass, false)
+	block("Ivy", Vector3.new(0.2, 1.6, 2.2), CFrame.new(-7.85, 3.1, -2.6), ivy, Enum.Material.Grass, false)
+	block(
+		"Moss",
+		Vector3.new(2, 0.2, 1.8),
+		CFrame.new(7.8, 1.65, -6.6) * CFrame.Angles(0, 0.4, 0.1),
+		MOSS,
+		Enum.Material.Grass,
+		false
+	)
+	block(
+		"Moss",
+		Vector3.new(3, 0.2, 1),
+		CFrame.new(1.5, 2.02, -8.6) * CFrame.Angles(0, 0.35, 0),
+		MOSS,
+		Enum.Material.Grass,
+		false
+	)
+end
+
+-- Registers a piece of decoration: on its cell (removed under a new building) and, if it is
+-- small trim, in its chunk for the level of detail.
+local function track(holder: Instance, i: number, x: number, z: number, small: boolean)
+	local list = byCell[i]
+	if not list then
+		list = {}
+		byCell[i] = list
+	end
+	table.insert(list, holder)
+	if small then
+		local kx, kz = math.floor(x / LOD_CHUNK), math.floor(z / LOD_CHUNK)
+		local key = kx * 1000 + kz
+		local chunk = chunks[key]
+		if not chunk then
+			chunk = { x = (kx + 0.5) * LOD_CHUNK, z = (kz + 0.5) * LOD_CHUNK, parts = {}, far = false }
+			chunks[key] = chunk
+		end
+		for _, d in holder:GetDescendants() do
+			if d:IsA("BasePart") then
+				table.insert(chunk.parts, d)
+			end
+		end
+	end
+end
+
+-- The neighbour cell of water (terrain 3) next to (cx, cz): a unit vector into the water.
+local function waterSide(world, cx: number, cz: number): Vector3?
+	for _, d in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
+		local nx, nz = cx + d[1], cz + d[2]
+		if nx >= 0 and nz >= 0 and nx < W and nz < W and world.terrain[MapConfig.index(nx, nz)] == 3 then
+			local fx, fz = cx - d[1], cz - d[2] -- and dry land behind
+			if fx >= 0 and fz >= 0 and fx < W and fz < W and world.terrain[MapConfig.index(fx, fz)] == 0 then
+				return Vector3.new(d[1], 0, d[2])
+			end
+		end
+	end
+	return nil
+end
+
+-- Wheel ruts down the middle of the main roads and edge stones along every road, walked
+-- along each path in short steps. Nothing on water, bridges, the ford or rock.
+local function dressRoads(parent: Instance, world, layout, alive: () -> boolean)
+	local n = 0
+	for pi, p in layout.paths do
+		if not alive() then
+			return
+		end
+		local pts = p.pts
+		local main = (p.kind or "main") == "main"
+		local carry = 0
+		for k = 1, #pts - 1 do
+			local a, b = pts[k], pts[k + 1]
+			local dx, dz = b.x - a.x, b.z - a.z
+			local len = math.sqrt(dx * dx + dz * dz)
+			if len > 0.01 then
+				local ux, uz = dx / len, dz / len
+				local t = carry
+				while t < len do
+					local x, z = a.x + ux * t, a.z + uz * t
+					local cx, cz = MapConfig.cellOf(x, z)
+					local i = if MapConfig.inGrid(cx, cz) then MapConfig.index(cx, cz) else nil
+					if i and world.terrain[i] == 0 and not world.slow[i] then
+						n += 1
+						local holder = Instance.new("Model")
+						holder.Name = "R"
+						holder.Parent = parent
+						local along = CFrame.lookAt(Vector3.new(x, 0, z), Vector3.new(x + ux, 0, z + uz))
+						if main then
+							for _, side in { -1.3, 1.3 } do
+								newPart({
+									Name = "Rut",
+									Size = Vector3.new(0.55, 0.1, 9.4),
+									CFrame = along * CFrame.new(side, 0.04, -4.7),
+									Color = RUT,
+									Material = Enum.Material.Mud,
+									Parent = holder,
+								})
+							end
+						end
+						local r = rand(pi * 977 + n, 121)
+						if r < 0.55 then
+							local side = if r < 0.27 then -1 else 1
+							local s = 0.7 + rand(n, 122) * 0.6
+							newPart({
+								Name = "EdgeStone",
+								Size = Vector3.new(s * 1.2, s * 0.6, s),
+								CFrame = along
+									* CFrame.new(side * (p.width + 0.4), s * 0.2, -1 - rand(n, 123) * 7)
+									* CFrame.Angles(0, rand(n, 124) * 3, 0),
+								Color = STONE,
+								Material = Enum.Material.Slate,
+								Parent = holder,
+							})
+						end
+						track(holder, i, x, z, true)
+						if n % 150 == 0 then
+							RunService.Heartbeat:Wait()
+						end
+					end
+					t += 9
+				end
+				carry = t - len
+			end
+		end
+	end
 end
 
 local function around(world, cx: number, cz: number, value: number): boolean
@@ -273,6 +620,7 @@ end
 -- Builds every decoration into `parent`. `alive()` returns false once the world was rebuilt.
 function DecorView.build(parent: Instance, world, alive: () -> boolean)
 	byCell = {}
+	chunks = {}
 	seenBuildings = {}
 	local layout = WorldGen.layout(world.seed)
 
@@ -342,6 +690,7 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 	end
 
 	local made = 0
+	local jetties = 0
 	for i = 1, W * W do
 		if not alive() then
 			return
@@ -365,22 +714,43 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 						item = CoastDecor.pebbles
 					end
 				elseif around(world, cx, cz, 3) then
-					if r < 0.4 then
+					local side = waterSide(world, cx, cz)
+					if r < 0.36 then
 						item = reeds
+					elseif r < 0.44 and side then
+						item, arg = lilies, side
+					elseif r < 0.452 and side and jetties < 4 then
+						jetties += 1
+						item, arg = jetty, side
+						x, z = MapConfig.cellCenter(cx, cz)
 					end
 				elseif around(world, cx, cz, 2) then
-					if r < 0.35 then
+					if r < 0.3 then
 						item = stone
+					elseif r < 0.4 then
+						item = boulder
 					end
 				elseif around(world, cx, cz, 1) then
-					if r < 0.2 then
+					if r < 0.18 then
 						item = bush
+					elseif r < 0.21 then
+						item = stump
+					elseif r < 0.23 then
+						item = fallenLog
+					elseif r < 0.255 then
+						item = mushrooms
 					end
 				elseif noise(cx, cz, 6, 31) > 0.74 then
 					if r < (if shape then 0.12 else 0.3) then -- late autumn: few flowers
 						item = flowers
 						arg = FLOWERS[1 + math.floor(noise(cx, cz, 14, 32) * #FLOWERS) % #FLOWERS]
 					end
+				elseif r < 0.005 then
+					item = boulder
+				elseif r < 0.011 then
+					item = bush
+				elseif r < 0.015 then
+					item = stump
 				end
 			end
 			if item then
@@ -388,7 +758,8 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 				holder.Name = "D"
 				holder.Parent = decor
 				item(holder, x, z, i, arg)
-				byCell[i] = holder
+				local big = item == bush or item == boulder or item == fallenLog or item == jetty
+				track(holder, i, x, z, not big)
 				made += 1
 				if made % 150 == 0 then
 					RunService.Heartbeat:Wait()
@@ -396,10 +767,39 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 			end
 		end
 	end
+	local roads = Instance.new("Folder")
+	roads.Name = "Roads"
+	roads.Parent = parent
+	dressRoads(roads, world, layout, alive)
+end
+
+-- Level of detail: a few times a second, chunks far from the camera hide their small trim.
+local function updateLod()
+	local now = os.clock()
+	if now < nextLodCheck then
+		return
+	end
+	nextLodCheck = now + 0.3
+	local camera = Workspace.CurrentCamera
+	if not camera then
+		return
+	end
+	local cam = camera.CFrame.Position
+	for _, chunk in chunks do
+		local dist = math.sqrt((cam.X - chunk.x) ^ 2 + cam.Y ^ 2 + (cam.Z - chunk.z) ^ 2)
+		local far = if chunk.far then dist > LOD_FAR_OFF else dist > LOD_FAR_ON
+		if far ~= chunk.far then
+			chunk.far = far
+			for _, part in chunk.parts do
+				part.LocalTransparencyModifier = if far then 1 else 0
+			end
+		end
+	end
 end
 
 -- Removes the decoration under buildings that appeared since the last call.
 function DecorView.update()
+	updateLod()
 	local state = MatchStore.state
 	if not state or not state.buildings then
 		return
@@ -414,10 +814,12 @@ function DecorView.update()
 				for cx = b.cx - 1, b.cx + size do
 					if cx >= 0 and cz >= 0 and cx < W and cz < W then
 						local i = MapConfig.index(cx, cz)
-						local holder = byCell[i]
-						if holder then
+						local list = byCell[i]
+						if list then
 							byCell[i] = nil
-							holder:Destroy()
+							for _, holder in list do
+								holder:Destroy()
+							end
 						end
 					end
 				end

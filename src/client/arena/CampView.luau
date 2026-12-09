@@ -156,6 +156,45 @@ local function build(camp)
 	light.Color = Color3.fromRGB(255, 160, 80)
 	light.Range = 16
 	light.Parent = fireBase
+	-- a log bench, a cooking spit over the fire, supplies and spears by the stockade
+	piece(
+		model,
+		Vector3.new(2.8, 0.7, 0.7),
+		origin * CFrame.new(14, 0.35, 0) * CFrame.Angles(0, math.pi / 2, 0),
+		DARKWOOD,
+		Enum.Material.Wood
+	).Shape =
+		Enum.PartType.Cylinder
+	for _, side in { -1.2, 1.2 } do
+		piece(model, Vector3.new(0.2, 1.6, 0.2), fireCf * CFrame.new(0, 0.8, side), DARKWOOD, Enum.Material.Wood)
+	end
+	piece(model, Vector3.new(0.15, 0.15, 2.8), fireCf * CFrame.new(0, 1.5, 0), IRON, Enum.Material.Metal)
+	piece(model, Vector3.new(0.7, 0.5, 1), fireCf * CFrame.new(0, 1.25, 0), Color3.fromRGB(150, 84, 52))
+	piece(
+		model,
+		Vector3.new(1.1, 1.1, 1.1),
+		origin * CFrame.new(14.8, 0.55, -2.8) * CFrame.Angles(0, 0.3, 0),
+		HIDE,
+		Enum.Material.WoodPlanks
+	)
+	piece(
+		model,
+		Vector3.new(0.9, 0.9, 0.9),
+		origin * CFrame.new(14.5, 0.45, -3.9) * CFrame.Angles(0, -0.4, 0),
+		DARKWOOD,
+		Enum.Material.WoodPlanks
+	)
+	piece(model, Vector3.new(1, 0.8, 0.8), origin * CFrame.new(14.9, 0.4, 2.6), CANVAS, Enum.Material.Fabric).Shape =
+		Enum.PartType.Ball
+	for k = 0, 2 do
+		piece(
+			model,
+			Vector3.new(0.12, 3.4, 0.12),
+			origin * CFrame.new(15.5, 1.5, 0.9 + k * 0.45) * CFrame.Angles(0, 0, math.rad(-12)),
+			DARKWOOD,
+			Enum.Material.Wood
+		)
+	end
 	-- a short stockade closing the east end
 	for i = 0, 7 do
 		local angle = -0.42 + i * 0.12

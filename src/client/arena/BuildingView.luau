@@ -1,6 +1,8 @@
 --!nonstrict
--- Buildings as block models (gable roofs, timber frames, towers, yards) with roofs, flags and
--- banners in the owner's colour. A foundation rises out of the ground while it is being built
+-- Buildings as chunky low-poly block models (gable roofs with courses of tiles, timber frames,
+-- shuttered windows, towers, smoking chimneys) with a yard of props each, on a platform in the
+-- owner's colour edged with a stone curb; roofs, flags, shutters and banners take the owner's
+-- colour too. A foundation rises out of the ground while it is being built
 -- (with a scaffold frame), every building has a small health bar, a damaged one smokes and
 -- then burns, the selected one gets a frame on the ground, and a razed one breaks apart.
 -- A finished building (palisades too) gets an invisible solid block over its footprint, so
