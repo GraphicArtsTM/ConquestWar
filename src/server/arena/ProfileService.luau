@@ -259,6 +259,17 @@ function ProfileService.ratingOf(userId: number): (number, number, number)
 	return k.rating, k.skill, k.level
 end
 
+-- Waits (up to `timeout` seconds) until the player's profile is loaded or failed to load.
+function ProfileService.waitLoaded(player: Player, timeout: number)
+	local deadline = os.clock() + timeout
+	while not cache[player.UserId] and player.Parent == Players and os.clock() < deadline do
+		if not loading[player.UserId] and os.clock() > deadline - timeout + 1 then
+			return -- not loading any more: the load failed
+		end
+		task.wait(0.25)
+	end
+end
+
 function ProfileService.isKnown(userId: number): boolean
 	return known[userId] ~= nil
 end

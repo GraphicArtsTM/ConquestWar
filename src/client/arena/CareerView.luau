@@ -992,6 +992,7 @@ function CareerView.start()
 		dirty = true
 	end)
 	Lang.changed:connect(function()
+		refs.rBoardFor = nil -- the leaderboard texts too
 		dirty = true
 	end)
 end

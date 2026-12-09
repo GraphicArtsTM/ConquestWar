@@ -74,6 +74,7 @@ type Match = {
 	joinTick: { [number]: number }, -- seat -> tick a player took it over from a bot
 	rewardPending: { [number]: boolean }, -- userId -> the profile write of this match is under way
 	arrived: { [number]: boolean }, -- seat -> its person played on it at some point
+	goneTick: { [number]: number }, -- seat -> tick its person last left it (cleared on return)
 	botLevel: any, -- Types.BotLevel of the bots of this match
 	lineupRating: { [number]: { rating: number?, level: number? } }, -- seat -> from the search ticket
 }
@@ -514,9 +515,10 @@ local function makeBrain(match: Match, seatId: number, styleIndex: number)
 	match.brains[seatId] = BotBrain.new(seatId, style, match.seed, match.sim.tick, match.botLevel)
 end
 
--- Rating of the person on a seat: (rating or hidden skill by the mode, level). The profile this
--- server saw wins; else what the search ticket carried; else the start of the scale.
-local function personRating(match: Match, seatId: number): (number, number)
+-- Rating of the person on a seat: (rating or hidden skill by the mode, level or nil when
+-- unknown). The profile this server saw wins; else what the search ticket carried; else the
+-- start of the scale.
+local function personRating(match: Match, seatId: number): (number, number?)
 	local seat = match.sim.seats[seatId]
 	local userId = seat and seat.userId
 	if userId and ProfileService.isKnown(userId) then
@@ -524,7 +526,7 @@ local function personRating(match: Match, seatId: number): (number, number)
 		return if match.mode.ranked then rating else skill, level
 	end
 	local t = match.lineupRating[seatId]
-	return (t and t.rating) or Elo.start, (t and t.level) or 1
+	return (t and t.rating) or Elo.start, t and t.level
 end
 
 -- Bot difficulty by the people of the match (GDD section 6): new players (all under level 5)
@@ -537,19 +539,22 @@ local function chooseBotLevel(match: Match): any
 	elseif match.custom then
 		return match.custom.botLevel
 	end
-	local sum, count, veteran = 0, 0, false
+	local sum, count, levels, veteran = 0, 0, 0, false
 	for _, seat in match.sim.seats do
 		if seat.userId then
 			local rating, level = personRating(match, seat.seatId)
 			sum += rating
 			count += 1
-			veteran = veteran or level >= 5
+			if level then
+				levels += 1
+				veteran = veteran or level >= 5
+			end
 		end
 	end
 	if count == 0 then
 		return RulesConfig.defaultBotLevel
-	elseif not veteran then
-		return "Recruit"
+	elseif levels == count and not veteran then
+		return "Recruit" -- everyone is known and new (an unknown profile is not taken for new)
 	end
 	local average = sum / count
 	local best, bestGap = RulesConfig.defaultBotLevel, math.huge
@@ -679,6 +684,7 @@ local function startMatch(
 		joinTick = {},
 		rewardPending = {},
 		arrived = {},
+		goneTick = {},
 		botLevel = RulesConfig.defaultBotLevel,
 		lineupRating = lineupRating,
 	}
@@ -764,6 +770,11 @@ local function rankedPlan(match: Match, result): { [number]: any }
 		if seat.userId and match.arrived[seatId] then
 			local player = match.playerBySeat[seatId]
 			local present = player ~= nil and player.Parent == Players and not match.leftForGood[seatId]
+			-- knocked out first and gone after: no leave (their place is already final)
+			local gone = match.goneTick[seatId]
+			if not present and seat.eliminatedTick and (gone == nil or seat.eliminatedTick <= gone) then
+				present = true
+			end
 			people[seatId] = {
 				userId = seat.userId,
 				rating = (personRating(match, seatId)),
@@ -1408,6 +1419,7 @@ local function stepQueue()
 end
 
 local function toTakeoverBot(match: Match, seatId: number)
+	match.goneTick[seatId] = match.goneTick[seatId] or match.sim.tick
 	MatchSim.setSeatMode(match.sim, seatId, "TakeoverBot")
 	match.playerBySeat[seatId] = nil
 	makeBrain(match, seatId, seatId)
@@ -1640,6 +1652,7 @@ doRejoin = function(match: Match, player: Player)
 	match.rejoinDeadline[seatId] = nil
 	match.playerBySeat[seatId] = player
 	match.arrived[seatId] = true
+	match.goneTick[seatId] = nil
 	MatchSim.setSeatMode(match.sim, seatId, "Human")
 	removeFromQueue(player)
 	inResults[player] = nil
@@ -2101,7 +2114,17 @@ function MatchService.start()
 			local data = OnlineStore.joinData(player)
 			local modeId = data and data.queue
 			if ModeConfig.isMode(modeId) and ModeConfig.get(modeId).queueable then
-				Matchmaker.enqueue(player, modeId)
+				task.spawn(function()
+					-- ranked: the leave pause lives in the profile, so wait for it first
+					if ModeConfig.get(modeId).ranked then
+						ProfileService.waitLoaded(player, 10)
+						if ProfileService.rankedPause(player) > 0 or player.Parent ~= Players then
+							return
+						end
+					end
+					Matchmaker.enqueue(player, modeId)
+					broadcastLobbyState()
+				end)
 			end
 		end
 	end
