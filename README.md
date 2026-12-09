@@ -377,11 +377,12 @@ luau tests/balance.luau
 
 ## Тесты правил
 
-Логика матча не зависит от Roblox, её проверяют headless-тесты на Luau CLI
-([релизы luau-lang/luau](https://github.com/luau-lang/luau/releases)):
+Логика матча не зависит от Roblox, её проверяют headless-тесты. Их запускает Lune (ставится
+вместе с rojo, stylua, selene и luau-lsp setup-скриптом облачного окружения «ConquestWar»)
+или Luau CLI ([релизы luau-lang/luau](https://github.com/luau-lang/luau/releases)):
 
 ```bash
-luau tests/run.luau
+lune run tests/run.luau
 ```
 
 Они проверяют генерацию карты (детерминизм, симметрия, проходимость между лагерями и к центру,
