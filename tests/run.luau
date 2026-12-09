@@ -432,8 +432,10 @@ test("build: zone, blocked cells, beacons; storehouse away from enemies", functi
 	local okS, errS = MatchSim.canPlace(sim, 1, "Storehouse", sx :: number, sz :: number)
 	eq(okS, false)
 	eq(errS, "enemyNear")
-	-- Requirements: a stable needs finished barracks.
-	local hx, hz = Placement.findSpot(sim.world, sim.buildings, 1, "Stable", hall.x, hall.z, 14)
+	-- Requirements: a stable needs finished barracks (the spot is found for barracks, the
+	-- same size: findSpot itself never offers a building whose requirement is missing).
+	local hx, hz = Placement.findSpot(sim.world, sim.buildings, 1, "Barracks", hall.x, hall.z, 14)
+	truthy(hx and hz, "a spot for a building the size of a stable")
 	local okR, errR = MatchSim.canPlace(sim, 1, "Stable", hx :: number, hz :: number)
 	eq(okR, false)
 	eq(errR, "requires")
@@ -1011,10 +1013,10 @@ test("orders: stop holds the spot; standing squads strike back, marching squads 
 	local d = math.sqrt((guard.x - enemy.x) ^ 2 + (guard.z - enemy.z) ^ 2)
 	truthy(d < 15, "the guard closed in on the archer, distance " .. math.floor(d))
 
-	-- A squad on the march does not turn back: a move order gets it out of fire.
+	-- A squad on the march does not turn back to an archer shooting from beyond its sight
+	-- (a move fights only what comes within RulesConfig.acquireRadius): it gets out of fire.
 	place(guard, 0, 0)
 	place(enemy, 25, 0)
-	stepN(sim, 5)
 	truthy(MatchSim.issueOrder(sim, 1, { guard.id }, "MoveTo", { x = -45, z = 0 }), "retreat")
 	stepN(sim, 80)
 	truthy(guard.x < -25, "the guard got away, x = " .. math.floor(guard.x))
