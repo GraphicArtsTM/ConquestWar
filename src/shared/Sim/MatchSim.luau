@@ -202,6 +202,30 @@ local function emit(sim: Sim, event: Types.SimEvent)
 	table.insert(sim.events, event)
 end
 
+-- The numbers of a seat that quests and the career count (the human's own part, see ownStats).
+local OWN_STATS = {
+	"captures",
+	"deliveries",
+	"gathered",
+	"kills",
+	"razed",
+	"built",
+	"goldGathered",
+	"heroKills",
+	"townHalls",
+	"camps",
+	"upgrades3",
+}
+
+local function ownSnapshot(seat: Seat): { [string]: number }
+	local stats = seat.stats :: any
+	local s = { score = seat.score }
+	for _, key in OWN_STATS do
+		s[key] = stats[key]
+	end
+	return s
+end
+
 local function newStats(): Types.SeatStats
 	return {
 		captures = 0,
@@ -674,9 +698,13 @@ function MatchSim.new(params: Types.SimParams): Sim
 			hasHero = init.hero ~= false,
 			heroAuto = init.heroAuto ~= false,
 			stats = newStats(),
+			notOwn = {},
 			replies = {},
 			replyOrder = {},
 		}
+		seat.notOwn = ownSnapshot(seat) -- all zero
+		-- a bot from the first tick (a player who has not arrived yet, or a plain bot)
+		seat.botFrom = if seat.mode ~= "Human" then ownSnapshot(seat) else nil
 		table.insert(sim.seats, seat)
 	end
 	for _, id in MapConfig.beaconIds do
@@ -1451,9 +1479,32 @@ end
 
 function MatchSim.setSeatMode(sim: Sim, seatId: number, mode: Types.SeatMode)
 	local seat = sim.seats[seatId]
-	if seat then
-		seat.mode = mode
+	if not seat then
+		return
 	end
+	local wasHuman = seat.mode == "Human"
+	if wasHuman and mode ~= "Human" then
+		seat.botFrom = ownSnapshot(seat) -- a bot starts driving: its part is counted apart
+	elseif not wasHuman and mode == "Human" and seat.botFrom then
+		local now = ownSnapshot(seat)
+		for key, value in now do
+			seat.notOwn[key] = (seat.notOwn[key] or 0) + value - (seat.botFrom[key] or 0)
+		end
+		seat.botFrom = nil
+	end
+	seat.mode = mode
+end
+
+-- What the seat's current human did themself: the seat's totals minus everything bots did on it
+-- (while the player was away, before they arrived, or before they took the seat over).
+function MatchSim.ownStats(seat: Seat): { [string]: number }
+	local now = ownSnapshot(seat)
+	local own = {}
+	for key, value in now do
+		local bot = (seat.notOwn[key] or 0) + (if seat.botFrom then value - (seat.botFrom[key] or 0) else 0)
+		own[key] = math.max(0, value - bot)
+	end
+	return own
 end
 
 -- A player takes over a bot's seat (quick match, first minute): everything the bot built
@@ -1465,6 +1516,9 @@ function MatchSim.claimSeat(sim: Sim, seatId: number, userId: number, name: stri
 	end
 	local old = seat.name
 	seat.mode = "Human"
+	-- the newcomer gets the bot's army and buildings, but not its deeds
+	seat.notOwn = ownSnapshot(seat)
+	seat.botFrom = nil
 	seat.userId = userId
 	seat.name = name
 	seat.heroAuto = true -- the newcomer starts with the smart hero, as everyone does

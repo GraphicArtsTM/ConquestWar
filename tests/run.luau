@@ -1877,6 +1877,43 @@ test("join in progress: a player takes a bot's seat, the feed shows it", functio
 	eq(MatchSim.claimSeat(sim, 3, 779, "Late"), false, "nor a fallen one")
 end)
 
+test("quests and career count only what the player did, not the takeover bot", function()
+	local sim = newSim(39)
+	MatchSim.setSeatMode(sim, 1, "Human")
+	local seat = sim.seats[1]
+	-- the player plays: 3 kills, 10 influence
+	seat.stats.kills, seat.score = 3, 10
+	eq(MatchSim.ownStats(seat).kills, 3)
+	-- the player drops, a bot drives: +5 kills, +20 influence
+	MatchSim.setSeatMode(sim, 1, "TakeoverBot")
+	seat.stats.kills, seat.score = 8, 30
+	eq(MatchSim.ownStats(seat).kills, 3, "the bot's kills are not the player's")
+	eq(MatchSim.ownStats(seat).score, 10)
+	-- the player is back: +2 kills, +5 influence
+	MatchSim.setSeatMode(sim, 1, "Human")
+	seat.stats.kills, seat.score = 10, 35
+	local own = MatchSim.ownStats(seat)
+	eq(own.kills, 5, "3 before + 2 after the return")
+	eq(own.score, 15)
+	eq(own.captures, 0)
+	-- a player who arrives late: what the bot did before they came is not theirs
+	local late = MatchSim.new({ matchId = "late", seed = 2, seats = seats() })
+	MatchSim.setSeatMode(late, 2, "TakeoverBot")
+	local s2 = late.seats[2]
+	s2.stats.captures, s2.stats.built = 2, 4
+	MatchSim.setSeatMode(late, 2, "Human")
+	s2.stats.captures = 3
+	eq(MatchSim.ownStats(s2).captures, 1)
+	eq(MatchSim.ownStats(s2).built, 0)
+	-- a newcomer takes a bot's seat: the bot's deeds stay the bot's
+	local s3 = late.seats[3]
+	s3.stats.kills, s3.score = 7, 40
+	truthy(MatchSim.claimSeat(late, 3, 900, "Newcomer"))
+	s3.stats.kills, s3.score = 9, 45
+	eq(MatchSim.ownStats(s3).kills, 2)
+	eq(MatchSim.ownStats(s3).score, 5)
+end)
+
 test("bot names: valid Roblox usernames, all different, same seed -> same names", function()
 	local names = BotNames.generate(Rng.new(5), 500)
 	eq(#names, 500)

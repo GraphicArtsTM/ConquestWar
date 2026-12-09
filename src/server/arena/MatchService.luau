@@ -705,6 +705,7 @@ local function finishMatch(match: Match)
 				minutes += 1
 			end
 			local seatTicks = (seat.eliminatedTick or result.endTick) - (match.joinTick[seatId] or 0)
+			local own = MatchSim.ownStats(seat)
 			-- places are counted among sides: two teams in 2 v 2, every seat otherwise
 			local sides = if match.mode.teams then 2 else match.mode.seats
 			local entry = {
@@ -714,19 +715,21 @@ local function finishMatch(match: Match)
 				seats = sides,
 				qualified = Progress.qualified(seat.stats.controlTicks, seatTicks, minutes, true),
 				at = DateTime.now().UnixTimestamp,
-				captures = if row then row.captures else 0,
-				kills = if row then row.kills else 0,
-				razed = if row then row.razed else 0,
-				deliveries = if row then row.deliveries else 0,
-				gathered = if row then row.gathered else 0,
-				built = if row then row.built else 0,
-				goldGathered = if row then row.goldGathered else 0,
-				heroKills = if row then row.heroKills else 0,
-				camps = if row then row.camps else 0,
-				townHalls = if row then row.townHalls else 0,
-				upgrades3 = if row then row.upgrades3 else 0,
-				score = if row then row.score else 0,
-				heroManualSeconds = if row then math.floor(row.heroManualTicks * RulesConfig.tickSeconds) else 0,
+				-- only what the player did themself: a takeover bot's deeds while they were
+				-- away (or before they arrived) count for no quest and no career stat
+				captures = own.captures,
+				kills = own.kills,
+				razed = own.razed,
+				deliveries = own.deliveries,
+				gathered = own.gathered,
+				built = own.built,
+				goldGathered = own.goldGathered,
+				heroKills = own.heroKills,
+				camps = own.camps,
+				townHalls = own.townHalls,
+				upgrades3 = own.upgrades3,
+				score = own.score,
+				heroManualSeconds = math.floor(seat.stats.heroManualTicks * RulesConfig.tickSeconds),
 			}
 			local userId = player.UserId
 			match.rewardPending[userId] = true

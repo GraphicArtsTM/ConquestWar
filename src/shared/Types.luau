@@ -265,6 +265,11 @@ export type Seat = {
 	hasHero: boolean, -- false: no hero at all (tutorial dummies, some tests)
 	heroAuto: boolean, -- the player lets the hero act on its own (bots: always)
 	stats: SeatStats,
+	-- What bots did on this seat, kept apart from what its human did (quests and career
+	-- count only the human's part): the totals at the moment a bot took the seat over, and
+	-- the sum of the finished bot stretches. See MatchSim.ownStats.
+	botFrom: { [string]: number }?,
+	notOwn: { [string]: number },
 	replies: { [string]: CommandReply },
 	replyOrder: { string },
 }
