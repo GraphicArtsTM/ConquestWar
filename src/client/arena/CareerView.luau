@@ -3,7 +3,8 @@
 -- Embers, the daily reward / quests button, "Career") and the panel with three tabs:
 --   * Career — wallet, the next level reward, stats by mode, the last 20 matches;
 --   * Quests — 3 daily and 3 weekly quests with progress, the free daily replacement, timers;
---   * Daily reward — the 7-day login row and the "Claim" button.
+--   * Daily reward — the 7-day login row and the "Claim" button;
+--   * Rating — the season's banner rating, its level 1..10 and the leaderboard.
 -- Also the reward line of the results screen. All numbers come from the server
 -- (S2C.Profile, S2C.Reward, the replies of ClaimDaily / ReplaceQuest); the client only shows them.
 
@@ -13,6 +14,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local ModeConfig = require(Shared:WaitForChild("ModeConfig"))
 local Quests = require(Shared:WaitForChild("Quests"))
+local Elo = require(Shared:WaitForChild("Elo"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -34,7 +36,7 @@ local STAT_COLUMNS = {
 	{ key = "career.kills", width = 0.13 },
 	{ key = "career.captures", width = 0.13 },
 }
-local TABS = { "career", "quests", "daily" }
+local TABS = { "career", "quests", "daily", "rating" }
 local DONE_COLOR = Color3.fromRGB(110, 200, 120)
 
 local gui: ScreenGui
@@ -46,6 +48,50 @@ local dirty = true
 local busy = false
 local message: string? = nil -- the last answer of a claim or a replacement
 
+local board: { rows: { any }?, season: number?, at: number, loading: boolean, failed: boolean } =
+	{ rows = nil, season = nil, at = -math.huge, loading = false, failed = false }
+
+-- The colour of a rating level: bronze, silver, gold, emerald, sapphire, then crimson at 10.
+local LEVEL_COLORS = {
+	Color3.fromRGB(165, 115, 80),
+	Color3.fromRGB(190, 135, 90),
+	Color3.fromRGB(160, 170, 185),
+	Color3.fromRGB(185, 195, 210),
+	Color3.fromRGB(225, 180, 70),
+	Color3.fromRGB(245, 205, 90),
+	Color3.fromRGB(80, 190, 140),
+	Color3.fromRGB(70, 200, 175),
+	Color3.fromRGB(90, 150, 240),
+	Color3.fromRGB(215, 70, 90),
+}
+function CareerView.levelColor(level: number): Color3
+	return LEVEL_COLORS[math.clamp(level, 1, #LEVEL_COLORS)]
+end
+
+-- A round level badge (1..10) inside `parent`; returns (frame, label).
+local function levelBadge(parent: Instance, size: number, position: UDim2)
+	local frame = Ui.make("Frame", {
+		Position = position,
+		Size = UDim2.fromOffset(size, size),
+		BackgroundColor3 = LEVEL_COLORS[4],
+		Parent = parent,
+	}, { Ui.corner(size // 2) })
+	Ui.make("UIStroke", { Thickness = 2, Color = Color3.new(1, 1, 1), Transparency = 0.5, Parent = frame })
+	local label = Ui.label({
+		Size = UDim2.fromScale(1, 1),
+		FontFace = Ui.fontBold,
+		TextSize = math.floor(size * 0.5),
+		TextColor3 = Color3.fromRGB(20, 20, 24),
+		Parent = frame,
+	})
+	return frame, label
+end
+
+local function setBadge(frame: Frame, label: TextLabel, level: number)
+	frame.BackgroundColor3 = LEVEL_COLORS[math.clamp(level, 1, #LEVEL_COLORS)]
+	label.Text = tostring(level)
+end
+
 local function stepName(profile): string
 	return Lang.t("progress.step." .. tostring(profile.step or "recruit"))
 end
@@ -54,7 +100,9 @@ end
 local function duration(seconds: number): string
 	seconds = math.max(0, math.floor(seconds))
 	local h, m = seconds // 3600, (seconds % 3600) // 60
-	if h > 0 then
+	if h >= 48 then
+		return Lang.t("time.dh", h // 24, h % 24)
+	elseif h > 0 then
 		return Lang.t("time.hm", h, m)
 	elseif m > 0 then
 		return Lang.t("time.m", m)
@@ -410,6 +458,10 @@ local function fillCareer(profile)
 		if (h.quests or 0) > 0 then
 			gain ..= "  📜" .. h.quests
 		end
+		if h.rating then
+			gain = Lang.t("rating.short", (if h.rating > 0 then "+" else "") .. h.rating)
+				.. (if h.left then " ⛔" else "")
+		end
 		local cells = {
 			{ formatDate(h.at or 0), 0.26, Ui.colors.textDim },
 			{ mode, 0.32, Ui.colors.text },
@@ -633,6 +685,205 @@ local function fillDaily(profile)
 	refs.dailyNote.Text = note
 end
 
+-- Rating tab -------------------------------------------------------------------------------------
+
+local function requestBoard(force: boolean?)
+	if board.loading or (not force and os.clock() - board.at < 60) then
+		return
+	end
+	board.loading = true
+	ClientNet.request(ClientNet.C2S.RequestLeaderboard, {}, function(reply)
+		board.loading = false
+		board.at = os.clock()
+		board.failed = not reply.ok
+		if reply.ok then
+			board.rows = reply.rows or {}
+			board.season = reply.season
+		end
+		dirty = true
+	end)
+end
+
+local function buildRating(page: Frame)
+	local card = Ui.make("Frame", {
+		Size = UDim2.new(1, 0, 0, 132),
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.3,
+		Parent = page,
+	}, { Ui.corner(12) })
+	refs.rBadge, refs.rBadgeText = levelBadge(card, 76, UDim2.fromOffset(14, 14))
+	refs.rValue = Ui.label({
+		Position = UDim2.fromOffset(104, 8),
+		Size = UDim2.fromOffset(180, 50),
+		FontFace = Ui.fontBold,
+		TextSize = 44,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = card,
+	})
+	refs.rName = Ui.label({
+		Position = UDim2.fromOffset(104, 56),
+		Size = UDim2.new(1, -116, 0, 22),
+		FontFace = Ui.fontBold,
+		TextSize = 16,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextWrapped = false,
+		TextScaled = true,
+		Parent = card,
+	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 9, Parent = refs.rName })
+	-- the ten level segments, the current one filled up to the number
+	refs.rSegments = {}
+	local segW = (PANEL_W - 32 - 104 - 14 - 9 * 3) / 10
+	for i = 1, 10 do
+		local seg = Ui.make("Frame", {
+			Position = UDim2.fromOffset(104 + (i - 1) * (segW + 3), 84),
+			Size = UDim2.fromOffset(segW, 10),
+			BackgroundColor3 = Ui.colors.panel,
+			ClipsDescendants = true,
+			Parent = card,
+		}, { Ui.corner(3) })
+		local fill = Ui.make("Frame", {
+			Size = UDim2.fromScale(0, 1),
+			BorderSizePixel = 0,
+			BackgroundColor3 = LEVEL_COLORS[i],
+			Parent = seg,
+		}, { Ui.corner(3) })
+		refs.rSegments[i] = fill
+	end
+	refs.rNext = Ui.label({
+		Position = UDim2.fromOffset(104, 100),
+		Size = UDim2.new(1, -116, 0, 24),
+		TextSize = 13,
+		TextColor3 = Ui.colors.textDim,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextWrapped = false,
+		TextScaled = true,
+		Parent = card,
+	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 8, Parent = refs.rNext })
+	refs.rSeason = line(page, 138, Ui.colors.text, false, 13)
+	refs.rBoardTitle = line(page, 162, Ui.colors.text, true, 14)
+	refs.rBoard = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(0, 188),
+		Size = UDim2.new(1, 0, 1, -188),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 6,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		Parent = page,
+	})
+	Ui.make("UIListLayout", {
+		Padding = UDim.new(0, 3),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = refs.rBoard,
+	})
+	refs.rBoardNote = line(page, 192, Ui.colors.textDim, false, 13)
+end
+
+local function fillRating(profile)
+	local r = profile.rating
+	if not r then
+		refs.rValue.Text = "—"
+		return
+	end
+	local level = r.level or (Elo.levelOf(r.value))
+	setBadge(refs.rBadge, refs.rBadgeText, level)
+	refs.rValue.Text = tostring(r.value)
+	refs.rValue.TextColor3 = CareerView.levelColor(level)
+	refs.rName.Text = Lang.t("rating.levelName", level, Lang.t("rating.name." .. tostring(r.name)))
+	for i, fill in refs.rSegments do
+		local part = 0
+		if i < level then
+			part = 1
+		elseif i == level then
+			part = if r.levelNext
+				then math.clamp((r.value - r.levelMin) / math.max(1, r.levelNext - r.levelMin), 0.05, 1)
+				else 1
+		end
+		fill.Size = UDim2.fromScale(part, 1)
+	end
+	local note
+	if (r.calibrationLeft or 0) > 0 then
+		note = Lang.t("rating.calibration", r.calibrationLeft)
+	elseif r.levelNext then
+		note = Lang.t("rating.toNext", r.levelNext - r.value, level + 1)
+	else
+		note = Lang.t("rating.top")
+	end
+	refs.rNext.Text = note
+	local season = Lang.t("rating.season", r.season, duration(math.max(0, (r.seasonLeft or 0) - since())))
+	season ..= "  ·  " .. Lang.t("rating.peak", r.peak) .. "  ·  " .. Lang.t("rating.played", r.played)
+	local pause = (r.pause or 0) - since()
+	if pause > 0 then
+		season = Lang.t("rating.pause", duration(pause)) .. "  ·  " .. season
+	end
+	refs.rSeason.Text = season
+	refs.rSeason.TextColor3 = if pause > 0 then Ui.colors.bad else Ui.colors.text
+
+	refs.rBoardTitle.Text = Lang.t("rating.board", board.season or r.season)
+	requestBoard(false)
+	if refs.rBoardFor == board.at then
+		return -- the list is already drawn
+	end
+	refs.rBoardFor = board.at
+	for _, child in refs.rBoard:GetChildren() do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+	local rows = board.rows
+	refs.rBoardNote.Visible = rows == nil or #rows == 0
+	refs.rBoardNote.Text = if board.failed
+		then Lang.t("rating.boardFailed")
+		elseif rows == nil then Lang.t("profile.loading")
+		else Lang.t("rating.boardEmpty")
+	local me = Players.LocalPlayer.UserId
+	for i, row in rows or {} do
+		local mine = row.userId == me
+		local frame = Ui.make("Frame", {
+			Size = UDim2.new(1, -8, 0, 26),
+			LayoutOrder = i,
+			BackgroundColor3 = if mine then Ui.colors.accent else Ui.colors.panelLight,
+			BackgroundTransparency = if mine then 0.55 else 0.65,
+			Parent = refs.rBoard,
+		}, { Ui.corner(6) })
+		Ui.label({
+			Position = UDim2.fromOffset(6, 0),
+			Size = UDim2.fromOffset(40, 26),
+			Text = "#" .. tostring(row.place),
+			TextSize = 13,
+			FontFace = Ui.fontBold,
+			TextColor3 = if row.place <= 3 then Ui.colors.accent else Ui.colors.textDim,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Parent = frame,
+		})
+		local badge, label = levelBadge(frame, 20, UDim2.fromOffset(48, 3))
+		setBadge(badge, label, row.level or 1)
+		Ui.label({
+			Position = UDim2.fromOffset(76, 0),
+			Size = UDim2.new(1, -170, 1, 0),
+			Text = (if row.legend then "👑 " else "") .. tostring(row.name),
+			TextSize = 14,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			TextWrapped = false,
+			Parent = frame,
+		})
+		Ui.label({
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -8, 0, 0),
+			Size = UDim2.fromOffset(84, 26),
+			Text = tostring(row.rating),
+			TextSize = 15,
+			FontFace = Ui.fontBold,
+			TextColor3 = CareerView.levelColor(row.level or 1),
+			TextXAlignment = Enum.TextXAlignment.Right,
+			Parent = frame,
+		})
+	end
+end
+
 -- Panel --------------------------------------------------------------------------------------------
 
 local function rebuild()
@@ -656,6 +907,8 @@ local function rebuild()
 		fillCareer(profile)
 	elseif tab == "quests" then
 		fillQuests(profile)
+	elseif tab == "rating" then
+		fillRating(profile)
 	else
 		fillDaily(profile)
 	end
@@ -696,8 +949,8 @@ function CareerView.start()
 
 	for i, id in TABS do
 		local button = Ui.button({
-			Position = UDim2.fromOffset((i - 1) * 156, 0),
-			Size = UDim2.fromOffset(150, 36),
+			Position = UDim2.fromOffset((i - 1) * 122, 0),
+			Size = UDim2.fromOffset(117, 36),
 			TextSize = 15,
 			TextScaled = true,
 			Parent = panel,
@@ -733,6 +986,7 @@ function CareerView.start()
 	buildCareer(pages.career)
 	buildQuests(pages.quests)
 	buildDaily(pages.daily)
+	buildRating(pages.rating)
 
 	MatchStore.profileChanged:connect(function()
 		dirty = true
@@ -742,7 +996,7 @@ function CareerView.start()
 	end)
 end
 
--- Opens the panel on a tab ("career" | "quests" | "daily").
+-- Opens the panel on a tab ("career" | "quests" | "daily" | "rating").
 function CareerView.open(which: string?)
 	gui.Enabled = true
 	tab = if which and table.find(TABS, which) then which else tab
@@ -807,6 +1061,12 @@ function CareerView.rewardText(results): (string, Color3)
 		elseif reward.duplicate then
 			return Lang.t("reward.saved"), Ui.colors.textDim
 		elseif not reward.qualified then
+			local rating = reward.rating
+			if rating then
+				-- idle in a ranked match: counted as a leave
+				return Lang.t("rating.result", tostring(rating.change), rating.to) .. "  ·  " .. Lang.t("rating.idle"),
+					Ui.colors.bad
+			end
 			return Lang.t("reward.notQualified"), Ui.colors.textDim
 		end
 		local text = Lang.t("reward.line", reward.xp, reward.embers)
@@ -818,6 +1078,17 @@ function CareerView.rewardText(results): (string, Color3)
 		end
 		if reward.quests and #reward.quests > 0 then
 			text ..= "  ·  " .. Lang.t("reward.quests", #reward.quests)
+		end
+		local rating = reward.rating
+		if rating then
+			local sign = if rating.change > 0 then "+" else ""
+			text = Lang.t("rating.result", sign .. rating.change, rating.to) .. "  ·  " .. text
+			if rating.levelTo ~= rating.levelFrom then
+				text ..= "  ·  " .. Lang.t(
+					if rating.levelTo > rating.levelFrom then "rating.up" else "rating.down",
+					rating.levelTo
+				)
+			end
 		end
 		if (reward.levelTo or 0) > (reward.levelFrom or 0) then
 			text ..= "  ·  " .. Lang.t("reward.levelUp", reward.levelTo)

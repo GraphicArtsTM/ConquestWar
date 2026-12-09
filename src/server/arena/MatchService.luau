@@ -36,6 +36,7 @@ local PlaceConfig = require(Shared.PlaceConfig)
 local OnlineStore = require(script.Parent.OnlineStore)
 local Matchmaker = require(script.Parent.Matchmaker)
 local ProfileService = require(script.Parent.ProfileService)
+local Elo = require(Shared.Elo)
 local Progress = require(Shared.Progress)
 
 local ROLE: PlaceConfig.Role = PlaceConfig.role(game.PlaceId, RunService:IsStudio())
@@ -72,6 +73,9 @@ type Match = {
 	online: any?, -- arena: the registry record of the lineup
 	joinTick: { [number]: number }, -- seat -> tick a player took it over from a bot
 	rewardPending: { [number]: boolean }, -- userId -> the profile write of this match is under way
+	arrived: { [number]: boolean }, -- seat -> its person played on it at some point
+	botLevel: any, -- Types.BotLevel of the bots of this match
+	lineupRating: { [number]: { rating: number?, level: number? } }, -- seat -> from the search ticket
 }
 
 local KEYFRAME_EVERY = 20 -- packets (2 s): late joiners pick up the stream at the next one
@@ -201,12 +205,13 @@ local function takeBotName(taken: { [string]: boolean }): string
 	return name
 end
 
-local function botLevel(): any
+-- Studio: the FB_BotLevel attribute of Workspace forces a bot level (nil: by the players).
+local function forcedBotLevel(): any
 	local value = Workspace:GetAttribute("FB_BotLevel")
 	if RunService:IsStudio() and typeof(value) == "string" and RulesConfig.botLevels[value] then
 		return value
 	end
-	return RulesConfig.defaultBotLevel
+	return nil
 end
 
 local function seatOf(player: Player): number?
@@ -506,9 +511,55 @@ end
 
 local function makeBrain(match: Match, seatId: number, styleIndex: number)
 	local style = RulesConfig.botStyles[(styleIndex - 1) % #RulesConfig.botStyles + 1]
-	local custom = match.custom
-	local level = if custom then custom.botLevel :: any else botLevel()
-	match.brains[seatId] = BotBrain.new(seatId, style, match.seed, match.sim.tick, level)
+	match.brains[seatId] = BotBrain.new(seatId, style, match.seed, match.sim.tick, match.botLevel)
+end
+
+-- Rating of the person on a seat: (rating or hidden skill by the mode, level). The profile this
+-- server saw wins; else what the search ticket carried; else the start of the scale.
+local function personRating(match: Match, seatId: number): (number, number)
+	local seat = match.sim.seats[seatId]
+	local userId = seat and seat.userId
+	if userId and ProfileService.isKnown(userId) then
+		local rating, skill, level = ProfileService.ratingOf(userId)
+		return if match.mode.ranked then rating else skill, level
+	end
+	local t = match.lineupRating[seatId]
+	return (t and t.rating) or Elo.start, (t and t.level) or 1
+end
+
+-- Bot difficulty by the people of the match (GDD section 6): new players (all under level 5)
+-- meet Recruits; otherwise the level whose nominal rating is nearest the people's average
+-- (ranked: the banner rating, quick: the hidden skill). Custom games use the host's choice.
+local function chooseBotLevel(match: Match): any
+	local forced = forcedBotLevel()
+	if forced then
+		return forced
+	elseif match.custom then
+		return match.custom.botLevel
+	end
+	local sum, count, veteran = 0, 0, false
+	for _, seat in match.sim.seats do
+		if seat.userId then
+			local rating, level = personRating(match, seat.seatId)
+			sum += rating
+			count += 1
+			veteran = veteran or level >= 5
+		end
+	end
+	if count == 0 then
+		return RulesConfig.defaultBotLevel
+	elseif not veteran then
+		return "Recruit"
+	end
+	local average = sum / count
+	local best, bestGap = RulesConfig.defaultBotLevel, math.huge
+	for _, id in RulesConfig.botLevelOrder do
+		local gap = math.abs(RulesConfig.botLevels[id].rating - average)
+		if gap < bestGap then
+			best, bestGap = id, gap
+		end
+	end
+	return best
 end
 
 local function startMatch(
@@ -542,6 +593,7 @@ local function startMatch(
 	local seatByUser = {}
 	local playerBySeat = {}
 	local absent: { number } = {}
+	local lineupRating = {}
 	if record then
 		-- An online lineup: seats as the coordinator laid them out (a 2 v 2 party stays
 		-- together). Someone who has not arrived plays as a takeover bot until they come.
@@ -563,6 +615,10 @@ local function startMatch(
 					side = sideOrder[i],
 				}
 				seatByUser[entry.userId] = i
+				lineupRating[i] = {
+					rating = if type(entry.rating) == "number" then entry.rating else nil,
+					level = if type(entry.level) == "number" then entry.level else nil,
+				}
 				if player then
 					playerBySeat[i] = player
 				else
@@ -622,7 +678,14 @@ local function startMatch(
 		online = record,
 		joinTick = {},
 		rewardPending = {},
+		arrived = {},
+		botLevel = RulesConfig.defaultBotLevel,
+		lineupRating = lineupRating,
 	}
+	for seatId in playerBySeat do
+		match.arrived[seatId] = true
+	end
+	match.botLevel = chooseBotLevel(match)
 	for _, seatId in absent do
 		match.rejoinDeadline[seatId] = now() + RulesConfig.countdownSeconds + RulesConfig.rejoinWindowSeconds
 	end
@@ -663,6 +726,145 @@ local function startMatch(
 	broadcastLobbyState()
 end
 
+-- Ratings at the end of a match ---------------------------------------------------------------
+
+-- Did the person of a seat take part enough for a reward (Progress.qualified)?
+local function qualifiedOf(match: Match, seatId: number, result): boolean
+	local seat = match.sim.seats[seatId]
+	local minutes = 0
+	for _ in seat.stats.usefulMinutes do
+		minutes += 1
+	end
+	local seatTicks = (seat.eliminatedTick or result.endTick) - (match.joinTick[seatId] or 0)
+	return Progress.qualified(seat.stats.controlTicks, seatTicks, minutes, true)
+end
+
+local function botRating(match: Match): number
+	local level = RulesConfig.botLevels[match.botLevel]
+	return if level then level.rating else Elo.start
+end
+
+local function rowsBySeat(result): { [number]: any }
+	local rows = {}
+	for _, row in result.places do
+		rows[row.seatId] = row
+	end
+	return rows
+end
+
+-- A ranked match: who of the people left (gone at the end, or stayed but idle: GDD section 6),
+-- their rating places (the people who stayed keep their order, the leavers share the last
+-- place) and each person's opponents with ratings. A seat whose person never arrived plays as
+-- a bot for everyone else and is not rated. Returns userId -> Profile.Rated.
+local function rankedPlan(match: Match, result): { [number]: any }
+	local rows = rowsBySeat(result)
+	local people: { [number]: { userId: number, rating: number, leaver: boolean } } = {}
+	for _, seat in match.sim.seats do
+		local seatId = seat.seatId
+		if seat.userId and match.arrived[seatId] then
+			local player = match.playerBySeat[seatId]
+			local present = player ~= nil and player.Parent == Players and not match.leftForGood[seatId]
+			people[seatId] = {
+				userId = seat.userId,
+				rating = (personRating(match, seatId)),
+				leaver = not present or not qualifiedOf(match, seatId, result),
+			}
+		end
+	end
+	local stayed = {}
+	for _, seat in match.sim.seats do
+		local p = people[seat.seatId]
+		if not (p and p.leaver) then
+			table.insert(stayed, seat.seatId)
+		end
+	end
+	local place: { [number]: number } = {}
+	for _, seatId in stayed do
+		local better = 0
+		for _, other in stayed do
+			if rows[other].place < rows[seatId].place then
+				better += 1
+			end
+		end
+		place[seatId] = better + 1
+	end
+	for seatId, p in people do
+		if p.leaver then
+			place[seatId] = #stayed + 1
+		end
+	end
+	local kind = if #match.sim.seats == 2 then "duel" else "ffa"
+	local plan = {}
+	for seatId, p in people do
+		local opponents = {}
+		for _, other in match.sim.seats do
+			if other.seatId ~= seatId then
+				local o = people[other.seatId]
+				table.insert(opponents, {
+					rating = if o then o.rating else botRating(match),
+					place = place[other.seatId],
+					bot = o == nil,
+				})
+			end
+		end
+		plan[p.userId] = {
+			seatId = seatId,
+			leaver = p.leaver,
+			rated = { kind = kind, place = place[seatId], opponents = opponents, left = p.leaver },
+		}
+	end
+	return plan
+end
+
+-- The hidden skill input of one person of a quick match (Profile.Skill).
+local function skillFor(match: Match, result, seatId: number): any
+	local rows = rowsBySeat(result)
+	local me = rows[seatId]
+	if not me then
+		return nil
+	end
+	local function skillOf(other: number): number
+		local seat = match.sim.seats[other]
+		if seat.userId and match.arrived[other] then
+			return (personRating(match, other))
+		end
+		return botRating(match)
+	end
+	if match.mode.teams then
+		local mate, theirs, count = nil, 0, 0
+		for _, seat in match.sim.seats do
+			local row = rows[seat.seatId]
+			if seat.seatId ~= seatId and row then
+				if row.team == me.team then
+					mate = skillOf(seat.seatId)
+				else
+					theirs += skillOf(seat.seatId)
+					count += 1
+				end
+			end
+		end
+		return {
+			kind = "team",
+			place = me.place,
+			mate = mate,
+			theirTeam = if count > 0 then theirs / count else Elo.start,
+			won = me.place == 1,
+		}
+	end
+	local opponents = {}
+	for _, seat in match.sim.seats do
+		local row = rows[seat.seatId]
+		if seat.seatId ~= seatId and row then
+			table.insert(opponents, {
+				rating = skillOf(seat.seatId),
+				place = row.place,
+				bot = not (seat.userId and match.arrived[seat.seatId]),
+			})
+		end
+	end
+	return { kind = "ffa", place = me.place, opponents = opponents }
+end
+
 local function finishMatch(match: Match)
 	match.finished = true
 	local result = match.sim.result
@@ -675,6 +877,8 @@ local function finishMatch(match: Match)
 			end
 		end
 	end
+	local plan = if result and match.mode.ranked then rankedPlan(match, result) else {}
+	local paid: { [number]: boolean } = {}
 	for _, player in Players:GetPlayers() do
 		local seatId = match.seatByUser[player.UserId]
 		local wasPlaying = seatId ~= nil and not match.leftForGood[seatId] and match.playerBySeat[seatId] == player
@@ -700,12 +904,9 @@ local function finishMatch(match: Match)
 					row = r
 				end
 			end
-			local minutes = 0
-			for _ in seat.stats.usefulMinutes do
-				minutes += 1
-			end
-			local seatTicks = (seat.eliminatedTick or result.endTick) - (match.joinTick[seatId] or 0)
 			local own = MatchSim.ownStats(seat)
+			local qualified = qualifiedOf(match, seatId, result)
+			local rated = plan[player.UserId]
 			-- places are counted among sides: two teams in 2 v 2, every seat otherwise
 			local sides = if match.mode.teams then 2 else match.mode.seats
 			local entry = {
@@ -713,7 +914,7 @@ local function finishMatch(match: Match)
 				mode = match.mode.id,
 				place = if row then row.place else sides,
 				seats = sides,
-				qualified = Progress.qualified(seat.stats.controlTicks, seatTicks, minutes, true),
+				qualified = qualified,
 				at = DateTime.now().UnixTimestamp,
 				-- only what the player did themself: a takeover bot's deeds while they were
 				-- away (or before they arrived) count for no quest and no career stat
@@ -730,8 +931,12 @@ local function finishMatch(match: Match)
 				upgrades3 = own.upgrades3,
 				score = own.score,
 				heroManualSeconds = math.floor(seat.stats.heroManualTicks * RulesConfig.tickSeconds),
+				rated = if rated then rated.rated else nil,
+				skill = if not match.mode.ranked and qualified then skillFor(match, result, seatId) else nil,
+				left = if rated and rated.leaver then true else nil,
 			}
 			local userId = player.UserId
+			paid[userId] = true
 			match.rewardPending[userId] = true
 			task.spawn(function()
 				local applied = ProfileService.applyMatch(userId, entry)
@@ -741,6 +946,30 @@ local function finishMatch(match: Match)
 					Net.send(S2C.Reward, target, applied or { matchId = match.id, failed = true })
 				end
 			end)
+		end
+	end
+	-- Ranked: those who left (gone, or watching from the lobby platform) lose rating as the last place, with the
+	-- leave penalty; their profile is written without them.
+	if result then
+		for userId, p in plan do
+			if p.leaver and not paid[userId] then
+				local entry = {
+					matchId = match.id,
+					mode = match.mode.id,
+					place = p.rated.place,
+					seats = match.mode.seats,
+					qualified = false,
+					at = DateTime.now().UnixTimestamp,
+					captures = 0,
+					kills = 0,
+					razed = 0,
+					deliveries = 0,
+					gathered = 0,
+					rated = p.rated,
+					left = true,
+				}
+				task.spawn(ProfileService.applyMatch, userId, entry)
+			end
 		end
 	end
 	if result then
@@ -886,6 +1115,7 @@ local function joinRunning(match: Match, player: Player): boolean
 	match.seatByUser[player.UserId] = seatId
 	match.playerBySeat[seatId] = player
 	match.joinTick[seatId] = match.sim.tick
+	match.arrived[seatId] = true
 	removeFromQueue(player)
 	inResults[player] = nil
 	pivotToBase(player, seatId)
@@ -1236,6 +1466,11 @@ local function onRequestQueue(player: Player, payload)
 		end
 		modeId = payload.mode
 	end
+	if ModeConfig.get(modeId).ranked and ProfileService.rankedPause(player) > 0 then
+		-- 3 leaves of ranked matches in 7 days: the ranked search rests for 30 minutes
+		reply(player, requestId, false, "leavePause")
+		return
+	end
 	inResults[player] = nil
 	leaveCustom(player)
 	if ROLE == "lobby" then
@@ -1404,6 +1639,7 @@ doRejoin = function(match: Match, player: Player)
 	match.brains[seatId] = nil
 	match.rejoinDeadline[seatId] = nil
 	match.playerBySeat[seatId] = player
+	match.arrived[seatId] = true
 	MatchSim.setSeatMode(match.sim, seatId, "Human")
 	removeFromQueue(player)
 	inResults[player] = nil
@@ -1811,6 +2047,42 @@ function MatchService.start()
 	Players.PlayerRemoving:Connect(function(player)
 		profileBusy[player] = nil
 	end)
+	-- The season's leaderboard (cached on the server for a minute).
+	local boardBusy: { [Player]: boolean } = {}
+	Net.on(C2S.RequestLeaderboard, function(player, payload)
+		local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+		if not requestId then
+			return
+		end
+		if boardBusy[player] or not Net.allow(player) then
+			reply(player, requestId, false, "rate", { kind = "leaderboard" })
+			return
+		end
+		boardBusy[player] = true
+		local season = Elo.seasonOf(DateTime.now().UnixTimestamp)
+		local ok, rows = pcall(ProfileService.leaderboard, season)
+		boardBusy[player] = nil
+		if player.Parent ~= Players then
+			return
+		end
+		reply(player, requestId, ok, if ok then nil else "profile", {
+			kind = "leaderboard",
+			season = season,
+			rows = if ok then rows else nil,
+		})
+	end)
+	Players.PlayerRemoving:Connect(function(player)
+		boardBusy[player] = nil
+	end)
+	-- Search tickets carry the rating they are matched by.
+	Matchmaker.ratingFor = function(player: Player, modeId: string)
+		if not ProfileService.isKnown(player.UserId) then
+			return nil, nil
+		end
+		local rating, skill, level = ProfileService.ratingOf(player.UserId)
+		local ranked = ModeConfig.isMode(modeId) and ModeConfig.get(modeId).ranked
+		return if ranked then rating else skill, level
+	end
 	ProfileService.start(function(player)
 		Net.send(S2C.Profile, player, ProfileService.view(player))
 	end)

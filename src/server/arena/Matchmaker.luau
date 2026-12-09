@@ -84,12 +84,21 @@ local function readQueue(modeId: string): { Matchmaking.Ticket }
 	return list
 end
 
+-- The rating a search is matched by (ranked: the banner rating, quick: the hidden skill) and
+-- the player's level; set by MatchService from the profile (nil while it is not loaded).
+Matchmaker.ratingFor = function(_player: Player, _modeId: string): (number?, number?)
+	return nil, nil
+end
+
 local function ticketOf(player: Player, entry: Local)
+	local rating, level = Matchmaker.ratingFor(player, entry.mode)
 	return {
 		userId = player.UserId,
 		name = player.DisplayName,
 		joinedAt = entry.joinedAt,
 		jobId = game.JobId,
+		rating = rating,
+		level = level,
 	}
 end
 
@@ -371,7 +380,13 @@ local function coordinate()
 					for i, userId in lineup.seats do
 						local ticket = byUser[userId]
 						if ticket then
-							seats[i] = { userId = ticket.userId, name = ticket.name, joinedAt = ticket.joinedAt }
+							seats[i] = {
+								userId = ticket.userId,
+								name = ticket.name,
+								joinedAt = ticket.joinedAt,
+								rating = ticket.rating,
+								level = ticket.level,
+							}
 						else
 							seats[i] = { bot = true, name = names[nextName] or ("player" .. i) }
 							nextName += 1

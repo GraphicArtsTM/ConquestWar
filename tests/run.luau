@@ -19,6 +19,7 @@ local BotNames = require("../src/shared/BotNames")
 local Matchmaking = require("../src/shared/Matchmaking")
 local PlaceConfig = require("../src/shared/PlaceConfig")
 local Progress = require("../src/shared/Progress")
+local Elo = require("../src/shared/Elo")
 local Profile = require("../src/shared/Profile")
 local Quests = require("../src/shared/Quests")
 local Rng = require("../src/shared/Sim/Rng")
@@ -2631,6 +2632,192 @@ test("progress: participation needs half the time (180 s min), 3 useful minutes,
 		"a duel over at 1:40: two useful minutes are all there were"
 	)
 	truthy(not Progress.qualified(100 * tps, 100 * tps, 1, true), "a duel over at 1:40 with one useful minute")
+end)
+
+test("elo: equal sizes, zero sum, stronger beats weaker for less", function()
+	-- a duel between equals: +15 / -15
+	eq(Elo.change(1000, 1, { { rating = 1000, place = 2 } }, "duel"), 15)
+	eq(Elo.change(1000, 2, { { rating = 1000, place = 1 } }, "duel"), -15)
+	-- FFA of four equals: about +20, +7, -7, -20, summing to zero
+	local function ffa(ratings: { number }, places: { number }, kind: string?): { number }
+		local out = {}
+		for i, r in ratings do
+			local opponents = {}
+			for j, o in ratings do
+				if j ~= i then
+					table.insert(opponents, { rating = o, place = places[j] })
+				end
+			end
+			table.insert(out, Elo.change(r, places[i], opponents, kind or "ffa"))
+		end
+		return out
+	end
+	local equal = ffa({ 1000, 1000, 1000, 1000 }, { 1, 2, 3, 4 })
+	eq(equal[1], 20)
+	eq(equal[2], 7)
+	eq(equal[3], -7)
+	eq(equal[4], -20)
+	-- any ratings: the exact changes of people sum to zero (no inflation)
+	local ratings, places = { 1480, 1020, 760, 1210 }, { 3, 1, 4, 2 }
+	local sum = 0
+	for i, r in ratings do
+		local opponents = {}
+		for j, o in ratings do
+			if j ~= i then
+				table.insert(opponents, { rating = o, place = places[j] })
+			end
+		end
+		sum += Elo.exactChange(r, places[i], opponents, "ffa")
+	end
+	truthy(math.abs(sum) < 1e-9, "zero sum, got " .. sum)
+	local rounded = ffa(ratings, places)
+	local total = 0
+	for _, d in rounded do
+		total += d
+	end
+	truthy(math.abs(total) <= 2, "rounding keeps it near zero")
+	-- the first is always up, the last always down
+	truthy(rounded[2] > 0 and rounded[3] < 0)
+	-- beating a weaker player gives less than beating a stronger one
+	local easy = Elo.change(1600, 1, { { rating = 1000, place = 2 } }, "duel")
+	local hard = Elo.change(1000, 1, { { rating = 1600, place = 2 } }, "duel")
+	truthy(easy >= 0 and easy < 5 and hard > 25, "easy " .. easy .. ", hard " .. hard)
+	-- a draw between equals moves nothing
+	eq(Elo.change(1000, 1, { { rating = 1000, place = 1 } }, "duel"), 0)
+	-- limits: 40 a match, 80 in calibration; the leave penalty on top
+	truthy(math.abs(Elo.change(100, 1, { { rating = 3000, place = 2 } }, "duel")) <= Elo.maxChange)
+	eq(Elo.change(1000, 1, { { rating = 1000, place = 2 } }, "duel", { calibrating = true }), 30)
+	eq(Elo.change(1000, 2, { { rating = 1000, place = 1 } }, "duel", { left = true }), -25)
+	-- bots count half
+	local withBots = Elo.change(1000, 1, {
+		{ rating = 1050, place = 2, bot = true },
+		{ rating = 1050, place = 3, bot = true },
+		{ rating = 1000, place = 4 },
+	}, "ffa")
+	truthy(withBots > 0 and withBots < 20, "bots half: " .. withBots)
+	-- never under the floor
+	eq(Elo.apply(110, -40), Elo.floor)
+end)
+
+test("elo: levels 1..10 by the number, seasons and the soft reset", function()
+	eq((Elo.levelOf(100)), 1)
+	eq((Elo.levelOf(699)), 1)
+	eq((Elo.levelOf(700)), 2)
+	eq((Elo.levelOf(1000)), 4, "the start is level 4")
+	eq((Elo.levelOf(1050)), 5)
+	eq((Elo.levelOf(1999)), 9)
+	local level, min, nextMin = Elo.levelOf(2400)
+	eq(level, 10)
+	eq(min, 2000)
+	eq(nextMin, nil, "level 10 is the top")
+	eq(Elo.levelName(10), "overlord")
+	eq((Elo.seasonOf(0)), 1, "before the first season it is season 1")
+	eq((Elo.seasonOf(Elo.seasonStart + 5)), 1)
+	eq((Elo.seasonOf(Elo.seasonStart + Elo.seasonSeconds)), 2)
+	eq(Elo.softReset(2000), 1500)
+	eq(Elo.softReset(600), 800)
+	eq(Elo.softReset(1000), 1000)
+end)
+
+test("profile: ranked matches move the rating, leaves pause the search, seasons reset", function()
+	local t0 = Elo.seasonStart + 1000
+	local data = Profile.new(t0)
+	eq(data.rating.value, 1000)
+	local function ranked(id: string, place: number, left: boolean?, at: number?): Profile.MatchEntry
+		return {
+			matchId = id,
+			mode = "ranked_duel",
+			place = place,
+			seats = 2,
+			qualified = not left,
+			at = at or t0,
+			captures = 0,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+			rated = {
+				kind = "duel",
+				place = place,
+				opponents = { { rating = 1000, place = 3 - place } },
+				left = left == true,
+			},
+			left = left,
+		}
+	end
+	local a = Profile.applyMatch(data, ranked("r1", 1), 7) :: any
+	eq(a.rating.change, 30, "calibration doubles: +30 for an equal win")
+	eq(a.rating.calibrating, true)
+	eq(data.rating.value, 1030)
+	eq(data.history[1].rating, 30)
+	for i = 2, 5 do
+		Profile.applyMatch(data, ranked("r" .. i, 1), 7)
+	end
+	eq(data.rating.played, 5)
+	local before = data.rating.value
+	local b = Profile.applyMatch(data, ranked("r6", 2), 7) :: any
+	eq(b.rating.calibrating, false, "after 5 matches the normal size")
+	truthy(b.rating.change < 0 and b.rating.change > -30)
+	eq(data.rating.value, before + b.rating.change)
+	eq(Profile.applyMatch(data, ranked("r6", 2), 7), nil, "once per match")
+	-- leaving: the last place and -10 more; 3 leaves in a week pause the ranked search
+	local c = Profile.applyMatch(data, ranked("l1", 2, true, t0 + 10), 7) :: any
+	truthy(c.rating.change <= -Elo.leavePenalty - 1)
+	eq(data.history[1].left, true)
+	eq(Profile.rankedPause(data, t0 + 20), 0, "one leave: no pause")
+	Profile.applyMatch(data, ranked("l2", 2, true, t0 + 30), 7)
+	Profile.applyMatch(data, ranked("l3", 2, true, t0 + 40), 7)
+	truthy(Profile.rankedPause(data, t0 + 50) > 0, "three leaves: paused")
+	eq(Profile.rankedPause(data, t0 + 40 + Profile.leavePause + 1), 0, "for 30 minutes")
+	-- a leave gives no xp and no quests
+	eq(c.xp, 0)
+	-- the view shows the level and the calibration
+	local view = Profile.view(data, 7, t0 + 60)
+	eq(view.rating.value, data.rating.value)
+	eq(view.rating.calibrationLeft, 0)
+	eq(view.rating.level, (Elo.levelOf(data.rating.value)))
+	-- a new season: soft reset, calibration again, the old season kept
+	local value = data.rating.value
+	local nextSeason = Elo.seasonStart + Elo.seasonSeconds + 100
+	eq(Profile.view(data, 7, nextSeason).rating.value, Elo.softReset(value), "the view shows the reset at once")
+	eq((Profile.currentRating(data, nextSeason)), Elo.softReset(value))
+	Profile.applyMatch(data, ranked("s2", 1, false, nextSeason), 7)
+	eq(data.rating.season, 2)
+	eq(data.rating.played, 1)
+	eq(#data.rating.seasons, 1)
+	eq(data.rating.seasons[1].value, value)
+	-- quick matches move only the hidden skill
+	local quick: Profile.MatchEntry = {
+		matchId = "q1",
+		mode = "quick_ffa",
+		place = 1,
+		seats = 4,
+		qualified = true,
+		at = nextSeason,
+		captures = 0,
+		kills = 0,
+		razed = 0,
+		deliveries = 0,
+		gathered = 0,
+		skill = {
+			kind = "ffa",
+			place = 1,
+			opponents = {
+				{ rating = 1000, place = 2 },
+				{ rating = 1000, place = 3 },
+				{ rating = 1000, place = 4 },
+			},
+		},
+	}
+	local rating = data.rating.value
+	local q = Profile.applyMatch(data, quick, 7) :: any
+	eq(q.rating, nil)
+	eq(data.rating.value, rating, "the banner rating stays")
+	eq(data.rating.skill, 1020, "the hidden skill moves")
+	-- migration gives an old profile a rating
+	local old = Profile.migrate({ xp = 10 }, t0)
+	eq(old.rating.value, 1000)
+	eq(#old.rating.leaves, 0)
 end)
 
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()

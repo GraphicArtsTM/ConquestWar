@@ -4,6 +4,7 @@
 -- tests run them directly. Every change is idempotent where it can repeat: a match result is
 -- applied once per matchId, whatever server or retry writes it.
 
+local Elo = require("./Elo")
 local Progress = require("./Progress")
 local Quests = require("./Quests")
 
@@ -32,6 +33,49 @@ export type HistoryRow = {
 	at: number,
 	xp: number,
 	quests: number?, -- quests this match completed
+	rating: number?, -- the rating change of a ranked match
+	left: boolean?, -- left a ranked match (counted as the last place)
+}
+
+-- The banner rating (Shared/Elo) and the hidden skill of quick modes.
+export type Rating = {
+	season: number,
+	value: number,
+	peak: number,
+	played: number, -- ranked matches this season (the first 5 calibrate)
+	skill: number, -- hidden, quick modes; never reset
+	leaves: { number }, -- unix times of ranked leaves in the last 7 days
+	seasons: { { season: number, value: number, peak: number, played: number } }, -- past seasons
+}
+
+-- A ranked match as the arena saw it: the player's place for the rating (a leaver is last)
+-- and the other people and bots with their ratings at the start.
+export type Rated = {
+	kind: string, -- "ffa" | "duel"
+	place: number,
+	opponents: { Elo.Opponent },
+	left: boolean, -- left or stood idle: the last place and the leave penalty
+}
+
+-- The hidden skill input of a quick match.
+export type Skill = {
+	kind: string, -- "ffa" | "team"
+	place: number,
+	opponents: { Elo.Opponent }?, -- ffa
+	mate: number?, -- team: the teammate's skill (nil: a bot, counted at its nominal rating)
+	theirTeam: number?, -- team: the other team's average skill
+	won: boolean?,
+}
+
+export type RatingChange = {
+	season: number,
+	from: number,
+	to: number,
+	change: number,
+	levelFrom: number,
+	levelTo: number,
+	calibrating: boolean,
+	left: boolean,
 }
 
 export type Data = {
@@ -50,6 +94,7 @@ export type Data = {
 	quests: Quests.State,
 	login: Quests.Login,
 	boostUntil: number, -- unix seconds: matches give +50% xp until then (login day 5)
+	rating: Rating,
 }
 
 -- What the arena reports for one player of a finished match.
@@ -74,6 +119,9 @@ export type MatchEntry = {
 	upgrades3: number?,
 	score: number?,
 	heroManualSeconds: number?,
+	rated: Rated?, -- ranked modes
+	skill: Skill?, -- quick modes
+	left: boolean?, -- left the match for good (ranked: a rating-only entry)
 }
 
 export type Applied = {
@@ -86,6 +134,7 @@ export type Applied = {
 	qualified: boolean,
 	boosted: boolean, -- the login boost raised the xp
 	quests: { Quests.Done }, -- quests completed by this match (their Embers are in `embers`)
+	rating: RatingChange?,
 }
 
 export type LoginClaim = {
@@ -112,6 +161,15 @@ function Profile.new(now: number): Data
 		quests = Quests.newState(),
 		login = Quests.newLogin(),
 		boostUntil = 0,
+		rating = {
+			season = (Elo.seasonOf(now)),
+			value = Elo.start,
+			peak = Elo.start,
+			played = 0,
+			skill = Elo.start,
+			leaves = {},
+			seasons = {},
+		},
 	}
 end
 
@@ -146,6 +204,109 @@ local function modeStats(data: Data, mode: string): ModeStats
 		data.stats[mode] = s
 	end
 	return s
+end
+
+-- Rating ----------------------------------------------------------------------------------------
+
+Profile.leaveWindow = 7 * 86400
+Profile.leavesForPause = 3
+Profile.leavePause = 30 * 60
+
+-- Brings the rating to the season of `now`: a new season keeps the old one in `seasons`,
+-- softly resets the number and starts the calibration again. Returns true when it changed.
+function Profile.syncSeason(data: Data, now: number): boolean
+	local r = data.rating
+	local season = Elo.seasonOf(now)
+	if r.season >= season then
+		return false
+	end
+	if r.played > 0 then
+		table.insert(r.seasons, { season = r.season, value = r.value, peak = r.peak, played = r.played })
+		while #r.seasons > 20 do
+			table.remove(r.seasons, 1)
+		end
+	end
+	r.season = season
+	r.value = Elo.softReset(r.value)
+	r.peak = r.value
+	r.played = 0
+	return true
+end
+
+-- The rating and hidden skill as they stand at `now` (without changing the data): what the
+-- arena takes for a player's opponents and the matchmaker for the search window.
+function Profile.currentRating(data: Data, now: number): (number, number)
+	local r = data.rating
+	local value = r.value
+	if r.season < Elo.seasonOf(now) then
+		value = Elo.softReset(value)
+	end
+	return value, r.skill
+end
+
+local function pruneLeaves(r: Rating, now: number)
+	for i = #r.leaves, 1, -1 do
+		if now - r.leaves[i] > Profile.leaveWindow then
+			table.remove(r.leaves, i)
+		end
+	end
+end
+
+-- Seconds of the ranked search pause left (0: none): 3 leaves in 7 days pause it for 30 min
+-- after the last one.
+function Profile.rankedPause(data: Data, now: number): number
+	local leaves = data.rating.leaves
+	local recent, last = 0, 0
+	for _, at in leaves do
+		if now - at <= Profile.leaveWindow then
+			recent += 1
+			last = math.max(last, at)
+		end
+	end
+	if recent < Profile.leavesForPause then
+		return 0
+	end
+	return math.max(0, last + Profile.leavePause - now)
+end
+
+local function applyRated(data: Data, rated: Rated, at: number): RatingChange
+	Profile.syncSeason(data, at)
+	local r = data.rating
+	local from = r.value
+	local calibrating = r.played < Elo.calibrationMatches
+	local change = Elo.change(from, rated.place, rated.opponents, rated.kind, {
+		calibrating = calibrating,
+		left = rated.left,
+	})
+	r.value = Elo.apply(from, change)
+	r.peak = math.max(r.peak, r.value)
+	r.played += 1
+	if rated.left then
+		table.insert(r.leaves, at)
+		pruneLeaves(r, at)
+	end
+	return {
+		season = r.season,
+		from = from,
+		to = r.value,
+		change = r.value - from,
+		levelFrom = (Elo.levelOf(from)),
+		levelTo = (Elo.levelOf(r.value)),
+		calibrating = calibrating,
+		left = rated.left,
+	}
+end
+
+local function applySkill(data: Data, skill: Skill)
+	local r = data.rating
+	local change = 0
+	if skill.kind == "team" then
+		local mine = (r.skill + (skill.mate or r.skill)) / 2
+		change = Elo.teamChange(mine, skill.theirTeam or Elo.start, skill.won == true)
+	else
+		change = Elo.change(r.skill, skill.place, skill.opponents or {}, "ffa")
+	end
+	r.skill = Elo.apply(r.skill, change)
 end
 
 -- Adds xp and hands out the track rewards of every level passed.
@@ -188,8 +349,13 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		boosted = false,
 		quests = {},
 	}
+	if entry.rated then
+		applied.rating = applyRated(data, entry.rated, entry.at)
+	elseif entry.skill and entry.qualified then
+		applySkill(data, entry.skill)
+	end
 	local public = entry.mode ~= "custom" and entry.mode ~= "training"
-	if public then
+	if public and not entry.left then
 		local s = modeStats(data, entry.mode)
 		s.matches += 1
 		s.wins += if entry.place == 1 then 1 else 0
@@ -246,6 +412,8 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		at = entry.at,
 		xp = applied.xp,
 		quests = if #applied.quests > 0 then #applied.quests else nil,
+		rating = if applied.rating then applied.rating.change else nil,
+		left = if entry.left then true else nil,
 	})
 	while #data.history > Profile.historySize do
 		table.remove(data.history)
@@ -285,6 +453,33 @@ local function questRows(list: { Quests.Quest }): { any }
 		end
 	end
 	return rows
+end
+
+local function ratingView(data: Data, now: number?): { [string]: any }
+	-- a copy deep enough that the season sync below never touches the stored data
+	local r = table.clone(data.rating)
+	r.leaves = table.clone(r.leaves)
+	r.seasons = table.clone(r.seasons)
+	local copy = { rating = r } :: any
+	if now then
+		Profile.syncSeason(copy, now)
+	end
+	local level, min, nextMin = Elo.levelOf(r.value)
+	local _, _, ends = Elo.seasonOf(now or 0)
+	return {
+		season = r.season,
+		value = r.value,
+		peak = r.peak,
+		played = r.played,
+		calibrationLeft = math.max(0, Elo.calibrationMatches - r.played),
+		level = level,
+		name = Elo.levelName(level),
+		levelMin = min,
+		levelNext = nextMin,
+		seasonLeft = if now then math.max(0, ends - now) else nil,
+		pause = if now then Profile.rankedPause(data, now) else 0,
+		seasons = r.seasons,
+	}
 end
 
 -- What the client sees of its own profile. With `now` (and the user id), the quests and the
@@ -334,6 +529,7 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		},
 		login = login,
 		boostLeft = if now then math.max(0, data.boostUntil - now) else 0,
+		rating = ratingView(data, now),
 	}
 end
 

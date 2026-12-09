@@ -13,7 +13,10 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local UserService = game:GetService("UserService")
+
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Elo = require(Shared.Elo)
 local Profile = require(Shared.Profile)
 
 local ProfileService = {}
@@ -28,10 +31,26 @@ local loading: { [number]: boolean } = {}
 local writes: { [number]: number } = {} -- userId -> count of finished writes (a read older than a write is dropped)
 local readAt: { [number]: number } = {} -- userId -> os.clock() of the last refresh read
 local REFRESH_SECONDS = 15
+-- userId -> { rating, skill, level } from the last copy seen; kept after the player leaves, so
+-- a finished match still knows the rating of someone who left it.
+local known: { [number]: { rating: number, skill: number, level: number } } = {}
+local LEADERBOARD_SIZE = 100
+local LEADERBOARD_SECONDS = 60
+local boards: { [number]: { at: number, rows: { any } } } = {}
+local names: { [number]: string } = {}
 local changed: (Player) -> () = function(_player: Player) end
 
 local function now(): number
 	return DateTime.now().UnixTimestampMillis / 1000
+end
+
+-- Keeps the cached copy and what other servers' matches need to know of it.
+local function remember(userId: number, data: any)
+	cache[userId] = data
+	if data then
+		local rating, skill = Profile.currentRating(data, now())
+		known[userId] = { rating = rating, skill = skill, level = Profile.level(data) }
+	end
 end
 
 local function key(userId: number): string
@@ -118,7 +137,7 @@ local function load(player: Player)
 	end)
 	loading[player.UserId] = nil
 	if ok and data and player.Parent == Players then
-		cache[player.UserId] = data
+		remember(player.UserId, data)
 	end
 	changed(player)
 end
@@ -146,7 +165,7 @@ function ProfileService.refresh(player: Player)
 		end)
 		-- dropped when a write of this server finished meanwhile (its copy is newer)
 		if ok and stored ~= nil and (writes[userId] or 0) == before and player.Parent == Players then
-			cache[userId] = Profile.migrate(stored, now())
+			remember(userId, Profile.migrate(stored, now()))
 			changed(player)
 		end
 	end)
@@ -165,12 +184,18 @@ function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): a
 	end)
 	if ok and data then
 		local player = Players:GetPlayerByUserId(userId)
-		cache[userId] = if player then data else nil
+		remember(userId, data)
 		if player then
 			changed(player)
+		else
+			cache[userId] = nil -- a leaver's rating write: only `known` keeps it
 		end
 	end
 	if ok and applied then
+		local change = applied.rating
+		if change and data and data.rating.played >= Elo.calibrationMatches then
+			task.spawn(ProfileService.submitRating, userId, change.season, change.to)
+		end
 		return applied
 	elseif ok and duplicate then
 		return { matchId = entry.matchId, duplicate = true }
@@ -191,7 +216,7 @@ function ProfileService.claimLogin(player: Player): (any, string?)
 		return nil, "profile"
 	end
 	if data and player.Parent == Players then
-		cache[player.UserId] = data
+		remember(player.UserId, data)
 		changed(player)
 	end
 	if not claim then
@@ -216,10 +241,118 @@ function ProfileService.replaceQuest(player: Player, index: number): (string?, s
 		return nil, "profile"
 	end
 	if data and player.Parent == Players then
-		cache[player.UserId] = data
+		remember(player.UserId, data)
 		changed(player)
 	end
 	return (if id then id else nil), (if id then nil else reason)
+end
+
+-- Rating ----------------------------------------------------------------------------------------
+
+-- (rating, hidden skill, level) of a player as last seen by this server (Elo.start and level 1
+-- when never seen).
+function ProfileService.ratingOf(userId: number): (number, number, number)
+	local k = known[userId]
+	if not k then
+		return Elo.start, Elo.start, 1
+	end
+	return k.rating, k.skill, k.level
+end
+
+function ProfileService.isKnown(userId: number): boolean
+	return known[userId] ~= nil
+end
+
+-- Seconds of the ranked search pause of a player (0: none or unknown profile).
+function ProfileService.rankedPause(player: Player): number
+	local data = cache[player.UserId]
+	return if data then Profile.rankedPause(data, now()) else 0
+end
+
+local function boardStore(season: number)
+	return DataStoreService:GetOrderedDataStore("rank_s" .. season)
+end
+
+-- Puts a calibrated player's rating into the season's leaderboard.
+function ProfileService.submitRating(userId: number, season: number, rating: number)
+	if memory then
+		memory["board_" .. season] = memory["board_" .. season] or {}
+		memory["board_" .. season][userId] = rating
+		boards[season] = nil
+		return
+	end
+	for attempt = 1, RETRIES do
+		local ok, err = pcall(function()
+			boardStore(season):SetAsync(tostring(userId), math.floor(rating))
+		end)
+		if ok then
+			boards[season] = nil
+			return
+		end
+		warn("[FourBanners] leaderboard write failed (" .. attempt .. "): " .. tostring(err))
+		task.wait(attempt * 2)
+	end
+end
+
+local function fillNames(rows: { any })
+	local missing = {}
+	for _, row in rows do
+		if not names[row.userId] then
+			table.insert(missing, row.userId)
+		end
+	end
+	if #missing > 0 then
+		local ok, infos = pcall(function()
+			return UserService:GetUserInfosByUserIdsAsync(missing)
+		end)
+		if ok and type(infos) == "table" then
+			for _, info in infos do
+				names[info.Id] = info.DisplayName
+			end
+		end
+	end
+	for _, row in rows do
+		row.name = names[row.userId] or ("#" .. row.userId)
+	end
+end
+
+-- The season's top players: { place, userId, name, rating, level, legend } (cached 60 s).
+function ProfileService.leaderboard(season: number): { any }
+	local cached = boards[season]
+	if cached and os.clock() - cached.at < LEADERBOARD_SECONDS then
+		return cached.rows
+	end
+	local rows = {}
+	if memory then
+		for userId, rating in memory["board_" .. season] or {} do
+			table.insert(rows, { userId = userId, rating = rating })
+		end
+		table.sort(rows, function(a, b)
+			return a.rating > b.rating
+		end)
+	else
+		local ok, page = pcall(function()
+			return boardStore(season):GetSortedAsync(false, LEADERBOARD_SIZE):GetCurrentPage()
+		end)
+		if not ok then
+			warn("[FourBanners] leaderboard read failed: " .. tostring(page))
+			return if cached then cached.rows else {}
+		end
+		for _, item in page do
+			local userId = tonumber(item.key)
+			if userId then
+				table.insert(rows, { userId = userId, rating = item.value })
+			end
+		end
+	end
+	for i, row in rows do
+		row.place = i
+		row.level = (Elo.levelOf(row.rating))
+		row.legend = i <= Elo.legendTop and row.level == #Elo.levels
+	end
+	fillNames(rows)
+	boards[season] = { at = os.clock(), rows = rows }
+	return rows
 end
 
 -- The training was finished or skipped: written once.
@@ -238,7 +371,7 @@ function ProfileService.markTutorialDone(player: Player)
 			return true
 		end)
 		if ok and stored and player.Parent == Players then
-			cache[player.UserId] = stored
+			remember(player.UserId, stored)
 			changed(player)
 		end
 	end)

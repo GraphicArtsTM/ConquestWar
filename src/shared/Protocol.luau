@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 13
+Protocol.version = 14
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -37,6 +37,7 @@ Protocol.C2S = {
 	TutorialDone = "TutorialDone", -- { }: the training was finished or skipped (kept in the profile)
 	ClaimDaily = "ClaimDaily", -- { requestId }: today's login reward (reply: day, reward)
 	ReplaceQuest = "ReplaceQuest", -- { requestId, index }: the free daily replacement of a quest
+	RequestLeaderboard = "RequestLeaderboard", -- { requestId }: the season's top 100 (reply: season, rows)
 }
 
 -- Server -> client
