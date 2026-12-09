@@ -1,0 +1,347 @@
+--!strict
+-- Matchmaking rules (GDD section 6), with no Roblox services: the lobby's coordinator feeds it
+-- the tickets of one mode's queue and the time, and gets the lineups to start now. The same
+-- rules run in the headless tests.
+--
+--   * Quick match (FFA and 2 v 2): people first; after the oldest search waited `firstDelay`
+--     seconds, bots "arrive" one by one every `gap` seconds (a person who comes meanwhile takes
+--     a seat no bot has taken yet). 2 v 2 keeps a party of two on one team.
+--   * Ranked FFA: four people in each other's rating window start at once; three wait up to 40 s
+--     for a fourth, then one bot joins; two start only after both waited 4 minutes (two bots);
+--     one never starts. Friends are kept apart when another lineup is possible.
+--   * Ranked duel: two people, never a bot.
+--   * Join in progress (quick modes): the route to a bot's seat is given until 0:45 of the match,
+--     the arrival is accepted until 1:00.
+-- Times are in seconds; ratings are Elo-like numbers (hidden skill in quick modes).
+
+local ModeConfig = require("./ModeConfig")
+local RulesConfig = require("./RulesConfig")
+
+export type Ticket = {
+	userId: number,
+	joinedAt: number,
+	rating: number?,
+	party: string?, -- 2 v 2: two tickets with the same party id play on one team
+	friends: { number }?, -- ranked FFA: kept apart when possible
+}
+
+-- One match to start. `seats[i]` is the userId on seat i, 0 for a bot.
+export type Lineup = {
+	mode: ModeConfig.ModeId,
+	seats: { number },
+	bots: number,
+}
+
+export type QuickTiming = {
+	firstDelay: number, -- seconds after the oldest search before the first bot
+	gap: number, -- seconds between two bots
+}
+
+local Matchmaking = {}
+
+Matchmaking.rules = {
+	ratingWindowStart = 100,
+	ratingWindowStep = 25, -- added every ratingWindowEvery seconds
+	ratingWindowEvery = 10,
+	ratingWindowMax = 500, -- reached by 3 minutes
+	ratingWindowAnyAfter = 360, -- after 6 minutes any rating fits
+	rankedThreeWait = 40, -- three people wait this long for a fourth, then one bot
+	rankedTwoWait = 240, -- two people both waited this long: two bots
+	declinePauses = { 60, 300, 900 }, -- a declined ready check: 1, 5, 15 minutes within a day
+	defaultRating = 1000,
+}
+
+-- The rating window of a search that has waited `waited` seconds (+/- this many points).
+function Matchmaking.ratingWindow(waited: number): number
+	local r = Matchmaking.rules
+	if waited >= r.ratingWindowAnyAfter then
+		return math.huge
+	end
+	local steps = math.floor(math.max(waited, 0) / r.ratingWindowEvery)
+	return math.min(r.ratingWindowStart + steps * r.ratingWindowStep, r.ratingWindowMax)
+end
+
+-- The pause after the n-th declined (or missed) ready check of the day.
+function Matchmaking.declinePause(count: number): number
+	local list = Matchmaking.rules.declinePauses
+	return list[math.clamp(count, 1, #list)]
+end
+
+-- A random timing for one quick-match group (the caller passes its random numbers in 0..1).
+function Matchmaking.quickTiming(r1: number, r2: number): QuickTiming
+	local cfg = RulesConfig.botFill
+	return {
+		firstDelay = cfg.firstMin + r1 * (cfg.firstMax - cfg.firstMin),
+		gap = cfg.gapMin + r2 * (cfg.gapMax - cfg.gapMin),
+	}
+end
+
+-- How many bots have "arrived" in a quick-match group whose oldest search started at `since`.
+function Matchmaking.botsShown(since: number, now: number, need: number, timing: QuickTiming): number
+	if need <= 0 then
+		return 0
+	end
+	local t = now - since - timing.firstDelay
+	if t < 0 then
+		return 0
+	end
+	return math.min(need, math.floor(t / timing.gap) + 1)
+end
+
+-- Join in progress: may the coordinator still route a player to a bot's seat of this match?
+function Matchmaking.canRoute(modeId: ModeConfig.ModeId, matchTick: number): boolean
+	return ModeConfig.get(modeId).joinInProgress and matchTick < ModeConfig.joinRouteTicks
+end
+
+-- Join in progress: may the arena still accept the routed player?
+function Matchmaking.canAccept(modeId: ModeConfig.ModeId, matchTick: number): boolean
+	return ModeConfig.get(modeId).joinInProgress and matchTick < ModeConfig.joinCloseTicks
+end
+
+-- Helpers ------------------------------------------------------------------------------------------
+
+local function sorted(tickets: { Ticket }): { Ticket }
+	local list = table.clone(tickets)
+	table.sort(list, function(a, b)
+		if a.joinedAt ~= b.joinedAt then
+			return a.joinedAt < b.joinedAt
+		end
+		return a.userId < b.userId
+	end)
+	return list
+end
+
+local function without(list: { Ticket }, taken: { [number]: boolean }): { Ticket }
+	local out = {}
+	for _, t in list do
+		if not taken[t.userId] then
+			table.insert(out, t)
+		end
+	end
+	return out
+end
+
+-- Seats for a group of people: FFA in order; 2 v 2 puts a party on one team and balances the
+-- rest by people per team. 0 = a bot.
+local function seatGroup(mode: ModeConfig.Mode, units: { { Ticket } }): { number }
+	local seats = table.create(mode.seats, 0)
+	local teams = mode.teams
+	if not teams then
+		local i = 1
+		for _, unit in units do
+			for _, t in unit do
+				seats[i] = t.userId
+				i += 1
+			end
+		end
+		return seats
+	end
+	local function freeOn(team: number): { number }
+		local free = {}
+		for seatId, team2 in teams do
+			if team2 == team and seats[seatId] == 0 then
+				table.insert(free, seatId)
+			end
+		end
+		return free
+	end
+	-- parties first (they need two seats on one team), then singles on the emptier team
+	local order = table.clone(units)
+	table.sort(order, function(a, b)
+		return #a > #b
+	end)
+	for _, unit in order do
+		local best, bestFree = nil, nil
+		for team = 1, 2 do
+			local free = freeOn(team)
+			if #free >= #unit and (bestFree == nil or #free > #bestFree) then
+				best, bestFree = team, free
+			end
+		end
+		if best and bestFree then
+			for i, t in unit do
+				seats[bestFree[i]] = t.userId
+			end
+		end
+	end
+	return seats
+end
+
+-- Splits a queue into units: a 2 v 2 party of two is one unit, everyone else alone.
+local function unitsOf(mode: ModeConfig.Mode, list: { Ticket }): { { Ticket } }
+	local units: { { Ticket } } = {}
+	local byParty: { [string]: { Ticket } } = {}
+	for _, t in list do
+		local party = if mode.teams then t.party else nil
+		if party then
+			local unit = byParty[party]
+			if unit and #unit < 2 then
+				table.insert(unit, t)
+			else
+				unit = { t }
+				byParty[party] = unit
+				table.insert(units, unit)
+			end
+		else
+			table.insert(units, { t })
+		end
+	end
+	return units
+end
+
+-- Quick modes ---------------------------------------------------------------------------------------
+
+local function assembleQuick(
+	mode: ModeConfig.Mode,
+	list: { Ticket },
+	now: number,
+	timing: QuickTiming
+): ({ Lineup }, { Ticket })
+	local lineups: { Lineup } = {}
+	local rest = list
+	while #rest > 0 do
+		local group: { { Ticket } } = {}
+		local count = 0
+		for _, unit in unitsOf(mode, rest) do
+			if count + #unit <= mode.seats then
+				table.insert(group, unit)
+				count += #unit
+			end
+		end
+		local need = mode.seats - count
+		local shown = Matchmaking.botsShown(rest[1].joinedAt, now, need, timing)
+		if count + shown < mode.seats then
+			break
+		end
+		local taken: { [number]: boolean } = {}
+		for _, unit in group do
+			for _, t in unit do
+				taken[t.userId] = true
+			end
+		end
+		table.insert(lineups, { mode = mode.id, seats = seatGroup(mode, group), bots = need })
+		rest = without(rest, taken)
+	end
+	return lineups, rest
+end
+
+-- Ranked modes ---------------------------------------------------------------------------------------
+
+local function ratingOf(t: Ticket): number
+	return t.rating or Matchmaking.rules.defaultRating
+end
+
+-- Two searches fit when each lies in the other's window.
+local function fits(a: Ticket, b: Ticket, now: number): boolean
+	local d = math.abs(ratingOf(a) - ratingOf(b))
+	return d <= Matchmaking.ratingWindow(now - a.joinedAt) and d <= Matchmaking.ratingWindow(now - b.joinedAt)
+end
+
+local function friends(a: Ticket, b: Ticket): boolean
+	return (a.friends ~= nil and table.find(a.friends, b.userId) ~= nil)
+		or (b.friends ~= nil and table.find(b.friends, a.userId) ~= nil)
+end
+
+-- People who fit the anchor and each other, oldest first, up to `size`.
+local function rankedGroup(anchor: Ticket, list: { Ticket }, now: number, size: number, apart: boolean): { Ticket }
+	local group = { anchor }
+	for _, t in list do
+		if #group >= size then
+			break
+		end
+		if t ~= anchor then
+			local ok = true
+			for _, g in group do
+				if not fits(g, t, now) or (apart and friends(g, t)) then
+					ok = false
+					break
+				end
+			end
+			if ok then
+				table.insert(group, t)
+			end
+		end
+	end
+	return group
+end
+
+-- How many bots a ranked group of this size may start with now (nil = it waits).
+local function rankedBots(mode: ModeConfig.Mode, group: { Ticket }, now: number): number?
+	local seats = mode.seats
+	local n = #group
+	if n >= seats then
+		return 0
+	end
+	if (mode.maxBots or 0) == 0 or n < 2 then
+		return nil -- the duel never takes bots; one person never starts
+	end
+	-- the youngest search of the group says how long the group has been together
+	local youngest = -math.huge
+	for _, t in group do
+		youngest = math.max(youngest, t.joinedAt)
+	end
+	local need = seats - n
+	if need == 1 and now - youngest >= Matchmaking.rules.rankedThreeWait then
+		return 1
+	end
+	if need == 2 and now - youngest >= Matchmaking.rules.rankedTwoWait then
+		return 2
+	end
+	return nil
+end
+
+local function assembleRanked(mode: ModeConfig.Mode, list: { Ticket }, now: number): ({ Lineup }, { Ticket })
+	local lineups: { Lineup } = {}
+	local rest = list
+	local i = 1
+	while i <= #rest do
+		local anchor = rest[i]
+		-- friends apart first; together only when apart nothing can start
+		local group = rankedGroup(anchor, rest, now, mode.seats, true)
+		local bots = rankedBots(mode, group, now)
+		if bots == nil then
+			group = rankedGroup(anchor, rest, now, mode.seats, false)
+			bots = rankedBots(mode, group, now)
+		end
+		if bots ~= nil then
+			local taken: { [number]: boolean } = {}
+			local units = {}
+			for _, t in group do
+				taken[t.userId] = true
+				table.insert(units, { t })
+			end
+			table.insert(lineups, { mode = mode.id, seats = seatGroup(mode, units), bots = bots })
+			rest = without(rest, taken)
+			i = 1
+		else
+			i += 1
+		end
+	end
+	return lineups, rest
+end
+
+-- Entry point --------------------------------------------------------------------------------------
+
+-- The lineups of one mode's queue that start now, and the searches that keep waiting.
+-- `timing` is the quick-match bot timing of the current group (Matchmaking.quickTiming).
+function Matchmaking.assemble(
+	modeId: ModeConfig.ModeId,
+	tickets: { Ticket },
+	now: number,
+	timing: QuickTiming?
+): ({ Lineup }, { Ticket })
+	local mode = ModeConfig.get(modeId)
+	local list = sorted(tickets)
+	if #list == 0 then
+		return {}, {}
+	end
+	if mode.ranked then
+		return assembleRanked(mode, list, now)
+	end
+	if modeId == "quick_ffa" or modeId == "quick_2v2" then
+		return assembleQuick(mode, list, now, timing or Matchmaking.quickTiming(0.5, 0.5))
+	end
+	return {}, list -- custom games and training are not matched
+end
+
+return Matchmaking

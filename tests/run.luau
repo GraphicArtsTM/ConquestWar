@@ -16,6 +16,7 @@ local NetCodec = require("../src/shared/NetCodec")
 local Locale = require("../src/shared/Locale")
 local ModeConfig = require("../src/shared/ModeConfig")
 local BotNames = require("../src/shared/BotNames")
+local Matchmaking = require("../src/shared/Matchmaking")
 local Rng = require("../src/shared/Sim/Rng")
 
 type Sim = MatchSim.Sim
@@ -2166,6 +2167,171 @@ test("full match: all unit types and buildings appear across seeds", function()
 	for _, key in { "Guard", "Ranger", "Rider", "Ram", "Storehouse", "Stable", "Forge", "Tower", "upgraded" } do
 		truthy((total[key] or 0) > 0, "seen " .. key)
 	end
+end)
+
+-- Matchmaking (GDD section 6) ------------------------------------------------------------------
+
+local function tickets(list: { { number } }): { Matchmaking.Ticket }
+	-- { userId, joinedAt, rating? }
+	local out = {}
+	for _, row in list do
+		table.insert(out, { userId = row[1], joinedAt = row[2], rating = row[3] })
+	end
+	return out
+end
+
+local function humansIn(lineup: Matchmaking.Lineup): number
+	local n = 0
+	for _, userId in lineup.seats do
+		if userId ~= 0 then
+			n += 1
+		end
+	end
+	return n
+end
+
+local TIMING = { firstDelay = 8, gap = 2 }
+
+test("matchmaking quick: 4+0 at once, 3+1, 2+2, 1+3 after bots arrive one by one", function()
+	local four = tickets({ { 1, 0 }, { 2, 1 }, { 3, 2 }, { 4, 3 } })
+	local lineups, rest = Matchmaking.assemble("quick_ffa", four, 3, TIMING)
+	eq(#lineups, 1, "4+0")
+	eq(lineups[1].bots, 0)
+	eq(humansIn(lineups[1]), 4)
+	eq(#rest, 0)
+	for humans = 1, 3 do
+		local list = {}
+		for i = 1, humans do
+			table.insert(list, { userId = i, joinedAt = i - 1 })
+		end
+		local need = 4 - humans
+		local ready = TIMING.firstDelay + (need - 1) * TIMING.gap
+		eq(#(Matchmaking.assemble("quick_ffa", list, ready - 0.1, TIMING)), 0, humans .. ": not yet")
+		local l = Matchmaking.assemble("quick_ffa", list, ready, TIMING)
+		eq(#l, 1, humans .. "+" .. need)
+		eq(l[1].bots, need)
+		eq(humansIn(l[1]), humans)
+	end
+	eq(Matchmaking.botsShown(0, 7.9, 3, TIMING), 0)
+	eq(Matchmaking.botsShown(0, 8, 3, TIMING), 1)
+	eq(Matchmaking.botsShown(0, 10.5, 3, TIMING), 2)
+	eq(Matchmaking.botsShown(0, 99, 3, TIMING), 3)
+	-- a person who comes while bots arrive takes a seat no bot has taken yet
+	local late = tickets({ { 1, 0 }, { 2, 9 } })
+	local l = Matchmaking.assemble("quick_ffa", late, 10, TIMING)
+	eq(#l, 1, "1 + late + 2 bots")
+	eq(l[1].bots, 2)
+	-- five people: four go, the fifth waits
+	local five = tickets({ { 1, 0 }, { 2, 1 }, { 3, 2 }, { 4, 3 }, { 5, 4 } })
+	local lineups5, rest5 = Matchmaking.assemble("quick_ffa", five, 4, TIMING)
+	eq(#lineups5, 1)
+	eq(#rest5, 1)
+	eq(rest5[1].userId, 5)
+	local t = Matchmaking.quickTiming(0, 1)
+	eq(t.firstDelay, RulesConfig.botFill.firstMin)
+	eq(t.gap, RulesConfig.botFill.gapMax)
+end)
+
+test("matchmaking 2 v 2: a party plays on one team, singles balance the teams", function()
+	local list: { Matchmaking.Ticket } = {
+		{ userId = 1, joinedAt = 0 },
+		{ userId = 2, joinedAt = 1, party = "p" },
+		{ userId = 3, joinedAt = 2 },
+		{ userId = 4, joinedAt = 3, party = "p" },
+	}
+	local lineups = Matchmaking.assemble("quick_2v2", list, 3, TIMING)
+	eq(#lineups, 1)
+	local seats = lineups[1].seats
+	local mode = ModeConfig.get("quick_2v2")
+	local teamOf = {}
+	for seatId, userId in seats do
+		teamOf[userId] = (mode.teams :: { number })[seatId]
+	end
+	eq(teamOf[2], teamOf[4], "the party together")
+	eq(teamOf[1], teamOf[3], "the singles together")
+	-- two singles + bots: one person per team
+	local two = tickets({ { 1, 0 }, { 2, 0 } })
+	local l = Matchmaking.assemble("quick_2v2", two, 99, TIMING)
+	eq(#l, 1)
+	local a, b = 0, 0
+	for seatId, userId in l[1].seats do
+		if userId ~= 0 then
+			if (mode.teams :: { number })[seatId] == 1 then
+				a += 1
+			else
+				b += 1
+			end
+		end
+	end
+	eq(a, 1, "team 1")
+	eq(b, 1, "team 2")
+end)
+
+test("matchmaking: join in progress routed until 0:45, accepted at 0:30, refused at 1:05", function()
+	local tps = RulesConfig.ticksPerSecond
+	truthy(Matchmaking.canAccept("quick_ffa", 30 * tps), "0:30 accepted")
+	truthy(not Matchmaking.canAccept("quick_ffa", 65 * tps), "1:05 refused")
+	truthy(Matchmaking.canRoute("quick_2v2", 40 * tps), "routed at 0:40")
+	truthy(not Matchmaking.canRoute("quick_2v2", 50 * tps), "no route at 0:50")
+	truthy(not Matchmaking.canAccept("ranked_ffa", 1), "ranked never")
+	truthy(not Matchmaking.canAccept("ranked_duel", 1), "duel never")
+end)
+
+test("matchmaking ranked: 4+0, 3+1 after 40 s, 2+2 after 4 min, 1 never; windows widen", function()
+	local four = tickets({ { 1, 0, 1000 }, { 2, 0, 1050 }, { 3, 0, 980 }, { 4, 0, 1020 } })
+	local l = Matchmaking.assemble("ranked_ffa", four, 1)
+	eq(#l, 1, "4+0")
+	eq(l[1].bots, 0)
+	local three = tickets({ { 1, 0, 1000 }, { 2, 5, 1000 }, { 3, 10, 1000 } })
+	eq(#(Matchmaking.assemble("ranked_ffa", three, 49)), 0, "3: waiting for a fourth")
+	l = Matchmaking.assemble("ranked_ffa", three, 50)
+	eq(#l, 1, "3+1")
+	eq(l[1].bots, 1)
+	local two = tickets({ { 1, 0, 1000 }, { 2, 30, 1000 } })
+	eq(#(Matchmaking.assemble("ranked_ffa", two, 200)), 0, "2: not before 4 minutes")
+	l = Matchmaking.assemble("ranked_ffa", two, 270)
+	eq(#l, 1, "2+2 after both waited 4 minutes")
+	eq(l[1].bots, 2)
+	local one = tickets({ { 1, 0, 1000 } })
+	eq(#(Matchmaking.assemble("ranked_ffa", one, 3600)), 0, "1 never")
+	-- far ratings: not at first, any rating after 6 minutes
+	local far = tickets({ { 1, 0, 1000 }, { 2, 0, 1700 }, { 3, 0, 1000 }, { 4, 0, 1000 } })
+	local early = Matchmaking.assemble("ranked_ffa", far, 1)
+	eq(#early, 0, "1700 does not fit at first")
+	l = Matchmaking.assemble("ranked_ffa", far, 360)
+	eq(#l, 1)
+	eq(l[1].bots, 0, "everyone fits after 6 minutes")
+	eq(Matchmaking.ratingWindow(0), 100)
+	eq(Matchmaking.ratingWindow(20), 150)
+	eq(Matchmaking.ratingWindow(180), 500)
+	eq(Matchmaking.ratingWindow(400), math.huge)
+	eq(Matchmaking.declinePause(1), 60)
+	eq(Matchmaking.declinePause(2), 300)
+	eq(Matchmaking.declinePause(9), 900)
+end)
+
+test("matchmaking ranked: friends are kept apart when another lineup is possible", function()
+	local list = tickets({ { 1, 0 }, { 2, 0 }, { 3, 0 }, { 4, 0 }, { 5, 0 } })
+	list[1].friends = { 2 }
+	local l, rest = Matchmaking.assemble("ranked_ffa", list, 1)
+	eq(#l, 1)
+	eq(#rest, 1)
+	eq(rest[1].userId, 2, "the friend waits for another match")
+	-- only four people: friends play together rather than not at all... after the 3+1 wait
+	local four = tickets({ { 1, 0 }, { 2, 0 }, { 3, 0 }, { 4, 0 } })
+	four[1].friends = { 2 }
+	l = Matchmaking.assemble("ranked_ffa", four, 1)
+	eq(#l, 1, "together when apart cannot start")
+	eq(l[1].bots, 0)
+end)
+
+test("matchmaking duel: two people, never a bot", function()
+	eq(#(Matchmaking.assemble("ranked_duel", tickets({ { 1, 0, 1000 } }), 3600)), 0, "alone forever")
+	local l = Matchmaking.assemble("ranked_duel", tickets({ { 1, 0, 1000 }, { 2, 3, 1040 } }), 5)
+	eq(#l, 1)
+	eq(l[1].bots, 0)
+	eq(#l[1].seats, 2)
+	eq(#(Matchmaking.assemble("custom", tickets({ { 1, 0 } }), 99)), 0, "custom is not matched")
 end)
 
 test("locale: every key exists in EN and RU", function()
