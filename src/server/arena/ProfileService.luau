@@ -131,8 +131,10 @@ end
 
 local function load(player: Player)
 	loading[player.UserId] = true
-	-- a read-modify-write that only migrates: creates the record for a new player
-	local ok, data = update(player.UserId, function(_d)
+	-- a read-modify-write that migrates (creates the record for a new player) and brings the
+	-- rating to the current season (the season reward is given here, at the first visit)
+	local ok, data = update(player.UserId, function(d)
+		Profile.syncSeason(d, now())
 		return true
 	end)
 	loading[player.UserId] = nil

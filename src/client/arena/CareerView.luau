@@ -115,6 +115,16 @@ local function since(): number
 	return os.clock() - (MatchStore.profileAt or os.clock())
 end
 
+-- A title as the player reads it: a level title ("title.<id>") or a season title
+-- ("season:<n>:<level name>" -> "Centurion of season 1").
+function CareerView.titleText(id: string): string
+	local season, name = string.match(id, "^season:(%d+):(%a+)$")
+	if season and name then
+		return Lang.t("title.season", Lang.t("rating.name." .. name), season)
+	end
+	return Lang.t("title." .. id)
+end
+
 -- "✦ 100", "🗝 field key", ... of one level reward.
 function CareerView.levelRewardText(r): string
 	local parts = {}
@@ -403,7 +413,7 @@ local function fillCareer(profile)
 	if profile.titles and #profile.titles > 0 then
 		local names = {}
 		for _, t in profile.titles do
-			table.insert(names, Lang.t("title." .. t))
+			table.insert(names, CareerView.titleText(t))
 		end
 		summary ..= "  ·  " .. table.concat(names, ", ")
 	end
@@ -762,10 +772,11 @@ local function buildRating(page: Frame)
 	})
 	Ui.make("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 8, Parent = refs.rNext })
 	refs.rSeason = line(page, 138, Ui.colors.text, false, 13)
-	refs.rBoardTitle = line(page, 162, Ui.colors.text, true, 14)
+	refs.rLast = line(page, 160, Ui.colors.accent, false, 13)
+	refs.rBoardTitle = line(page, 184, Ui.colors.text, true, 14)
 	refs.rBoard = Ui.make("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, 188),
-		Size = UDim2.new(1, 0, 1, -188),
+		Position = UDim2.fromOffset(0, 208),
+		Size = UDim2.new(1, 0, 1, -208),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ScrollBarThickness = 6,
@@ -778,7 +789,7 @@ local function buildRating(page: Frame)
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Parent = refs.rBoard,
 	})
-	refs.rBoardNote = line(page, 192, Ui.colors.textDim, false, 13)
+	refs.rBoardNote = line(page, 212, Ui.colors.textDim, false, 13)
 end
 
 local function fillRating(profile)
@@ -820,6 +831,19 @@ local function fillRating(profile)
 	end
 	refs.rSeason.Text = season
 	refs.rSeason.TextColor3 = if pause > 0 then Ui.colors.bad else Ui.colors.text
+	-- the last finished season and its reward
+	local past = r.seasons and r.seasons[#r.seasons]
+	if past then
+		local text = Lang.t("rating.lastSeason", past.season, past.value, past.peak)
+		if past.title then
+			text ..= "  ·  🏅 " .. CareerView.titleText(past.title)
+		else
+			text ..= "  ·  " .. Lang.t("rating.noSeasonReward")
+		end
+		refs.rLast.Text = text
+	else
+		refs.rLast.Text = Lang.t("rating.seasonReward")
+	end
 
 	refs.rBoardTitle.Text = Lang.t("rating.board", board.season or r.season)
 	requestBoard(false)

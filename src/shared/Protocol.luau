@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 14
+Protocol.version = 15
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -50,6 +50,7 @@ Protocol.S2C = {
 	Results = "Results", -- NetResults (+ rewardPending when this player's reward is being saved)
 	Profile = "Profile", -- Profile.view of the player's own profile ({ loaded = false } until read)
 	Reward = "Reward", -- Profile.Applied of a finished match (or { matchId, failed = true })
+	SeatLevels = "SeatLevels", -- { matchId, levels = { [tostring(seatId)] = 1..10 } }: rating badges
 }
 
 Protocol.maxRequestIdLength = 40

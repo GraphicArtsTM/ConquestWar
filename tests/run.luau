@@ -2786,6 +2786,30 @@ test("profile: ranked matches move the rating, leaves pause the search, seasons 
 	eq(data.rating.played, 1)
 	eq(#data.rating.seasons, 1)
 	eq(data.rating.seasons[1].value, value)
+	-- the season reward: a title by the peak level (calibrated), items from level 5 and 8
+	local peakTitle = Profile.seasonTitle(1, data.rating.seasons[1].peak)
+	eq(data.rating.seasons[1].title, peakTitle)
+	truthy(table.find(data.titles, peakTitle), "the season title is given")
+	eq(string.match(peakTitle, "^season:1:%a+$") ~= nil, true)
+	-- the view of a profile from an old season shows the new one without changing it
+	local stale = Profile.new(t0)
+	stale.rating.value, stale.rating.peak, stale.rating.played = 1400, 1450, 3
+	local seen = Profile.view(stale, 7, nextSeason).rating
+	eq(seen.season, 2)
+	eq(seen.value, Elo.softReset(1400))
+	eq(stale.rating.season, 1, "the view writes nothing")
+	-- not calibrated: the season is kept, but without a reward
+	local items = stale.unclaimedItems
+	Profile.syncSeason(stale, nextSeason)
+	eq(stale.rating.seasons[1].title, nil)
+	eq(#stale.titles, 0)
+	eq(stale.unclaimedItems, items)
+	-- level 8 peak: a frame and a banner trim
+	local strong = Profile.new(t0)
+	strong.rating.value, strong.rating.peak, strong.rating.played = 1600, 1650, 12
+	Profile.syncSeason(strong, nextSeason)
+	eq(strong.unclaimedItems, 2)
+	eq(strong.titles[1], "season:1:commander")
 	-- quick matches move only the hidden skill
 	local quick: Profile.MatchEntry = {
 		matchId = "q1",

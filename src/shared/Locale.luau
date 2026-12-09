@@ -448,6 +448,10 @@ local strings: { [string]: { [string]: string } } = {
 		["rating.up"] = "Level {1}!",
 		["rating.down"] = "down to level {1}",
 		["rating.idle"] = "inactive: counted as leaving",
+		["rating.lastSeason"] = "Season {1}: final {2}, peak {3}",
+		["rating.noSeasonReward"] = "no reward (calibration not finished)",
+		["rating.seasonReward"] = "Season reward: a title by your peak level, a frame from level 5, a banner trim from level 8",
+		["title.season"] = "{1} of season {2}",
 
 		["cargo.warning"] = "Crystal cargo in {1}",
 		["cargo.spawned"] = "Crystal cargo at the center!",
@@ -922,6 +926,10 @@ local strings: { [string]: { [string]: string } } = {
 		["rating.up"] = "Уровень {1}!",
 		["rating.down"] = "понижение до уровня {1}",
 		["rating.idle"] = "бездействие: засчитано как уход",
+		["rating.lastSeason"] = "Сезон {1}: итог {2}, пик {3}",
+		["rating.noSeasonReward"] = "без награды (калибровка не пройдена)",
+		["rating.seasonReward"] = "Награда сезона: титул по пиковому уровню, рамка с 5-го уровня, кайма знамени с 8-го",
+		["title.season"] = "{1} сезона {2}",
 
 		["cargo.warning"] = "Кристалл появится через {1}",
 		["cargo.spawned"] = "Кристалл в центре!",

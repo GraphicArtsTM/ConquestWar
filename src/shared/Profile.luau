@@ -45,7 +45,8 @@ export type Rating = {
 	played: number, -- ranked matches this season (the first 5 calibrate)
 	skill: number, -- hidden, quick modes; never reset
 	leaves: { number }, -- unix times of ranked leaves in the last 7 days
-	seasons: { { season: number, value: number, peak: number, played: number } }, -- past seasons
+	-- past seasons; `title` is the season title earned (calibrated players only)
+	seasons: { { season: number, value: number, peak: number, played: number, title: string? } },
 }
 
 -- A ranked match as the arena saw it: the player's place for the rating (a leaver is last)
@@ -212,8 +213,35 @@ Profile.leaveWindow = 7 * 86400
 Profile.leavesForPause = 3
 Profile.leavePause = 30 * 60
 
--- Brings the rating to the season of `now`: a new season keeps the old one in `seasons`,
--- softly resets the number and starts the calibration again. Returns true when it changed.
+-- The season title of a peak rating: "season:<n>:<level name>" (the client spells it out).
+function Profile.seasonTitle(season: number, peak: number): string
+	return "season:" .. season .. ":" .. Elo.levelName((Elo.levelOf(peak)))
+end
+
+-- Season rewards by the peak level, for players who finished the calibration (GDD section 6,
+-- cosmetic only): the title "<level> of season N"; a portrait frame from level 5, a banner
+-- trim from level 8 (items, granted once the shop exists).
+local function seasonReward(data: Data, entry: { [string]: any })
+	if entry.played < Elo.calibrationMatches then
+		return
+	end
+	local title = Profile.seasonTitle(entry.season, entry.peak)
+	entry.title = title
+	if not table.find(data.titles, title) then
+		table.insert(data.titles, title)
+	end
+	local level = Elo.levelOf(entry.peak)
+	if level >= 5 then
+		data.unclaimedItems += 1
+	end
+	if level >= 8 then
+		data.unclaimedItems += 1
+	end
+end
+
+-- Brings the rating to the season of `now`: a new season keeps the old one in `seasons` (with
+-- its reward), softly resets the number and starts the calibration again. Returns true when it
+-- changed.
 function Profile.syncSeason(data: Data, now: number): boolean
 	local r = data.rating
 	local season = Elo.seasonOf(now)
@@ -221,7 +249,9 @@ function Profile.syncSeason(data: Data, now: number): boolean
 		return false
 	end
 	if r.played > 0 then
-		table.insert(r.seasons, { season = r.season, value = r.value, peak = r.peak, played = r.played })
+		local entry = { season = r.season, value = r.value, peak = r.peak, played = r.played }
+		seasonReward(data, entry)
+		table.insert(r.seasons, entry)
 		while #r.seasons > 20 do
 			table.remove(r.seasons, 1)
 		end
@@ -456,29 +486,29 @@ local function questRows(list: { Quests.Quest }): { any }
 end
 
 local function ratingView(data: Data, now: number?): { [string]: any }
-	-- a copy deep enough that the season sync below never touches the stored data
-	local r = table.clone(data.rating)
-	r.leaves = table.clone(r.leaves)
-	r.seasons = table.clone(r.seasons)
-	local copy = { rating = r } :: any
-	if now then
-		Profile.syncSeason(copy, now)
+	-- the season of `now` as the next write will make it (without changing the data)
+	local r = data.rating
+	local season, value, peak, played = r.season, r.value, r.peak, r.played
+	if now and season < Elo.seasonOf(now) then
+		season = Elo.seasonOf(now)
+		value = Elo.softReset(value)
+		peak, played = value, 0
 	end
-	local level, min, nextMin = Elo.levelOf(r.value)
+	local level, min, nextMin = Elo.levelOf(value)
 	local _, _, ends = Elo.seasonOf(now or 0)
 	return {
-		season = r.season,
-		value = r.value,
-		peak = r.peak,
-		played = r.played,
-		calibrationLeft = math.max(0, Elo.calibrationMatches - r.played),
+		season = season,
+		value = value,
+		peak = peak,
+		played = played,
+		calibrationLeft = math.max(0, Elo.calibrationMatches - played),
 		level = level,
 		name = Elo.levelName(level),
 		levelMin = min,
 		levelNext = nextMin,
 		seasonLeft = if now then math.max(0, ends - now) else nil,
 		pause = if now then Profile.rankedPause(data, now) else 0,
-		seasons = r.seasons,
+		seasons = r.seasons, -- past seasons with their titles
 	}
 end
 

@@ -356,10 +356,43 @@ local function snapshotFor(match: Match, player: Player)
 	}
 end
 
+-- The rating level badge of every seat (GDD section 6: bots look like players). A person shows
+-- their banner rating level once this server knows their profile; a bot shows the level of its
+-- difficulty's nominal rating, spread by +-150 by its name, so bots of one level differ.
+local function seatLevels(match: Match): { [string]: number }
+	local levels = {}
+	for _, seat in match.sim.seats do
+		local userId = seat.userId
+		if userId and ProfileService.isKnown(userId) then
+			local rating = ProfileService.ratingOf(userId)
+			levels[tostring(seat.seatId)] = (Elo.levelOf(rating))
+		elseif not userId then
+			local level = RulesConfig.botLevels[match.botLevel]
+			local base = if level then level.rating else Elo.start
+			local hash = 0
+			for i = 1, #seat.name do
+				hash = (hash * 31 + string.byte(seat.name, i)) % 100003
+			end
+			levels[tostring(seat.seatId)] = (Elo.levelOf(base + hash % 301 - 150))
+		end
+	end
+	return levels
+end
+
+local function sendSeatLevels(match: Match, player: Player?)
+	local payload = { matchId = match.id, levels = seatLevels(match) }
+	if player then
+		Net.send(S2C.SeatLevels, player, payload)
+	else
+		Net.broadcast(S2C.SeatLevels, payload)
+	end
+end
+
 local function sendSnapshot(player: Player)
 	local match = active
 	if match then
 		Net.send(S2C.Snapshot, player, snapshotFor(match, player))
+		sendSeatLevels(match, player)
 	end
 end
 
@@ -2098,6 +2131,11 @@ function MatchService.start()
 	end
 	ProfileService.start(function(player)
 		Net.send(S2C.Profile, player, ProfileService.view(player))
+		-- a profile of someone in the match arrived: everyone's badges may change
+		local match = active
+		if match and not match.finished and match.seatByUser[player.UserId] then
+			sendSeatLevels(match)
+		end
 	end)
 
 	local function hook(player: Player)

@@ -16,6 +16,7 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 local ModeConfig = require(Shared:WaitForChild("ModeConfig"))
+local Elo = require(Shared:WaitForChild("Elo"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -25,6 +26,7 @@ local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
 local GroundHeight = require(script.Parent.GroundHeight)
 local Fx = require(script.Parent.Fx)
+local CareerView = require(script.Parent.CareerView)
 
 local SocialView = {}
 
@@ -370,9 +372,23 @@ local function buildBoard()
 			BorderSizePixel = 0,
 			Parent = row,
 		}, { Ui.corner(3) })
+		-- the rating level badge (1..10), as in the leaderboard
+		local badge = Ui.make("Frame", {
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 12, 0.5, 0),
+			Size = UDim2.fromOffset(24, 24),
+			Parent = row,
+		}, { Ui.corner(12) })
+		local badgeText = Ui.label({
+			Size = UDim2.fromScale(1, 1),
+			FontFace = Ui.fontBold,
+			TextSize = 13,
+			TextColor3 = Color3.fromRGB(20, 20, 24),
+			Parent = badge,
+		})
 		local text = Ui.label({
-			Position = UDim2.fromOffset(14, 0),
-			Size = UDim2.new(1, -18, 1, 0),
+			Position = UDim2.fromOffset(42, 0),
+			Size = UDim2.new(1, -46, 1, 0),
 			TextSize = 15,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextWrapped = false,
@@ -383,7 +399,7 @@ local function buildBoard()
 			local seatId = row:GetAttribute("Seat")
 			cardSeat = if cardSeat == seatId then nil else seatId
 		end)
-		refs.rows[i] = { button = row, bar = bar, text = text }
+		refs.rows[i] = { button = row, bar = bar, text = text, badge = badge, badgeText = badgeText }
 	end
 
 	local card = Ui.make("Frame", {
@@ -554,6 +570,12 @@ local function updateBoard(state)
 				t.beacons
 			)
 			row.text.TextTransparency = if seat.alive then 0 else 0.45
+			local level = MatchStore.seatLevel(seat.seatId)
+			row.badge.Visible = level ~= nil
+			if level then
+				row.badge.BackgroundColor3 = CareerView.levelColor(level)
+				row.badgeText.Text = tostring(level)
+			end
 		end
 	end
 	refs.board.Size = UDim2.fromOffset(560, 60 + #order * ROW_H)
@@ -565,6 +587,14 @@ local function updateBoard(state)
 	end
 	refs.card.Position = UDim2.new(0.5, 0, 0, 96 + 60 + #order * ROW_H + 8)
 	refs.cardTitle.Text = Ui.sideSymbol(seat.side) .. " " .. seat.name .. "  ·  " .. relation(seat.seatId)
+	local level = MatchStore.seatLevel(seat.seatId)
+	if level then
+		refs.cardTitle.Text ..= "  ·  " .. Lang.t(
+			"rating.levelName",
+			level,
+			Lang.t("rating.name." .. Elo.levelName(level))
+		)
+	end
 	refs.cardTitle.TextColor3 = Ui.sideColor(seat.side)
 	refs.cardText.Text = cardText(seat, counts[seat.seatId])
 	refs.mute.Visible = seat.seatId ~= mine

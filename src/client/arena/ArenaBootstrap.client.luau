@@ -253,6 +253,10 @@ ClientNet.on(S2C.Reward, function(reward)
 	MatchStore.applyReward(reward)
 end)
 
+ClientNet.on(S2C.SeatLevels, function(payload)
+	MatchStore.applySeatLevels(payload)
+end)
+
 ClientNet.on(S2C.LobbyState, function(lobby)
 	MatchStore.applyLobby(lobby)
 	if not MatchStore.localMode and not lobby.inMatch and MatchStore.results == nil then

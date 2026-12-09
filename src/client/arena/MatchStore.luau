@@ -119,6 +119,7 @@ function MatchStore.applySnapshot(snapshot)
 	MatchStore.snapshot = snapshot
 	if isNew then
 		buffer = {}
+		MatchStore.seatLevels = {}
 		MatchStore.results = nil
 		MatchStore.state = nil
 		buildWorld(snapshot)
@@ -387,6 +388,20 @@ end
 
 function MatchStore.isTutorial(): boolean
 	return MatchStore.snapshot ~= nil and MatchStore.snapshot.tutorial == true
+end
+
+-- Rating level badges of the seats of the current match ({ [tostring(seatId)] = level }).
+MatchStore.seatLevels = {} :: { [string]: number }
+
+function MatchStore.applySeatLevels(payload)
+	local snapshot = MatchStore.snapshot
+	if snapshot and payload.matchId == snapshot.matchId and type(payload.levels) == "table" then
+		MatchStore.seatLevels = payload.levels
+	end
+end
+
+function MatchStore.seatLevel(seatId: number?): number?
+	return if seatId then MatchStore.seatLevels[tostring(seatId)] else nil
 end
 
 function MatchStore.applyProfile(profile)
