@@ -29,6 +29,7 @@ local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
 local MatchStore = require(script.Parent.MatchStore)
 local TerrainView = require(script.Parent.TerrainView)
 local CoastDecor = require(script.Parent.CoastDecor)
+local GroundHeight = require(script.Parent.GroundHeight)
 
 local DecorView = {}
 
@@ -43,7 +44,7 @@ local STONE = Color3.fromRGB(150, 144, 134)
 local MOSS = Color3.fromRGB(92, 124, 60)
 local BARK = Color3.fromRGB(96, 70, 48)
 local CUT = Color3.fromRGB(196, 164, 112)
-local RUT = Color3.fromRGB(92, 72, 52)
+local RUT = Color3.fromRGB(64, 48, 34)
 local FLOWERS = {
 	Color3.fromRGB(236, 214, 96),
 	Color3.fromRGB(240, 240, 232),
@@ -564,13 +565,14 @@ local function dressRoads(parent: Instance, world, layout, alive: () -> boolean)
 						local holder = Instance.new("Model")
 						holder.Name = "R"
 						holder.Parent = parent
-						local along = CFrame.lookAt(Vector3.new(x, 0, z), Vector3.new(x + ux, 0, z + uz))
+						local gy = GroundHeight.at(x, z)
+						local along = CFrame.lookAt(Vector3.new(x, gy, z), Vector3.new(x + ux, gy, z + uz))
 						if main then
 							for _, side in { -1.3, 1.3 } do
 								newPart({
 									Name = "Rut",
 									Size = Vector3.new(0.55, 0.1, 9.4),
-									CFrame = along * CFrame.new(side, 0.04, -4.7),
+									CFrame = along * CFrame.new(side, 0.06, -4.7),
 									Color = RUT,
 									Material = Enum.Material.Mud,
 									Parent = holder,
@@ -758,6 +760,13 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 				holder.Name = "D"
 				holder.Parent = decor
 				item(holder, x, z, i, arg)
+				if item ~= lilies and item ~= jetty then
+					-- pieces are built for ground at 0: set them on the real surface
+					local gy = GroundHeight.at(x, z)
+					if math.abs(gy) > 0.05 then
+						holder:PivotTo(holder:GetPivot() + Vector3.new(0, gy, 0))
+					end
+				end
 				local big = item == bush or item == boulder or item == fallenLog or item == jetty
 				track(holder, i, x, z, not big)
 				made += 1

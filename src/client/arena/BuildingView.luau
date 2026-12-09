@@ -21,6 +21,7 @@ local Ui = require(Common:WaitForChild("Ui"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local GroundMarks = require(script.Parent.GroundMarks)
+local GroundHeight = require(script.Parent.GroundHeight)
 
 local BuildingView = {}
 
@@ -58,6 +59,7 @@ local IRON = Color3.fromRGB(70, 70, 76)
 local EMBER = Color3.fromRGB(255, 140, 40)
 local BLADE = Color3.fromRGB(196, 200, 208)
 local ROOF_SLATE = Color3.fromRGB(78, 70, 66)
+local ROOF_TILES = Enum.Material.ClayRoofTiles -- reads as a tiled roof, not as planks
 local WATER = Color3.fromRGB(70, 130, 180)
 
 -- Small builders, so every design reads as a list of named pieces.
@@ -99,7 +101,7 @@ local function gable(
 		size = v(width, height, half),
 		pos = v(cx, y + height / 2, z - half / 2),
 		tint = tint,
-		material = Enum.Material.Slate,
+		material = ROOF_TILES,
 		wedge = true,
 		roof = true,
 	})
@@ -107,7 +109,7 @@ local function gable(
 		size = v(width, height, half),
 		pos = v(cx, y + height / 2, z + half / 2),
 		tint = tint,
-		material = Enum.Material.Slate,
+		material = ROOF_TILES,
 		wedge = true,
 		roof = true,
 		rot = CFrame.Angles(0, math.pi, 0),
@@ -552,7 +554,7 @@ local DESIGNS: { [string]: { Spec } } = {
 			size = v(10.4, 0.4, 4.2),
 			pos = v(0, 4.05, -3.5),
 			tint = 0.8,
-			material = Enum.Material.Slate,
+			material = ROOF_TILES,
 			roof = true,
 			rot = CFrame.Angles(math.rad(-14), 0, 0),
 		})
@@ -833,6 +835,7 @@ local function makeTag(visual, mine: boolean)
 	visual.hpFill = fill
 end
 
+local PLATFORM = 0.9 -- height of the platform every building stands on
 local LOD_DETAIL_SIZE = 1.6 -- parts smaller than this (diagonal, studs) are trim
 local LOD_FAR_ON = 200
 local LOD_FAR_OFF = 175
@@ -892,7 +895,16 @@ local function createVisual(b)
 	if b.btype == "Palisade" then
 		yaw = 0
 	end
-	local origin = CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0)
+	-- Stand on the real terrain surface (sampled over the footprint), raised on a platform.
+	local span = stats.size * MapConfig.cellSize
+	local ground = 0
+	for _, o in { { 0, 0 }, { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } do
+		ground += GroundHeight.at(x + o[1] * span * 0.3, z + o[2] * span * 0.3) / 5
+	end
+	ground = math.clamp(ground, -0.5, 3)
+	local lift = if b.btype == "Palisade" then 0 else PLATFORM
+	local base = ground + lift
+	local origin = CFrame.new(x, base, z) * CFrame.Angles(0, yaw, 0)
 	local details = {}
 	local emitters = {}
 	for _, spec in specs do
@@ -907,7 +919,7 @@ local function createVisual(b)
 		p.Material = spec.material or Enum.Material.SmoothPlastic
 		p.Color = if spec.tint then scaleColor(color, spec.tint) else spec.color or STONE
 		if spec.roof then
-			p.Color = p.Color:Lerp(ROOF_SLATE, 0.4)
+			p.Color = p.Color:Lerp(ROOF_SLATE, 0.22)
 		end
 		local cf = origin * CFrame.new(spec.pos) * (spec.rot or CFrame.identity)
 		p.CFrame = cf
@@ -920,23 +932,20 @@ local function createVisual(b)
 		table.insert(parts, p)
 		table.insert(bases, cf)
 	end
-	-- A platform in the owner's colour edged with a stone curb: shows the footprint and the
-	-- owner at a glance, even from far away.
-	local span = stats.size * MapConfig.cellSize
+	-- A raised stone platform with an inlay in the owner's colour: shows the footprint and the
+	-- owner at a glance, even from far away, and lifts the yard above the grass.
 	local plate = newPart(model)
-	plate.Size = Vector3.new(span - 0.8, 0.4, span - 0.8)
-	plate.CFrame = origin * CFrame.new(0, 0.2, 0)
-	plate.Color = scaleColor(color, 0.72)
+	plate.Size = Vector3.new(span - 0.8, 0.12, span - 0.8)
+	plate.CFrame = origin * CFrame.new(0, 0.04, 0)
+	plate.Color = scaleColor(color, 0.75)
 	plate.Material = Enum.Material.Slate
 	if b.btype ~= "Palisade" then
-		for k = 0, 3 do
-			local curb = newPart(model)
-			curb.Size = Vector3.new(span - 0.2, 0.6, 0.6)
-			curb.CFrame = origin * CFrame.Angles(0, k * math.pi / 2, 0) * CFrame.new(0, 0.3, span / 2 - 0.3)
-			curb.Color = DARKSTONE
-			curb.Material = Enum.Material.Cobblestone
-			curb.CastShadow = false
-		end
+		local slab = newPart(model)
+		slab.Size = Vector3.new(span - 0.1, lift + 0.6, span - 0.1)
+		slab.CFrame = origin * CFrame.new(0, -(lift + 0.6) / 2, 0)
+		slab.Color = DARKSTONE
+		slab.Material = Enum.Material.Cobblestone
+		slab.CastShadow = false
 	end
 	-- Scaffold (only while building): four posts.
 	local scaffold = {}
@@ -946,19 +955,19 @@ local function createVisual(b)
 		local post = newPart(model)
 		post.Size = Vector3.new(0.35, 6, 0.35)
 		post.Color = DARKWOOD
-		post.CFrame = CFrame.new(x + sx * (span / 2 - 0.6), 3, z + sz * (span / 2 - 0.6))
+		post.CFrame = CFrame.new(x + sx * (span / 2 - 0.6), base + 3, z + sz * (span / 2 - 0.6))
 		table.insert(scaffold, post)
 	end
 	local anchor = newPart(model)
 	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
 	anchor.Transparency = 1
 	local top = topOf(specs)
-	anchor.CFrame = CFrame.new(x, top + 3, z)
+	anchor.CFrame = CFrame.new(x, base + top + 3, z)
 	-- Fire and smoke of a badly damaged building rise from here (made when first needed).
 	local burn = newPart(model)
 	burn.Size = Vector3.new(span * 0.5, 0.2, span * 0.5)
 	burn.Transparency = 1
-	burn.CFrame = CFrame.new(x, top * 0.55, z)
+	burn.CFrame = CFrame.new(x, base + top * 0.55, z)
 	-- How each piece flies when the building collapses: outwards, spinning, top pieces first.
 	local debris = {}
 	for i, base in bases do
@@ -979,6 +988,7 @@ local function createVisual(b)
 		x = x,
 		z = z,
 		top = top,
+		base = base,
 		color = color,
 		model = model,
 		parts = parts,
@@ -1027,7 +1037,7 @@ local function ensureCollider(visual)
 	-- a little smaller than the footprint, so an avatar walking a path past a corner does
 	-- not catch on it
 	block.Size = Vector3.new(visual.span - 1, 8, visual.span - 1)
-	block.CFrame = CFrame.new(visual.x, 4, visual.z)
+	block.CFrame = CFrame.new(visual.x, visual.base + 4, visual.z)
 	block.Transparency = 1
 	block.CastShadow = false
 	block.CanCollide = true
@@ -1108,7 +1118,7 @@ end
 function BuildingView.position(id: number): Vector3?
 	local visual = visuals[id]
 	if visual then
-		return Vector3.new(visual.x, math.max(3, visual.top * 0.7), visual.z)
+		return Vector3.new(visual.x, visual.base + math.max(3, visual.top * 0.7), visual.z)
 	end
 	return nil
 end
