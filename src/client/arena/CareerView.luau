@@ -1,14 +1,18 @@
 --!nonstrict
 -- Career: the profile strip on top of the main menu (level badge, step name, experience bar,
--- Embers, "Career" button), the Career panel (wallet, next level reward, stats by mode, the
--- last 20 matches) and the reward line of the results screen. All numbers come from the
--- server (S2C.Profile, S2C.Reward); the client only shows them.
+-- Embers, the daily reward / quests button, "Career") and the panel with three tabs:
+--   * Career — wallet, the next level reward, stats by mode, the last 20 matches;
+--   * Quests — 3 daily and 3 weekly quests with progress, the free daily replacement, timers;
+--   * Daily reward — the 7-day login row and the "Claim" button.
+-- Also the reward line of the results screen. All numbers come from the server
+-- (S2C.Profile, S2C.Reward, the replies of ClaimDaily / ReplaceQuest); the client only shows them.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local ModeConfig = require(Shared:WaitForChild("ModeConfig"))
+local Quests = require(Shared:WaitForChild("Quests"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -20,6 +24,7 @@ local MatchStore = require(script.Parent.MatchStore)
 local CareerView = {}
 
 local PANEL_W, PANEL_H = 560, 450
+local TOP = 44 -- tabs row
 local STAT_MODES = { "quick_ffa", "quick_2v2", "ranked_ffa", "ranked_duel" }
 local STAT_COLUMNS = {
 	{ key = "career.mode", width = 0.34 },
@@ -29,13 +34,37 @@ local STAT_COLUMNS = {
 	{ key = "career.kills", width = 0.13 },
 	{ key = "career.captures", width = 0.13 },
 }
+local TABS = { "career", "quests", "daily" }
+local DONE_COLOR = Color3.fromRGB(110, 200, 120)
 
 local gui: ScreenGui
 local refs: { [string]: any } = {}
+local pages: { [string]: Frame } = {}
+local tabButtons: { [string]: TextButton } = {}
+local tab = "career"
 local dirty = true
+local busy = false
+local message: string? = nil -- the last answer of a claim or a replacement
+local profileAt = 0 -- os.clock() when the shown profile arrived (timers count down from it)
 
 local function stepName(profile): string
 	return Lang.t("progress.step." .. tostring(profile.step or "recruit"))
+end
+
+-- "5 h 12 min" / "12 min" / "40 s".
+local function duration(seconds: number): string
+	seconds = math.max(0, math.floor(seconds))
+	local h, m = seconds // 3600, (seconds % 3600) // 60
+	if h > 0 then
+		return Lang.t("time.hm", h, m)
+	elseif m > 0 then
+		return Lang.t("time.m", m)
+	end
+	return Lang.t("time.s", seconds)
+end
+
+local function since(): number
+	return os.clock() - profileAt
 end
 
 -- "✦ 100", "🗝 field key", ... of one level reward.
@@ -59,7 +88,41 @@ function CareerView.levelRewardText(r): string
 	return table.concat(parts, " + ")
 end
 
--- The profile strip: a 48 px row inside `parent`. Returns { update = (profile) -> () }.
+-- The parts of one login day ("✦ 250", "+100 XP", "⚡ +50% XP 30 min", ...).
+local function loginRewardText(r): string
+	local parts = {}
+	if (r.embers or 0) > 0 then
+		table.insert(parts, Lang.t("reward.embers", r.embers))
+	end
+	if (r.xp or 0) > 0 then
+		table.insert(parts, Lang.t("career.xpGain", r.xp))
+	end
+	if (r.passXp or 0) > 0 then
+		table.insert(parts, Lang.t("reward.passXp", r.passXp))
+	end
+	if (r.fieldKeys or 0) > 0 then
+		table.insert(parts, Lang.t("reward.fieldKey"))
+	end
+	if (r.royalKeys or 0) > 0 then
+		table.insert(parts, Lang.t("reward.royalKey"))
+	end
+	if (r.items or 0) > 0 then
+		table.insert(parts, Lang.t("reward.item"))
+	end
+	if (r.boostMinutes or 0) > 0 then
+		table.insert(parts, Lang.t("reward.boost", r.boostMinutes))
+	end
+	return table.concat(parts, "\n")
+end
+
+function CareerView.questText(id: string, goal: number?): string
+	local def = Quests.def(id)
+	return Lang.t("quest." .. id, goal or (def and def.goal) or 0)
+end
+
+-- The profile strip --------------------------------------------------------------------------
+
+-- A 48 px row inside `parent`. Returns { update = (profile) -> () }.
 function CareerView.strip(parent: Instance, onCareer: () -> ())
 	local frame = Ui.make("Frame", {
 		Name = "Profile",
@@ -81,17 +144,18 @@ function CareerView.strip(parent: Instance, onCareer: () -> ())
 	})
 	local name = Ui.label({
 		Position = UDim2.fromOffset(58, 0),
-		Size = UDim2.fromOffset(206, 22),
+		Size = UDim2.fromOffset(162, 22),
 		TextSize = 15,
 		FontFace = Ui.fontBold,
 		TextXAlignment = Enum.TextXAlignment.Left,
-		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextWrapped = false,
+		TextScaled = true,
 		Parent = frame,
 	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = name })
 	local bar = Ui.make("Frame", {
 		Position = UDim2.fromOffset(58, 28),
-		Size = UDim2.fromOffset(206, 16),
+		Size = UDim2.fromOffset(162, 16),
 		BackgroundColor3 = Ui.colors.panelLight,
 		ClipsDescendants = true,
 		Parent = frame,
@@ -109,7 +173,7 @@ function CareerView.strip(parent: Instance, onCareer: () -> ())
 		Parent = bar,
 	})
 	local embers = Ui.label({
-		Position = UDim2.fromOffset(270, 0),
+		Position = UDim2.fromOffset(224, 0),
 		Size = UDim2.fromOffset(56, 48),
 		TextSize = 16,
 		FontFace = Ui.fontBold,
@@ -119,6 +183,13 @@ function CareerView.strip(parent: Instance, onCareer: () -> ())
 		Parent = frame,
 	})
 	Ui.make("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 9, Parent = embers })
+	-- 🎁 when today's login reward waits, 📜 (quests) otherwise
+	local extra = Ui.button({
+		Position = UDim2.fromOffset(284, 4),
+		Size = UDim2.fromOffset(40, 40),
+		TextSize = 20,
+		Parent = frame,
+	})
 	local career = Ui.button({
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 4),
@@ -128,7 +199,14 @@ function CareerView.strip(parent: Instance, onCareer: () -> ())
 		Parent = frame,
 	})
 	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 8, Parent = career })
-	career.Activated:Connect(onCareer)
+	career.Activated:Connect(function()
+		onCareer()
+	end)
+	extra.Activated:Connect(function()
+		local profile = MatchStore.profile
+		local claim = profile and profile.login and profile.login.canClaim
+		CareerView.open(if claim then "daily" else "quests")
+	end)
 
 	local function update(profile)
 		career.Text = Lang.t("profile.career")
@@ -139,17 +217,43 @@ function CareerView.strip(parent: Instance, onCareer: () -> ())
 			xpText.Text = ""
 			embers.Text = "✦ —"
 			career.Visible = false
+			extra.Visible = false
 			return
 		end
 		career.Visible = true
+		extra.Visible = true
+		local claim = profile.login and profile.login.canClaim
+		extra.Text = if claim then "🎁" else "📜"
+		extra.BackgroundColor3 = if claim then Ui.colors.accent else Ui.colors.panelLight
 		levelText.Text = tostring(profile.level)
 		name.Text = Lang.t("profile.stepLevel", stepName(profile), profile.level)
 		local need = math.max(1, profile.xpNeed or 1)
 		fill.Size = UDim2.fromScale(math.clamp((profile.xpInto or 0) / need, 0, 1), 1)
 		xpText.Text = Lang.t("profile.xp", profile.xpInto or 0, need)
+		if (profile.boostLeft or 0) - since() > 0 then
+			xpText.Text ..= "  ⚡" .. Lang.t("reward.boostShort")
+		end
 		embers.Text = "✦ " .. tostring(profile.embers or 0)
 	end
 	return { frame = frame, update = update }
+end
+
+-- Panel helpers ----------------------------------------------------------------------------------
+
+local function line(parent: Instance, y: number, color: Color3, bold: boolean?, size: number?)
+	local l = Ui.label({
+		Position = UDim2.fromOffset(0, y),
+		Size = UDim2.new(1, 0, 0, 22),
+		TextSize = size or 14,
+		TextColor3 = color,
+		FontFace = if bold then Ui.fontBold else Ui.font,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextWrapped = false,
+		TextScaled = true,
+		Parent = parent,
+	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = size or 14, MinTextSize = 9, Parent = l })
+	return l
 end
 
 local function statsRow(parent: Instance, y: number)
@@ -184,15 +288,69 @@ local function formatDate(unix: number): string
 	return if ok then text else ""
 end
 
-local function rebuild()
-	local profile = MatchStore.profile
-	refs.title.Text = Lang.t("career.title")
-	if not profile or not profile.loaded then
-		refs.summary.Text = Lang.t(if profile and profile.failed then "profile.failed" else "profile.loading")
-		refs.wallet.Text = ""
-		refs.next.Text = ""
+local function request(name: string, payload: { [string]: any })
+	if busy then
 		return
 	end
+	busy = true
+	message = nil
+	ClientNet.request(name, payload, function(reply)
+		busy = false
+		if reply.ok then
+			message = nil
+		else
+			message = Lang.t("err." .. tostring(reply.err or "badRequest"))
+		end
+		if reply.ok and reply.kind == "daily" and reply.result then
+			message = Lang.t("daily.claimed", reply.result.day)
+		end
+		dirty = true
+	end)
+end
+
+-- Career tab ------------------------------------------------------------------------------------
+
+local function buildCareer(page: Frame)
+	refs.summary = line(page, 0, Ui.colors.text, true)
+	refs.wallet = line(page, 22, Ui.colors.accent)
+	refs.next = line(page, 44, Ui.colors.textDim)
+	local stats = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, 72),
+		Size = UDim2.new(1, 0, 0, 22 + #STAT_MODES * 26),
+		BackgroundTransparency = 1,
+		Parent = page,
+	})
+	refs.header = statsRow(stats, 0)
+	refs.header.frame.BackgroundTransparency = 1
+	for _, cell in refs.header.cells do
+		cell.TextColor3 = Ui.colors.textDim
+		cell.TextSize = 12
+	end
+	refs.statRows = {}
+	for i = 1, #STAT_MODES do
+		refs.statRows[i] = statsRow(stats, 22 + (i - 1) * 26)
+	end
+	local historyY = 72 + 22 + #STAT_MODES * 26 + 6
+	refs.historyTitle = line(page, historyY, Ui.colors.text, true)
+	refs.history = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(0, historyY + 24),
+		Size = UDim2.new(1, 0, 1, -(historyY + 24)),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 6,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		Parent = page,
+	})
+	Ui.make("UIListLayout", {
+		Padding = UDim.new(0, 4),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = refs.history,
+	})
+	refs.empty = line(page, historyY + 28, Ui.colors.textDim)
+end
+
+local function fillCareer(profile)
 	local summary = Lang.t("career.summary", stepName(profile), profile.level, profile.xp)
 	if profile.titles and #profile.titles > 0 then
 		local names = {}
@@ -206,7 +364,6 @@ local function rebuild()
 	refs.wallet.Text =
 		Lang.t("career.wallet", profile.embers or 0, keys.field or 0, keys.royal or 0, profile.unclaimedItems or 0)
 	refs.next.Text = Lang.t("career.next", profile.level + 1, CareerView.levelRewardText(profile.nextReward or {}))
-
 	for i, column in STAT_COLUMNS do
 		refs.header.cells[i].Text = Lang.t(column.key)
 	end
@@ -231,7 +388,6 @@ local function rebuild()
 			r.cells[6].Text = if s then tostring(s.captures) else "0"
 		end
 	end
-
 	refs.historyTitle.Text = Lang.t("career.history")
 	for _, child in refs.history:GetChildren() do
 		if child:IsA("Frame") then
@@ -250,19 +406,19 @@ local function rebuild()
 			Parent = refs.history,
 		}, { Ui.corner(6) })
 		local mode = if ModeConfig.isMode(h.mode) then Lang.t(ModeConfig.get(h.mode).nameKey) else tostring(h.mode)
+		local gain = if (h.xp or 0) > 0 then Lang.t("career.xpGain", h.xp) else Lang.t("career.noXp")
+		if (h.quests or 0) > 0 then
+			gain ..= "  📜" .. h.quests
+		end
 		local cells = {
 			{ formatDate(h.at or 0), 0.26, Ui.colors.textDim },
-			{ mode, 0.34, Ui.colors.text },
+			{ mode, 0.32, Ui.colors.text },
 			{
 				Lang.t("career.place", h.place, h.seats),
-				0.18,
+				0.17,
 				if h.place == 1 then Ui.colors.accent else Ui.colors.text,
 			},
-			{
-				if (h.xp or 0) > 0 then Lang.t("career.xpGain", h.xp) else Lang.t("career.noXp"),
-				0.22,
-				if (h.xp or 0) > 0 then Ui.colors.good else Ui.colors.textDim,
-			},
+			{ gain, 0.25, if (h.xp or 0) > 0 then Ui.colors.good else Ui.colors.textDim },
 		}
 		local x = 0
 		for _, c in cells do
@@ -279,6 +435,229 @@ local function rebuild()
 			})
 			x += c[2]
 		end
+	end
+end
+
+-- Quests tab -------------------------------------------------------------------------------------
+
+local function questRow(page: Frame, y: number, index: number?)
+	local frame = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, y),
+		Size = UDim2.new(1, 0, 0, 42),
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.5,
+		Parent = page,
+	}, { Ui.corner(8) })
+	local text = Ui.label({
+		Position = UDim2.fromOffset(10, 2),
+		Size = UDim2.new(1, -200, 0, 20),
+		TextSize = 14,
+		FontFace = Ui.fontBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextWrapped = false,
+		TextScaled = true,
+		Parent = frame,
+	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 9, Parent = text })
+	local bar = Ui.make("Frame", {
+		Position = UDim2.fromOffset(10, 25),
+		Size = UDim2.new(1, -200, 0, 10),
+		BackgroundColor3 = Ui.colors.panel,
+		ClipsDescendants = true,
+		Parent = frame,
+	}, { Ui.corner(5) })
+	local fill = Ui.make("Frame", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = Ui.colors.accent,
+		BorderSizePixel = 0,
+		Parent = bar,
+	}, { Ui.corner(5) })
+	local count = Ui.label({
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -96, 0, 0),
+		Size = UDim2.fromOffset(86, 42),
+		TextSize = 13,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Parent = frame,
+	})
+	local swap = nil
+	if index then
+		swap = Ui.button({
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -6, 0.5, 0),
+			Size = UDim2.fromOffset(84, 30),
+			TextSize = 12,
+			TextScaled = true,
+			Parent = frame,
+		})
+		Ui.make("UITextSizeConstraint", { MaxTextSize = 12, MinTextSize = 8, Parent = swap })
+		swap.Activated:Connect(function()
+			request(ClientNet.C2S.ReplaceQuest, { index = index })
+		end)
+	end
+	return { frame = frame, text = text, fill = fill, count = count, swap = swap }
+end
+
+local function buildQuests(page: Frame)
+	refs.dailyTitle = line(page, 0, Ui.colors.text, true, 15)
+	refs.dailyRows = {}
+	for i = 1, 3 do
+		refs.dailyRows[i] = questRow(page, 26 + (i - 1) * 46, i)
+	end
+	refs.weeklyTitle = line(page, 172, Ui.colors.text, true, 15)
+	refs.weeklyRows = {}
+	for i = 1, 3 do
+		refs.weeklyRows[i] = questRow(page, 198 + (i - 1) * 46, nil)
+	end
+	refs.questNote = line(page, 340, Ui.colors.textDim, false, 13)
+end
+
+local function fillQuestRows(rows, list, weekly: boolean, canReplace: boolean)
+	for i, row in rows do
+		local q = list[i]
+		row.frame.Visible = q ~= nil
+		if q then
+			local reward = if weekly then Quests.weeklyReward else Quests.dailyReward
+			local prize = Lang.t("reward.embers", reward.embers)
+			if weekly and i == 1 then
+				prize ..= " + " .. Lang.t("reward.fieldKey")
+			end
+			row.text.Text = (if q.done then "✔ " else "") .. CareerView.questText(q.id, q.goal) .. "   " .. prize
+			row.text.TextColor3 = if q.done then DONE_COLOR else Ui.colors.text
+			row.fill.Size = UDim2.fromScale(math.clamp(q.progress / math.max(1, q.goal), 0, 1), 1)
+			row.fill.BackgroundColor3 = if q.done then DONE_COLOR else Ui.colors.accent
+			row.count.Text = tostring(q.progress) .. " / " .. tostring(q.goal)
+			if row.swap then
+				row.swap.Visible = canReplace and not q.done
+				row.swap.Text = "🔄 " .. Lang.t("quests.replace")
+			end
+		end
+	end
+end
+
+local function fillQuests(profile)
+	local quests = profile.quests or {}
+	local left = since()
+	refs.dailyTitle.Text = Lang.t("quests.daily", duration((quests.untilDay or 0) - left))
+	refs.weeklyTitle.Text = Lang.t("quests.weekly", duration((quests.untilWeek or 0) - left))
+	fillQuestRows(refs.dailyRows, quests.daily or {}, false, quests.canReplace == true)
+	fillQuestRows(refs.weeklyRows, quests.weekly or {}, true, false)
+	refs.questNote.Text = message or Lang.t("quests.note")
+end
+
+-- Daily reward tab ---------------------------------------------------------------------------------
+
+local function buildDaily(page: Frame)
+	refs.dailyHead = line(page, 0, Ui.colors.text, true, 15)
+	refs.cells = {}
+	local gap = 6
+	local width = (PANEL_W - 32 - gap * 6) / 7
+	for d = 1, 7 do
+		local cell = Ui.make("Frame", {
+			Position = UDim2.fromOffset((d - 1) * (width + gap), 30),
+			Size = UDim2.fromOffset(width, 170),
+			BackgroundColor3 = Ui.colors.panelLight,
+			Parent = page,
+		}, { Ui.corner(10) })
+		local title = Ui.label({
+			Size = UDim2.new(1, 0, 0, 26),
+			TextSize = 14,
+			FontFace = Ui.fontBold,
+			Parent = cell,
+		})
+		local body = Ui.label({
+			Position = UDim2.fromOffset(4, 28),
+			Size = UDim2.new(1, -8, 1, -32),
+			TextSize = 12,
+			TextScaled = true,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			Parent = cell,
+		})
+		Ui.make("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 7, Parent = body })
+		refs.cells[d] = { frame = cell, title = title, body = body }
+	end
+	refs.claim = Ui.button({
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 214),
+		Size = UDim2.fromOffset(240, 56),
+		BackgroundColor3 = Color3.fromRGB(70, 150, 80),
+		TextSize = 22,
+		Parent = page,
+	})
+	refs.claim.Activated:Connect(function()
+		request(ClientNet.C2S.ClaimDaily, {})
+	end)
+	refs.dailyNote = Ui.label({
+		Position = UDim2.fromOffset(0, 280),
+		Size = UDim2.new(1, 0, 0, 60),
+		TextSize = 13,
+		TextColor3 = Ui.colors.textDim,
+		Parent = page,
+	})
+end
+
+local function fillDaily(profile)
+	local login = profile.login
+	if not login then
+		refs.dailyHead.Text = Lang.t("profile.loading")
+		return
+	end
+	refs.dailyHead.Text = Lang.t("daily.title")
+	for d, cell in refs.cells do
+		local claimed = d < login.day or (d == login.day and not login.canClaim)
+		local current = d == login.day and login.canClaim
+		cell.title.Text = Lang.t("daily.day", d)
+		cell.body.Text = loginRewardText(login.row[d] or {})
+		cell.frame.BackgroundColor3 = if current
+			then Ui.colors.accent
+			elseif claimed then Color3.fromRGB(52, 80, 58)
+			else Ui.colors.panelLight
+		cell.title.TextColor3 = if current then Ui.colors.panel else Ui.colors.text
+		cell.body.TextColor3 = if current then Ui.colors.panel else Ui.colors.text
+		cell.title.Text = (if claimed then "✔ " else "") .. cell.title.Text
+	end
+	refs.claim.Visible = login.canClaim == true
+	refs.claim.Text = "🎁 " .. Lang.t("daily.claim")
+	local note = Lang.t("daily.rule")
+	if (login.weeks or 0) > 0 then
+		note = Lang.t("daily.weeks", login.weeks, math.min(login.weeks * Quests.weekBonus, Quests.weekBonusMax))
+			.. "\n"
+			.. note
+	end
+	if not login.canClaim then
+		note = Lang.t("daily.next", duration((login.untilNext or 0) - since())) .. "\n" .. note
+	end
+	if message then
+		note = message .. "\n" .. note
+	end
+	refs.dailyNote.Text = note
+end
+
+-- Panel --------------------------------------------------------------------------------------------
+
+local function rebuild()
+	local profile = MatchStore.profile
+	for _, id in TABS do
+		pages[id].Visible = id == tab
+		tabButtons[id].Text = Lang.t("tab." .. id)
+		tabButtons[id].BackgroundColor3 = if id == tab then Ui.colors.accent else Ui.colors.panelLight
+		tabButtons[id].TextColor3 = if id == tab then Ui.colors.panel else Ui.colors.text
+	end
+	local loaded = profile ~= nil and profile.loaded
+	refs.loading.Visible = not loaded
+	refs.loading.Text = Lang.t(if profile and profile.failed then "profile.failed" else "profile.loading")
+	if not loaded then
+		for _, id in TABS do
+			pages[id].Visible = false
+		end
+		return
+	end
+	if tab == "career" then
+		fillCareer(profile)
+	elseif tab == "quests" then
+		fillQuests(profile)
+	else
+		fillDaily(profile)
 	end
 end
 
@@ -315,13 +694,30 @@ function CareerView.start()
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 	fit()
 
-	refs.title = Ui.label({
-		Size = UDim2.new(1, -44, 0, 32),
-		FontFace = Ui.fontBold,
-		TextSize = 26,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = panel,
-	})
+	for i, id in TABS do
+		local button = Ui.button({
+			Position = UDim2.fromOffset((i - 1) * 156, 0),
+			Size = UDim2.fromOffset(150, 36),
+			TextSize = 15,
+			TextScaled = true,
+			Parent = panel,
+		})
+		Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = button })
+		button.Activated:Connect(function()
+			tab = id
+			message = nil
+			dirty = true
+		end)
+		tabButtons[id] = button
+		pages[id] = Ui.make("Frame", {
+			Name = id,
+			Position = UDim2.fromOffset(0, TOP),
+			Size = UDim2.new(1, 0, 1, -TOP),
+			BackgroundTransparency = 1,
+			Visible = false,
+			Parent = panel,
+		}) :: Frame
+	end
 	local close = Ui.button({
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 0),
@@ -333,62 +729,13 @@ function CareerView.start()
 	close.Activated:Connect(function()
 		CareerView.close()
 	end)
-	local function line(y: number, color: Color3, bold: boolean?)
-		local l = Ui.label({
-			Position = UDim2.fromOffset(0, y),
-			Size = UDim2.new(1, 0, 0, 22),
-			TextSize = 14,
-			TextColor3 = color,
-			FontFace = if bold then Ui.fontBold else Ui.font,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextWrapped = false,
-			TextScaled = true,
-			Parent = panel,
-		})
-		Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 9, Parent = l })
-		return l
-	end
-	refs.summary = line(40, Ui.colors.text, true)
-	refs.wallet = line(62, Ui.colors.accent)
-	refs.next = line(84, Ui.colors.textDim)
-
-	local stats = Ui.make("Frame", {
-		Position = UDim2.fromOffset(0, 114),
-		Size = UDim2.new(1, 0, 0, 22 + #STAT_MODES * 26),
-		BackgroundTransparency = 1,
-		Parent = panel,
-	})
-	refs.header = statsRow(stats, 0)
-	refs.header.frame.BackgroundTransparency = 1
-	for _, cell in refs.header.cells do
-		cell.TextColor3 = Ui.colors.textDim
-		cell.TextSize = 12
-	end
-	refs.statRows = {}
-	for i = 1, #STAT_MODES do
-		refs.statRows[i] = statsRow(stats, 22 + (i - 1) * 26)
-	end
-
-	local historyY = 114 + 22 + #STAT_MODES * 26 + 8
-	refs.historyTitle = line(historyY, Ui.colors.text, true)
-	refs.history = Ui.make("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, historyY + 26),
-		Size = UDim2.new(1, 0, 1, -(historyY + 26)),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ScrollBarThickness = 6,
-		AutomaticCanvasSize = Enum.AutomaticSize.Y,
-		CanvasSize = UDim2.new(),
-		Parent = panel,
-	})
-	Ui.make("UIListLayout", {
-		Padding = UDim.new(0, 4),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-		Parent = refs.history,
-	})
-	refs.empty = line(historyY + 30, Ui.colors.textDim)
+	refs.loading = line(panel, TOP + 10, Ui.colors.textDim)
+	buildCareer(pages.career)
+	buildQuests(pages.quests)
+	buildDaily(pages.daily)
 
 	MatchStore.profileChanged:connect(function()
+		profileAt = os.clock()
 		dirty = true
 	end)
 	Lang.changed:connect(function()
@@ -396,8 +743,11 @@ function CareerView.start()
 	end)
 end
 
-function CareerView.open()
+-- Opens the panel on a tab ("career" | "quests" | "daily").
+function CareerView.open(which: string?)
 	gui.Enabled = true
+	tab = if which and table.find(TABS, which) then which else tab
+	message = nil
 	dirty = true
 	ClientNet.send(ClientNet.C2S.RequestProfile, {})
 end
@@ -410,6 +760,7 @@ function CareerView.isOpen(): boolean
 	return gui ~= nil and gui.Enabled
 end
 
+local lastTimer = 0
 -- Called every frame by the menu: the panel lives only while the menu is shown.
 function CareerView.update(menuVisible: boolean)
 	if not gui.Enabled then
@@ -418,6 +769,11 @@ function CareerView.update(menuVisible: boolean)
 	if not menuVisible then
 		CareerView.close()
 		return
+	end
+	-- the timers of the quests and the daily reward tick once a second
+	if tab ~= "career" and os.clock() - lastTimer >= 1 then
+		lastTimer = os.clock()
+		dirty = true
 	end
 	if dirty then
 		dirty = false
@@ -437,8 +793,14 @@ function CareerView.rewardText(results): (string, Color3)
 			return Lang.t("reward.notQualified"), Ui.colors.textDim
 		end
 		local text = Lang.t("reward.line", reward.xp, reward.embers)
+		if reward.boosted then
+			text ..= " ⚡"
+		end
 		if reward.firstWin then
 			text ..= "  ·  " .. Lang.t("reward.firstWin")
+		end
+		if reward.quests and #reward.quests > 0 then
+			text ..= "  ·  " .. Lang.t("reward.quests", #reward.quests)
 		end
 		if (reward.levelTo or 0) > (reward.levelFrom or 0) then
 			text ..= "  ·  " .. Lang.t("reward.levelUp", reward.levelTo)

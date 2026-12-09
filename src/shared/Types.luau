@@ -200,6 +200,12 @@ export type SeatStats = {
 	usefulOrders: number,
 	usefulMinutes: { [number]: boolean },
 	controlTicks: number, -- ticks this seat was driven by its human
+	goldGathered: number, -- the gold part of `gathered`
+	heroKills: number, -- enemy heroes slain
+	townHalls: number, -- enemy Town Halls razed
+	camps: number, -- neutral camps cleared
+	upgrades3: number, -- buildings and beacons brought to level 3
+	heroManualTicks: number, -- ticks the human drove the hero by hand
 }
 
 -- The commander's own fighter: the player's avatar. Its position is the seat's commander
@@ -351,15 +357,34 @@ export type SeatResult = {
 	gathered: number,
 	kills: number,
 	razed: number,
+	built: number,
+	goldGathered: number,
+	heroKills: number,
+	townHalls: number,
+	camps: number,
+	upgrades3: number,
+	heroManualTicks: number,
 	mode: SeatMode,
 	userId: number?,
 	name: string,
 	side: number,
 }
 
+-- Samples every `every` ticks (and at the end) per seat id: squads on the field, gold gathered
+-- so far, influence. The results screen draws them ("Summary").
+export type Timeline = {
+	every: number,
+	ticks: { number },
+	-- by tostring(seatId)
+	army: { [string]: { number } },
+	gold: { [string]: { number } },
+	score: { [string]: { number } },
+}
+
 export type MatchResult = {
 	endTick: number,
 	places: { SeatResult },
+	timeline: Timeline?,
 }
 
 export type SeatInit = {

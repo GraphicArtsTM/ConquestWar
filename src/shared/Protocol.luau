@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 12
+Protocol.version = 13
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -35,6 +35,8 @@ Protocol.C2S = {
 	CustomStart = "CustomStart", -- { requestId } (host): empty seats get bots
 	RequestProfile = "RequestProfile", -- { }: the server answers with S2C.Profile
 	TutorialDone = "TutorialDone", -- { }: the training was finished or skipped (kept in the profile)
+	ClaimDaily = "ClaimDaily", -- { requestId }: today's login reward (reply: day, reward)
+	ReplaceQuest = "ReplaceQuest", -- { requestId, index }: the free daily replacement of a quest
 }
 
 -- Server -> client

@@ -20,9 +20,10 @@ local CareerView = require(script.Parent.CareerView)
 local ResultsScreen = {}
 
 local gui: ScreenGui
-local refs = {}
+local refs: { [string]: any } = {}
 local dismissedFor: string? = nil
 local busy = false
+local showSummary = false
 
 local COLUMNS = {
 	{ key = "results.place", width = 0.08 },
@@ -58,6 +59,223 @@ local function row(parent: Instance, y: number, height: number)
 		x += column.width
 	end
 	return { frame = frame, cells = cells }
+end
+
+-- The summary --------------------------------------------------------------------------------------
+
+local GRAPHS = { "army", "gold", "score" }
+local POINTS = 36 -- the most points of one line (the timeline is thinned to this)
+local GRAPH_W, GRAPH_H = 180, 70
+
+-- Every n-th sample so a line has at most POINTS points; the last one always stays.
+local function thin(values: { number }): { number }
+	local n = #values
+	if n <= POINTS then
+		return values
+	end
+	local out = {}
+	for i = 1, POINTS do
+		out[i] = values[math.max(1, math.round(i * n / POINTS))]
+	end
+	return out
+end
+
+local function segment(parent: Instance, a: Vector2, b: Vector2, color: Color3, thick: number)
+	local d = b - a
+	local mid = (a + b) / 2
+	Ui.make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromOffset(mid.X, mid.Y),
+		Size = UDim2.fromOffset(d.Magnitude + 1, thick),
+		Rotation = math.deg(math.atan2(d.Y, d.X)),
+		BackgroundColor3 = color,
+		BorderSizePixel = 0,
+		Parent = parent,
+	})
+end
+
+local function drawGraph(plot: Frame, line, kind: string, places, mySeat: number?)
+	for _, child in plot:GetChildren() do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+	local top = 1
+	local series = {}
+	for _, entry in places do
+		local values = line[kind] and line[kind][tostring(entry.seatId)]
+		if values and #values > 0 then
+			values = thin(values)
+			for _, v in values do
+				top = math.max(top, v)
+			end
+			table.insert(series, { entry = entry, values = values })
+		end
+	end
+	-- my line last, so it lies on top
+	table.sort(series, function(a, b)
+		return (if a.entry.seatId == mySeat then 1 else 0) < (if b.entry.seatId == mySeat then 1 else 0)
+	end)
+	for _, s in series do
+		local values = s.values
+		local count = #values
+		local color = Ui.sideColor(s.entry.side):Lerp(Color3.new(1, 1, 1), 0.2)
+		local thick = if s.entry.seatId == mySeat then 3 else 2
+		local function at(i: number): Vector2
+			local x = if count > 1 then (i - 1) / (count - 1) * GRAPH_W else GRAPH_W / 2
+			return Vector2.new(x, GRAPH_H - values[i] / top * (GRAPH_H - 4) - 2)
+		end
+		for i = 2, count do
+			segment(plot, at(i - 1), at(i), color, thick)
+		end
+	end
+	return top
+end
+
+-- The 10 s window in which both sides together lost the most units: (time in seconds, lost).
+local function keyMoment(line): (number?, number)
+	local best, bestAt = 0, nil
+	local seats = {}
+	for _, values in line.army or {} do
+		table.insert(seats, values)
+	end
+	for i = 2, #(line.ticks or {}) do
+		local lost = 0
+		for _, values in seats do
+			lost += math.max(0, (values[i - 1] or 0) - (values[i] or 0))
+		end
+		if lost > best then
+			best, bestAt = lost, line.ticks[i]
+		end
+	end
+	return if bestAt then bestAt * RulesConfig.tickSeconds else nil, best
+end
+
+-- The best seat by one stat (nil when nobody has any).
+local function mvp(places, field: string)
+	local best = nil
+	for _, entry in places do
+		local value = entry[field] or 0
+		if value > 0 and (best == nil or value > (best[field] or 0)) then
+			best = entry
+		end
+	end
+	return best
+end
+
+local MVPS = {
+	{ id = "economist", icon = "💰", field = "goldGathered" },
+	{ id = "warrior", icon = "⚔", field = "kills" },
+	{ id = "bearer", icon = "🚩", field = "score" },
+}
+
+local function buildSummary(parent: Instance)
+	local frame = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, 66),
+		Size = UDim2.new(1, 0, 0, 190),
+		BackgroundTransparency = 1,
+		Visible = false,
+		Parent = parent,
+	})
+	refs.summary = frame
+	refs.graphs = {}
+	for i, kind in GRAPHS do
+		local box = Ui.make("Frame", {
+			Position = UDim2.fromOffset((i - 1) * (GRAPH_W + 14), 0),
+			Size = UDim2.fromOffset(GRAPH_W, GRAPH_H + 20),
+			BackgroundTransparency = 1,
+			Parent = frame,
+		})
+		local title = Ui.label({
+			Size = UDim2.new(1, 0, 0, 18),
+			TextSize = 13,
+			TextColor3 = Ui.colors.textDim,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextWrapped = false,
+			Parent = box,
+		})
+		local plot = Ui.make("Frame", {
+			Position = UDim2.fromOffset(0, 20),
+			Size = UDim2.fromOffset(GRAPH_W, GRAPH_H),
+			BackgroundColor3 = Ui.colors.panelLight,
+			BackgroundTransparency = 0.4,
+			ClipsDescendants = true,
+			Parent = box,
+		}, { Ui.corner(6) })
+		refs.graphs[kind] = { title = title, plot = plot }
+	end
+	refs.mvps = {}
+	local cardW = (568 - 2 * 8) / 3
+	for i, m in MVPS do
+		local card = Ui.make("Frame", {
+			Position = UDim2.fromOffset((i - 1) * (cardW + 8), GRAPH_H + 28),
+			Size = UDim2.fromOffset(cardW, 52),
+			BackgroundColor3 = Ui.colors.panelLight,
+			Parent = frame,
+		}, { Ui.corner(8) })
+		local title = Ui.label({
+			Position = UDim2.fromOffset(8, 2),
+			Size = UDim2.new(1, -16, 0, 20),
+			TextSize = 13,
+			TextColor3 = Ui.colors.accent,
+			FontFace = Ui.fontBold,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextWrapped = false,
+			Parent = card,
+		})
+		local who = Ui.label({
+			Position = UDim2.fromOffset(8, 24),
+			Size = UDim2.new(1, -16, 0, 24),
+			TextSize = 15,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			TextWrapped = false,
+			Parent = card,
+		})
+		refs.mvps[i] = { title = title, who = who, def = m }
+	end
+	refs.moment = Ui.label({
+		Position = UDim2.fromOffset(0, GRAPH_H + 86),
+		Size = UDim2.new(1, 0, 0, 20),
+		TextSize = 14,
+		TextColor3 = Ui.colors.text,
+		TextWrapped = false,
+		TextScaled = true,
+		Parent = frame,
+	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 9, Parent = refs.moment })
+end
+
+local function fillSummary(results, places)
+	local line = results.result.timeline
+	for _, kind in GRAPHS do
+		local g = refs.graphs[kind]
+		if line then
+			local top = drawGraph(g.plot, line, kind, places, results.yourSeat)
+			g.title.Text = Lang.t("summary." .. kind, top)
+		else
+			g.title.Text = Lang.t("summary." .. kind, 0)
+		end
+	end
+	for _, card in refs.mvps do
+		local best = mvp(places, card.def.field)
+		card.title.Text = card.def.icon .. " " .. Lang.t("summary.mvp." .. card.def.id)
+		if best then
+			local name = if best.seatId == results.yourSeat then Lang.t("hud.you") else best.name
+			card.who.Text = Ui.sideSymbol(best.side) .. " " .. name .. "  ·  " .. tostring(best[card.def.field])
+			card.who.TextColor3 = Ui.sideColor(best.side):Lerp(Color3.new(1, 1, 1), 0.35)
+		else
+			card.who.Text = "—"
+			card.who.TextColor3 = Ui.colors.textDim
+		end
+	end
+	local at, lost = nil, 0
+	if line then
+		at, lost = keyMoment(line)
+	end
+	refs.moment.Text = if at and lost > 0
+		then Lang.t("summary.moment", Lang.formatTime(at), lost)
+		else Lang.t("summary.noMoment")
 end
 
 function ResultsScreen.start()
@@ -97,6 +315,22 @@ function ResultsScreen.start()
 		BackgroundTransparency = 1,
 		Parent = panel,
 	})
+	refs.table = tableFrame
+	buildSummary(panel)
+	-- "📊 Summary" / "📋 Table" in the top right corner
+	refs.toggle = Ui.button({
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 0),
+		Size = UDim2.fromOffset(112, 32),
+		TextSize = 14,
+		TextScaled = true,
+		Parent = panel,
+	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 8, Parent = refs.toggle })
+	refs.toggle.Activated:Connect(function()
+		showSummary = not showSummary
+		refs.drawnFor = nil
+	end)
 	refs.header = row(tableFrame, 0, 26)
 	for _, cell in refs.header.cells do
 		cell.TextColor3 = Ui.colors.textDim
@@ -157,6 +391,7 @@ function ResultsScreen.dismiss()
 	local results = MatchStore.results
 	dismissedFor = if results then results.matchId else nil
 	MatchStore.results = nil
+	showSummary = false
 end
 
 function ResultsScreen.update()
@@ -217,6 +452,15 @@ function ResultsScreen.update()
 		r.cells[7].Text = tostring(entry.razed or 0)
 		r.cells[8].Text = tostring(entry.deliveries or 0)
 		r.frame.BackgroundTransparency = if isMe then 0.2 else 0.7
+	end
+	refs.table.Visible = not showSummary
+	refs.summary.Visible = showSummary
+	refs.toggle.Text = if showSummary then "📋 " .. Lang.t("summary.table") else "📊 " .. Lang.t("summary.open")
+	-- the graphs are frames: draw them once per match and language, not every frame
+	local drawKey = tostring(results.matchId) .. tostring(Lang.current)
+	if showSummary and refs.drawnFor ~= drawKey then
+		refs.drawnFor = drawKey
+		fillSummary(results, places)
 	end
 	refs.note.Text, refs.note.TextColor3 = CareerView.rewardText(results)
 	refs.again.Text = Lang.t("results.playAgain")

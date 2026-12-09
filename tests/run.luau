@@ -20,6 +20,7 @@ local Matchmaking = require("../src/shared/Matchmaking")
 local PlaceConfig = require("../src/shared/PlaceConfig")
 local Progress = require("../src/shared/Progress")
 local Profile = require("../src/shared/Profile")
+local Quests = require("../src/shared/Quests")
 local Rng = require("../src/shared/Sim/Rng")
 
 type Sim = MatchSim.Sim
@@ -2156,7 +2157,158 @@ test("full match: a duel on the isthmus finishes, the same for the same seed", f
 	print(
 		string.format("       duel seed 21 tick %d, scores %d vs %d", sim.tick, sim.seats[1].score, sim.seats[2].score)
 	)
+	-- the summary graphs: a point every 10 s and one at the end, for every seat
+	local line = result.timeline :: Types.Timeline
+	truthy(line, "timeline")
+	eq(line.ticks[#line.ticks], sim.tick, "the last point is the end")
+	eq(#line.ticks, math.ceil(sim.tick / line.every), "a point every 10 s")
+	for i = 1, 2 do
+		local key = tostring(sim.seats[i].seatId)
+		eq(#line.army[key], #line.ticks)
+		eq(line.score[key][#line.ticks], sim.seats[i].score, "influence at the end")
+		eq(line.gold[key][#line.ticks], sim.seats[i].stats.goldGathered)
+	end
+	truthy(sim.seats[1].stats.goldGathered > 0 and sim.seats[1].stats.goldGathered <= sim.seats[1].stats.gathered)
 	MapConfig.use("valley")
+end)
+
+test("quests: the same three per player and period, new on a new day and week, one replacement", function()
+	local DAY = 86400
+	local monday = 4 * DAY -- 1970-01-05 was a Monday
+	eq(Quests.week(monday), 1)
+	eq(Quests.week(monday - 1), 0, "Sunday is still the week before")
+	eq(Quests.untilNextWeek(monday), 7 * DAY)
+	local a, b = Quests.newState(), Quests.newState()
+	Quests.refresh(a, 42, monday + 100)
+	Quests.refresh(b, 42, monday + 5000)
+	eq(#a.daily, 3)
+	eq(#a.weekly, 3)
+	for i = 1, 3 do
+		eq(a.daily[i].id, b.daily[i].id, "same player, same day: same quests")
+		for j = i + 1, 3 do
+			truthy(a.daily[i].id ~= a.daily[j].id, "three different quests")
+		end
+	end
+	local weeklyIds = { a.weekly[1].id, a.weekly[2].id, a.weekly[3].id }
+	truthy(Quests.refresh(a, 42, monday + DAY), "a new day")
+	eq(a.daily[1].progress, 0)
+	eq(a.weekly[1].id, weeklyIds[1], "the weekly list stays all week")
+	local old = a.daily[2].id
+	local fresh = Quests.replace(a, 42, 2, monday + DAY)
+	truthy(fresh and fresh ~= old, "replaced")
+	local again, why = Quests.replace(a, 42, 1, monday + DAY)
+	eq(again, nil)
+	eq(why, "cooldown", "one replacement a day")
+	truthy(Quests.replace(a, 42, 1, monday + 2 * DAY), "a new day, a new replacement")
+end)
+
+test("quests: progress from matches, rewards once, distinct modes", function()
+	local state = Quests.newState()
+	state.day, state.week = 10, Quests.week(10 * 86400)
+	state.daily = {
+		{ id = "play2", progress = 0, done = false },
+		{ id = "capture4", progress = 0, done = false },
+		{ id = "top3", progress = 0, done = false },
+	}
+	state.weekly = {
+		{ id = "modes3", progress = 0, done = false },
+		{ id = "win3", progress = 0, done = false },
+		{ id = "influence1000", progress = 0, done = false },
+	}
+	local function match(mode: string, place: number, captures: number, score: number): Quests.Counted
+		return {
+			mode = mode,
+			place = place,
+			seats = if mode == "quick_ffa" then 4 else 2, -- 2 v 2: places among two teams
+			captures = captures,
+			deliveries = 0,
+			built = 0,
+			goldGathered = 0,
+			heroKills = 0,
+			camps = 0,
+			townHalls = 0,
+			upgrades3 = 0,
+			score = score,
+			heroManualSeconds = 0,
+		}
+	end
+	local at = 10 * 86400 + 60
+	local done = Quests.count(state, 1, match("quick_ffa", 4, 3, 400), at)
+	eq(#done, 0)
+	done = Quests.count(state, 1, match("quick_2v2", 2, 2, 700), at)
+	eq(#done, 3, "play 2, capture 4 and 1000 influence")
+	local embers = 0
+	for _, d in done do
+		embers += d.embers
+	end
+	eq(embers, 75 + 75 + 200)
+	eq(state.daily[2].progress, 4, "capped at the goal")
+	done = Quests.count(state, 1, match("quick_2v2", 2, 9, 900), at)
+	eq(#done, 0, "done quests pay once")
+	done = Quests.count(state, 1, match("ranked_duel", 1, 0, 0), at)
+	eq(#done, 1, "three modes played (a duel's first place is no top 3 of four)")
+	eq(done[1].id, "modes3")
+	eq(done[1].fieldKeys, 1, "the first weekly quest also gives a field key")
+end)
+
+test("login streak: day by day, a missed day starts again, full weeks raise day 7", function()
+	local DAY = 86400
+	local login = Quests.newLogin()
+	local day, reward = Quests.claimLogin(login, 100 * DAY + 10)
+	eq(day, 1)
+	eq((reward :: any).embers, 250)
+	eq(Quests.claimLogin(login, 100 * DAY + 5000), nil, "once a day")
+	for d = 2, 7 do
+		day, reward = Quests.claimLogin(login, (99 + d) * DAY + 10)
+		eq(day, d)
+	end
+	eq((reward :: any).royalKeys, 1)
+	eq((reward :: any).embers, 750, "the first week: no bonus yet")
+	for d = 1, 7 do
+		day, reward = Quests.claimLogin(login, (106 + d) * DAY + 10)
+		eq(day, d, "the second week")
+	end
+	eq((reward :: any).embers, 750 + 250, "one full week before: +250")
+	day = Quests.claimLogin(login, 116 * DAY)
+	eq(day, 1, "a missed day starts the row again")
+	eq(login.weeks, 0, "and drops the week bonus")
+end)
+
+test("profile: login claim pays and boosts, quests pay with the match", function()
+	local DAY = 86400
+	local data = Profile.new(0)
+	local t = 200 * DAY + 100
+	for d = 1, 5 do
+		local claim = Profile.claimLogin(data, t + (d - 1) * DAY)
+		eq((claim :: any).day, d)
+	end
+	eq(data.keys.field, 1, "day 3")
+	eq(data.embers, 250 + 500 + 200, "days 1 and 4 + the rewards of levels 2 and 3 (350 xp)")
+	truthy(data.boostUntil > t + 4 * DAY, "day 5: +50% xp for 30 minutes")
+	local entry: Profile.MatchEntry = {
+		matchId = "b1",
+		mode = "quick_ffa",
+		place = 4,
+		seats = 4,
+		qualified = true,
+		at = t + 4 * DAY + 60,
+		captures = 0,
+		kills = 0,
+		razed = 0,
+		deliveries = 0,
+		gathered = 0,
+	}
+	local applied = Profile.applyMatch(data, entry, 7) :: any
+	truthy(applied.boosted)
+	eq(applied.xp, 105, "70 x 1.5")
+	entry.matchId, entry.at = "b2", t + 4 * DAY + 3600
+	applied = Profile.applyMatch(data, entry, 7) :: any
+	eq(applied.xp, 70, "the boost ended")
+	local view = Profile.view(data, 7, entry.at)
+	eq(#view.quests.daily, 3)
+	eq(view.login.canClaim, false, "claimed today")
+	eq(view.login.day, 5)
+	eq(#view.login.row, 7)
 end)
 
 test("full match: all unit types and buildings appear across seeds", function()

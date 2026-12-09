@@ -92,7 +92,7 @@ function ProfileService.view(player: Player): { [string]: any }
 	if not data then
 		return { loaded = false, failed = not loading[player.UserId] }
 	end
-	local v = Profile.view(data)
+	local v = Profile.view(data, player.UserId, now())
 	v.loaded = true
 	return v
 end
@@ -117,7 +117,7 @@ end
 function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): any
 	local duplicate = false
 	local ok, data, applied = update(userId, function(d)
-		local a = Profile.applyMatch(d, entry)
+		local a = Profile.applyMatch(d, entry, userId)
 		duplicate = a == nil
 		return a or false
 	end)
@@ -134,6 +134,50 @@ function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): a
 		return { matchId = entry.matchId, duplicate = true }
 	end
 	return nil
+end
+
+-- The lobby's "Daily reward" button: (claim) or (nil, reason).
+function ProfileService.claimLogin(player: Player): (any, string?)
+	if not cache[player.UserId] then
+		return nil, "profile"
+	end
+	local t = now()
+	local ok, data, claim = update(player.UserId, function(d)
+		return Profile.claimLogin(d, t) or false
+	end)
+	if not ok then
+		return nil, "profile"
+	end
+	if data and player.Parent == Players then
+		cache[player.UserId] = data
+		changed(player)
+	end
+	if not claim then
+		return nil, "claimed"
+	end
+	return claim, nil
+end
+
+-- The free daily replacement of a daily quest: (new id) or (nil, reason).
+function ProfileService.replaceQuest(player: Player, index: number): (string?, string?)
+	if not cache[player.UserId] then
+		return nil, "profile"
+	end
+	local t = now()
+	local reason = nil
+	local ok, data, id = update(player.UserId, function(d)
+		local fresh, why = Profile.replaceQuest(d, player.UserId, index, t)
+		reason = why
+		return fresh or false
+	end)
+	if not ok then
+		return nil, "profile"
+	end
+	if data and player.Parent == Players then
+		cache[player.UserId] = data
+		changed(player)
+	end
+	return (if id then id else nil), (if id then nil else reason)
 end
 
 -- The training was finished or skipped: written once.

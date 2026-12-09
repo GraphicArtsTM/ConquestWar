@@ -64,6 +64,7 @@ export type Sim = {
 	goneTrees: { number },
 	events: { Types.SimEvent },
 	result: Types.MatchResult?,
+	timeline: Types.Timeline,
 	cargo: Types.Cargo?,
 	cargoCount: number,
 	speed: number, -- construction / training speed (tutorial: faster)
@@ -110,6 +111,7 @@ local BUCKETS = math.ceil(MapConfig.arenaSize / BUCKET) + 1
 local SPACE_MARGIN = 4
 local BUILDING_REACH = 14 -- a building is filed by its center; its corners reach this far
 local TICK = RulesConfig.tickSeconds
+local TIMELINE_EVERY = 10 * RulesConfig.ticksPerSecond -- the summary graphs: a point every 10 s
 local MAX_REPLIES = 48
 local MAX_ORDER_UNITS = 40
 
@@ -217,6 +219,12 @@ local function newStats(): Types.SeatStats
 		usefulOrders = 0,
 		usefulMinutes = {},
 		controlTicks = 0,
+		goldGathered = 0,
+		heroKills = 0,
+		townHalls = 0,
+		camps = 0,
+		upgrades3 = 0,
+		heroManualTicks = 0,
 	}
 end
 
@@ -587,6 +595,7 @@ function MatchSim.new(params: Types.SimParams): Sim
 		result = nil,
 		cargo = nil,
 		cargoCount = 0,
+		timeline = { every = TIMELINE_EVERY, ticks = {}, army = {}, gold = {}, score = {} },
 		speed = 1,
 		blockRev = 0,
 		searches = RulesConfig.searchesPerTick,
@@ -1886,6 +1895,9 @@ local function stepWorker(sim: Sim, w: Worker)
 					seat.wood = math.min(RulesConfig.maxResource, seat.wood + w.carry)
 				end
 				seat.stats.gathered += w.carry
+				if w.carryType == "Gold" then
+					seat.stats.goldGathered += w.carry
+				end
 				w.carry = 0
 				w.carryType = nil
 			end
@@ -2817,6 +2829,9 @@ local function stepCombat(sim: Sim)
 			if killer and foe(sim, killer, b.seat) then
 				local ks = sim.seats[killer]
 				ks.stats.razed += 1
+				if b.btype == "TownHall" then
+					ks.stats.townHalls += 1
+				end
 				local trophy = RulesConfig.trophies[b.btype] or 0
 				if trophy > 0 and ks.alive then
 					ks.score += trophy
@@ -2860,6 +2875,7 @@ local function stepCombat(sim: Sim)
 					then campCfg.gold
 					else math.floor(campCfg.gold * campCfg.bannerGoldShare)
 				seat.gold = math.min(RulesConfig.maxResource, seat.gold + gold)
+				seat.stats.camps += 1
 				if camp.kind == "Banner" then
 					-- the banner of the camp: a star and full health for the squads that took it
 					for _, u in sim.units do
@@ -2946,6 +2962,7 @@ local function stepCombat(sim: Sim)
 						creditKill(sim, hit.attacker)
 						local ks = sim.seats[killer]
 						ks.stats.kills += 1
+						ks.stats.heroKills += 1
 						ks.gold = math.min(RulesConfig.maxResource, ks.gold + RulesConfig.hero.bountyGold)
 						local trophy = RulesConfig.trophies.Hero
 						ks.score += trophy
@@ -3324,6 +3341,9 @@ local function stepBuildings(sim: Sim)
 				b.upgradeLeft = 0
 				b.upgradeTotal = 0
 				b.level = math.min(RulesConfig.maxLevel, b.level + 1)
+				if b.level >= 3 then
+					seat.stats.upgrades3 += 1
+				end
 				rescaleHp(b, buildingMaxHp(seat, b.btype, b.level))
 				emit(
 					sim,
@@ -3587,6 +3607,9 @@ local function stepBeacons(sim: Sim)
 					beacon.upgradeLeft = 0
 					beacon.upgradeTotal = 0
 					beacon.level = math.min(RulesConfig.maxLevel, beacon.level + 1)
+					if beacon.level >= 3 then
+						sim.seats[owner].stats.upgrades3 += 1
+					end
 					emit(sim, {
 						kind = "upgraded",
 						node = beacon.id,
@@ -3823,6 +3846,27 @@ local function grantFreeWorkers(sim: Sim)
 	end
 end
 
+-- One point of the summary graphs for every seat: squads on the field, gold gathered, influence.
+local function sampleTimeline(sim: Sim)
+	local line = sim.timeline
+	local army: { [number]: number } = {}
+	for _, u in sim.units do
+		army[u.seat] = (army[u.seat] or 0) + 1
+	end
+	table.insert(line.ticks, sim.tick)
+	for _, seat in sim.seats do
+		local id = seat.seatId
+		-- string keys: a remote event drops the holes of a sparse number-keyed table
+		local key = tostring(id)
+		line.army[key] = line.army[key] or {}
+		line.gold[key] = line.gold[key] or {}
+		line.score[key] = line.score[key] or {}
+		table.insert(line.army[key], army[id] or 0)
+		table.insert(line.gold[key], seat.stats.goldGathered)
+		table.insert(line.score[key], seat.score)
+	end
+end
+
 function MatchSim.step(sim: Sim)
 	if sim.phase ~= "Running" then
 		return
@@ -3860,7 +3904,13 @@ function MatchSim.step(sim: Sim)
 	for _, seat in sim.seats do
 		if seat.mode == "Human" and seat.alive then
 			seat.stats.controlTicks += 1
+			if not seat.heroAuto and seat.hero.alive then
+				seat.stats.heroManualTicks += 1
+			end
 		end
+	end
+	if sim.tick % TIMELINE_EVERY == 0 then
+		sampleTimeline(sim)
 	end
 	if sim.tick == sim.lastMinuteTick then
 		emit(sim, { kind = "lastMinute", tick = sim.tick })
@@ -3871,7 +3921,12 @@ function MatchSim.step(sim: Sim)
 			b.queue = {}
 		end
 		sim.cargo = nil
-		sim.result = Ranking.compute(sim.seats, sim.tick, ModeConfig.hasTeams(sim.mode))
+		if sim.tick % TIMELINE_EVERY ~= 0 then
+			sampleTimeline(sim) -- the last point: the moment the match ended
+		end
+		local result = Ranking.compute(sim.seats, sim.tick, ModeConfig.hasTeams(sim.mode))
+		result.timeline = sim.timeline
+		sim.result = result
 		emit(sim, { kind = "finished", tick = sim.tick })
 	end
 end

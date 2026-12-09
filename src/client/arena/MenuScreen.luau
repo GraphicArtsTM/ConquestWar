@@ -313,7 +313,7 @@ function MenuScreen.start(options)
 	fitScale(panel, 440, PANEL_H)
 	-- Level, experience and Embers on top; the menu itself below.
 	refs.profile = CareerView.strip(panel, function()
-		CareerView.open()
+		CareerView.open("career")
 	end)
 	local body = Ui.make("Frame", {
 		Name = "Body",

@@ -5,6 +5,7 @@
 -- applied once per matchId, whatever server or retry writes it.
 
 local Progress = require("./Progress")
+local Quests = require("./Quests")
 
 local Profile = {}
 
@@ -30,6 +31,7 @@ export type HistoryRow = {
 	seats: number,
 	at: number,
 	xp: number,
+	quests: number?, -- quests this match completed
 }
 
 export type Data = {
@@ -45,6 +47,9 @@ export type Data = {
 	history: { HistoryRow },
 	processed: { string },
 	createdAt: number,
+	quests: Quests.State,
+	login: Quests.Login,
+	boostUntil: number, -- unix seconds: matches give +50% xp until then (login day 5)
 }
 
 -- What the arena reports for one player of a finished match.
@@ -60,6 +65,15 @@ export type MatchEntry = {
 	razed: number,
 	deliveries: number,
 	gathered: number,
+	-- for the quests (older arenas may not send them: counted as 0)
+	built: number?,
+	goldGathered: number?,
+	heroKills: number?,
+	camps: number?,
+	townHalls: number?,
+	upgrades3: number?,
+	score: number?,
+	heroManualSeconds: number?,
 }
 
 export type Applied = {
@@ -70,6 +84,15 @@ export type Applied = {
 	levelFrom: number,
 	levelTo: number,
 	qualified: boolean,
+	boosted: boolean, -- the login boost raised the xp
+	quests: { Quests.Done }, -- quests completed by this match (their Embers are in `embers`)
+}
+
+export type LoginClaim = {
+	day: number,
+	reward: Quests.LoginReward,
+	levelFrom: number,
+	levelTo: number,
 }
 
 function Profile.new(now: number): Data
@@ -86,6 +109,9 @@ function Profile.new(now: number): Data
 		history = {},
 		processed = {},
 		createdAt = now,
+		quests = Quests.newState(),
+		login = Quests.newLogin(),
+		boostUntil = 0,
 	}
 end
 
@@ -140,8 +166,9 @@ function Profile.addXp(data: Data, xp: number): (number, number)
 	return from, to
 end
 
--- Applies a match result once. Returns nil when this match was already applied.
-function Profile.applyMatch(data: Data, entry: MatchEntry): Applied?
+-- Applies a match result once. Returns nil when this match was already applied. `userId`
+-- chooses the player's quests (Shared/Quests).
+function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): Applied?
 	if table.find(data.processed, entry.matchId) then
 		return nil
 	end
@@ -158,6 +185,8 @@ function Profile.applyMatch(data: Data, entry: MatchEntry): Applied?
 		levelFrom = level,
 		levelTo = level,
 		qualified = entry.qualified,
+		boosted = false,
+		quests = {},
 	}
 	local public = entry.mode ~= "custom" and entry.mode ~= "training"
 	if public then
@@ -177,9 +206,37 @@ function Profile.applyMatch(data: Data, entry: MatchEntry): Applied?
 		if reward.firstWin then
 			data.lastWinDay = day
 		end
-		data.embers += reward.embers
-		applied.levelFrom, applied.levelTo = Profile.addXp(data, reward.xp)
-		applied.xp, applied.embers, applied.firstWin = reward.xp, reward.embers, reward.firstWin
+		local xp = reward.xp
+		if entry.at < data.boostUntil and xp > 0 then
+			xp = math.floor(xp * Quests.boostFactor + 0.5)
+			applied.boosted = true
+		end
+		local embers = reward.embers
+		if public then
+			-- quests: the player's own qualified public matches only
+			applied.quests = Quests.count(data.quests, userId or 0, {
+				mode = entry.mode,
+				place = entry.place,
+				seats = entry.seats,
+				captures = entry.captures,
+				deliveries = entry.deliveries,
+				built = entry.built or 0,
+				goldGathered = entry.goldGathered or 0,
+				heroKills = entry.heroKills or 0,
+				camps = entry.camps or 0,
+				townHalls = entry.townHalls or 0,
+				upgrades3 = entry.upgrades3 or 0,
+				score = entry.score or 0,
+				heroManualSeconds = entry.heroManualSeconds or 0,
+			}, entry.at)
+			for _, done in applied.quests do
+				embers += done.embers
+				data.keys.field += done.fieldKeys
+			end
+		end
+		data.embers += embers
+		applied.levelFrom, applied.levelTo = Profile.addXp(data, xp)
+		applied.xp, applied.embers, applied.firstWin = xp, embers, reward.firstWin
 	end
 	table.insert(data.history, 1, {
 		matchId = entry.matchId,
@@ -188,6 +245,7 @@ function Profile.applyMatch(data: Data, entry: MatchEntry): Applied?
 		seats = entry.seats,
 		at = entry.at,
 		xp = applied.xp,
+		quests = if #applied.quests > 0 then #applied.quests else nil,
 	})
 	while #data.history > Profile.historySize do
 		table.remove(data.history)
@@ -195,9 +253,63 @@ function Profile.applyMatch(data: Data, entry: MatchEntry): Applied?
 	return applied
 end
 
--- What the client sees of its own profile.
-function Profile.view(data: Data): { [string]: any }
+-- Claims today's login reward. Returns nil when it was already claimed today.
+function Profile.claimLogin(data: Data, now: number): LoginClaim?
+	local day, reward = Quests.claimLogin(data.login, now)
+	if not day or not reward then
+		return nil
+	end
+	data.embers += reward.embers
+	data.quests.passXp += reward.passXp
+	data.keys.field += reward.fieldKeys
+	data.keys.royal += reward.royalKeys
+	data.unclaimedItems += reward.items
+	if reward.boostMinutes > 0 then
+		data.boostUntil = math.max(data.boostUntil, now) + reward.boostMinutes * 60
+	end
+	local from, to = Profile.addXp(data, reward.xp)
+	return { day = day, reward = reward, levelFrom = from, levelTo = to }
+end
+
+-- The free daily replacement of daily quest `index`: (new id) or (nil, reason).
+function Profile.replaceQuest(data: Data, userId: number, index: number, now: number): (string?, string?)
+	return Quests.replace(data.quests, userId, index, now)
+end
+
+local function questRows(list: { Quests.Quest }): { any }
+	local rows = {}
+	for _, q in list do
+		local def = Quests.def(q.id)
+		if def then
+			table.insert(rows, { id = q.id, progress = q.progress, goal = def.goal, done = q.done })
+		end
+	end
+	return rows
+end
+
+-- What the client sees of its own profile. With `now` (and the user id), the quests and the
+-- login row are shown as they stand at that time (a new day shows the new quests at once).
+function Profile.view(data: Data, userId: number?, now: number?): { [string]: any }
 	local level, into, need = Progress.levelOf(data.xp)
+	local quests = table.clone(data.quests)
+	local login = nil
+	if now then
+		Quests.refresh(quests, userId or 0, now)
+		local nextDay, weeks = Quests.nextLogin(data.login, now)
+		local shownDay = nextDay or data.login.streak
+		local shownWeeks = if nextDay then weeks else data.login.weeks
+		local row = {}
+		for d = 1, 7 do
+			row[d] = Quests.loginReward(d, shownWeeks)
+		end
+		login = {
+			canClaim = nextDay ~= nil,
+			day = shownDay, -- the cell to claim (or the one claimed today)
+			weeks = shownWeeks,
+			row = row,
+			untilNext = Quests.untilNextDay(now),
+		}
+	end
 	return {
 		level = level,
 		step = Progress.step(level),
@@ -212,6 +324,16 @@ function Profile.view(data: Data): { [string]: any }
 		stats = data.stats,
 		history = data.history,
 		tutorialDone = data.tutorialDone,
+		quests = {
+			daily = questRows(quests.daily),
+			weekly = questRows(quests.weekly),
+			canReplace = quests.replacedDay ~= quests.day,
+			untilDay = if now then Quests.untilNextDay(now) else nil,
+			untilWeek = if now then Quests.untilNextWeek(now) else nil,
+			passXp = quests.passXp,
+		},
+		login = login,
+		boostLeft = if now then math.max(0, data.boostUntil - now) else 0,
 	}
 end
 

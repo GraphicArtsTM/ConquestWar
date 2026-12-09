@@ -719,6 +719,14 @@ local function finishMatch(match: Match)
 				razed = if row then row.razed else 0,
 				deliveries = if row then row.deliveries else 0,
 				gathered = if row then row.gathered else 0,
+				built = if row then row.built else 0,
+				goldGathered = if row then row.goldGathered else 0,
+				heroKills = if row then row.heroKills else 0,
+				camps = if row then row.camps else 0,
+				townHalls = if row then row.townHalls else 0,
+				upgrades3 = if row then row.upgrades3 else 0,
+				score = if row then row.score else 0,
+				heroManualSeconds = if row then math.floor(row.heroManualTicks * RulesConfig.tickSeconds) else 0,
 			}
 			local userId = player.UserId
 			match.rewardPending[userId] = true
@@ -1762,6 +1770,39 @@ function MatchService.start()
 	-- arena (a new client session in the lobby) does not start it again.
 	Net.on(C2S.TutorialDone, function(player)
 		ProfileService.markTutorialDone(player)
+	end)
+	-- The lobby's daily reward and the free quest replacement (one DataStore write each).
+	local profileBusy: { [Player]: boolean } = {}
+	local function profileRequest(player: Player, payload, run: () -> (any, string?), kind: string)
+		local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+		if not requestId then
+			return
+		end
+		if profileBusy[player] or not Net.allow(player) then
+			reply(player, requestId, false, "rate", { kind = kind })
+			return
+		end
+		profileBusy[player] = true
+		local result, err = run()
+		profileBusy[player] = nil
+		reply(player, requestId, result ~= nil, err, { kind = kind, result = result })
+	end
+	Net.on(C2S.ClaimDaily, function(player, payload)
+		profileRequest(player, payload, function()
+			return ProfileService.claimLogin(player)
+		end, "daily")
+	end)
+	Net.on(C2S.ReplaceQuest, function(player, payload)
+		local index = Net.int(payload.index, 1, 3)
+		profileRequest(player, payload, function()
+			if not index then
+				return nil, "badRequest"
+			end
+			return ProfileService.replaceQuest(player, index)
+		end, "quest")
+	end)
+	Players.PlayerRemoving:Connect(function(player)
+		profileBusy[player] = nil
 	end)
 	ProfileService.start(function(player)
 		Net.send(S2C.Profile, player, ProfileService.view(player))
