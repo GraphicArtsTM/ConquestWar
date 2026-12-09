@@ -417,6 +417,188 @@ local function animateCloth(cloth: BasePart, color: Color3, hinge: number, raise
 	cloth.CFrame = pivot * CFrame.Angles(0, math.sin(os.clock() * 3 + info.phase) * 0.2, 0) * CFrame.new(0, 0, hinge)
 end
 
+-- The center's monument: whoever holds the center gets a bronze statue of their hero on a
+-- pedestal in place of the crystal: the avatar of a player (a copy of their character),
+-- a knight for a bot or while a player's character is not loaded. It faces the owner's home.
+local BRONZE = Color3.fromRGB(172, 130, 74)
+local STATUE_HEIGHT = 9
+local CENTER_BASE_TOP = 1.6 -- top of the stone base the server builds under the crystal
+
+local function setCrystal(id: string, shown: boolean)
+	local arena = Workspace:FindFirstChild("Arena")
+	local group = arena and arena:FindFirstChild("Beacons")
+	local model = group and group:FindFirstChild(id)
+	local crystal = model and model:FindFirstChild("Crystal")
+	if crystal and crystal:IsA("BasePart") then
+		crystal.LocalTransparencyModifier = if shown then 0 else 1
+		local light = crystal:FindFirstChildOfClass("PointLight")
+		if light then
+			light.Enabled = shown
+		end
+	end
+end
+
+-- A knight with a raised sword, a shield and a cape, feet at `at`, facing its -Z.
+local function knightStatue(model: Model, at: CFrame)
+	local metal = Enum.Material.Metal
+	local function bronze(size: Vector3, offset: CFrame)
+		piece(model, size, at * offset, BRONZE, metal)
+	end
+	for _, x in { -0.55, 0.55 } do
+		bronze(Vector3.new(0.9, 3, 0.9), CFrame.new(x, 1.5, 0))
+	end
+	bronze(Vector3.new(2.5, 0.4, 1.4), CFrame.new(0, 3.2, 0))
+	bronze(Vector3.new(2.4, 2.8, 1.3), CFrame.new(0, 4.6, 0))
+	bronze(Vector3.new(3.2, 0.7, 1.5), CFrame.new(0, 5.9, 0))
+	bronze(Vector3.new(1.3, 1.4, 1.3), CFrame.new(0, 6.95, 0))
+	bronze(Vector3.new(0.3, 0.9, 1.5), CFrame.new(0, 8, 0.1))
+	bronze(Vector3.new(2.2, 4.2, 0.2), CFrame.new(0, 4, 0.8) * CFrame.Angles(math.rad(8), 0, 0))
+	-- sword arm raised, shield arm before the body
+	bronze(Vector3.new(0.8, 2.6, 0.8), CFrame.new(1.6, 6.6, 0))
+	bronze(Vector3.new(1.4, 0.25, 0.35), CFrame.new(1.6, 8.05, 0))
+	bronze(Vector3.new(0.3, 4.2, 0.14), CFrame.new(1.6, 10.3, 0))
+	bronze(Vector3.new(0.8, 2.6, 0.8), CFrame.new(-1.6, 4.6, 0))
+	bronze(Vector3.new(2.2, 2.8, 0.3), CFrame.new(-1.75, 4.4, -0.8))
+end
+
+-- A bronze copy of a player's character, scaled up, feet at `at`, facing its -Z.
+local function avatarStatue(seat, at: CFrame): Model?
+	local player = if seat.userId then Players:GetPlayerByUserId(seat.userId) else nil
+	local character = player and player.Character
+	if not character or not character:FindFirstChild("HumanoidRootPart") then
+		return nil
+	end
+	local ok, copy = pcall(function()
+		local was = character.Archivable
+		character.Archivable = true
+		local c = character:Clone()
+		character.Archivable = was
+		return c
+	end)
+	if not ok or not copy then
+		return nil
+	end
+	for _, d in copy:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.Anchored = true
+			d.CanCollide = false
+			d.CanQuery = false
+			d.CanTouch = false
+			d.Material = Enum.Material.Metal
+			d.Color = BRONZE
+			if d:IsA("MeshPart") then
+				pcall(function()
+					d.TextureID = ""
+				end)
+			end
+		elseif d:IsA("SpecialMesh") then
+			d.TextureId = ""
+		elseif
+			d:IsA("Decal")
+			or d:IsA("Clothing")
+			or d:IsA("ShirtGraphic")
+			or d:IsA("BodyColors")
+			or d:IsA("BaseScript")
+			or d:IsA("Sound")
+			or d:IsA("LayerCollector")
+			or d:IsA("ParticleEmitter")
+			or d:IsA("Light")
+			or d:IsA("Fire")
+			or d:IsA("Smoke")
+			or d:IsA("Sparkles")
+			or d:IsA("Trail")
+			or d:IsA("Beam")
+			or d:IsA("ForceField")
+		then
+			d:Destroy()
+		end
+	end
+	local humanoid = copy:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid:Destroy()
+	end
+	copy.Name = "Hero"
+	local root = copy:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") then
+		copy.PrimaryPart = root
+		root.Transparency = 1
+	end
+	copy:PivotTo(at)
+	pcall(function()
+		local _, size = copy:GetBoundingBox()
+		copy:ScaleTo(copy:GetScale() * math.clamp(STATUE_HEIGHT / math.max(1, size.Y), 1, 4))
+	end)
+	local box, size = copy:GetBoundingBox()
+	local bottom = box.Position.Y - size.Y / 2
+	copy:PivotTo(copy:GetPivot() + Vector3.new(0, at.Position.Y - bottom, 0))
+	return copy
+end
+
+local function updateStatue(entry, ownerSeat, now: number)
+	local owner = if ownerSeat then ownerSeat.seatId else nil
+	local retry = entry.statueRetry ~= nil and now >= entry.statueRetry
+	if owner == entry.statueOwner and not retry then
+		setCrystal(entry.id, entry.statue == nil)
+		return
+	end
+	if entry.statue then
+		entry.statue:Destroy()
+		entry.statue = nil
+	end
+	if owner ~= entry.statueOwner then
+		entry.statueTries = 0
+	end
+	entry.statueOwner = owner
+	entry.statueRetry = nil
+	entry.marker.billboard.StudsOffsetWorldSpace = Vector3.new(0, if ownerSeat then 5 else 0, 0)
+	setCrystal(entry.id, ownerSeat == nil)
+	if not ownerSeat then
+		return
+	end
+	local node = entry.node
+	local model = Instance.new("Model")
+	model.Name = "Statue_" .. entry.id
+	model.Parent = folder
+	entry.statue = model
+	local y0 = CENTER_BASE_TOP
+	local cobble, slate = Enum.Material.Cobblestone, Enum.Material.Slate
+	local at = CFrame.new(node.x, y0, node.z)
+	piece(model, Vector3.new(5.6, 0.5, 5.6), at * CFrame.new(0, 0.25, 0), DARKSTONE, slate)
+	piece(model, Vector3.new(4.6, 3, 4.6), at * CFrame.new(0, 2, 0), STONE, cobble)
+	piece(
+		model,
+		Vector3.new(4.75, 0.7, 4.75),
+		at * CFrame.new(0, 2.3, 0),
+		Ui.sideColor(ownerSeat.side),
+		Enum.Material.Fabric
+	)
+	piece(model, Vector3.new(5.2, 0.5, 5.2), at * CFrame.new(0, 3.75, 0), DARKSTONE, slate)
+	piece(model, Vector3.new(2.6, 0.9, 0.2), at * CFrame.new(0, 1.3, -2.36), GOLD, Enum.Material.Metal)
+	-- the hero faces the owner's town hall
+	local top = y0 + 4
+	local dir = Vector3.new(0, 0, -1)
+	local hall = MapConfig.townHalls[owner]
+	if hall then
+		local hx, hz = MapConfig.rectCenter(hall.cx, hall.cz, MapConfig.townHallSize)
+		local d = Vector3.new(hx - node.x, 0, hz - node.z)
+		if d.Magnitude > 1 then
+			dir = d.Unit
+		end
+	end
+	local feet = CFrame.lookAt(Vector3.new(node.x, top, node.z), Vector3.new(node.x + dir.X, top, node.z + dir.Z))
+	local figure = avatarStatue(ownerSeat, feet)
+	if figure then
+		figure.Parent = model
+	else
+		knightStatue(model, feet)
+		-- a player's character may not be loaded yet: try again in a while
+		entry.statueTries = (entry.statueTries or 0) + 1
+		if ownerSeat.userId and entry.statueTries < 10 then
+			entry.statueRetry = now + 3
+		end
+	end
+end
+
 local function setFlag(id: string, color: Color3)
 	local arena = Workspace:FindFirstChild("Arena")
 	if not arena then
@@ -483,6 +665,9 @@ function BeaconView.update(dt: number)
 			continue
 		end
 		local ownerSeat = MatchStore.seat(beacon.owner)
+		if isCenter then
+			updateStatue(entry, ownerSeat, now)
+		end
 		local ownerColor = if ownerSeat then Ui.sideColor(ownerSeat.side) else Ui.colors.neutral
 		local status = beacon.status
 		local ringColor = ownerColor

@@ -8,7 +8,6 @@
 --     plank jetties along the water;
 --   * stumps, fallen logs and mushrooms at the forest edge, a lone boulder or bush in the
 --     meadow now and then;
---   * wheel ruts along the main roads and edge stones along every road;
 --   * one old ruin per sector as a landmark (WorldGen landmarks), with rubble and ivy.
 -- Small pieces are grouped in chunks of the map and hidden while their chunk is far from
 -- the camera (level of detail), so phones draw about as many parts as before.
@@ -44,7 +43,6 @@ local STONE = Color3.fromRGB(150, 144, 134)
 local MOSS = Color3.fromRGB(92, 124, 60)
 local BARK = Color3.fromRGB(96, 70, 48)
 local CUT = Color3.fromRGB(196, 164, 112)
-local RUT = Color3.fromRGB(64, 48, 34)
 local FLOWERS = {
 	Color3.fromRGB(236, 214, 96),
 	Color3.fromRGB(240, 240, 232),
@@ -538,75 +536,6 @@ local function waterSide(world, cx: number, cz: number): Vector3?
 	return nil
 end
 
--- Wheel ruts down the middle of the main roads and edge stones along every road, walked
--- along each path in short steps. Nothing on water, bridges, the ford or rock.
-local function dressRoads(parent: Instance, world, layout, alive: () -> boolean)
-	local n = 0
-	for pi, p in layout.paths do
-		if not alive() then
-			return
-		end
-		local pts = p.pts
-		local main = (p.kind or "main") == "main"
-		local carry = 0
-		for k = 1, #pts - 1 do
-			local a, b = pts[k], pts[k + 1]
-			local dx, dz = b.x - a.x, b.z - a.z
-			local len = math.sqrt(dx * dx + dz * dz)
-			if len > 0.01 then
-				local ux, uz = dx / len, dz / len
-				local t = carry
-				while t < len do
-					local x, z = a.x + ux * t, a.z + uz * t
-					local cx, cz = MapConfig.cellOf(x, z)
-					local i = if MapConfig.inGrid(cx, cz) then MapConfig.index(cx, cz) else nil
-					if i and world.terrain[i] == 0 and not world.slow[i] then
-						n += 1
-						local holder = Instance.new("Model")
-						holder.Name = "R"
-						holder.Parent = parent
-						local gy = GroundHeight.at(x, z)
-						local along = CFrame.lookAt(Vector3.new(x, gy, z), Vector3.new(x + ux, gy, z + uz))
-						if main then
-							for _, side in { -1.3, 1.3 } do
-								newPart({
-									Name = "Rut",
-									Size = Vector3.new(0.55, 0.1, 9.4),
-									CFrame = along * CFrame.new(side, 0.06, -4.7),
-									Color = RUT,
-									Material = Enum.Material.Mud,
-									Parent = holder,
-								})
-							end
-						end
-						local r = rand(pi * 977 + n, 121)
-						if r < 0.55 then
-							local side = if r < 0.27 then -1 else 1
-							local s = 0.7 + rand(n, 122) * 0.6
-							newPart({
-								Name = "EdgeStone",
-								Size = Vector3.new(s * 1.2, s * 0.6, s),
-								CFrame = along
-									* CFrame.new(side * (p.width + 0.4), s * 0.2, -1 - rand(n, 123) * 7)
-									* CFrame.Angles(0, rand(n, 124) * 3, 0),
-								Color = STONE,
-								Material = Enum.Material.Slate,
-								Parent = holder,
-							})
-						end
-						track(holder, i, x, z, true)
-						if n % 150 == 0 then
-							RunService.Heartbeat:Wait()
-						end
-					end
-					t += 9
-				end
-				carry = t - len
-			end
-		end
-	end
-end
-
 local function around(world, cx: number, cz: number, value: number): boolean
 	for dz = -1, 1 do
 		for dx = -1, 1 do
@@ -776,10 +705,6 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 			end
 		end
 	end
-	local roads = Instance.new("Folder")
-	roads.Name = "Roads"
-	roads.Parent = parent
-	dressRoads(roads, world, layout, alive)
 end
 
 -- Level of detail: a few times a second, chunks far from the camera hide their small trim.
