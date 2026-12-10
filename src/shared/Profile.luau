@@ -140,7 +140,7 @@ export type Data = {
 	presentsSent: number,
 	presentsGot: number,
 	-- player settings kept with the profile (stages 7l, 7m): Profile.settingRules
-	settings: { classicLooks: boolean, snow: boolean, volume: number },
+	settings: { classicLooks: boolean, snow: boolean, volume: number, music: number },
 	recent: { RecentRow }, -- people met in public matches, newest first (stage 7p)
 	gifts: { string }, -- ids of the gifts of a day already given (stage 7s)
 	lastGift: { id: string, at: number }, -- the last gift given (the menu shows it a day)
@@ -287,7 +287,7 @@ function Profile.new(now: number): Data
 		presentOut = { key = "", to = 0, name = "", at = 0 },
 		presentsSent = 0,
 		presentsGot = 0,
-		settings = { classicLooks = false, snow = true, volume = 75 },
+		settings = { classicLooks = false, snow = true, volume = 75, music = 50 },
 		recent = {},
 		gifts = {},
 		lastGift = { id = "", at = 0 },
@@ -1462,14 +1462,15 @@ Profile.volumeSteps = { 0, 25, 50, 75, 100 }
 -- Returns (true) or (nil, "badRequest").
 function Profile.setSetting(data: Data, key: string, value: any): (boolean?, string?)
 	local settings = data.settings :: any
-	if (key == "classicLooks" or key == "snow") and type(value) == "boolean" then
-		settings[key] = value
-		return true, nil
-	elseif key == "volume" and type(value) == "number" and table.find(Profile.volumeSteps, value) then
-		settings.volume = value
-		return true, nil
+	local toggle = (key == "classicLooks" or key == "snow") and type(value) == "boolean"
+	local level = (key == "volume" or key == "music")
+		and type(value) == "number"
+		and table.find(Profile.volumeSteps, value) ~= nil
+	if not toggle and not level then
+		return nil, "badRequest"
 	end
-	return nil, "badRequest"
+	settings[key] = value
+	return true, nil
 end
 
 -- Mastery (stage 7i) ---------------------------------------------------------------------------

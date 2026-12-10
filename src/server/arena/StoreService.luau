@@ -82,37 +82,41 @@ local function presentRefusal(player: Player, key: string, friend: Player?): str
 	return nil
 end
 
+local Profile = require(Shared.Profile)
+local Receipts = require(script.Parent.Receipts)
+
+local deps: Receipts.Deps = {
+	Profile = Profile,
+	keyOf = Products.keyOf,
+	kindOf = function(key: string): string?
+		return (Catalog.product(key))
+	end,
+	isAd = function(info): boolean
+		return info.ProductPurchaseChannel == Enum.ProductPurchaseChannel.AdReward
+	end,
+	update = ProfileService.receiptUpdate,
+	read = ProfileService.receiptRead,
+	nameOf = ProfileService.nameOf,
+	now = function(): number
+		return DateTime.now().UnixTimestampMillis / 1000
+	end,
+}
+
 local function onReceipt(info)
-	local key = Products.keyOf(info.ProductId)
-	if not key then
-		warn("[FourBanners] receipt of an unknown product " .. tostring(info.ProductId))
-		return Enum.ProductPurchaseDecision.NotProcessedYet
+	local out = Receipts.process(info, deps)
+	-- a present that reached a friend: told at once (a retry finds it done and stays quiet)
+	local friend = if out.friendGrant and out.friendId then Players:GetPlayerByUserId(out.friendId) else nil
+	if friend then
+		Net.send(S2C.Granted, friend, out.friendGrant)
 	end
-	local purchaseId = tostring(info.PurchaseId)
-	local grant, err
-	if info.ProductPurchaseChannel == Enum.ProductPurchaseChannel.AdReward then
-		-- the reward of a watched ad (stage 7x), not a purchase of the pack
-		grant, err = ProfileService.grantAd(info.PlayerId, "ad:" .. purchaseId)
-	elseif Catalog.product(key) == "present" then
-		local friendGrant, friendId
-		grant, err, friendGrant, friendId = ProfileService.grantPresent(info.PlayerId, key, purchaseId)
-		local friend = if friendGrant and friendId then Players:GetPlayerByUserId(friendId) else nil
-		if friend then
-			Net.send(S2C.Granted, friend, friendGrant)
-		end
-	else
-		grant, err = ProfileService.grantProduct(info.PlayerId, key, purchaseId)
-	end
-	if grant then
+	if out.decision == "granted" then
 		local player = Players:GetPlayerByUserId(info.PlayerId)
-		if player then
-			Net.send(S2C.Granted, player, grant)
+		if player and out.grant then
+			Net.send(S2C.Granted, player, out.grant)
 		end
 		return Enum.ProductPurchaseDecision.PurchaseGranted
-	elseif err == "done" then
-		return Enum.ProductPurchaseDecision.PurchaseGranted -- granted before: just confirm
 	end
-	warn("[FourBanners] receipt not granted yet (" .. tostring(err) .. "): " .. key)
+	warn("[FourBanners] receipt not granted yet (" .. tostring(out.reason) .. "): " .. tostring(info.ProductId))
 	return Enum.ProductPurchaseDecision.NotProcessedYet
 end
 

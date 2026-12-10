@@ -576,60 +576,50 @@ function ProfileService.owns(player: Player, itemId: string): boolean?
 	return Profile.owns(data, itemId)
 end
 
--- Grants a Robux product of a ProcessReceipt: (grant), (nil, "done") when that PurchaseId was
--- granted before, (nil, "badRequest") for an unknown key, or (nil, "profile") when the write
--- failed (the receipt is then retried by Roblox). Works whether or not the buyer is here.
-function ProfileService.grantProduct(userId: number, key: string, purchaseId: string): (any, string?)
-	local reason = nil
-	local ok, data, grant, delta = update(userId, function(d)
-		local g, why = Profile.grantProduct(d, key, purchaseId, now())
-		reason = why
-		return g or false
-	end)
-	if ok and grant then
-		logEmbers(userId, data, delta, "IAP", key)
-	end
+-- Robux receipts (Server/Receipts decides; these are its writes, stage 8a). One atomic write of a
+-- receipt: logged to analytics, completed sets counted, the player's copy refreshed if here.
+-- Works whether or not the player is on this server. Returns (ok, data, result).
+function ProfileService.receiptUpdate(
+	userId: number,
+	transform: (Profile.Data) -> any,
+	sku: string
+): (boolean, any, any)
+	local ok, data, result, delta = update(userId, transform)
 	if not ok then
-		return nil, "profile"
+		return false, nil, nil
+	end
+	if result then
+		logEmbers(userId, data, delta, if sku == "ad" then "Gameplay" else "IAP", sku)
+		if type(result) == "table" then
+			CollectionStats.add(result.sets)
+		end
 	end
 	local player = Players:GetPlayerByUserId(userId)
 	if data and player then
 		remember(userId, data)
 		changed(player)
 	end
-	if not grant then
-		return nil, reason or "badRequest"
-	end
-	CollectionStats.add(grant.sets)
-	return grant, nil
+	return true, data, result
+end
+
+-- The stored profile of a receipt's buyer, read without a write: (ok, data).
+function ProfileService.receiptRead(userId: number): (boolean, any)
+	local ok, data = update(userId, function()
+		return false
+	end)
+	return ok and data ~= nil, data
+end
+
+-- A display name for a present's "from" line (the player if here, else the last one seen).
+function ProfileService.nameOf(userId: number): string
+	local player = Players:GetPlayerByUserId(userId)
+	return if player then player.DisplayName else (names[userId] or "?")
 end
 
 -- Rewarded ads (stage 7x): ads a loaded player may still watch today (nil: not loaded).
 function ProfileService.adsLeft(player: Player): number?
 	local data = cache[player.UserId]
 	return if data then Profile.adsLeft(data, now()) else nil
-end
-
--- Grants the reward of a watched ad (its receipt): (grant), (nil, "done") or (nil, "profile").
-function ProfileService.grantAd(userId: number, purchaseId: string): (any, string?)
-	local reason = nil
-	local ok, data, grant, delta = update(userId, function(d)
-		local g, why = Profile.grantAd(d, purchaseId, now())
-		reason = why
-		return g or false
-	end)
-	if not ok then
-		return nil, "profile"
-	end
-	if grant then
-		logEmbers(userId, data, delta, "Gameplay", "ad")
-	end
-	local player = Players:GetPlayerByUserId(userId)
-	if data and player then
-		remember(userId, data)
-		changed(player)
-	end
-	return grant, if grant then nil else reason
 end
 
 -- Presents (stage 7x): keeps the friend chosen for a present before the purchase prompt.
@@ -641,60 +631,6 @@ function ProfileService.choosePresent(player: Player, key: string, to: number, n
 		remember(player.UserId, data)
 	end
 	return ok and chosen == true
-end
-
--- A present receipt: the friend chosen gets it (keyed by the PurchaseId), then the buyer's side
--- is closed. No friend chosen for this product: the buyer gets it (never lost). Returns the
--- buyer's grant, (nil, "done") or (nil, "profile"); then the friend's grant and userId when the
--- friend got it just now (the caller tells the friend).
-function ProfileService.grantPresent(buyerId: number, key: string, purchaseId: string): (any, string?, any, number?)
-	local data = cache[buyerId]
-	if not data then
-		local okRead, read = update(buyerId, function()
-			return false -- just the stored copy
-		end)
-		data = if okRead then read else nil
-	end
-	if not data then
-		return nil, "profile"
-	end
-	if table.find(data.receipts, purchaseId) then
-		return nil, "done"
-	end
-	local to, toName = Profile.presentTarget(data, key)
-	if not to then
-		return ProfileService.grantProduct(buyerId, key, purchaseId)
-	end
-	local buyer = Players:GetPlayerByUserId(buyerId)
-	local from = if buyer then buyer.DisplayName else (names[buyerId] or "?")
-	local reason = nil
-	local okFriend, friendData, given, delta = update(to, function(d)
-		local g, why = Profile.receivePresent(d, key, purchaseId, from, now())
-		reason = why
-		return g or false
-	end)
-	if not okFriend or (not given and reason ~= "done") then
-		return nil, "profile" -- retried by Roblox
-	end
-	local friend = Players:GetPlayerByUserId(to)
-	if given then
-		logEmbers(to, friendData, delta, "IAP", key)
-	end
-	if friendData and friend then
-		remember(to, friendData)
-		changed(friend)
-	end
-	local okBuyer, buyerData, grant = update(buyerId, function(d)
-		return Profile.presentSent(d, key, purchaseId, toName or "?") or false
-	end)
-	if not okBuyer then
-		return nil, "profile"
-	end
-	if buyerData and buyer then
-		remember(buyerId, buyerData)
-		changed(buyer)
-	end
-	return grant, if grant then nil else "done", given, to
 end
 
 -- The emblem, frame and title a player wears, as last seen by this server (nil: never seen).

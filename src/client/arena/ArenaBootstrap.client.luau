@@ -55,6 +55,7 @@ local MenuScreen = require(Arena:WaitForChild("MenuScreen"))
 local CareerView = require(Arena:WaitForChild("CareerView"))
 local ShopView = require(Arena:WaitForChild("ShopView"))
 local ResultsScreen = require(Arena:WaitForChild("ResultsScreen"))
+local Music = require(Arena:WaitForChild("Music"))
 
 local S2C, C2S = ClientNet.S2C, ClientNet.C2S
 local player = Players.LocalPlayer
@@ -119,6 +120,7 @@ Hud.start()
 SocialView.start()
 CareerView.start()
 ShopView.start()
+Music.start()
 SettingsView.start()
 PartyView.start()
 MenuScreen.start({
@@ -316,6 +318,7 @@ local VIEWS = {
 	{ "TutorialRunner", TutorialRunner.update },
 	{ "MenuScreen", MenuScreen.update },
 	{ "ResultsScreen", ResultsScreen.update },
+	{ "Music", Music.update },
 }
 local lastReport: { [string]: number } = {}
 

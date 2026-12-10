@@ -1,5 +1,5 @@
 --!strict
--- The settings window (stage 7m): sound volume, the event snow and the "classic looks for all"
+-- The settings window (stage 7m): sound and music volume (8a), the event snow and the "classic looks for all"
 -- setting. Kept in the profile (C2S.SetSetting), so they follow the player to every server;
 -- the volume applies at once, before the server answers.
 
@@ -15,11 +15,12 @@ local Lang = require(Common:WaitForChild("Lang"))
 local Sfx = require(Common:WaitForChild("Sfx"))
 
 local ClientNet = require(script.Parent.ClientNet)
+local Music = require(script.Parent.Music)
 local MatchStore = require(script.Parent.MatchStore)
 
 local SettingsView = {}
 
-local W, H = 380, 250
+local W, H = 380, 310
 
 local gui: ScreenGui
 local rows: { [string]: { label: TextLabel, button: TextButton } } = {}
@@ -35,6 +36,9 @@ local function settings(): { [string]: any }
 	if s.volume == nil then
 		s.volume = 75
 	end
+	if s.music == nil then
+		s.music = 50
+	end
 	if s.snow == nil then
 		s.snow = true
 	end
@@ -43,7 +47,7 @@ end
 
 -- The value a setting would take next (toggles flip; the volume steps round).
 local function nextValue(key: string, current: any): any
-	if key == "volume" then
+	if key == "volume" or key == "music" then
 		local i = table.find(Profile.volumeSteps, current) or #Profile.volumeSteps
 		return Profile.volumeSteps[i % #Profile.volumeSteps + 1]
 	end
@@ -56,12 +60,14 @@ local function refresh()
 	end
 	local s = settings()
 	Sfx.setVolume(s.volume)
+	Music.setVolume(s.music)
 	title.Text = "⚙ " .. Lang.t("settings.title")
 	for key, row in rows do
 		row.label.Text = Lang.t("settings." .. key)
 		local value = s[key]
-		if key == "volume" then
-			row.button.Text = (if value > 0 then "🔊 " else "🔇 ") .. tostring(value) .. "%"
+		if key == "volume" or key == "music" then
+			local icon = if key == "music" then "🎵 " else "🔊 "
+			row.button.Text = (if value > 0 then icon else "🔇 ") .. tostring(value) .. "%"
 		else
 			row.button.Text = if value then "✓ " .. Lang.t("setting.on") else Lang.t("setting.off")
 		end
@@ -134,7 +140,7 @@ function SettingsView.start()
 	close.Activated:Connect(function()
 		gui.Enabled = false
 	end)
-	for i, key in { "volume", "snow", "classicLooks" } do
+	for i, key in { "volume", "music", "snow", "classicLooks" } do
 		local y = 44 + (i - 1) * 58
 		local label = Ui.label({
 			Position = UDim2.fromOffset(0, y),

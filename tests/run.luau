@@ -2275,6 +2275,201 @@ test("7v: capture effects: a slot to buy, wear and show; a set; per-map wins and
 	eq((Profile.view(data, 7, now + 100000) :: any).mapStats.frost.wins, 10)
 end)
 
+test("8a: music and effects: regions of one sheet, what plays where, the music setting", function()
+	local AudioConfig = require("../src/shared/AudioConfig")
+	for name, id in AudioConfig.music do
+		truthy(id > 0, name)
+	end
+	truthy(AudioConfig.sheet > 0)
+	-- the regions lie one after another in the sheet, none empty, none overlapping
+	local list = {}
+	for name, r in AudioConfig.regions do
+		truthy(r[2] > r[1], name)
+		table.insert(list, r)
+	end
+	table.sort(list, function(x, y)
+		return x[1] < y[1]
+	end)
+	for i = 2, #list do
+		truthy(list[i][1] >= list[i - 1][2], "no overlap")
+	end
+	for _, name in
+		{ "capture", "alarm", "built", "coins", "razed", "lastMinute", "tick", "deliver", "victory", "defeat" }
+	do
+		truthy(AudioConfig.regions[name], name)
+	end
+	eq(AudioConfig.mode(true, false), "battle")
+	eq(AudioConfig.mode(true, true), "none", "the training has no music")
+	eq(AudioConfig.mode(false, false), "menu")
+	eq(AudioConfig.url(5), "rbxassetid://5")
+	-- the music volume: its own setting, the same steps as the sound
+	local now = 600 * 86400
+	local data = Profile.new(now)
+	eq(data.settings.music, 50)
+	truthy(Profile.setSetting(data, "music", 25))
+	eq(data.settings.music, 25)
+	eq(data.settings.volume, 75, "the sound volume is apart")
+	eq(select(2, Profile.setSetting(data, "music", 33)), "badRequest")
+	local old = Profile.new(now)
+	old.settings.music = nil :: any
+	eq(Profile.migrate(old :: any, now).settings.music, 50)
+	truthy(Locale.has("en", "settings.music") and Locale.has("ru", "settings.music"))
+end)
+
+test("8a: purchase test: every receipt is granted exactly once despite failing writes", function()
+	local Receipts = require("../src/server/arena/Receipts")
+	local now = 600 * 86400
+	local function deepCopy(v: any): any
+		if type(v) ~= "table" then
+			return v
+		end
+		local out = {}
+		for k, x in v do
+			out[k] = deepCopy(x)
+		end
+		return out
+	end
+	-- a store whose writes fail before applying, or apply and then answer a failure
+	local function world(failBefore: number, failAfter: number, seed: number)
+		local store: { [number]: any } = {}
+		for id = 1, 6 do
+			store[id] = Profile.new(now - 86400)
+		end
+		local state = seed
+		local function roll(): number
+			state = (state * 1103515245 + 12345) % 2147483648
+			return state / 2147483648
+		end
+		local d: any = {
+			Profile = Profile,
+			keyOf = Products.keyOf,
+			kindOf = function(key)
+				return (Catalog.product(key))
+			end,
+			isAd = function(info)
+				return info.ad == true
+			end,
+			update = function(userId, transform, _sku)
+				if roll() < failBefore then
+					return false, nil, nil
+				end
+				local copy = deepCopy(store[userId])
+				local result = transform(copy)
+				if result == false then
+					return true, deepCopy(store[userId]), false
+				end
+				store[userId] = copy
+				if roll() < failAfter then
+					return false, nil, nil -- written, but the answer was lost
+				end
+				return true, deepCopy(copy), result
+			end,
+			read = function(userId)
+				if roll() < failBefore then
+					return false, nil
+				end
+				return true, deepCopy(store[userId])
+			end,
+			nameOf = function(userId)
+				return "Player" .. userId
+			end,
+			now = function()
+				return now
+			end,
+		}
+		return store, d
+	end
+	local products = {
+		"pack_handful",
+		"pack_bonfire",
+		"pack_eternal",
+		"emblem_dragon",
+		"frame_aurora",
+		"pass_premium",
+		"present_embers",
+		"present_pass",
+		"ad",
+	}
+	-- one sequence of purchases, the same for both worlds
+	local plan = {}
+	local seq = 7
+	local function pick(n: number): number
+		seq = (seq * 1103515245 + 12345) % 2147483648
+		return seq % n + 1
+	end
+	for i = 1, 400 do
+		local buyer = pick(6)
+		local product = products[pick(#products)]
+		local friend = (buyer % 6) + 1
+		table.insert(plan, {
+			buyer = buyer,
+			product = product,
+			friend = if pick(5) > 1 then friend else nil, -- sometimes no friend chosen
+			purchaseId = "P" .. i,
+		})
+	end
+	local function run(failBefore: number, failAfter: number)
+		local store, d = world(failBefore, failAfter, 99)
+		local tries, retries = 0, 0
+		for _, row in plan do
+			local isAd = row.product == "ad"
+			local key = if isAd then Catalog.adReward.productKey else row.product
+			if Catalog.product(key) == "present" and row.friend then
+				Profile.choosePresent(store[row.buyer], key, row.friend, "Player" .. row.friend, now)
+			end
+			local info =
+				{ ProductId = Products.idOf(key), PurchaseId = row.purchaseId, PlayerId = row.buyer, ad = isAd }
+			local granted = false
+			for _ = 1, 60 do
+				tries += 1
+				if Receipts.process(info, d).decision == "granted" then
+					granted = true
+					break
+				end
+				retries += 1
+			end
+			truthy(granted, "granted in the end: " .. row.purchaseId)
+			-- Roblox may deliver a granted receipt again: it changes nothing (a failed write
+			-- just asks again)
+			local before = deepCopy(store[row.buyer])
+			local again = "retry"
+			for _ = 1, 60 do
+				again = Receipts.process(info, d).decision
+				if again == "granted" then
+					break
+				end
+			end
+			eq(again, "granted", row.product .. " " .. row.purchaseId)
+			eq(store[row.buyer].embers, before.embers, "a repeat pays nothing: " .. row.purchaseId)
+		end
+		return store, tries, retries
+	end
+	local clean = run(0, 0)
+	local messy, _, retries = run(0.2, 0.15)
+	truthy(retries > 50, "the writes did fail along the way")
+	for id = 1, 6 do
+		local a, b = clean[id], messy[id]
+		eq(b.embers, a.embers, "Embers of " .. id)
+		eq(#b.owned, #a.owned, "items of " .. id)
+		eq(#b.packsBought, #a.packsBought, "first doubles of " .. id)
+		eq(b.presentsGot, a.presentsGot, "presents got by " .. id)
+		eq(b.presentsSent, a.presentsSent, "presents sent by " .. id)
+		eq(b.pass.premium, a.pass.premium, "pass of " .. id)
+		eq(b.ads.count, a.ads.count, "ads of " .. id)
+	end
+	-- a present with a friend never pays the buyer, and the friend got every one of them
+	local sentTotal, gotTotal = 0, 0
+	for id = 1, 6 do
+		sentTotal += clean[id].presentsSent
+		gotTotal += clean[id].presentsGot
+	end
+	eq(sentTotal, gotTotal)
+	truthy(sentTotal > 10)
+	-- an unknown product is never granted (Roblox keeps it until it is known)
+	local _, d = world(0, 0, 1)
+	eq(Receipts.process({ ProductId = 12345, PurchaseId = "X", PlayerId = 1 }, d).decision, "retry")
+end)
+
 test("7x: rewarded ads: a fixed reward, never the first-purchase double, a few a day", function()
 	local now = 600 * 86400
 	local data = Profile.new(now - 86400)
