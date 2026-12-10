@@ -2359,6 +2359,69 @@ test("login streak: day by day, a missed day starts again, full weeks raise day 
 	eq(login.weeks, 0, "and drops the week bonus")
 end)
 
+test("profile 7p: +10% xp with the party mate, recent players newest first", function()
+	local t = 300 * 86400 + 100
+	local function entry(id: string, at: number): Profile.MatchEntry
+		return {
+			matchId = id,
+			mode = "quick_2v2",
+			place = 1,
+			seats = 2,
+			qualified = true,
+			at = at,
+			captures = 0,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+		}
+	end
+	local alone, together = Profile.new(0), Profile.new(0)
+	local a = Profile.applyMatch(alone, entry("f1", t), 7) :: any
+	local e = entry("f1", t)
+	e.withFriend = true
+	e.met = {
+		{ userId = 11, name = "Mate", ally = true },
+		{ userId = 12, name = "Rival", ally = false },
+		{ userId = 7, name = "Me", ally = true },
+	}
+	local b = Profile.applyMatch(together, e, 7) :: any
+	truthy(a.xp > 0)
+	eq(b.xp, math.floor(a.xp * Events.friendFactor + 0.5), "+10%")
+	eq(b.friendXp, b.xp - a.xp)
+	eq(a.friendXp, nil)
+	eq(#together.recent, 2, "never the player themself")
+	eq(together.recent[1].userId, 11)
+	eq(together.recent[1].ally, true)
+	eq(together.recent[2].ally, false)
+	-- a later match: the same person moves to the top, the list keeps Profile.recentSize
+	local met = {}
+	for i = 1, Profile.recentSize + 3 do
+		table.insert(met, { userId = 100 + i, name = "P" .. i, ally = false })
+	end
+	table.insert(met, 1, { userId = 12, name = "Rival", ally = true })
+	Profile.addRecent(together, met, "quick_ffa", t + 60, 7)
+	eq(#together.recent, Profile.recentSize)
+	eq(together.recent[1].userId, 12, "met again: on top, once")
+	eq(together.recent[1].ally, true)
+	local seen = {}
+	for _, r in together.recent do
+		truthy(not seen[r.userId], "one row a person")
+		seen[r.userId] = true
+	end
+	-- custom games and training add nobody
+	local c = entry("f2", t + 120)
+	c.mode = "custom"
+	c.met = { { userId = 999, name = "X", ally = false } }
+	Profile.applyMatch(together, c, 7)
+	truthy(not seen[999] and together.recent[1].userId ~= 999)
+	-- old profiles get an empty list
+	local old = Profile.new(0) :: any
+	old.recent = nil
+	eq(#Profile.migrate(old, t).recent, 0)
+	truthy(Profile.view(together, 7, t).recent ~= nil)
+end)
+
 test("profile: login claim pays and boosts, quests pay with the match", function()
 	local DAY = 86400
 	local data = Profile.new(0)
@@ -3927,6 +3990,11 @@ test("profile: a result applies once; levels give track rewards; migration keeps
 	eq(#migrated.processed, 0)
 	eq(Profile.migrate(nil, 0).xp, 0)
 	eq(Profile.view(migrated).level, 5)
+end)
+
+test("locale: placeholders are {n} and match English", function()
+	local bad = Locale.badPlaceholders()
+	eq(#bad, 0, table.concat(bad, "; "))
 end)
 
 test("locale: every key exists in EN and RU", function()

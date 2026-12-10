@@ -190,7 +190,7 @@ local strings: { [string]: { [string]: string } } = {
 		["err.noInvite"] = "The invite has expired",
 		["party.title"] = "Party",
 		["party.hint"] = "Invite a player of this server: you will play together in one match, on one team in 2v2.",
-		["party.members"] = "Party: %s",
+		["party.members"] = "Party: {1}",
 		["party.leaderHint"] = "You lead: press «Find match» to search for both of you",
 		["party.memberHint"] = "the leader starts the search",
 		["party.invite"] = "Invite",
@@ -199,7 +199,7 @@ local strings: { [string]: { [string]: string } } = {
 		["party.inYours"] = "With you",
 		["party.leave"] = "Leave the party",
 		["party.alone"] = "Nobody else is on this server yet. Use «Invite a friend» to call one here.",
-		["party.invited"] = "%s invites you to play together",
+		["party.invited"] = "{1} invites you to play together",
 		["party.accept"] = "Accept",
 		["party.decline"] = "Decline",
 		["err.busy"] = "Already in progress",
@@ -519,6 +519,11 @@ local strings: { [string]: { [string]: string } } = {
 		["career.invitePending"] = "👥 reach level {1}: a Royal key for you and your friend",
 		["reward.double"] = "⚡ x2 XP weekend",
 		["reward.return"] = "⚡ Welcome back: +50% XP",
+		["reward.friend"] = "🤝 with a friend +{1} XP",
+		["party.recent"] = "Recent players",
+		["party.recentAlly"] = "ally",
+		["party.recentRival"] = "rival",
+		["party.card"] = "Card",
 		["reward.premium"] = "Premium +{1} ✦",
 		["daily.returned"] = "welcome back: 👑 Royal key and +50% XP for 7 days",
 		["shop.code"] = "Promo code",
@@ -921,7 +926,7 @@ local strings: { [string]: { [string]: string } } = {
 		["err.noInvite"] = "Приглашение истекло",
 		["party.title"] = "Группа",
 		["party.hint"] = "Пригласите игрока с этого сервера: сыграете вместе в одном матче, в 2 на 2 — в одной команде.",
-		["party.members"] = "Группа: %s",
+		["party.members"] = "Группа: {1}",
 		["party.leaderHint"] = "Вы лидер: нажмите «Найти матч» — поиск пойдёт за обоих",
 		["party.memberHint"] = "поиск запускает лидер",
 		["party.invite"] = "Пригласить",
@@ -930,7 +935,7 @@ local strings: { [string]: { [string]: string } } = {
 		["party.inYours"] = "С вами",
 		["party.leave"] = "Покинуть группу",
 		["party.alone"] = "На сервере пока больше никого. Позовите друга кнопкой «Позвать друга».",
-		["party.invited"] = "%s зовёт вас играть вместе",
+		["party.invited"] = "{1} зовёт вас играть вместе",
 		["party.accept"] = "Принять",
 		["party.decline"] = "Отклонить",
 		["err.busy"] = "Уже выполняется",
@@ -1250,6 +1255,11 @@ local strings: { [string]: { [string]: string } } = {
 		["career.invitePending"] = "👥 дойдите до {1} уровня: Королевский ключ вам и другу",
 		["reward.double"] = "⚡ выходные x2 опыта",
 		["reward.return"] = "⚡ с возвращением: +50% опыта",
+		["reward.friend"] = "🤝 с другом +{1} опыта",
+		["party.recent"] = "Недавние игроки",
+		["party.recentAlly"] = "союзник",
+		["party.recentRival"] = "соперник",
+		["party.card"] = "Карточка",
 		["reward.premium"] = "Premium +{1} ✦",
 		["daily.returned"] = "с возвращением: 👑 Королевский ключ и +50% опыта на 7 дней",
 		["shop.code"] = "Промокод",
@@ -1493,6 +1503,33 @@ end
 function Locale.has(lang: string, key: string): boolean
 	local list = strings[lang]
 	return list ~= nil and list[key] ~= nil
+end
+
+-- Strings whose placeholders are wrong: printf-style ("%s", "%d") instead of {1}, or other {n}
+-- than the same key has in English (a test keeps this empty).
+function Locale.badPlaceholders(): { string }
+	local bad = {}
+	local function marks(text: string): string
+		local found = {}
+		for n in string.gmatch(text, "{(%d+)}") do
+			table.insert(found, n)
+		end
+		table.sort(found)
+		return table.concat(found, ",")
+	end
+	for lang, list in strings do
+		for key, text in list do
+			if string.find(text, "%%[sdf]") then
+				table.insert(bad, lang .. ":" .. key .. " uses %")
+			end
+			local en = strings.en[key]
+			if en and marks(en) ~= marks(text) then
+				table.insert(bad, lang .. ":" .. key .. " {n} differ from en")
+			end
+		end
+	end
+	table.sort(bad)
+	return bad
 end
 
 function Locale.missingKeys(): { string }

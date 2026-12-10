@@ -12,6 +12,7 @@ local Lang = require(Common:WaitForChild("Lang"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
+local CareerView = require(script.Parent.CareerView)
 
 local PartyView = {}
 
@@ -164,6 +165,13 @@ function PartyView.update()
 	refs.leave.Visible = #members > 0
 	refs.leave.Text = Lang.t("party.leave")
 	clearList()
+	-- people met in recent matches (stage 7p), newest first
+	local profile = MatchStore.profile
+	local recent: { any } = if profile and type(profile.recent) == "table" then profile.recent else {}
+	local recentAt: { [number]: number } = {}
+	for i, r in recent do
+		recentAt[r.userId] = i
+	end
 	local others: { any } = table.clone(state.others or {})
 	for _, other in others do
 		other.friend = isFriend(other.userId)
@@ -171,6 +179,10 @@ function PartyView.update()
 	table.sort(others, function(a, b)
 		if a.friend ~= b.friend then
 			return a.friend
+		end
+		local ra, rb = recentAt[a.userId] or math.huge, recentAt[b.userId] or math.huge
+		if ra ~= rb then
+			return ra < rb
 		end
 		return tostring(a.name) < tostring(b.name)
 	end)
@@ -181,7 +193,8 @@ function PartyView.update()
 			mine = mine or m.userId == other.userId
 		end
 		local sent = table.find(state.sent or {}, other.userId) ~= nil
-		local label = (if other.friend then "⭐ " else "") .. tostring(other.name)
+		local label = (if other.friend then "⭐ " elseif recentAt[other.userId] then "🕘 " else "")
+			.. tostring(other.name)
 		if mine then
 			row(i, label, Lang.t("party.inYours"), false, nil)
 		elseif other.inParty then
@@ -196,7 +209,29 @@ function PartyView.update()
 			end)
 		end
 	end
-	refs.empty.Visible = #others == 0
+	-- recent players who are not on this server: their card
+	local here: { [number]: boolean } = {}
+	for _, other in others do
+		here[other.userId] = true
+	end
+	local order = #others + 1
+	local header = false
+	for _, r in recent do
+		if not here[r.userId] and type(r.userId) == "number" then
+			if not header then
+				header = true
+				row(order, "🕘 " .. Lang.t("party.recent"), nil, false, nil)
+				order += 1
+			end
+			local userId = r.userId
+			local tag = Lang.t(if r.ally then "party.recentAlly" else "party.recentRival")
+			row(order, tostring(r.name) .. "  ·  " .. tag, Lang.t("party.card"), true, function()
+				CareerView.openCard(userId)
+			end)
+			order += 1
+		end
+	end
+	refs.empty.Visible = #others == 0 and not header
 	refs.empty.Text = Lang.t("party.alone")
 end
 
@@ -313,6 +348,7 @@ function PartyView.start()
 		request(ClientNet.C2S.PartyAnswer, { accept = false })
 	end)
 	MatchStore.lobbyChanged:connect(PartyView.update)
+	MatchStore.profileChanged:connect(PartyView.update)
 	Lang.changed:connect(PartyView.update)
 end
 

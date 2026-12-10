@@ -37,6 +37,7 @@ type Local = {
 	teleporting: boolean,
 	party: string?, -- the lobby party searching together (stage 7o)
 	partySize: number?,
+	partyLead: boolean?, -- stage 7p: the party re-forms after the match with the same leader
 }
 
 local queued: { [Player]: Local } = {}
@@ -103,6 +104,7 @@ local function ticketOf(player: Player, entry: Local)
 		level = level,
 		party = entry.party,
 		partySize = entry.partySize,
+		partyLead = entry.partyLead,
 	}
 end
 
@@ -132,7 +134,8 @@ function Matchmaker.enqueue(
 	modeId: ModeConfig.ModeId,
 	joinedAt: number?,
 	party: string?,
-	partySize: number?
+	partySize: number?,
+	partyLead: boolean?
 ): boolean
 	local old = queued[player]
 	if old and (old.teleporting or old.mode == "custom") and joinedAt == nil then
@@ -148,6 +151,7 @@ function Matchmaker.enqueue(
 		teleporting = false,
 		party = party,
 		partySize = partySize,
+		partyLead = partyLead,
 	}
 	queued[player] = entry
 	task.spawn(writeTicket, player, entry)
@@ -411,6 +415,8 @@ local function coordinate()
 								joinedAt = ticket.joinedAt,
 								rating = ticket.rating,
 								level = ticket.level,
+								party = ticket.party, -- stage 7p: the arena knows who came together
+								partyLead = ticket.partyLead,
 							}
 						else
 							seats[i] = { bot = true, name = names[nextName] or ("player" .. i) }
@@ -464,7 +470,14 @@ local function pollAssignments()
 					-- a failed teleport puts the player back in the search with the time already waited
 					local function back(p: Player)
 						if p.Parent == Players and entry.mode ~= "custom" then
-							Matchmaker.enqueue(p, entry.mode, entry.joinedAt, entry.party, entry.partySize)
+							Matchmaker.enqueue(
+								p,
+								entry.mode,
+								entry.joinedAt,
+								entry.party,
+								entry.partySize,
+								entry.partyLead
+							)
 						elseif p.Parent == Players then
 							queued[p] = nil
 							changed()

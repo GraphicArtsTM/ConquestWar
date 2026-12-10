@@ -79,6 +79,7 @@ type Match = {
 	goneTick: { [number]: number }, -- seat -> tick its person last left it (cleared on return)
 	botLevel: any, -- Types.BotLevel of the bots of this match
 	lineupRating: { [number]: { rating: number?, level: number? } }, -- seat -> from the search ticket
+	partyOf: { [number]: { id: string, lead: boolean } }, -- seat -> its lobby party (stage 7p)
 }
 
 local KEYFRAME_EVERY = 20 -- packets (2 s): late joiners pick up the stream at the next one
@@ -662,6 +663,7 @@ local function startMatch(
 	local playerBySeat = {}
 	local absent: { number } = {}
 	local lineupRating = {}
+	local partyOf = {}
 	if record then
 		-- An online lineup: seats as the coordinator laid them out (a 2 v 2 party stays
 		-- together). Someone who has not arrived plays as a takeover bot until they come.
@@ -683,6 +685,9 @@ local function startMatch(
 					side = sideOrder[i],
 				}
 				seatByUser[entry.userId] = i
+				if type(entry.party) == "string" and #entry.party <= 64 then
+					partyOf[i] = { id = entry.party, lead = entry.partyLead == true }
+				end
 				lineupRating[i] = {
 					rating = if type(entry.rating) == "number" then entry.rating else nil,
 					level = if type(entry.level) == "number" then entry.level else nil,
@@ -750,6 +755,7 @@ local function startMatch(
 		goneTick = {},
 		botLevel = RulesConfig.defaultBotLevel,
 		lineupRating = lineupRating,
+		partyOf = partyOf,
 	}
 	for seatId in playerBySeat do
 		match.arrived[seatId] = true
@@ -939,6 +945,37 @@ local function skillFor(match: Match, result, seatId: number): any
 	return { kind = "ffa", place = me.place, opponents = opponents }
 end
 
+-- Stage 7p: the party mate of `seatId` played this match on their own seat (at some point).
+local function partyMatePlayed(match: Match, seatId: number): boolean
+	local mine = match.partyOf[seatId]
+	if not mine then
+		return false
+	end
+	for other, party in match.partyOf do
+		if other ~= seatId and party.id == mine.id and match.arrived[other] then
+			return true
+		end
+	end
+	return false
+end
+
+-- Stage 7p: the other people of the match (for the recent list): allies on the same team or the
+-- party mate, the others rivals. Only people who actually played (arrived) are listed.
+local function metIn(match: Match, seatId: number): { { userId: number, name: string, ally: boolean } }
+	local met = {}
+	local teams = match.mode.teams
+	local mine = match.partyOf[seatId]
+	for userId, other in match.seatByUser do
+		if other ~= seatId and match.arrived[other] then
+			local seat = match.sim.seats[other]
+			local ally = (teams ~= nil and teams[other] == teams[seatId])
+				or (mine ~= nil and match.partyOf[other] ~= nil and match.partyOf[other].id == mine.id)
+			table.insert(met, { userId = userId, name = if seat then tostring(seat.name) else "?", ally = ally })
+		end
+	end
+	return met
+end
+
 local function finishMatch(match: Match)
 	match.finished = true
 	local result = match.sim.result
@@ -1016,6 +1053,8 @@ local function finishMatch(match: Match)
 				skill = if not match.mode.ranked and qualified then skillFor(match, result, seatId) else nil,
 				left = if rated and rated.leaver then true else nil,
 				premium = if player.MembershipType == Enum.MembershipType.Premium then true else nil,
+				withFriend = if partyMatePlayed(match, seatId) then true else nil,
+				met = metIn(match, seatId),
 			}
 			local userId = player.UserId
 			paid[userId] = true
@@ -1220,11 +1259,52 @@ end
 
 -- Online arena ------------------------------------------------------------------------------------
 
--- Back to the lobby place (with a mode in `data.queue` the lobby searches again at once).
+-- Stage 7p: the lobby server the party mate went back to (written by that lobby on arrival).
+-- Waits a little when the mate has already left this arena and is still on the way.
+local PARTY_HOME_TTL = 15 * 60
+local function partyHome(match: Match?, player: Player): ({ id: string, lead: boolean }?, string?)
+	if not match then
+		return nil, nil
+	end
+	local seatId = match.seatByUser[player.UserId]
+	local party = seatId and match.partyOf[seatId]
+	if not party then
+		return nil, nil
+	end
+	local mateGone = false
+	for userId, other in match.seatByUser do
+		local mate = match.partyOf[other]
+		if other ~= seatId and mate and mate.id == party.id then
+			local p = Players:GetPlayerByUserId(userId)
+			mateGone = p == nil or leaving[p] == true
+		end
+	end
+	for attempt = 1, (if mateGone then 6 else 1) do
+		local home = OnlineStore.get("party_home", party.id)
+		if type(home) == "table" and type(home.jobId) == "string" and home.userId ~= player.UserId then
+			return party, home.jobId
+		end
+		if attempt < 6 and mateGone then
+			task.wait(1)
+		end
+	end
+	return party, nil
+end
+
+-- Back to the lobby place (with a mode in `data.queue` the lobby searches again at once). A party
+-- (stage 7p) goes back to the lobby server of the mate who went first, and re-forms there.
 local function toLobby(player: Player, data: { [string]: any }?)
 	leaving[player] = true
 	sendLobbyState(player)
+	local sendData = table.clone(data or {})
+	local instance: string? = nil
 	local function failed(p: Player)
+		if instance then
+			instance = nil -- that lobby server is full or gone: any lobby server then
+			if OnlineStore.teleport(PlaceConfig.lobbyPlaceId, { p }, nil, sendData, failed) then
+				return
+			end
+		end
 		leaving[p] = nil
 		if active then
 			sendLobbyState(p) -- the menu stays usable; "Find match" tries again
@@ -1236,7 +1316,12 @@ local function toLobby(player: Player, data: { [string]: any }?)
 		end
 	end
 	task.spawn(function()
-		if not OnlineStore.teleport(PlaceConfig.lobbyPlaceId, { player }, nil, data or {}, failed) then
+		local party, home = partyHome(active, player)
+		if party then
+			sendData.party = { id = party.id, lead = party.lead }
+		end
+		instance = home
+		if not OnlineStore.teleport(PlaceConfig.lobbyPlaceId, { player }, nil, sendData, failed, home) then
 			failed(player)
 		end
 	end)
@@ -1531,7 +1616,11 @@ local function onClientReady(player: Player, payload)
 	if payload.protocol ~= Protocol.version then
 		warn("[FourBanners] protocol mismatch from " .. player.Name)
 	end
-	sendLobbyState(player)
+	if ROLE == "lobby" then
+		broadcastLobbyState() -- the others' party window lists the newcomer (stage 7o)
+	else
+		sendLobbyState(player)
+	end
 	local match = active
 	if match then
 		if not match.finished then
@@ -1549,6 +1638,31 @@ local function onClientReady(player: Player, payload)
 		end
 	end
 	Net.send(S2C.Profile, player, ProfileService.view(player))
+end
+
+-- The lobby party searches together (stages 7o, 7p): both tickets share the start time and the
+-- party id; both or neither are queued. Returns (ok, error code).
+local function queueParty(group: Party.Group, modeId: ModeConfig.ModeId): (boolean, string?)
+	for _, member in group.members do
+		-- the leader too: a shared joinedAt passes Matchmaker's own on-the-way check
+		if Matchmaker.isTeleporting(member) or controlledSeat(member) then
+			return false, "partyBusy"
+		end
+	end
+	local joinedAt = DateTime.now().UnixTimestamp
+	local ok = true
+	for _, member in group.members do
+		leaveCustom(member)
+		inResults[member] = nil
+		ok = Matchmaker.enqueue(member, modeId, joinedAt, group.id, #group.members, member == group.leader) and ok
+	end
+	if not ok then
+		for _, member in group.members do
+			Matchmaker.cancel(member) -- never half a party in the queue
+		end
+		return false, "phase"
+	end
+	return true, nil
 end
 
 local function onRequestQueue(player: Player, payload)
@@ -1586,26 +1700,8 @@ local function onRequestQueue(player: Player, payload)
 				reply(player, requestId, false, "partyRanked")
 				return
 			end
-			for _, member in group.members do
-				-- the leader too: a shared joinedAt passes Matchmaker's own on-the-way check
-				if Matchmaker.isTeleporting(member) or (member ~= player and controlledSeat(member)) then
-					reply(player, requestId, false, "partyBusy")
-					return
-				end
-			end
-			local joinedAt = DateTime.now().UnixTimestamp
-			local ok = true
-			for _, member in group.members do
-				leaveCustom(member)
-				inResults[member] = nil
-				ok = Matchmaker.enqueue(member, modeId, joinedAt, group.id, #group.members) and ok
-			end
-			if not ok then
-				for _, member in group.members do
-					Matchmaker.cancel(member) -- both or neither: never half a party in the queue
-				end
-			end
-			reply(player, requestId, ok, if ok then nil else "phase")
+			local ok, err = queueParty(group, modeId)
+			reply(player, requestId, ok, err)
 			broadcastLobbyState()
 			return
 		end
@@ -2173,9 +2269,7 @@ function MatchService.start()
 				Matchmaker.cancel(member) -- no-op while that one is already on the way to a match
 			end
 		end
-		if #members > 0 then
-			broadcastLobbyState()
-		end
+		broadcastLobbyState() -- the party window drops the one who left
 	end)
 	Net.on(C2S.CancelQueue, onCancelQueue)
 	Net.on(C2S.RequestRejoin, onRequestRejoin)
@@ -2440,6 +2534,44 @@ function MatchService.start()
 			-- "Play again" from an arena: search the same mode at once
 			local data = OnlineStore.joinData(player)
 			local modeId = data and data.queue
+			-- a party back from its match (stage 7p) re-forms here when the mate arrives too
+			local back = data and data.party
+			local restored: Party.Group? = nil
+			if type(back) == "table" and type(back.id) == "string" and #back.id <= 64 then
+				restored = Party.restore(player, back.id, back.lead == true)
+				if restored then
+					broadcastLobbyState()
+				else
+					local id = back.id
+					task.spawn(function() -- the mate comes to this lobby server
+						OnlineStore.set(
+							"party_home",
+							id,
+							{ jobId = game.JobId, userId = player.UserId },
+							PARTY_HOME_TTL
+						)
+					end)
+				end
+			end
+			if restored then
+				-- one search for both: the mode this one asked for, else the quick mode the
+				-- other already searches here (who came first with "Play again")
+				local partyMode: string? = modeId
+				for _, member in restored.members do
+					if not ModeConfig.isMode(partyMode) and Matchmaker.isQueued(member) then
+						partyMode = Matchmaker.modeOf(member)
+					end
+				end
+				if
+					ModeConfig.isMode(partyMode)
+					and ModeConfig.get(partyMode :: any).queueable
+					and not ModeConfig.get(partyMode :: any).ranked
+				then
+					queueParty(restored, partyMode :: any)
+					broadcastLobbyState()
+				end
+				modeId = nil -- never alone: the party searches together (or not at all)
+			end
 			if ModeConfig.isMode(modeId) and ModeConfig.get(modeId).queueable then
 				task.spawn(function()
 					-- ranked: the leave pause lives in the profile, so wait for it first

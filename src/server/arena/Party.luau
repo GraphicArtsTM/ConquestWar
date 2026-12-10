@@ -17,6 +17,7 @@ export type Group = { id: string, leader: Player, members: { Player } }
 
 local partyOf: { [Player]: Group } = {}
 local invites: { [Player]: { from: Player, at: number } } = {} -- invited player -> invite
+local gone: { [Player]: boolean } = setmetatable({}, { __mode = "k" }) :: any -- leaving now
 
 function Party.of(player: Player): Group?
 	return partyOf[player]
@@ -81,6 +82,36 @@ function Party.answer(player: Player, accept: boolean): (Group?, string?)
 	return g, nil
 end
 
+-- Stage 7p: a party back from its match. The first of the two waits here (RESTORE_SECONDS); when
+-- the other arrives with the same party id the party re-forms, the old leader leading again.
+-- Returns the new party (a fresh id) or nil while the first one waits.
+local RESTORE_SECONDS = 10 * 60
+local waiting: { [string]: { player: Player, lead: boolean, at: number } } = {}
+
+function Party.restore(player: Player, id: string, lead: boolean): Group?
+	local first = waiting[id]
+	if
+		not first
+		or first.player == player
+		or first.player.Parent ~= Players
+		or gone[first.player]
+		or os.clock() - first.at > RESTORE_SECONDS
+	then
+		waiting[id] = { player = player, lead = lead, at = os.clock() }
+		return nil
+	end
+	waiting[id] = nil
+	if partyOf[player] or partyOf[first.player] then
+		return nil -- one of them already plays with someone else
+	end
+	local leader = if lead and not first.lead then player else first.player
+	local other = if leader == player then first.player else player
+	invites[player], invites[first.player] = nil, nil
+	local group: Group = { id = HttpService:GenerateGUID(false), leader = leader, members = { leader, other } }
+	partyOf[leader], partyOf[other] = group, group
+	return group
+end
+
 -- Ends the player's party (a party of two has no one left to lead). Returns the players who
 -- were in it (to stop their search), or an empty list.
 function Party.leave(player: Player): { Player }
@@ -96,7 +127,13 @@ end
 
 -- The player left the server: their party ends and their invites are dropped.
 function Party.removed(player: Player): { Player }
+	gone[player] = true -- still in Players while PlayerRemoving runs
 	invites[player] = nil
+	for id, entry in waiting do
+		if entry.player == player then
+			waiting[id] = nil
+		end
+	end
 	for invited, invite in invites do
 		if invite.from == player then
 			invites[invited] = nil
@@ -122,7 +159,7 @@ function Party.stateFor(player: Player): { [string]: any }
 	local sent = {}
 	local others = {}
 	for _, other in Players:GetPlayers() do
-		if other ~= player then
+		if other ~= player and not gone[other] then
 			local theirs = inviteOf(other)
 			if theirs and theirs.from == player then
 				table.insert(sent, other.UserId)

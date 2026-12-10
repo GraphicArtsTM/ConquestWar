@@ -1397,7 +1397,7 @@ end
 
 local cardBusy = false
 
-local function buildCard(parent: Instance)
+local function buildCard(parent: Instance): { [string]: any }
 	local shade = Ui.make("TextButton", {
 		Size = UDim2.new(1, 32, 1, 32),
 		Position = UDim2.fromOffset(-16, -16),
@@ -1466,7 +1466,7 @@ local function buildCard(parent: Instance)
 	close.Activated:Connect(function()
 		shade.Visible = false
 	end)
-	refs.card = {
+	return {
 		shade = shade,
 		avatar = avatar,
 		badge = badge,
@@ -1479,8 +1479,26 @@ local function buildCard(parent: Instance)
 	}
 end
 
-local function showCard(card)
-	local c = refs.card
+-- The card over other windows (stage 7p: from the party window's recent players), when the
+-- career panel, which holds the usual one, is closed.
+local soloCard: { [string]: any }? = nil
+local function cardWindow(): { [string]: any }
+	if gui.Enabled then
+		return refs.card
+	end
+	if not soloCard then
+		local screen = Ui.screen("FB_Card", 45, Players.LocalPlayer:WaitForChild("PlayerGui"))
+		local holder = Ui.make("Frame", {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			Parent = screen,
+		})
+		soloCard = buildCard(holder)
+	end
+	return soloCard :: { [string]: any }
+end
+
+local function showCard(c: { [string]: any }, card)
 	c.close.Text = Lang.t("card.close")
 	c.badge.Visible = true
 	headshot(c.avatar, card.userId)
@@ -1521,13 +1539,13 @@ function CareerView.openCard(userId: number)
 		return
 	end
 	cardBusy = true
+	local c = cardWindow()
 	ClientNet.request(ClientNet.C2S.RequestCard, { userId = userId }, function(reply)
 		cardBusy = false
 		if reply.ok and reply.card then
-			showCard(reply.card)
+			showCard(c, reply.card)
 		else
 			-- shown in the card window itself: the rating tab has no message line
-			local c = refs.card
 			c.close.Text = Lang.t("card.close")
 			c.avatar.Image = ""
 			c.name.Text = ""
@@ -1615,7 +1633,7 @@ function CareerView.start()
 	buildRating(pages.rating)
 	buildPass(pages.pass)
 	buildAwards(pages.awards)
-	buildCard(panel)
+	refs.card = buildCard(panel)
 
 	MatchStore.profileChanged:connect(function()
 		dirty = true
@@ -1710,6 +1728,9 @@ function CareerView.rewardText(results): (string, Color3)
 			text ..= "  ·  " .. Lang.t("reward.return")
 		elseif reward.boosted then
 			text ..= " ⚡"
+		end
+		if (reward.friendXp or 0) > 0 then
+			text ..= "  ·  " .. Lang.t("reward.friend", reward.friendXp)
 		end
 		if (reward.premiumEmbers or 0) > 0 then
 			text ..= "  ·  " .. Lang.t("reward.premium", reward.premiumEmbers)

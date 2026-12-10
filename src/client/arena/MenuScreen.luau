@@ -598,6 +598,7 @@ function MenuScreen.update()
 		end
 		status = line .. (if status ~= "" then "\n" .. status else "")
 	end
+	refs.party.Visible = party ~= nil -- lobby servers only
 	refs.party.Text = if party and party.members and #party.members > 1 then "🤝2" else "🤝"
 	if lastError then
 		status = lastError .. (if status ~= "" then "\n" .. status else "")

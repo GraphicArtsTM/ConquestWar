@@ -16,6 +16,9 @@ Events.doubleFactor = 2
 Events.returnDays = 14
 Events.returnBoostDays = 7
 Events.returnFactor = 1.5
+-- +10% match xp for a match played together with the lobby party mate (stage 7p); on top of
+-- any other bonus, as it rewards playing with a friend, not the calendar
+Events.friendFactor = 1.1
 Events.returnRoyalKeys = 1
 Events.premiumShare = 0.1
 Events.codesSize = 100 -- the redeemed codes kept in a profile

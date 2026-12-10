@@ -145,7 +145,13 @@ function OnlineStore.reserve(placeId: number): (string?, string?)
 end
 
 -- Teleports that started but may still fail on the way (TeleportInitFailed comes later).
-type Pending = { placeId: number, options: TeleportOptions, retries: number, onFail: ((Player) -> ())? }
+type Pending = {
+	placeId: number,
+	options: TeleportOptions,
+	retries: number,
+	onFail: ((Player) -> ())?,
+	instance: boolean, -- a chosen server (stage 7p): no retry, the caller falls back at once
+}
 local pending: { [Player]: Pending } = {}
 local hooked = false
 
@@ -161,6 +167,7 @@ local function hookFailures()
 		end
 		warnSometimes("teleport failed", tostring(result) .. " " .. tostring(message))
 		local retry = entry.retries < 2
+			and not entry.instance
 			and result ~= Enum.TeleportResult.Unauthorized
 			and result ~= Enum.TeleportResult.GameEnded
 		if retry then
@@ -185,7 +192,8 @@ local function hookFailures()
 	end)
 end
 
--- Sends players to a place (a reserved server when `code` is given) with a small data table.
+-- Sends players to a place (a reserved server when `code` is given, or the running public server
+-- `instanceId`, stage 7p) with a small data table.
 -- A start that throws is retried twice; a teleport that fails later (TeleportInitFailed) is
 -- retried twice with the same options, then `onFail(player)` is called for that player.
 -- Returns whether the teleport was started.
@@ -194,26 +202,35 @@ function OnlineStore.teleport(
 	players: { Player },
 	code: string?,
 	data: { [string]: any },
-	onFail: ((Player) -> ())?
+	onFail: ((Player) -> ())?,
+	instanceId: string?
 ): boolean
 	hookFailures()
 	local options = Instance.new("TeleportOptions")
 	if code then
 		options.ReservedServerAccessCode = code
+	elseif instanceId then
+		options.ServerInstanceId = instanceId
 	end
 	options:SetTeleportData(data)
-	for attempt = 1, 3 do
+	for attempt = 1, (if instanceId then 1 else 3) do
 		local ok, err = pcall(function()
 			return TeleportService:TeleportAsync(placeId, players, options)
 		end)
 		if ok then
 			for _, player in players do
-				pending[player] = { placeId = placeId, options = options, retries = 0, onFail = onFail }
+				pending[player] = {
+					placeId = placeId,
+					options = options,
+					retries = 0,
+					onFail = onFail,
+					instance = instanceId ~= nil,
+				}
 			end
 			return true
 		end
 		warnSometimes("teleport", err)
-		if attempt < 3 then
+		if attempt < 3 and not instanceId then
 			task.wait(1.5)
 		end
 	end

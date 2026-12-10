@@ -24,6 +24,7 @@ export type Ticket = {
 	rating: number?,
 	party: string?, -- quick modes: tickets with the same party id play together (2 v 2: one team)
 	partySize: number?, -- how many tickets the party has (a part waits for the rest a while)
+	partyLead: boolean?, -- this ticket is the party leader's (the party re-forms after the match)
 	friends: { number }?, -- ranked FFA: kept apart when possible
 }
 

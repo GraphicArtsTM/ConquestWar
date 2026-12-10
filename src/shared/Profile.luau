@@ -22,6 +22,7 @@ local Profile = {}
 Profile.schemaVersion = 3
 Profile.historySize = 20
 Profile.processedSize = 50
+Profile.recentSize = 10 -- people met in public matches, newest first (stage 7p)
 
 export type ModeStats = {
 	matches: number,
@@ -126,6 +127,7 @@ export type Data = {
 	eventKeys: { day: number, count: number }, -- event keys from matches on that UTC day (7l)
 	-- player settings kept with the profile (stages 7l, 7m): Profile.settingRules
 	settings: { classicLooks: boolean, snow: boolean, volume: number },
+	recent: { RecentRow }, -- people met in public matches, newest first (stage 7p)
 	rating: Rating,
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
 	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
@@ -140,6 +142,9 @@ export type Data = {
 }
 
 -- What the arena reports for one player of a finished match.
+-- A person met in a public match (stage 7p): an ally (same team, or the party mate) or a rival.
+export type RecentRow = { userId: number, name: string, at: number, ally: boolean, mode: string }
+
 export type MatchEntry = {
 	matchId: string,
 	mode: string,
@@ -166,6 +171,8 @@ export type MatchEntry = {
 	left: boolean?, -- left the match for good (ranked: a rating-only entry)
 	premium: boolean?, -- a Roblox Premium member (checked by the server): +10% match Embers
 	mastery: { [string]: number }?, -- mastery points earned in this match by kind (stage 7i)
+	withFriend: boolean?, -- the lobby party mate played this match too (stage 7p): +10% xp
+	met: { { userId: number, name: string, ally: boolean } }?, -- the other people (stage 7p)
 }
 
 export type Applied = {
@@ -186,6 +193,7 @@ export type Applied = {
 	achievements: { string }?, -- achievements earned by this match (their rewards are given)
 	mastery: { { kind: string, from: number, to: number } }?, -- mastery levels reached
 	eventKey: boolean?, -- an event key came with this match (stage 7l)
+	friendXp: number?, -- the xp the party mate bonus added (already in `xp`; stage 7p)
 }
 
 -- Battle pass levels reached by one change (their rewards are already in the profile).
@@ -238,6 +246,7 @@ function Profile.new(now: number): Data
 		month = { key = 0, days = 0, rewarded = false },
 		eventKeys = { day = -1, count = 0 },
 		settings = { classicLooks = false, snow = true, volume = 75 },
+		recent = {},
 		rating = {
 			season = (Elo.seasonOf(now)),
 			value = Elo.start,
@@ -922,6 +931,13 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 			applied.boosted = true
 			applied.xpBonus = bonus
 		end
+		if entry.withFriend and public and xp > 0 then
+			local more = math.floor(xp * Events.friendFactor + 0.5) - xp
+			if more > 0 then
+				xp += more
+				applied.friendXp = more
+			end
+		end
 		local embers = reward.embers
 		if entry.premium then
 			local extra = Events.premiumBonus(reward.embers)
@@ -961,6 +977,9 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 	if #earned > 0 then
 		applied.achievements = earned
 	end
+	if public and entry.met then
+		Profile.addRecent(data, entry.met, entry.mode, entry.at, userId)
+	end
 	table.insert(data.history, 1, {
 		matchId = entry.matchId,
 		mode = entry.mode,
@@ -976,6 +995,42 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		table.remove(data.history)
 	end
 	return applied
+end
+
+-- Puts the people met in a match on top of the recent list (one row a person, newest first,
+-- at most Profile.recentSize; never the player themself).
+function Profile.addRecent(
+	data: Data,
+	met: { { userId: number, name: string, ally: boolean } },
+	mode: string,
+	at: number,
+	selfId: number?
+)
+	for i = #met, 1, -1 do
+		local person = met[i]
+		if
+			type(person) == "table"
+			and type(person.userId) == "number"
+			and person.userId > 0
+			and person.userId ~= selfId
+		then
+			for j = #data.recent, 1, -1 do
+				if data.recent[j].userId == person.userId then
+					table.remove(data.recent, j)
+				end
+			end
+			table.insert(data.recent, 1, {
+				userId = person.userId,
+				name = string.sub(tostring(person.name), 1, 40),
+				at = at,
+				ally = person.ally == true,
+				mode = mode,
+			})
+		end
+	end
+	while #data.recent > Profile.recentSize do
+		table.remove(data.recent)
+	end
 end
 
 -- Claims today's login reward. Returns nil when it was already claimed today.
@@ -1508,6 +1563,7 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		titles = data.titles,
 		stats = data.stats,
 		history = data.history,
+		recent = data.recent,
 		tutorialDone = data.tutorialDone,
 		quests = {
 			daily = questRows(quests.daily),
