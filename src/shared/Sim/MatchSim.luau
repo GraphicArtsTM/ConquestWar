@@ -3523,7 +3523,10 @@ local function stepCargo(sim: Sim)
 		cargo.pickupProgress = 0
 		return
 	end
-	if cargo.pickupSeat ~= only then
+	-- the progress belongs to a team: two allies around the crystal never reset each other
+	-- (which ally's unit is met first changes as units come and go)
+	local team = sim.teamOf[only :: number]
+	if cargo.pickupSeat == nil or sim.teamOf[cargo.pickupSeat] ~= team then
 		cargo.pickupSeat = only
 		cargo.pickupProgress = 0
 	end
@@ -3532,7 +3535,7 @@ local function stepCargo(sim: Sim)
 		local best: Unit? = nil
 		local bestD = INF
 		for _, u in sim.units do
-			if u.seat == only and u.unitType ~= "Ram" then
+			if sim.teamOf[u.seat] == team and u.unitType ~= "Ram" then
 				local d = dist(u.x, u.z, cargo.x, cargo.z)
 				if d < bestD then
 					best, bestD = u, d

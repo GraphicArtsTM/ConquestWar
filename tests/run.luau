@@ -1915,6 +1915,35 @@ test("quests and career count only what the player did, not the takeover bot", f
 	eq(MatchSim.ownStats(s3).score, 5)
 end)
 
+test("crystal pickup: two allies around it share the progress", function()
+	local sim = teamSim(5)
+	-- the ally's unit is met first; when it falls, the other ally's unit carries on
+	local ally = MatchSim.spawnUnit(sim, sim.seats[2], "Guard", 3, 0)
+	MatchSim.spawnUnit(sim, sim.seats[1], "Guard", -3, 0)
+	sim.cargo = {
+		index = 1,
+		x = 0,
+		z = 0,
+		spawnTick = sim.tick,
+		expireTick = sim.tick + 100000,
+		carrier = nil,
+		pickupSeat = nil,
+		pickupProgress = 0,
+		lockedUntil = 0,
+	}
+	local steps = 0
+	while sim.cargo and not sim.cargo.carrier and steps < 40 do
+		if steps == 4 then
+			ally.hp = 0
+		end
+		MatchSim.step(sim)
+		steps += 1
+	end
+	truthy(sim.cargo and sim.cargo.carrier, "picked up")
+	truthy(steps <= RulesConfig.cargoPickupTicks + 1, "no restart when the ally fell: " .. steps .. " ticks")
+	eq(sim.teamOf[sim.unitById[sim.cargo.carrier].seat], sim.teamOf[1])
+end)
+
 test("bot names: valid Roblox usernames, all different, same seed -> same names", function()
 	local names = BotNames.generate(Rng.new(5), 500)
 	eq(#names, 500)

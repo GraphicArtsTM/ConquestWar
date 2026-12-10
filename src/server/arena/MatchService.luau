@@ -1164,6 +1164,7 @@ local function joinRunning(match: Match, player: Player): boolean
 	inResults[player] = nil
 	pivotToBase(player, seatId)
 	sendSnapshot(player)
+	sendSeatLevels(match) -- everyone sees the newcomer's level, not the bot's
 	for _, event in MatchSim.drainEvents(match.sim) do
 		table.insert(match.pendingEvents, event)
 	end
@@ -1344,11 +1345,29 @@ local function stepJip()
 		local routeUntil = OnlineStore.now()
 			+ (ModeConfig.joinRouteTicks - match.sim.tick) * RulesConfig.tickSeconds / timeScale()
 		local code = match.online.code
+		local t = OnlineStore.now()
 		task.spawn(OnlineStore.updateSorted, key, match.id, 15, function(old, sortKey)
+			-- the lobby holds a seat for each player it routed here (old.pending); a hold ends
+			-- when the player took a seat or after PlaceConfig.jipHoldSeconds, so a player who
+			-- never came gives the seat back
+			local pending = {}
+			if type(old) == "table" and type(old.pending) == "table" then
+				for userId, at in old.pending do
+					local id = tonumber(userId)
+					if
+						type(at) == "number"
+						and t - at < PlaceConfig.jipHoldSeconds
+						and not (id and match.seatByUser[id])
+					then
+						pending[userId] = at
+					end
+				end
+			end
 			local value = {
 				matchId = match.id,
 				code = code,
-				free = if type(old) == "table" then math.min(old.free or free, free) else free,
+				free = free,
+				pending = pending,
 				routeUntil = routeUntil,
 			}
 			return value, sortKey or OnlineStore.now()

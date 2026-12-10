@@ -323,13 +323,26 @@ end
 -- A lone quick-match searcher takes a bot's seat in a young running match when there is one.
 local function routeLone(modeId: ModeConfig.ModeId, ticket: Matchmaking.Ticket): boolean
 	local t = OnlineStore.now()
+	-- seats still open: the free ones minus those held for players on the way
+	local function open(v: any): number
+		local held = 0
+		if type(v.pending) == "table" then
+			for _, at in v.pending do
+				if type(at) == "number" and t - at < PlaceConfig.jipHoldSeconds then
+					held += 1
+				end
+			end
+		end
+		return (v.free or 0) - held
+	end
 	for _, item in OnlineStore.range(jipName(modeId), 10) do
 		local v = item.value
-		if type(v) == "table" and (v.free or 0) > 0 and (v.routeUntil or 0) > t then
+		if type(v) == "table" and open(v) > 0 and (v.routeUntil or 0) > t then
 			local claimed = false
 			OnlineStore.updateSorted(jipName(modeId), item.key, 20, function(old, sortKey)
-				if type(old) == "table" and (old.free or 0) > 0 then
-					old.free -= 1
+				if type(old) == "table" and open(old) > 0 then
+					old.pending = if type(old.pending) == "table" then old.pending else {}
+					old.pending[tostring(ticket.userId)] = t
 					claimed = true
 					return old, sortKey
 				end

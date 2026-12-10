@@ -19,6 +19,9 @@ PlaceConfig.arenaPlaceId = 92089364055574
 PlaceConfig.arrivalSeconds = 25
 -- A lineup's reservation is dropped when nobody reached the arena by then.
 PlaceConfig.lineupTtl = 120
+-- Join in progress: a seat the lobby routes a player to is held this long for them; if they do
+-- not arrive by then (a failed teleport, a closed game), the arena offers it again.
+PlaceConfig.jipHoldSeconds = 30
 
 function PlaceConfig.role(placeId: number, isStudio: boolean): Role
 	if isStudio then
