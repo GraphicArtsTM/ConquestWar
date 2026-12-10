@@ -5,6 +5,11 @@
 
 Текстуры материалов не нужны: на карте используются встроенные материалы Roblox.
 
+**Образ игры.** GENERALS CONQUEST — это война полководцев. В центре каждой большой картинки
+стоит **генерал**: уверенный командир в доспехах и плаще, с картой и мечом. За ним идут его армия
+и знамя. Четыре генерала — четыре стороны: синий, янтарный, зелёный, фиолетовый. Настроение:
+эпично и по-военному, но ярко и дружелюбно, без мрака и крови.
+
 ## Как пользоваться
 
 1. Открой новый чат ChatGPT. Первым сообщением вставь **Общий стиль** (блок ниже).
@@ -32,7 +37,8 @@
 |---|------|---------|------------------|--------|
 | 1 | `game_icon.png` | Иконка игры | квадрат 1024×1024 | 1 |
 | 2 | `thumb_1.png`, `thumb_2.png`, `thumb_3.png` | Обложки страницы игры | широкая 1536×1024 | 1 |
-| 3 | `sheet_emblems.png` | Гербы 4 сторон | квадрат | 4 (2×2) |
+| 3 | `sheet_generals.png` | Портреты 4 генералов | квадрат | 4 (2×2) |
+| 3а | `sheet_emblems.png` | Гербы 4 сторон | квадрат | 4 (2×2) |
 | 4 | `sheet_resources.png` | Ресурсы и ключи | широкая | 8 (4×2) |
 | 5 | `sheet_units.png` | Войска | широкая | 6 (3×2) |
 | 6 | `sheet_buildings.png` | Постройки | широкая | 8 (4×2) |
@@ -49,8 +55,22 @@
 
 ```
 I am making original art for my own Roblox strategy game called "GENERALS CONQUEST":
-a medieval-fantasy RTS where four generals lead four sides (blue, amber, green,
-purple) and fight over a map with farms, forests, towers and keeps.
+a medieval-fantasy RTS about four rival GENERALS. Each general commands one side
+(blue, amber, green, purple), builds a camp, raises an army and fights to conquer
+a valley with farms, forests, towers and keeps.
+
+The theme is "war of commanders": heroic, military, confident and epic, but bright
+and friendly (not dark, not grim). Recurring motifs: commanders in plate armor with
+capes and command batons, battle maps, war banners, marching armies, gold and steel.
+
+The four generals (keep them consistent in every image):
+- Blue general: calm strategist, silver-steel armor with deep blue cape, short beard,
+  rhombus emblem;
+- Amber general: bold veteran, bronze armor with amber-orange cape, sun emblem;
+- Green general: young ranger-commander, leather and steel with green cape,
+  hooded collar, triangle emblem;
+- Purple general: cunning tactician, dark steel armor with purple cape, silver
+  crescent moon emblem.
 
 For every image in this chat use ONE consistent original style:
 - clean stylized game-UI illustration, soft painted shading, bold readable shapes;
@@ -81,10 +101,11 @@ Reply "ready" and wait for my requests.
 
 ```
 Game icon, square 1024x1024, full-bleed (no transparent background, no rounded
-corners, no border). Four crossed battle banners on poles meeting in the center:
-a blue banner with a white rhombus emblem, an amber banner with a sun emblem,
-a green banner with a triangle emblem and a purple banner with a crescent moon
-emblem. Behind them a small stone keep on a green hill and a warm sunset sky.
+corners, no border). A heroic GENERAL, chest-up, three-quarter view, in shining
+plate armor with a flowing cape, pointing a sword forward and shouting a command,
+determined face, wind in the cape. Behind him four war banners (blue rhombus,
+amber sun, green triangle, purple crescent) and a small marching army silhouette
+on a hill under a dramatic sunset sky. The general fills most of the frame.
 Strong silhouette, high contrast, readable at 64x64. No text.
 ```
 
@@ -96,28 +117,49 @@ Strong silhouette, high contrast, readable at 64x64. No text.
 ```
 Wide landscape game key art, 1536x1024, keep all important content inside the
 central horizontal band (top and bottom 8% will be cropped).
-Thumbnail 1: bird's-eye view of a lush island battlefield split into four
-territories. Each territory has a small medieval town with a central keep,
-farms, a forest and a watchtower, flying its banner: blue rhombus, amber sun,
-green triangle, purple crescent. Small armies march toward a contested golden
-beacon in the middle. Bright daylight, toy-like stylized look. No text.
+Thumbnail 1: the four generals face off. In the foreground the four generals
+(blue, amber, green, purple, as described) stand on four rocky ledges around a
+valley, each in a commanding pose. Below them a lush island battlefield split
+into four territories with small medieval towns, farms and watchtowers; armies
+march toward a contested golden beacon in the middle. Bright daylight, epic
+but friendly stylized look. No text.
 ```
 
 ```
-Thumbnail 2: close action scene. Blue shield-bearers with wide tower shields
-hold a wooden palisade while amber riders on sturdy horses charge, archers on a
-stone tower shoot from behind. Dust, flags, sparks, dynamic diagonal composition,
-same stylized look, no blood. No text.
+Thumbnail 2: a general leads the charge. The amber general on a strong warhorse
+raises a sword at the front of amber riders charging toward a wooden palisade
+held by blue shield-bearers with wide tower shields; the blue general commands
+from a stone tower with archers. Dust, flags, sparks, dynamic diagonal
+composition, same stylized look, no blood. No text.
 ```
 
 ```
-Thumbnail 3: cozy economy scene at golden hour. Workers chop wood and carry gold
-ore from a mine to a storehouse, a barracks and a forge with glowing chimney
-in a green town, cargo carts on a dirt road, a hero in shining armor raising
-a sword on a hill with a green triangle banner. Warm, inviting mood. No text.
+Thumbnail 3: the general builds his camp. The green general stands on a hill
+pointing at a battle map held by an aide, while below workers chop wood and
+carry gold ore to a storehouse, a barracks and a forge with a glowing chimney,
+cargo carts roll on a dirt road and new soldiers line up. Golden hour,
+warm and inviting mood. No text.
 ```
 
-## 3. Гербы сторон: `sheet_emblems.png`
+## 3. Генералы: `sheet_generals.png`
+
+Лицо игры. Портреты пойдут на страницу игры, в выбор стороны, в итоги матча и как основа
+для следующих картинок. Если ChatGPT нарисует генералов не так, как в «Общем стиле»,
+сначала поправь этот лист: остальные картинки опираются на него.
+
+```
+Icon sheet, 2 by 2 grid, 4 general portraits (head and shoulders, three-quarter
+view, facing slightly right) on transparent background, exactly as described in
+the style message:
+1) Blue general, silver-steel armor, deep blue cape, rhombus emblem on the chest;
+2) Amber general, bronze armor, amber-orange cape, sun emblem on the chest;
+3) Green general, leather and steel, green cape with hood collar, triangle emblem;
+4) Purple general, dark steel armor, purple cape, crescent moon emblem.
+Same framing and size for all four, confident expressions, no helmets so faces
+are readable.
+```
+
+## 3а. Гербы сторон: `sheet_emblems.png`
 
 Нужны для таблицы игроков, карты и итогов матча.
 
@@ -164,7 +206,8 @@ Row 1:
 Row 2:
 4) Ram: a wooden siege ram on wheels with an iron head and a small roof;
 5) Worker: cheerful peasant with a cap holding a pickaxe over the shoulder;
-6) Hero: noble champion in polished plate armor with a cape and a raised sword.
+6) General (the player's hero): commander in polished plate armor with a cape,
+   a raised sword and a command baton on the belt.
 ```
 
 ## 6. Постройки: `sheet_buildings.png`
@@ -223,9 +266,9 @@ Row 2:
 10) hero vitality: a red heart inside a golden laurel wreath.
 ```
 
-## 9. Звания героя: `sheet_ranks.png`
+## 9. Звания генерала: `sheet_ranks.png`
 
-Ранги идут по возрастанию: каждый следующий богаче предыдущего.
+Это звания героя в игре, от Рекрута до Полководца. Ранги идут по возрастанию: каждый следующий богаче предыдущего.
 
 ```
 Icon sheet, 5 by 1 row, 5 military rank badges growing in richness from left to
@@ -234,28 +277,31 @@ right, transparent background:
 2) soldier: bronze badge with two chevrons;
 3) veteran: silver badge with three chevrons and a small star;
 4) master: gold badge with crossed swords and two stars;
-5) warlord: large gold-and-ruby badge with a crown, wings and laurel.
+5) warlord (supreme general): large gold-and-ruby badge with a crown, crossed
+   command batons, wings and laurel.
 ```
 
 ## 10. Фон меню: `bg_menu.png`
 
 ```
-Wide background illustration 1536x1024 for a game main menu. Calm wide valley
-at dawn: rolling green hills, a river, a distant stone castle, four tall banners
-(blue rhombus, amber sun, green triangle, purple crescent) on a hill in the
-foreground left. The CENTER and RIGHT side must be calm and low-detail (soft sky
-and hills) because menu buttons go there. Slightly desaturated so white UI text
-stays readable. No characters close up, no text.
+Wide background illustration 1536x1024 for a game main menu. On the LEFT third
+a general seen from behind and slightly to the side, cape flowing, standing on
+a cliff with four war banners (blue rhombus, amber sun, green triangle, purple
+crescent), looking over a wide valley at dawn with rolling hills, a river,
+distant castles and tiny camp fires of four armies. The CENTER and RIGHT side
+must be calm and low-detail (soft sky and hills) because menu buttons go there.
+Slightly desaturated so white UI text stays readable. No text.
 ```
 
 ## 11. Экран загрузки: `bg_loading.png`
 
 ```
-Wide background illustration 1536x1024 for a loading screen. A war table seen
-from above: a painted map of an island with four colored territories, wooden
-army tokens, a brass compass, a candle and a rolled scroll without writing.
-Warm candlelight, dark vignette at the edges, the lower quarter darker and
-plain (a progress bar goes there). No text, no letters on the map.
+Wide background illustration 1536x1024 for a loading screen. A generals' war
+table seen from above: a painted map of an island with four colored territories,
+wooden army tokens in blue, amber, green and purple, a general's armored gloved
+hand moving a token, a command baton, a brass compass, a candle and a rolled
+scroll without writing. Warm candlelight, dark vignette at the edges, the lower
+quarter darker and plain (a progress bar goes there). No text, no letters on the map.
 ```
 
 ## 12. Зимнее событие, по желанию: `sheet_winter.png`
