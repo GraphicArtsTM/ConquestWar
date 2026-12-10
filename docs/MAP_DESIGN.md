@@ -1,4 +1,4 @@
-# Карты CONQUEST WAR: левел-дизайн и окружение
+# Карты GENERALS CONQUEST: левел-дизайн и окружение
 
 ![Вид сверху, seed 2024](map_preview.png)
 

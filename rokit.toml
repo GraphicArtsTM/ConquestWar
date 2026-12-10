@@ -1,4 +1,4 @@
-# Toolchain for Four Banners. Install with `rokit install`.
+# Toolchain for GENERALS CONQUEST. Install with `rokit install`.
 [tools]
 rojo = "rojo-rbx/rojo@7.4.4"
 selene = "Kampfkarren/selene@0.31.0"

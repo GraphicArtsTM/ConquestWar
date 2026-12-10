@@ -1,5 +1,5 @@
 --!strict
--- Balance and timing for a CONQUEST WAR match. Every gameplay number lives here; the
+-- Balance and timing for a GENERALS CONQUEST match. Every gameplay number lives here; the
 -- simulation, the bots and the UI only read it. Times are in simulation ticks
 -- (1 tick = 0.1 s) so that the server step and the rules always agree.
 

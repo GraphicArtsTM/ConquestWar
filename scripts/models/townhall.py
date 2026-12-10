@@ -1,4 +1,4 @@
-"""Procedural Town Hall for CONQUEST WAR (Blender 5 as a Python module).
+"""Procedural Town Hall for GENERALS CONQUEST (Blender 5 as a Python module).
 
 Builds the model from simple solids with lots of small parts (stone by stone, tile by tile),
 colors every face from one small palette texture (cheap on phones), keeps the side color
