@@ -398,12 +398,11 @@ local function request(name: string, payload: { [string]: any })
 		if reply.ok and reply.kind == "daily" and reply.result then
 			message = Lang.t("daily.claimed", reply.result.day)
 				.. (if reply.result.month then "  ·  " .. Lang.t("month.done") else "")
-				.. (
-					if reply.result.monthItem
-						then Lang.t("month.itemGot", Lang.t("item." .. tostring(reply.result.monthItem)))
-						elseif reply.result.month then Lang.t("month.itemOwned", Events.monthOwnedEmbers)
-						else ""
-				)
+				.. (if reply.result.monthItem
+					then Lang.t("month.itemGot", Lang.t("item." .. tostring(reply.result.monthItem)))
+					elseif reply.result.month then Lang.t("month.itemOwned", Events.monthOwnedEmbers)
+					else "")
+				.. (if reply.result.eventKey then "  ·  " .. Lang.t("event.key") else "")
 		end
 		dirty = true
 	end)
@@ -843,6 +842,11 @@ local function fillCollection(profile)
 			row.fill.Size = UDim2.fromScale(math.clamp(c.have / math.max(1, c.total), 0, 1), 1)
 			row.fill.BackgroundColor3 = if c.done then DONE_COLOR else Ui.colors.accent
 			row.count.Text = tostring(c.have) .. " / " .. tostring(c.total)
+			-- how many players completed the set (stage 7l)
+			local collectors = (profile.collectors or {})[c.id]
+			if type(collectors) == "number" and collectors > 0 then
+				row.text.Text ..= "   " .. Lang.t("col.collectors", collectors)
+			end
 		end
 	end
 	refs.cTitle.Text = Lang.t("col.title", done, #rows)
@@ -1501,6 +1505,9 @@ function CareerView.rewardText(results): (string, Color3)
 		end
 		for _, up in reward.mastery or {} do
 			text ..= "  ·  ◆" .. up.to .. " " .. masteryKindName(up.kind)
+		end
+		if reward.eventKey then
+			text ..= "  ·  " .. Lang.t("event.key")
 		end
 		return text, Ui.colors.accent
 	end

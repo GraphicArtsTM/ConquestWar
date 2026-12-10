@@ -5,7 +5,7 @@
 
 local Collection = {}
 
-export type Set = { id: string, items: { string }, embers: number }
+export type Set = { id: string, items: { string }, embers: number, event: string? }
 
 Collection.bundlePercent = 30 -- the bundle of the week: its missing parts this much cheaper
 
@@ -15,6 +15,18 @@ Collection.sets = {
 	{ id = "realm", items = { "emblem_tree", "emblem_anchor", "emblem_fleur", "emblem_crown" }, embers = 150 },
 	{ id = "metals", items = { "frame_bronze", "frame_iron", "frame_silver", "frame_gold" }, embers = 150 },
 	{ id = "gems", items = { "frame_jade", "frame_ruby" }, embers = 100 },
+	{
+		id = "winter",
+		items = {
+			"emblem_winter_fox",
+			"emblem_winter_owl",
+			"emblem_winter_snowman",
+			"frame_winter_ice",
+			"frame_winter_frost",
+		},
+		embers = 100,
+		event = "winter", -- from the event box only: never the bundle of the week
+	},
 	{ id = "legends", items = { "emblem_dragon", "emblem_trident", "frame_aurora", "frame_ember" }, embers = 0 },
 } :: { Set }
 
@@ -36,11 +48,12 @@ function Collection.get(id: string?): Set?
 	return nil
 end
 
--- The set sold whole in week `week` (Quests.week): the sets with an Embers reward, in turn.
+-- The set sold whole in week `week` (Quests.week): the sets with an Embers reward (not event
+-- sets), in turn.
 function Collection.bundleOf(week: number): Set
 	local pool = {}
 	for _, set in Collection.sets do
-		if set.embers > 0 then
+		if set.embers > 0 and not set.event then
 			table.insert(pool, set)
 		end
 	end

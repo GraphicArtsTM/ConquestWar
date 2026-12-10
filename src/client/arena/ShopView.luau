@@ -110,6 +110,7 @@ local function errorText(reason: string?): string
 		codeLock = true,
 		exclusive = true,
 		offerOver = true,
+		eventOver = true,
 	}
 	if own[err] then
 		return Lang.t("shop.err." .. err)
@@ -269,6 +270,7 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 		-- only from an offer (the starter pack) or a reward (month calendar, collection set)
 		local how = if item.month
 			then "shop.exclusiveMonth"
+			elseif item.event then "shop.exclusiveEvent"
 			elseif string.sub(id, 1, 10) == "frame_set_" then "shop.exclusiveSet"
 			else "shop.exclusive"
 		smallButton(frame, y, Lang.t(how), nil, false)
@@ -525,7 +527,8 @@ end
 
 -- Boxes and the Forge --------------------------------------------------------------------------------
 
-local BOX_ICON = { field = "🗝", royal = "👑" }
+local BOX_ICON = { field = "🗝", royal = "👑", event = "❄" }
+local BOX_PREFIX = { field = "📦 ", royal = "👑📦 ", event = "❄📦 " }
 
 local function oddsText(kind: string): string
 	local parts = {}
@@ -687,7 +690,7 @@ local function boxCard(parent: Instance, profile, kind: string, position: UDim2)
 	}, { Ui.corner(10), Ui.padding(8) })
 	text(frame, {
 		Size = UDim2.new(1, 0, 0, 24),
-		Text = (if kind == "royal" then "👑📦 " else "📦 ") .. Lang.t("box.name." .. kind),
+		Text = BOX_PREFIX[kind] .. Lang.t("box.name." .. kind),
 		TextSize = 17,
 		FontFace = Ui.fontBold,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -715,8 +718,16 @@ local function boxCard(parent: Instance, profile, kind: string, position: UDim2)
 	text(frame, {
 		Position = UDim2.fromOffset(0, 102),
 		Size = UDim2.new(1, 0, 0, 18),
-		Text = Lang.t("box.pity", Boxes.untilPity(kind, pity)),
+		Text = if box.event
+			then Lang.t(
+				"box.eventLeft",
+				duration(((profile.event or {}).left or 0) - since()),
+				(profile.event or {}).matchKeys or 0,
+				(profile.event or {}).perDay or 0
+			)
+			else Lang.t("box.pity", Boxes.untilPity(kind, pity)),
 		TextSize = 13,
+		TextWrapped = true,
 		TextColor3 = Looks.rarityColors.legendary,
 		TextXAlignment = Enum.TextXAlignment.Left,
 	})
@@ -800,6 +811,22 @@ local function fillBoxes(profile)
 		boxCard(row, profile, "field", UDim2.fromOffset(0, 0))
 		boxCard(row, profile, "royal", UDim2.new(0.5, 6, 0, 0))
 		y = 194
+		if profile.event then
+			-- the event box (stage 7l): only while the event runs
+			row.Size = UDim2.new(1, -8, 0, 186 + 194)
+			boxCard(row, profile, "event", UDim2.fromOffset(0, 194))
+			text(row, {
+				Position = UDim2.new(0.5, 6, 0, 194),
+				Size = UDim2.new(0.5, -6, 0, 186),
+				Text = Lang.t("event.note." .. tostring(profile.event.id)),
+				TextSize = 13,
+				TextWrapped = true,
+				TextColor3 = Ui.colors.textDim,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Top,
+			})
+			y += 194
+		end
 		text(scroll, {
 			Position = UDim2.fromOffset(0, y),
 			Size = UDim2.new(1, -8, 0, 16),
@@ -970,6 +997,41 @@ local function titleRow(parent: Instance, order: number, label: string, on: bool
 	end)
 end
 
+-- The "classic looks for all" setting (stage 7l), at the top of the Titles tab.
+local function settingRow(parent: Instance, profile)
+	local on = (profile.settings or {}).classicLooks == true
+	local row = Ui.make("Frame", {
+		Size = UDim2.new(1, -10, 0, 44),
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.4,
+		LayoutOrder = -1,
+		Parent = parent,
+	}, { Ui.corner(8) })
+	text(row, {
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(1, -130, 1, 0),
+		Text = Lang.t("setting.classicLooks"),
+		TextSize = 13,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	local button = Ui.button({
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -4, 0.5, 0),
+		Size = UDim2.fromOffset(110, 30),
+		Text = if on then "✓ " .. Lang.t("setting.on") else Lang.t("setting.off"),
+		TextSize = 13,
+		BackgroundColor3 = if busy then Ui.colors.disabled elseif on then Ui.colors.good else Ui.colors.panelLight,
+		AutoButtonColor = not busy,
+		Parent = row,
+	})
+	button.Activated:Connect(function()
+		if not busy then
+			request(ClientNet.C2S.SetSetting, { key = "classicLooks", value = not on })
+		end
+	end)
+end
+
 -- Filling ------------------------------------------------------------------------------------------
 
 local function fill(profile)
@@ -1009,7 +1071,8 @@ local function fill(profile)
 		local monthItem = (profile.month or {}).item
 		for i, item in Catalog.items do
 			-- items of the month: owned ones and the current month's only (others in the Forge)
-			local shown = item.month == nil or item.id == monthItem or owns(profile, item.id)
+			local shown = (item.month == nil or item.id == monthItem or owns(profile, item.id))
+				and (item.event == nil or owns(profile, item.id) or (profile.event or {}).id == item.event)
 			if item.slot == tab and shown then
 				local cardFrame = card(scroll, profile, item.id, 182, offerOf(profile, item.id))
 				if cardFrame then
@@ -1030,6 +1093,7 @@ local function fill(profile)
 		codeCard(refs.embers, #Catalog.packs + 1)
 	else
 		clear(refs.titles)
+		settingRow(refs.titles, profile)
 		local current = wearing(profile, "title")
 		titleRow(refs.titles, 0, Lang.t("shop.noTitle"), current == nil, function()
 			equip("title", nil)
@@ -1055,7 +1119,16 @@ end
 local function tickTimer(profile)
 	if tab == "showcase" and profile and profile.loaded and refs.timer then
 		local left = (shopOf(profile).untilNext or 0) - since()
+		local event = profile.event
 		refs.timer.Text = Lang.t("shop.next", duration(left))
+			.. (
+				if event
+					then "   ·   " .. Lang.t(
+						"event.banner." .. tostring(event.id),
+						duration((event.left or 0) - since())
+					)
+					else ""
+			)
 	end
 end
 

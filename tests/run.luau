@@ -3503,9 +3503,10 @@ test("collection, legend and the month calendar: given once, with titles", funct
 		for _, id in set.items do
 			local item = Catalog.get(id) :: any
 			truthy(item, "catalog item " .. id)
-			truthy(not item.exclusive, "not exclusive: " .. id)
+			-- only event sets hold exclusive items (their event's box)
+			truthy(not item.exclusive or (set.event and item.event == set.event), "not exclusive: " .. id)
 		end
-		if set.id ~= "legends" then
+		if set.id ~= "legends" and not set.event then
 			for _, id in set.items do
 				truthy(Catalog.forEmbers(Catalog.get(id) :: any) or Catalog.isFree(id), "playable set " .. id)
 			end
@@ -3625,7 +3626,7 @@ test("7k: set frames, items of the month, the bundle of the week", function()
 		seen[set.id] = true
 	end
 	for _, set in Collection.sets do
-		eq(seen[set.id] == true, set.embers > 0, "every Embers set comes: " .. set.id)
+		eq(seen[set.id] == true, set.embers > 0 and not set.event, "every Embers set comes: " .. set.id)
 	end
 	local week = Quests.week(t)
 	local set = Collection.bundleOf(week)
@@ -3659,6 +3660,98 @@ test("7k: set frames, items of the month, the bundle of the week", function()
 	eq(select(2, Profile.buyBundle(buyer, set.id, "b3", t)), "owned")
 	eq(Profile.view(buyer, 1, t).bundle.missing, 0)
 	eq(Collection.bundleOf(Quests.week(t + 7 * DAY)) ~= set, true, "next week: another set")
+end)
+
+test("7l: the winter event: keys, the event box, leftovers to shards; settings", function()
+	local DAY = 86400
+	local before = 1797638400 - DAY -- 2026-12-18
+	local during = 1797638400 + 2 * DAY + 3600 -- 2026-12-21
+	local after = 1799539200 + DAY -- 2027-01-11
+	eq(Events.eventAt(before), nil)
+	eq((Events.eventAt(during) :: any).id, "winter")
+	eq(Events.eventAt(after), nil)
+	-- event items: exclusive, never sold, never in other boxes, the event set gives no bundle
+	for _, item in Catalog.items do
+		if item.event then
+			truthy(item.exclusive and not Catalog.forEmbers(item), "event item " .. item.id)
+			truthy(not table.find(Boxes.itemsOf(item.rarity), item.id), "not in normal boxes")
+			eq(Boxes.forgePrice(item.id, after), nil, "not forged")
+		end
+	end
+	for w = 0, 20 do
+		truthy(not Collection.bundleOf(w).event, "no event bundle")
+	end
+	-- keys: the login reward and 2 public matches a day
+	local data = Profile.new(during - 30 * DAY)
+	local claim = Profile.claimLogin(data, during) :: any
+	eq(claim.eventKey, true)
+	eq(data.keys.event, 1)
+	local function match(id: string, at: number, mode: string?)
+		return Profile.applyMatch(data, {
+			matchId = id,
+			mode = mode or "quick_ffa",
+			place = 2,
+			seats = 4,
+			qualified = true,
+			at = at,
+			captures = 0,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+		}) :: any
+	end
+	eq(match("e1", during).eventKey, true)
+	eq(match("e2", during + 60).eventKey, true)
+	eq(match("e3", during + 120).eventKey, nil, "2 a day")
+	eq(match("e4", during + DAY).eventKey, true, "the next day again")
+	eq(match("e5", before).eventKey, nil, "not before the event")
+	eq(data.keys.event, 4)
+	eq(Profile.view(data, 1, during + DAY).event.matchKeys, 1)
+	eq(Profile.view(data, 1, after).event, nil)
+	-- the event box: only event items, only during the event, repeats to shards
+	local n = 0
+	local rng = Rng.new(7)
+	local roll = function(k: number): number
+		return rng:int(1, k)
+	end
+	eq(select(2, Profile.openBox(data, "event", "x0", roll, after)), "eventOver")
+	eq(data.keys.event, 4, "no key taken")
+	data.keys.event = 40
+	for i = 1, 40 do
+		local opened = Profile.openBox(data, "event", "x" .. i, roll, during) :: any
+		truthy(opened, "opened " .. i)
+		for _, pick in opened.picks do
+			eq((Catalog.get(pick.id) :: any).event, "winter")
+		end
+		eq(opened.untilPity, 0, "no pity")
+		if opened.sets then
+			n += 1
+			eq(opened.sets[1], "winter")
+		end
+	end
+	eq(n, 1, "the winter set once")
+	truthy(table.find(data.titles, "col:winter"))
+	truthy(Profile.owns(data, "frame_set_winter"))
+	eq(data.pity.event, 0)
+	-- leftovers turn into shards when no event runs (on the next visit)
+	data.keys.event = 3
+	local shards = data.shards
+	Profile.touch(data, during + 3 * DAY)
+	eq(data.keys.event, 3, "kept during the event")
+	Profile.touch(data, after)
+	eq(data.keys.event, 0)
+	eq(data.shards, shards + 3 * Events.eventKeyShards)
+	-- settings
+	eq(Profile.view(data, 1, after).settings.classicLooks, false)
+	truthy(Profile.setSetting(data, "classicLooks", true))
+	eq(data.settings.classicLooks, true)
+	eq(select(2, Profile.setSetting(data, "classicLooks", "yes")), "badRequest")
+	eq(select(2, Profile.setSetting(data, "other", true)), "badRequest")
+	local old = Profile.migrate({ schemaVersion = 3, keys = { field = 2, royal = 1 } }, after)
+	eq(old.keys.event, 0)
+	eq(old.keys.field, 2)
+	eq(old.settings.classicLooks, false)
 end)
 
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()

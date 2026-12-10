@@ -11,14 +11,15 @@ local Events = require("./Events")
 
 local Boxes = {}
 
-export type Kind = "field" | "royal"
+export type Kind = "field" | "royal" | "event"
 
 export type Box = {
 	key: string, -- the key it needs (Profile keys.field / keys.royal)
 	picks: number, -- items inside
 	odds: { [string]: number }, -- rarity -> per mille (sums to 1000)
 	atLeast: string?, -- every pick is at least this rarity (the royal box: rare)
-	pity: number, -- a legendary item is guaranteed on this box at the latest
+	pity: number, -- a legendary item is guaranteed on this box at the latest (0: no guarantee)
+	event: boolean?, -- the event box: the running event's items only (stage 7l)
 }
 
 Boxes.kinds = { "field", "royal" } :: { Kind }
@@ -36,6 +37,14 @@ Boxes.boxes = {
 		odds = { rare = 700, epic = 220, legendary = 80 },
 		atLeast = "rare",
 		pity = 20,
+	},
+	event = {
+		key = "event",
+		picks = 1,
+		odds = { rare = 650, epic = 350 },
+		atLeast = "rare",
+		pity = 0,
+		event = true,
 	},
 } :: { [string]: Box }
 
@@ -75,6 +84,17 @@ end
 
 export type Pick = { id: string, rarity: string, repeated: boolean, shards: number }
 
+-- The items of event `eventId` of one rarity.
+function Boxes.eventItemsOf(eventId: string, rarity: string): { string }
+	local ids = {}
+	for _, item in Catalog.items do
+		if item.event == eventId and item.rarity == rarity then
+			table.insert(ids, item.id)
+		end
+	end
+	return ids
+end
+
 -- Opens a box over the owned list (a function: is it owned?) and the pity count before it (boxes
 -- since the last legendary). Prefers items not owned yet within the rolled rarity, so a repeat
 -- happens only when that whole rarity is owned (or was just given by this same box). Returns the
@@ -83,7 +103,8 @@ function Boxes.open(
 	kind: string,
 	owns: (string) -> boolean,
 	pityBefore: number,
-	roll: (number) -> number
+	roll: (number) -> number,
+	eventId: string?
 ): ({ Pick }, number)
 	local box = Boxes.boxes[kind]
 	local picks: { Pick } = {}
@@ -92,10 +113,10 @@ function Boxes.open(
 	local pity = pityBefore + 1
 	for i = 1, box.picks do
 		-- the guarantee falls on the last pick of the pity box, unless a legendary came already
-		local force = not legendary and i == box.picks and pity >= box.pity
+		local force = box.pity > 0 and not legendary and i == box.picks and pity >= box.pity
 		local rarity = Boxes.rollRarity(box, roll, force)
 		legendary = legendary or rarity == "legendary"
-		local all = Boxes.itemsOf(rarity)
+		local all: { string } = if box.event then Boxes.eventItemsOf(eventId or "", rarity) else Boxes.itemsOf(rarity)
 		local fresh = {}
 		for _, id in all do
 			if not owns(id) and not given[id] then
@@ -113,12 +134,16 @@ function Boxes.open(
 			shards = if repeated then Boxes.shardsFor[rarity] or 0 else 0,
 		})
 	end
-	return picks, if legendary then 0 else pity
+	return picks, if legendary or box.pity <= 0 then 0 else pity
 end
 
--- Boxes left until the guaranteed legendary (1: the next box).
+-- Boxes left until the guaranteed legendary (1: the next box; 0: the box has no guarantee).
 function Boxes.untilPity(kind: string, pity: number): number
-	return math.max(1, Boxes.boxes[kind].pity - pity)
+	local box = Boxes.boxes[kind]
+	if box.pity <= 0 then
+		return 0
+	end
+	return math.max(1, box.pity - pity)
 end
 
 -- The Forge price of an item (nil: not forgeable — free, legendary, exclusive or unknown). An

@@ -21,6 +21,7 @@ local Elo = require(Shared.Elo)
 local Events = require(Shared.Events)
 local Profile = require(Shared.Profile)
 local PromoCodes = require(script.Parent.PromoCodes)
+local CollectionStats = require(script.Parent.CollectionStats)
 
 local ProfileService = {}
 
@@ -136,6 +137,7 @@ function ProfileService.view(player: Player): { [string]: any }
 	local v = Profile.view(data, player.UserId, now())
 	v.loaded = true
 	v.boxesAllowed = ProfileService.boxesAllowed(player)
+	v.collectors = CollectionStats.totals() -- players who completed each set (stage 7l)
 	return v
 end
 
@@ -192,12 +194,13 @@ local function load(player: Player)
 	-- rating to the current season (the season reward is given here, at the first visit)
 	local userId = player.UserId
 	local before = writes[userId] or 0
+	local loadSets = {}
 	local ok, data = update(userId, function(d)
 		Profile.syncSeason(d, now())
 		Profile.passProgress(d, now()) -- a new season's pass, pass xp not counted yet
 		Profile.touch(d, now()) -- the visit: a return after a long time away
 		Profile.earnAchievements(d, now()) -- earned before achievements existed (stage 7g)
-		Profile.earnCollections(d) -- sets completed before the collection book (stage 7j)
+		loadSets = Profile.earnCollections(d) -- sets completed before the collection book (stage 7j)
 		if inviterId then
 			Profile.setInviter(d, inviterId, userId, now())
 		end
@@ -214,6 +217,9 @@ local function load(player: Player)
 		end
 	end
 	loading[userId] = nil
+	if ok then
+		CollectionStats.add(loadSets)
+	end
 	if ok and data and player.Parent == Players then
 		remember(userId, data)
 	end
@@ -356,7 +362,21 @@ local function act(player: Player, transform: (Profile.Data) -> (any, string?)):
 	if result == nil or result == false then
 		return nil, reason or "badRequest"
 	end
+	if type(result) == "table" then
+		CollectionStats.add(result.sets)
+	end
 	return result, nil
+end
+
+-- A player setting kept with the profile (stage 7l: "classicLooks").
+function ProfileService.setSetting(player: Player, settingKey: string, value: any): (any, string?)
+	return act(player, function(d)
+		local ok, why = Profile.setSetting(d, settingKey, value)
+		if not ok then
+			return nil, why
+		end
+		return { key = settingKey, value = value }
+	end)
 end
 
 -- Buys a catalog item for Embers (at today's showcase price) or for an earned item token. The
@@ -417,10 +437,11 @@ function ProfileService.openBox(player: Player, kind: string, opId: string): (an
 	if not ProfileService.boxesAllowed(player) then
 		return nil, "policy"
 	end
+	local t = now()
 	return act(player, function(d)
 		return Profile.openBox(d, kind, opId, function(n)
 			return boxRandom:NextInteger(1, n)
-		end)
+		end, t)
 	end)
 end
 
@@ -515,6 +536,7 @@ function ProfileService.grantProduct(userId: number, key: string, purchaseId: st
 	if not grant then
 		return nil, reason or "badRequest"
 	end
+	CollectionStats.add(grant.sets)
 	return grant, nil
 end
 
@@ -732,6 +754,9 @@ function ProfileService.start(onChanged: (Player) -> ())
 		policies[player.UserId] = nil
 	end)
 	ProfileService.watchTop100()
+	if not memory then
+		CollectionStats.start()
+	end
 end
 
 return ProfileService

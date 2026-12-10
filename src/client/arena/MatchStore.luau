@@ -417,7 +417,13 @@ function MatchStore.masteryLevel(seatId: number?, kind: string): number
 end
 
 function MatchStore.seatLook(seatId: number?): { [string]: string? }
-	return (if seatId then MatchStore.seatLooks[tostring(seatId)] else nil) or {}
+	local look = (if seatId then MatchStore.seatLooks[tostring(seatId)] else nil) or {}
+	-- the "classic looks for all" setting (stage 7l): others wear the defaults, titles stay
+	local settings = MatchStore.profile and MatchStore.profile.settings
+	if settings and settings.classicLooks and seatId ~= MatchStore.mySeat() then
+		return { title = look.title }
+	end
+	return look
 end
 
 function MatchStore.seatLevel(seatId: number?): number?

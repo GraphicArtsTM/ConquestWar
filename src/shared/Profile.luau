@@ -92,7 +92,7 @@ export type Data = {
 	schemaVersion: number,
 	xp: number,
 	embers: number,
-	keys: { field: number, royal: number },
+	keys: { field: number, royal: number, event: number },
 	unclaimedItems: number,
 	titles: { string },
 	lastWinDay: number,
@@ -123,6 +123,8 @@ export type Data = {
 	top100: { number }, -- seasons in whose top 100 the player was seen (stage 7j)
 	collections: { string }, -- collection sets completed (Shared/Collection ids)
 	month: { key: number, days: number, rewarded: boolean }, -- the month calendar (stage 7j)
+	eventKeys: { day: number, count: number }, -- event keys from matches on that UTC day (7l)
+	settings: { classicLooks: boolean }, -- player settings kept with the profile (stage 7l)
 	rating: Rating,
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
 	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
@@ -182,6 +184,7 @@ export type Applied = {
 	pass: PassGain?, -- battle pass levels reached by this match
 	achievements: { string }?, -- achievements earned by this match (their rewards are given)
 	mastery: { { kind: string, from: number, to: number } }?, -- mastery levels reached
+	eventKey: boolean?, -- an event key came with this match (stage 7l)
 }
 
 -- Battle pass levels reached by one change (their rewards are already in the profile).
@@ -195,6 +198,7 @@ export type LoginClaim = {
 	pass: PassGain?,
 	month: boolean?, -- the month calendar's reward came with this claim
 	monthItem: string?, -- ... with the item of the month (nil: owned, Embers instead)
+	eventKey: boolean?, -- an event key came with this claim (stage 7l)
 }
 
 function Profile.new(now: number): Data
@@ -202,7 +206,7 @@ function Profile.new(now: number): Data
 		schemaVersion = Profile.schemaVersion,
 		xp = 0,
 		embers = 0,
-		keys = { field = 0, royal = 0 },
+		keys = { field = 0, royal = 0, event = 0 },
 		unclaimedItems = 0,
 		titles = {},
 		lastWinDay = -1,
@@ -231,6 +235,8 @@ function Profile.new(now: number): Data
 		top100 = {},
 		collections = {},
 		month = { key = 0, days = 0, rewarded = false },
+		eventKeys = { day = -1, count = 0 },
+		settings = { classicLooks = false },
 		rating = {
 			season = (Elo.seasonOf(now)),
 			value = Elo.start,
@@ -246,7 +252,7 @@ function Profile.new(now: number): Data
 		receipts = {},
 		packsBought = {},
 		shards = 0,
-		pity = { field = 0, royal = 0 },
+		pity = { field = 0, royal = 0, event = 0 },
 		pass = { season = (Elo.seasonOf(now)), xp = 0, seen = 0, free = 0, premiumLevel = 0, premium = false },
 	}
 end
@@ -660,13 +666,24 @@ export type Opened = { kind: string, picks: { Boxes.Pick }, shards: number, unti
 -- Opens a box with its key: new items are owned, repeats become shards. `roll(n)` gives 1..n (the
 -- server's randomness). `opId` makes a retried request harmless. Returns (opened) or
 -- (nil, "done" | "badRequest" | "noKey").
-function Profile.openBox(data: Data, kind: string, opId: string, roll: (number) -> number): (Opened?, string?)
+function Profile.openBox(
+	data: Data,
+	kind: string,
+	opId: string,
+	roll: (number) -> number,
+	now: number?
+): (Opened?, string?)
 	if table.find(data.ops, opId) then
 		return nil, "done"
 	end
 	local box = Boxes.boxes[kind]
 	if not box then
 		return nil, "badRequest"
+	end
+	-- the event box opens only during its event (stage 7l)
+	local event = if box.event and now then Events.eventAt(now) else nil
+	if box.event and not event then
+		return nil, "eventOver"
 	end
 	local keys = data.keys :: any
 	if (keys[box.key] or 0) <= 0 then
@@ -675,7 +692,7 @@ function Profile.openBox(data: Data, kind: string, opId: string, roll: (number) 
 	keys[box.key] -= 1
 	local picks, pity = Boxes.open(kind, function(id)
 		return Profile.owns(data, id)
-	end, data.pity[kind] or 0, roll)
+	end, data.pity[kind] or 0, roll, if event then event.id else nil)
 	data.pity[kind] = pity
 	local shards = 0
 	for _, pick in picks do
@@ -825,6 +842,18 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		data.seasonMatches.count += 1
 		if entry.qualified then
 			applied.mastery = Profile.addMastery(data, entry.mastery)
+			-- an event key (stage 7l): Events.eventKeysPerDay a day from matches
+			if Events.eventAt(entry.at) then
+				local day = Progress.day(entry.at)
+				if data.eventKeys.day ~= day then
+					data.eventKeys.day, data.eventKeys.count = day, 0
+				end
+				if data.eventKeys.count < Events.eventKeysPerDay then
+					data.eventKeys.count += 1
+					data.keys.event += 1
+					applied.eventKey = true
+				end
+			end
 		end
 	end
 	if entry.qualified then
@@ -937,6 +966,10 @@ function Profile.claimLogin(data: Data, now: number): LoginClaim?
 			monthItem = itemId
 		end
 	end
+	local eventKey = Events.eventAt(now) ~= nil
+	if eventKey then
+		data.keys.event += 1 -- the event's key of the day (stage 7l)
+	end
 	data.embers += reward.embers
 	data.quests.passXp += reward.passXp
 	data.keys.field += reward.fieldKeys
@@ -955,6 +988,7 @@ function Profile.claimLogin(data: Data, now: number): LoginClaim?
 		pass = pass,
 		month = if monthReward then true else nil,
 		monthItem = monthItem,
+		eventKey = if eventKey then true else nil,
 	}
 end
 
@@ -962,6 +996,7 @@ end
 -- a week of +50% match xp. Returns true when this visit is such a return. Profiles from before
 -- the visit time was kept use their last known activity instead.
 function Profile.touch(data: Data, now: number): boolean
+	Profile.closeEvent(data, now)
 	local last = data.lastSeen
 	if last <= 0 then
 		local latest = data.history[1]
@@ -979,6 +1014,27 @@ function Profile.touch(data: Data, now: number): boolean
 	data.returnUntil = now + Events.returnBoostDays * 86400
 	data.returnedAt = now
 	return true
+end
+
+-- Event keys left when no event runs turn into shards (stage 7l). Returns the shards given.
+function Profile.closeEvent(data: Data, now: number): number
+	if data.keys.event <= 0 or Events.eventAt(now) then
+		return 0
+	end
+	local shards = data.keys.event * Events.eventKeyShards
+	data.keys.event = 0
+	data.shards += shards
+	return shards
+end
+
+-- Player settings (stage 7l): "classicLooks" — others' emblems and frames shown as the default
+-- ones in a match (readability first). Returns (true) or (nil, "badRequest").
+function Profile.setSetting(data: Data, key: string, value: any): (boolean?, string?)
+	if key == "classicLooks" and type(value) == "boolean" then
+		data.settings.classicLooks = value
+		return true, nil
+	end
+	return nil, "badRequest"
 end
 
 -- Mastery (stage 7i) ---------------------------------------------------------------------------
@@ -1155,6 +1211,22 @@ local function collectionView(data: Data): { any }
 		})
 	end
 	return rows
+end
+
+-- The running event (stage 7l): its id, the time left, today's match keys; nil when none.
+local function eventView(data: Data, now: number?): any
+	local event = if now then Events.eventAt(now) else nil
+	if not event or not now then
+		return nil
+	end
+	local day = Progress.day(now)
+	return {
+		id = event.id,
+		left = event.to - now,
+		keys = data.keys.event,
+		matchKeys = if data.eventKeys.day == day then data.eventKeys.count else 0,
+		perDay = Events.eventKeysPerDay,
+	}
 end
 
 -- The bundle of the week (stage 7k) -----------------------------------------------------------------
@@ -1436,6 +1508,8 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		},
 		looks = Profile.looks(data),
 		pass = passView(data, now),
+		settings = data.settings,
+		event = eventView(data, now),
 	}
 end
 

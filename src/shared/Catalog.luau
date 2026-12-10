@@ -28,6 +28,7 @@ export type Item = {
 	colors: { { number } }?, -- frame: a gradient ring (legendary)
 	exclusive: boolean?, -- only from an offer (the starter pack): never sold, in boxes or forged
 	month: number?, -- an item of the month (1..12, stage 7k): the month calendar's reward
+	event: string?, -- an event item (Events.events id, stage 7l): only from that event's box
 }
 
 -- Prices in Embers. Legendary items are never sold for Embers (GDD section 9): only for Robux
@@ -74,6 +75,17 @@ Catalog.items = {
 	{ id = "emblem_month10", slot = "emblem", rarity = "epic", glyph = "🎃", exclusive = true, month = 10 },
 	{ id = "emblem_month11", slot = "emblem", rarity = "epic", glyph = "🍁", exclusive = true, month = 11 },
 	{ id = "emblem_month12", slot = "emblem", rarity = "epic", glyph = "🎄", exclusive = true, month = 12 },
+	-- the winter event (stage 7l): only from the event box
+	{ id = "emblem_winter_fox", slot = "emblem", rarity = "rare", glyph = "🦊", exclusive = true, event = "winter" },
+	{ id = "emblem_winter_owl", slot = "emblem", rarity = "rare", glyph = "🦉", exclusive = true, event = "winter" },
+	{
+		id = "emblem_winter_snowman",
+		slot = "emblem",
+		rarity = "epic",
+		glyph = "⛄",
+		exclusive = true,
+		event = "winter",
+	},
 	-- frames
 	{ id = "frame_plain", slot = "frame", rarity = "free", color = rgb(255, 255, 255) },
 	{ id = "frame_bronze", slot = "frame", rarity = "common", color = rgb(190, 125, 75) },
@@ -93,6 +105,22 @@ Catalog.items = {
 		slot = "frame",
 		rarity = "legendary",
 		colors = { rgb(255, 220, 90), rgb(255, 120, 40), rgb(200, 40, 40) },
+	},
+	{
+		id = "frame_winter_ice",
+		slot = "frame",
+		rarity = "rare",
+		exclusive = true,
+		event = "winter",
+		color = rgb(170, 225, 255),
+	},
+	{
+		id = "frame_winter_frost",
+		slot = "frame",
+		rarity = "epic",
+		exclusive = true,
+		event = "winter",
+		colors = { rgb(255, 255, 255), rgb(150, 210, 255), rgb(90, 130, 230) },
 	},
 	-- frames of the collection book (stage 7k): a completed set gives its frame
 	{
@@ -129,6 +157,13 @@ Catalog.items = {
 		rarity = "epic",
 		exclusive = true,
 		colors = { rgb(80, 200, 150), rgb(225, 60, 80) },
+	},
+	{
+		id = "frame_set_winter",
+		slot = "frame",
+		rarity = "epic",
+		exclusive = true,
+		colors = { rgb(220, 240, 255), rgb(120, 170, 240) },
 	},
 	{
 		id = "frame_set_legends",

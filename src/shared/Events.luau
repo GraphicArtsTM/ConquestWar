@@ -97,6 +97,28 @@ function Events.monthItemPast(m: number, now: number): boolean
 	return Events.monthOf(now) > Events.monthItemFirst(m)
 end
 
+-- Events (GDD section 9, stage 7l): 2–3 weeks, a few times a year. During one, the login reward
+-- and public matches give event keys (Events.eventKeysPerDay from matches a day); the event box
+-- opens only with them and only during the event, and holds the event's exclusive items. Event
+-- keys left after the end turn into shards (Events.eventKeyShards each).
+export type Event = { id: string, from: number, to: number }
+
+Events.events = {
+	{ id = "winter", from = 1797638400, to = 1799539200 }, -- 2026-12-19 .. 2027-01-10 (UTC)
+} :: { Event }
+Events.eventKeysPerDay = 2
+Events.eventKeyShards = 10
+
+-- The event running at `now`, or nil.
+function Events.eventAt(now: number): Event?
+	for _, event in Events.events do
+		if now >= event.from and now < event.to then
+			return event
+		end
+	end
+	return nil
+end
+
 -- The inviter's user id in an invite's launch data, or nil.
 function Events.inviterOf(launchData: any): number?
 	if type(launchData) ~= "string" or string.sub(launchData, 1, #Events.invitePrefix) ~= Events.invitePrefix then
