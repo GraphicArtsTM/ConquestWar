@@ -4850,11 +4850,8 @@ test("8b: pictures: every piece inside its atlas, nothing overlaps, nothing in t
 	for _, def in Achievements.list do
 		has("ach_" .. def.id)
 	end
-	-- the monthly emblems wait for their own sheet (sheet_flag_3 in docs/ART_PROMPTS.md):
-	-- until then they keep their emoji
 	for _, item in Catalog.items do
-		local monthly = string.match(item.id, "^emblem_month%d%d$") ~= nil
-		if (item.slot == "emblem" or item.slot == "capture") and not monthly then
+		if item.slot == "emblem" or item.slot == "capture" then
 			has(item.id)
 		end
 	end

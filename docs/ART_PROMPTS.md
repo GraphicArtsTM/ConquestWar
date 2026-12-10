@@ -544,8 +544,8 @@ hourglass wrapped in a laurel.
 
 ### 23. Гербы месяца: `sheet_flag_3.png`
 
-Добавлено после первой загрузки: эти гербы игрок получает за вход каждый месяц, сейчас они
-показываются эмодзи.
+Добавлено после первой загрузки: эти гербы игрок получает за вход каждый месяц. Лист получен
+и подключён (атласы icons1 и icons2).
 
 ```
 Icon sheet, 4 by 3 grid, 12 heraldic charges for flags in exactly the same style as the
