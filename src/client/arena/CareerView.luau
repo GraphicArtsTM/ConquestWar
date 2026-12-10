@@ -300,7 +300,11 @@ function CareerView.strip(parent: Instance, onCareer: () -> (), onShop: (() -> (
 		local need = math.max(1, profile.xpNeed or 1)
 		fill.Size = UDim2.fromScale(math.clamp((profile.xpInto or 0) / need, 0, 1), 1)
 		xpText.Text = Lang.t("profile.xp", profile.xpInto or 0, need)
-		if (profile.boostLeft or 0) - since() > 0 then
+		-- the largest xp bonus of the moment (the server uses the same order)
+		local left = since()
+		if (profile.doubleLeft or 0) - left > 0 then
+			xpText.Text ..= "  ⚡" .. Lang.t("reward.doubleShort")
+		elseif (profile.returnLeft or 0) - left > 0 or (profile.boostLeft or 0) - left > 0 then
 			xpText.Text ..= "  ⚡" .. Lang.t("reward.boostShort")
 		end
 		embers.Text = "✦ " .. tostring(profile.embers or 0)
@@ -376,7 +380,11 @@ local function request(name: string, payload: { [string]: any })
 			message = Lang.t("pass.premiumOn")
 		end
 		if reply.ok and reply.kind == "daily" and reply.result then
-			message = Lang.t("daily.claimed", reply.result.day)
+			local text = Lang.t("daily.claimed", reply.result.day)
+			if reply.result.returned then
+				text ..= "  ·  " .. Lang.t("daily.returned")
+			end
+			message = text
 		end
 		dirty = true
 	end)
@@ -1234,6 +1242,8 @@ local function expired(profile): boolean
 	return (quests.untilDay and quests.untilDay - left <= 0)
 		or (login.untilNext and not login.canClaim and login.untilNext - left <= 0)
 		or ((profile.boostLeft or 0) > 0 and profile.boostLeft - left <= 0)
+		or ((profile.returnLeft or 0) > 0 and profile.returnLeft - left <= 0)
+		or ((profile.doubleLeft or 0) > 0 and profile.doubleLeft - left <= 0)
 		or false
 end
 
@@ -1280,8 +1290,15 @@ function CareerView.rewardText(results): (string, Color3)
 			return Lang.t("reward.notQualified"), Ui.colors.textDim
 		end
 		local text = Lang.t("reward.line", reward.xp, reward.embers)
-		if reward.boosted then
+		if reward.xpBonus == "double" then
+			text ..= "  ·  " .. Lang.t("reward.double")
+		elseif reward.xpBonus == "return" then
+			text ..= "  ·  " .. Lang.t("reward.return")
+		elseif reward.boosted then
 			text ..= " ⚡"
+		end
+		if (reward.premiumEmbers or 0) > 0 then
+			text ..= "  ·  " .. Lang.t("reward.premium", reward.premiumEmbers)
 		end
 		if reward.firstWin then
 			text ..= "  ·  " .. Lang.t("reward.firstWin")

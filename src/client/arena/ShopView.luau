@@ -104,6 +104,9 @@ local function errorText(reason: string?): string
 		noKey = true,
 		shards = true,
 		policy = true,
+		code = true,
+		used = true,
+		codeLock = true,
 	}
 	if own[err] then
 		return Lang.t("shop.err." .. err)
@@ -353,6 +356,76 @@ local function packCard(parent: Instance, profile, pack, order: number)
 	else
 		smallButton(frame, y, Lang.t("shop.robuxSoon", pack.robux), nil, false)
 	end
+end
+
+-- The promo code card (stage 7e): what is typed stays across redraws.
+local codeText = ""
+local function redeem()
+	local typed = codeText
+	if typed == "" then
+		return
+	end
+	request(ClientNet.C2S.RedeemCode, { code = typed }, function(reply)
+		local r = reply.result or {}
+		local parts = {}
+		if (r.embers or 0) > 0 then
+			table.insert(parts, "✦ " .. r.embers)
+		end
+		if (r.fieldKeys or 0) > 0 then
+			table.insert(parts, "🗝 " .. r.fieldKeys)
+		end
+		message = Lang.t("shop.codeDone", table.concat(parts, "  "))
+		codeText = ""
+	end)
+end
+
+local function codeCard(parent: Instance, order: number)
+	local frame = Ui.make("Frame", {
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.2,
+		LayoutOrder = order,
+		Parent = parent,
+	}, { Ui.corner(10) })
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 8),
+		Size = UDim2.new(1, -8, 0, 36),
+		Text = "🎟",
+		TextSize = 30,
+	})
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 48),
+		Size = UDim2.new(1, -8, 0, 18),
+		Text = Lang.t("shop.code"),
+		TextSize = 14,
+		FontFace = Ui.fontBold,
+	})
+	local box = Ui.make("TextBox", {
+		Position = UDim2.new(0, 6, 0, 96),
+		Size = UDim2.new(1, -12, 0, 30),
+		BackgroundColor3 = Ui.colors.panel,
+		TextColor3 = Ui.colors.text,
+		PlaceholderText = Lang.t("shop.codeHint"),
+		PlaceholderColor3 = Ui.colors.textDim,
+		Text = codeText,
+		TextSize = 14,
+		FontFace = Ui.fontBold,
+		ClearTextOnFocus = false,
+		Parent = frame,
+	}, { Ui.corner(6) })
+	box:GetPropertyChangedSignal("Text"):Connect(function()
+		codeText = string.sub(box.Text, 1, 30)
+	end)
+	box.FocusLost:Connect(function(enter)
+		if enter and not busy then
+			redeem()
+		end
+	end)
+	local button = smallButton(frame, 182 - 34, Lang.t("shop.codeRedeem"), Ui.colors.good, not busy)
+	button.Activated:Connect(function()
+		if not busy then
+			redeem()
+		end
+	end)
 end
 
 local function clear(container: Instance)
@@ -776,6 +849,7 @@ local function fill(profile)
 		for i, pack in Catalog.packs do
 			packCard(refs.embers, profile, pack, i)
 		end
+		codeCard(refs.embers, #Catalog.packs + 1)
 	else
 		clear(refs.titles)
 		local current = wearing(profile, "title")

@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 19
+Protocol.version = 20
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -44,6 +44,7 @@ Protocol.C2S = {
 	OpenBox = "OpenBox", -- { requestId, box = "field" | "royal" }: open a box with a key (reply: result)
 	Forge = "Forge", -- { requestId, itemId }: forge a chosen item for shards (reply: result)
 	BuyPass = "BuyPass", -- { requestId }: the season's premium pass for Embers (reply: result)
+	RedeemCode = "RedeemCode", -- { requestId, code }: a promo code (reply: result { code, embers?, fieldKeys? })
 }
 
 -- Server -> client

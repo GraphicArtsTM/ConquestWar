@@ -1003,6 +1003,7 @@ local function finishMatch(match: Match)
 				rated = if rated then rated.rated else nil,
 				skill = if not match.mode.ranked and qualified then skillFor(match, result, seatId) else nil,
 				left = if rated and rated.leaver then true else nil,
+				premium = if player.MembershipType == Enum.MembershipType.Premium then true else nil,
 			}
 			local userId = player.UserId
 			paid[userId] = true
@@ -2182,6 +2183,34 @@ function MatchService.start()
 			end
 			return ProfileService.buyPass(player, requestId)
 		end, "pass")
+	end)
+	-- Promo codes: a wrong code counts toward a short lock (no guessing codes by trying many).
+	local codeMisses: { [Player]: { at: number, count: number } } = {}
+	Net.on(C2S.RedeemCode, function(player, payload)
+		local typed = Net.str(payload.code, 40)
+		profileRequest(player, payload, function()
+			if not typed then
+				return nil, "badRequest"
+			end
+			local misses = codeMisses[player]
+			if misses and os.clock() - misses.at > 60 then
+				misses = nil
+				codeMisses[player] = nil
+			end
+			if misses and misses.count >= 5 then
+				return nil, "codeLock"
+			end
+			local result, err = ProfileService.redeemCode(player, typed)
+			if err == "code" then
+				misses = misses or { at = os.clock(), count = 0 }
+				misses.count += 1
+				codeMisses[player] = misses
+			end
+			return result, err
+		end, "code")
+	end)
+	Players.PlayerRemoving:Connect(function(player)
+		codeMisses[player] = nil
 	end)
 	Net.on(C2S.Equip, function(player, payload)
 		local slot = Net.str(payload.slot, 10)

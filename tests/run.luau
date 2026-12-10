@@ -24,6 +24,7 @@ local Pass = require("../src/shared/Pass")
 local Catalog = require("../src/shared/Catalog")
 local Products = require("../src/shared/Products")
 local Elo = require("../src/shared/Elo")
+local Events = require("../src/shared/Events")
 local Profile = require("../src/shared/Profile")
 local Quests = require("../src/shared/Quests")
 local Rng = require("../src/shared/Sim/Rng")
@@ -3175,6 +3176,91 @@ test("profile: the pass fills from matches, quests and login; premium gives back
 	eq(g.embers, Pass.premiumEmbers)
 	-- old profiles get a pass
 	eq(Profile.migrate({ schemaVersion = 3 }, now).pass.xp, 0)
+end)
+
+test("events: the double xp weekend, codes, the Premium bonus", function()
+	local SAT = 1796428800 -- Saturday 2026-12-05, the first weekend of December
+	truthy(Events.doubleXp(SAT), "first Saturday")
+	truthy(Events.doubleXp(SAT + 86400 + 86399), "its Sunday, to the end")
+	truthy(not Events.doubleXp(SAT + 2 * 86400), "Monday")
+	truthy(not Events.doubleXp(SAT - 1), "Friday")
+	eq(Events.doubleUntil(SAT + 3600), SAT + 2 * 86400, "ends on Monday 00:00")
+	eq(Events.doubleUntil(SAT - 1), nil)
+	truthy(not Events.doubleXp(1793491200), "Sunday 1st: the Saturday before was last month")
+	truthy(Events.doubleXp(1794009600) and Events.doubleXp(1794096000), "Saturday 7th, Sunday 8th")
+	truthy(not Events.doubleXp(1794614400), "the second Saturday")
+	eq(Events.normalizeCode(" four-banners "), "FOURBANNERS")
+	eq(Events.normalizeCode("ab"), nil, "too short")
+	eq(Events.normalizeCode("КОД123"), nil, "Latin only")
+	eq(Events.premiumBonus(22), 3)
+	eq(Events.premiumBonus(0), 0)
+end)
+
+test("profile: xp bonuses never stack, Premium Embers, a return, codes once", function()
+	local DAY = 86400
+	local SAT = 1796428800
+	local function entry(id: string, at: number, premium: boolean?): any
+		return {
+			matchId = id,
+			mode = "quick_ffa",
+			place = 2,
+			seats = 4,
+			qualified = true,
+			at = at,
+			captures = 0,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+			premium = premium,
+		}
+	end
+	local base = Progress.matchReward("quick_ffa", 2, false)
+	local data = Profile.new(SAT - 3 * DAY)
+	data.lastWinDay = Progress.day(SAT) -- no first-win bonus in these matches
+	-- an ordinary day: no bonus
+	local plain = Profile.applyMatch(data, entry("e1", SAT - 2 * DAY)) :: any
+	eq(plain.xpBonus, nil)
+	data.lastWinDay = Progress.day(SAT)
+	-- the weekend: x2, also over the login boost (the largest one, not both)
+	data.boostUntil = SAT + DAY
+	local weekend = Profile.applyMatch(data, entry("e2", SAT + 3600, true)) :: any
+	eq(weekend.xpBonus, "double")
+	eq(weekend.xp, math.floor(base.xp * 2 + 0.5))
+	eq(weekend.premiumEmbers, Events.premiumBonus(base.embers))
+	truthy(weekend.embers >= base.embers + weekend.premiumEmbers, "the bonus is in the Embers")
+	-- after the weekend the login boost alone
+	data.boostUntil = SAT + 3 * DAY
+	local boosted = Profile.applyMatch(data, entry("e3", SAT + 2 * DAY + 10)) :: any
+	eq(boosted.xpBonus, "boost")
+	eq(boosted.premiumEmbers, nil, "not a Premium member")
+	-- a return after 14+ days: a Royal key and +50% for 7 days
+	local back = Profile.new(SAT - 40 * DAY)
+	Profile.claimLogin(back, SAT - 30 * DAY)
+	local royal = back.keys.royal
+	local claim = Profile.claimLogin(back, SAT + 3 * DAY) :: any
+	truthy(claim.returned)
+	eq(back.keys.royal, royal + Events.returnRoyalKeys + claim.reward.royalKeys)
+	eq(back.returnUntil, SAT + 3 * DAY + Events.returnBoostDays * DAY)
+	back.lastWinDay = Progress.day(SAT + 4 * DAY)
+	local returned = Profile.applyMatch(back, entry("e4", SAT + 4 * DAY)) :: any
+	eq(returned.xpBonus, "return")
+	eq(returned.xp, math.floor(base.xp * Events.returnFactor + 0.5))
+	local next = Profile.claimLogin(back, SAT + 4 * DAY) :: any
+	eq(next.returned, nil, "the next day is not a return")
+	-- codes: once per account
+	local r = Profile.redeemCode(data, "FOURBANNERS", { embers = 100 }) :: any
+	eq(r.embers, 100)
+	eq(select(2, Profile.redeemCode(data, "FOURBANNERS", { embers = 100 })), "used")
+	local keys = data.keys.field
+	Profile.redeemCode(data, "PASS1", { fieldKeys = 1 })
+	eq(data.keys.field, keys + 1)
+	-- old profiles get the new fields
+	local old = Profile.migrate({ schemaVersion = 3 }, SAT)
+	eq(old.returnUntil, 0)
+	eq(#old.codes, 0)
+	-- the view shows the weekend
+	eq(Profile.view(data, 1, SAT + 3600).doubleLeft, 2 * DAY - 3600)
 end)
 
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()

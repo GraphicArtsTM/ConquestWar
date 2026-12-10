@@ -8,6 +8,7 @@ local Catalog = require("./Catalog")
 local Boxes = require("./Boxes")
 local Pass = require("./Pass")
 local Elo = require("./Elo")
+local Events = require("./Events")
 local Progress = require("./Progress")
 local Quests = require("./Quests")
 
@@ -100,6 +101,8 @@ export type Data = {
 	quests: Quests.State,
 	login: Quests.Login,
 	boostUntil: number, -- unix seconds: matches give +50% xp until then (login day 5)
+	returnUntil: number, -- unix seconds: back after 14+ days away, +50% match xp until then
+	codes: { string }, -- the promo codes redeemed (each once per account)
 	rating: Rating,
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
 	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
@@ -138,6 +141,7 @@ export type MatchEntry = {
 	rated: Rated?, -- ranked modes
 	skill: Skill?, -- quick modes
 	left: boolean?, -- left the match for good (ranked: a rating-only entry)
+	premium: boolean?, -- a Roblox Premium member (checked by the server): +10% match Embers
 }
 
 export type Applied = {
@@ -149,6 +153,8 @@ export type Applied = {
 	levelTo: number,
 	qualified: boolean,
 	boosted: boolean, -- the login boost raised the xp
+	xpBonus: string?, -- the xp bonus used: "boost" (login day), "return" or "double" (weekend)
+	premiumEmbers: number?, -- the Roblox Premium Embers (already in `embers`)
 	quests: { Quests.Done }, -- quests completed by this match (their Embers are in `embers`)
 	rating: RatingChange?,
 	pass: PassGain?, -- battle pass levels reached by this match
@@ -163,6 +169,7 @@ export type LoginClaim = {
 	levelFrom: number,
 	levelTo: number,
 	pass: PassGain?,
+	returned: boolean?, -- back after 14+ days away: a Royal key and +50% match xp for 7 days
 }
 
 function Profile.new(now: number): Data
@@ -182,6 +189,8 @@ function Profile.new(now: number): Data
 		quests = Quests.newState(),
 		login = Quests.newLogin(),
 		boostUntil = 0,
+		returnUntil = 0,
+		codes = {},
 		rating = {
 			season = (Elo.seasonOf(now)),
 			value = Elo.start,
@@ -724,11 +733,30 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 			data.lastWinDay = day
 		end
 		local xp = reward.xp
-		if entry.at < data.boostUntil and xp > 0 then
-			xp = math.floor(xp * Quests.boostFactor + 0.5)
+		-- the largest xp bonus of the moment (they never stack)
+		local factor, bonus = 1, nil
+		if entry.at < data.boostUntil then
+			factor, bonus = Quests.boostFactor, "boost"
+		end
+		if entry.at < data.returnUntil and Events.returnFactor > factor then
+			factor, bonus = Events.returnFactor, "return"
+		end
+		if Events.doubleXp(entry.at) and Events.doubleFactor > factor then
+			factor, bonus = Events.doubleFactor, "double"
+		end
+		if bonus and xp > 0 then
+			xp = math.floor(xp * factor + 0.5)
 			applied.boosted = true
+			applied.xpBonus = bonus
 		end
 		local embers = reward.embers
+		if entry.premium then
+			local extra = Events.premiumBonus(reward.embers)
+			if extra > 0 then
+				embers += extra
+				applied.premiumEmbers = extra
+			end
+		end
 		if public then
 			-- quests: the player's own qualified public matches only
 			applied.quests = Quests.count(data.quests, userId or 0, {
@@ -775,9 +803,16 @@ end
 
 -- Claims today's login reward. Returns nil when it was already claimed today.
 function Profile.claimLogin(data: Data, now: number): LoginClaim?
+	local lastDay = data.login.lastDay
 	local day, reward = Quests.claimLogin(data.login, now)
 	if not day or not reward then
 		return nil
+	end
+	-- back after a long time away: a Royal key and a week of +50% match xp
+	local returned = lastDay >= 0 and Quests.day(now) - lastDay >= Events.returnDays
+	if returned then
+		data.keys.royal += Events.returnRoyalKeys
+		data.returnUntil = now + Events.returnBoostDays * 86400
 	end
 	data.embers += reward.embers
 	data.quests.passXp += reward.passXp
@@ -789,7 +824,33 @@ function Profile.claimLogin(data: Data, now: number): LoginClaim?
 	end
 	local from, to = Profile.addXp(data, reward.xp)
 	local pass = Profile.passProgress(data, now, reward.xp)
-	return { day = day, reward = reward, levelFrom = from, levelTo = to, pass = pass }
+	return {
+		day = day,
+		reward = reward,
+		levelFrom = from,
+		levelTo = to,
+		pass = pass,
+		returned = if returned then true else nil,
+	}
+end
+
+-- Promo codes (stage 7e) ------------------------------------------------------------------------
+
+export type CodeReward = { embers: number?, fieldKeys: number? }
+
+-- Redeems promo code `code` (normalized, checked by the server) with `reward`: (reward) or
+-- (nil, "used"). Once per account; the list keeps the last Events.codesSize codes.
+function Profile.redeemCode(data: Data, code: string, reward: CodeReward): (CodeReward?, string?)
+	if table.find(data.codes, code) then
+		return nil, "used"
+	end
+	table.insert(data.codes, code)
+	while #data.codes > Events.codesSize do
+		table.remove(data.codes, 1)
+	end
+	data.embers += math.max(0, reward.embers or 0)
+	data.keys.field += math.max(0, reward.fieldKeys or 0)
+	return { embers = reward.embers, fieldKeys = reward.fieldKeys }, nil
 end
 
 -- The free daily replacement of daily quest `index`: (new id) or (nil, reason).
@@ -901,6 +962,8 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		},
 		login = login,
 		boostLeft = if now then math.max(0, data.boostUntil - now) else 0,
+		returnLeft = if now then math.max(0, data.returnUntil - now) else 0,
+		doubleLeft = if now then (Events.doubleUntil(now) or now) - now else 0,
 		rating = ratingView(data, now),
 		shop = {
 			offers = Catalog.showcase(Progress.day(now or 0)),

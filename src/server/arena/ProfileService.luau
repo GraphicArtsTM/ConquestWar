@@ -18,7 +18,9 @@ local UserService = game:GetService("UserService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Elo = require(Shared.Elo)
+local Events = require(Shared.Events)
 local Profile = require(Shared.Profile)
+local PromoCodes = require(script.Parent.PromoCodes)
 
 local ProfileService = {}
 
@@ -369,6 +371,24 @@ function ProfileService.buyPass(player: Player, opId: string): (any, string?)
 	return act(player, function(d)
 		return Profile.buyPass(d, t, opId)
 	end)
+end
+
+-- Promo codes (stage 7e): `text` as typed; the server's list (PromoCodes) decides. Returns
+-- ({ code, embers?, fieldKeys? }) or (nil, "code" | "used" | "profile").
+function ProfileService.redeemCode(player: Player, text: string): (any, string?)
+	local code = Events.normalizeCode(text)
+	local entry = if code then PromoCodes[code] else nil
+	local t = now()
+	if not code or not entry or (entry.from and t < entry.from) or (entry.to and t >= entry.to) then
+		return nil, "code"
+	end
+	local result, err = act(player, function(d)
+		return Profile.redeemCode(d, code, { embers = entry.embers, fieldKeys = entry.fieldKeys })
+	end)
+	if result then
+		result.code = code
+	end
+	return result, err
 end
 
 -- Whether a loaded player has this season's premium pass (nil: the profile is not loaded).
