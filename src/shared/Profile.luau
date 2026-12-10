@@ -11,7 +11,8 @@ local Quests = require("./Quests")
 
 local Profile = {}
 
-Profile.schemaVersion = 1
+-- 2: Embers were denominated 10:1 (small numbers, no inflation); older balances are divided once.
+Profile.schemaVersion = 2
 Profile.historySize = 20
 Profile.processedSize = 50
 
@@ -195,6 +196,10 @@ end
 function Profile.migrate(data: any, now: number): Data
 	if type(data) ~= "table" then
 		return Profile.new(now)
+	end
+	local from = if type(data.schemaVersion) == "number" then data.schemaVersion else Profile.schemaVersion
+	if from < 2 and type(data.embers) == "number" then
+		data.embers = math.ceil(data.embers / 10) -- rounded up: nobody loses a part of an Ember
 	end
 	fill(data, Profile.new(now))
 	data.schemaVersion = math.max(data.schemaVersion, Profile.schemaVersion)

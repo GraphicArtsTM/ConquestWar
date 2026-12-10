@@ -31,7 +31,7 @@ export type Item = {
 -- Prices in Embers. Legendary items are never sold for Embers (GDD section 9): only for Robux
 -- directly, at the guide price below, once Robux purchases exist (stage 7b); until then they
 -- are shown in the catalog, not sold.
-Catalog.prices = { free = 0, common = 300, rare = 800, epic = 3000 } :: { [Rarity]: number }
+Catalog.prices = { free = 0, common = 30, rare = 80, epic = 300 } :: { [Rarity]: number }
 Catalog.robuxPrices = { legendary = 399 } :: { [Rarity]: number }
 Catalog.rarityOrder = { "free", "common", "rare", "epic", "legendary" } :: { Rarity }
 Catalog.tokenRarities = { free = true, common = true, rare = true } :: { [Rarity]: boolean }
@@ -138,7 +138,7 @@ function Catalog.showcase(day: number): { Offer }
 		local deal = #offers == 0
 		local price = Catalog.prices[item.rarity]
 		if deal then
-			price = math.floor(price * (100 - Catalog.dealPercent) / 100 / 10 + 0.5) * 10
+			price = math.floor(price * (100 - Catalog.dealPercent) / 100 + 0.5)
 		end
 		table.insert(offers, { id = item.id, price = price, deal = deal })
 	end

@@ -68,19 +68,19 @@ end
 function Progress.levelReward(level: number): LevelReward
 	local r: LevelReward = { embers = 0, fieldKeys = 0, royalKeys = 0, items = 0, title = nil }
 	if level > 100 then
-		r.embers = 125
+		r.embers = 12
 	elseif level == 100 then
 		r.items = 1
 		r.title = "keeper"
 	elseif level % 25 == 0 then
 		r.royalKeys = 1
-		r.embers = 1500
+		r.embers = 150
 	elseif level % 10 == 0 then
 		r.items = 1
 	elseif level % 5 == 0 then
 		r.fieldKeys = 1
 	else
-		r.embers = 100
+		r.embers = 10
 	end
 	return r
 end
@@ -100,8 +100,11 @@ end
 -- Match reward ---------------------------------------------------------------------------------
 
 local FFA_XP = { 120, 100, 85, 70 }
-local FFA_EMBERS = { 130, 110, 90, 70 }
-Progress.firstWinBonus = 100
+-- Embers are small numbers on purpose (no inflation): a match gives 7..16, a day of play
+-- about 60, and no reward grows with the level or with time.
+local FFA_EMBERS = { 13, 11, 9, 7 }
+Progress.firstWinBonus = 100 -- xp
+Progress.firstWinEmbers = 10
 Progress.rankedBonus = 0.2
 
 -- The reward of one qualified player. `place` is 1 for a win in team modes and duels.
@@ -111,9 +114,9 @@ function Progress.matchReward(modeId: string, place: number, firstWinToday: bool
 		local i = math.clamp(place, 1, 4)
 		xp, embers = FFA_XP[i], FFA_EMBERS[i]
 	elseif modeId == "quick_2v2" then
-		xp, embers = if place == 1 then 115 else 80, if place == 1 then 120 else 80
+		xp, embers = if place == 1 then 115 else 80, if place == 1 then 12 else 8
 	elseif modeId == "ranked_duel" then
-		xp, embers = if place == 1 then 100 else 70, if place == 1 then 110 else 70
+		xp, embers = if place == 1 then 100 else 70, if place == 1 then 11 else 7
 	else
 		return { xp = 0, embers = 0, firstWin = false } -- custom games and training give nothing
 	end
@@ -124,7 +127,7 @@ function Progress.matchReward(modeId: string, place: number, firstWinToday: bool
 	local firstWin = firstWinToday and place == 1
 	if firstWin then
 		xp += Progress.firstWinBonus
-		embers += Progress.firstWinBonus
+		embers += Progress.firstWinEmbers
 	end
 	return { xp = xp, embers = embers, firstWin = firstWin }
 end
