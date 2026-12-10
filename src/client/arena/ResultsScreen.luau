@@ -9,6 +9,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RulesConfig"))
 local ModeConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ModeConfig"))
 local MapConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MapConfig"))
+local Tips = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Tips"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -26,15 +27,26 @@ local dismissedFor: string? = nil
 local busy = false
 local showSummary = false
 
+-- Commends (stage 7w): one per match, to any other seat. The picker opens for one row.
+local COMMEND_KINDS = { "tactician", "fighter", "fair" }
+local COMMEND_ICONS = { tactician = "🧠", fighter = "⚔", fair = "🤝" }
+local commended: { [string]: { seat: number, kind: string } } = {} -- matchId -> what I gave
+local pickSeat: number? = nil
+local commendBusy = false
+local flashText: string? = nil
+local flashGood = true
+local flashUntil = 0
+
 local COLUMNS = {
 	{ key = "results.place", width = 0.08 },
-	{ key = "results.side", width = 0.28 },
+	{ key = "results.side", width = 0.22 },
 	{ key = "results.status", width = 0.14 },
 	{ key = "results.score", width = 0.12 },
 	{ key = "results.gathered", width = 0.12 },
 	{ key = "results.kills", width = 0.1 },
 	{ key = "results.razed", width = 0.1 },
 	{ key = "results.deliveries", width = 0.06 },
+	{ key = "results.commend", width = 0.06 },
 }
 
 local function row(parent: Instance, y: number, height: number)
@@ -279,6 +291,97 @@ local function fillSummary(results, places)
 		else Lang.t("summary.noMoment")
 end
 
+-- A short line in place of the tip (a commend sent or received, or why it failed).
+function ResultsScreen.flash(text: string, good: boolean?)
+	flashText = text
+	flashGood = good ~= false
+	flashUntil = os.clock() + 4
+end
+
+function ResultsScreen.isOpen(): boolean
+	return gui ~= nil and gui.Enabled
+end
+
+local function canCommend(results): boolean
+	local mode = ModeConfig.resolve(results.mode, results.custom)
+	return not results.custom and mode.id ~= "training" and mode.id ~= "custom"
+end
+
+local function sendCommend(kind: string)
+	local results = MatchStore.results
+	local seat = pickSeat
+	pickSeat = nil
+	if commendBusy or not results or not seat or commended[results.matchId] then
+		return
+	end
+	commendBusy = true
+	local matchId = results.matchId
+	ClientNet.request(ClientNet.C2S.Commend, { matchId = matchId, seat = seat, kind = kind }, function(reply)
+		commendBusy = false
+		if reply.ok then
+			commended[matchId] = { seat = seat, kind = kind }
+			ResultsScreen.flash(Lang.t("commend.done", Lang.t("commend." .. kind)))
+		else
+			if reply.err == "commendDone" then
+				commended[matchId] = { seat = 0, kind = kind }
+			end
+			ResultsScreen.flash(Lang.t("err." .. tostring(reply.err or "badRequest")), false)
+		end
+	end)
+end
+
+local function buildPicker(panel: Instance)
+	local picker = Ui.make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.45),
+		Size = UDim2.fromOffset(360, 112),
+		BackgroundColor3 = Ui.colors.panelLight,
+		Visible = false,
+		ZIndex = 5,
+		Parent = panel,
+	}, { Ui.corner(12) })
+	refs.picker = picker
+	refs.pickTitle = Ui.label({
+		Position = UDim2.fromOffset(12, 6),
+		Size = UDim2.new(1, -52, 0, 28),
+		TextSize = 16,
+		FontFace = Ui.fontBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextWrapped = false,
+		ZIndex = 6,
+		Parent = picker,
+	})
+	local close = Ui.button({
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -6, 0, 6),
+		Size = UDim2.fromOffset(32, 28),
+		Text = "✖",
+		TextSize = 14,
+		ZIndex = 6,
+		Parent = picker,
+	})
+	close.Activated:Connect(function()
+		pickSeat = nil
+	end)
+	refs.pickButtons = {}
+	for i, kind in COMMEND_KINDS do
+		local button = Ui.button({
+			Position = UDim2.new((i - 1) / 3, 6, 0, 44),
+			Size = UDim2.new(1 / 3, -12, 0, 58),
+			TextSize = 15,
+			TextScaled = true,
+			ZIndex = 6,
+			Parent = picker,
+		})
+		Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 8, Parent = button })
+		button.Activated:Connect(function()
+			sendCommend(kind)
+		end)
+		refs.pickButtons[kind] = button
+	end
+end
+
 function ResultsScreen.start()
 	gui = Ui.screen("FB_Results", 12, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	gui.Enabled = false
@@ -292,11 +395,11 @@ function ResultsScreen.start()
 	local panel = Ui.make("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(600, 380),
+		Size = UDim2.fromOffset(600, 410),
 		BackgroundColor3 = Ui.colors.panel,
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(16) })
-	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(600, 380), Parent = panel })
+	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(600, 410), Parent = panel })
 	refs.title = Ui.label({
 		Size = UDim2.new(1, 0, 0, 34),
 		FontFace = Ui.fontBold,
@@ -338,9 +441,37 @@ function ResultsScreen.start()
 		cell.TextSize = 13
 	end
 	refs.rows = {}
+	local commendX = 1 - COLUMNS[#COLUMNS].width
 	for i = 1, 4 do
-		refs.rows[i] = row(tableFrame, 26 + (i - 1) * 40, 36)
+		local r = row(tableFrame, 26 + (i - 1) * 40, 36)
+		-- 👍 over the last cell: opens the commend picker for this row's seat
+		r.commend = Ui.button({
+			Position = UDim2.new(commendX, 2, 0, 3),
+			Size = UDim2.new(COLUMNS[#COLUMNS].width, -4, 1, -6),
+			Text = "👍",
+			TextSize = 16,
+			Parent = r.frame,
+		})
+		r.commend.Activated:Connect(function()
+			local results = MatchStore.results
+			if r.seatId and results and not commended[results.matchId] then
+				pickSeat = if pickSeat == r.seatId then nil else r.seatId
+			end
+		end)
+		refs.rows[i] = r
 	end
+	-- One line under the table in both views: a tip for the next match (stage 7w), or a flash.
+	refs.tip = Ui.label({
+		Position = UDim2.fromOffset(0, 260),
+		Size = UDim2.new(1, 0, 0, 22),
+		TextSize = 14,
+		TextColor3 = Ui.colors.text,
+		TextWrapped = false,
+		TextScaled = true,
+		Parent = panel,
+	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 8, Parent = refs.tip })
+	buildPicker(panel)
 	-- The career reward of this match: "+115 XP · +120 ✦ · Level 4!" once the server saved it.
 	refs.note = Ui.label({
 		Position = UDim2.new(0, 0, 1, -88),
@@ -393,6 +524,7 @@ function ResultsScreen.dismiss()
 	dismissedFor = if results then results.matchId else nil
 	MatchStore.results = nil
 	showSummary = false
+	pickSeat = nil
 end
 
 function ResultsScreen.update()
@@ -428,6 +560,8 @@ function ResultsScreen.update()
 	for i, column in COLUMNS do
 		refs.header.cells[i].Text = Lang.t(column.key)
 	end
+	local commendable = canCommend(results)
+	local given = commended[results.matchId]
 	for i, r in refs.rows do
 		r.frame.Visible = places[i] ~= nil -- a duel has two rows
 	end
@@ -456,6 +590,38 @@ function ResultsScreen.update()
 		r.cells[7].Text = tostring(entry.razed or 0)
 		r.cells[8].Text = tostring(entry.deliveries or 0)
 		r.frame.BackgroundTransparency = if isMe then 0.2 else 0.7
+		r.seatId = entry.seatId
+		r.cells[9].Text = if given and given.seat == entry.seatId then COMMEND_ICONS[given.kind] or "✓" else ""
+		r.commend.Visible = commendable and not isMe and given == nil
+		r.commend.BackgroundColor3 = if pickSeat == entry.seatId
+			then Color3.fromRGB(70, 130, 70)
+			else Ui.colors.panelLight
+	end
+	local pickEntry = nil
+	for _, entry in places do
+		if entry.seatId == pickSeat then
+			pickEntry = entry
+		end
+	end
+	if not commendable or given or not pickEntry or showSummary then
+		pickSeat = nil
+	end
+	refs.picker.Visible = pickSeat ~= nil
+	if pickEntry and pickSeat then
+		local name = if pickEntry.seatId == results.yourSeat then Lang.t("hud.you") else pickEntry.name
+		refs.pickTitle.Text = Lang.t("commend.pick", Ui.sideSymbol(pickEntry.side) .. " " .. name)
+		for kind, button in refs.pickButtons do
+			button.Text = Lang.t("commend." .. kind)
+		end
+	end
+	if flashText and os.clock() < flashUntil then
+		refs.tip.Text = flashText
+		refs.tip.TextColor3 = if flashGood then Ui.colors.good else Ui.colors.bad
+	else
+		flashText = nil
+		local tip = Tips.after(places, results.yourSeat)
+		refs.tip.Text = if tip then "💡 " .. Lang.t("advice." .. tip) else ""
+		refs.tip.TextColor3 = Ui.colors.text
 	end
 	refs.table.Visible = not showSummary
 	refs.summary.Visible = showSummary

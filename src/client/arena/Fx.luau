@@ -189,7 +189,7 @@ function Fx.capture(position: Vector3, sideColor: Color3, itemId: string?, radiu
 		ring.Shape = Enum.PartType.Cylinder
 		ring.Transparency = 0.55 -- see-through: units on the zone stay visible
 		ring.Size = Vector3.new(0.3, 2, 2)
-		ring.CFrame = CFrame.new(position.X, 0.6, position.Z) * CFrame.Angles(0, 0, math.pi / 2)
+		ring.CFrame = CFrame.new(position.X, position.Y - 3.4, position.Z) * CFrame.Angles(0, 0, math.pi / 2)
 		ring.Parent = folder
 		local span = (radius or 18) * 2
 		TweenService:Create(ring, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
@@ -348,7 +348,8 @@ function Fx.onEvents(events)
 			local node = MapConfig.node(event.node)
 			-- the capturer's effect (stage 7v); "classic looks" shows the plain one
 			local look = MatchStore.seatLook(event.seat)
-			Fx.capture(Vector3.new(node.x, 4, node.z), seatColor(event.seat), look.capture, node.radius)
+			local ground = GroundHeight.at(node.x, node.z) -- a beacon on a hill: not under the ground
+			Fx.capture(Vector3.new(node.x, ground + 4, node.z), seatColor(event.seat), look.capture, node.radius)
 			if event.seat == MatchStore.mySeat() then
 				Fx.sound("capture")
 			end

@@ -40,6 +40,7 @@ local Party = require(script.Parent.Party)
 local ProfileService = require(script.Parent.ProfileService)
 local Elo = require(Shared.Elo)
 local Catalog = require(Shared.Catalog)
+local Profile = require(Shared.Profile)
 local Progress = require(Shared.Progress)
 
 local ROLE: PlaceConfig.Role = PlaceConfig.role(game.PlaceId, RunService:IsStudio())
@@ -1046,8 +1047,40 @@ local function metIn(match: Match, seatId: number): { { userId: number, name: st
 	return met
 end
 
+-- Finished public matches whose players may still commend each other (stage 7w): who sat
+-- where, and who already gave a commend. Kept for a while after the end.
+type Commendable = {
+	seatOf: { [number]: number }, -- userId -> seat (people of the match)
+	userOf: { [number]: number }, -- seat -> userId (people only; bots have none)
+	given: { [number]: boolean }, -- userIds that gave their commend
+	seats: number, -- seats of the match (bots included)
+	at: number,
+}
+local commendable: { [string]: Commendable } = {}
+local COMMEND_SECONDS = 600
+
+local function rememberForCommends(match: Match)
+	if match.mode.id == "custom" or match.mode.id == "training" then
+		return
+	end
+	local rec: Commendable = { seatOf = {}, userOf = {}, given = {}, seats = #match.sim.seats, at = now() }
+	for _, seat in match.sim.seats do
+		if seat.userId then
+			rec.seatOf[seat.userId] = seat.seatId
+			rec.userOf[seat.seatId] = seat.userId
+		end
+	end
+	for id, old in commendable do
+		if now() - old.at > COMMEND_SECONDS then
+			commendable[id] = nil
+		end
+	end
+	commendable[match.id] = rec
+end
+
 local function finishMatch(match: Match)
 	match.finished = true
+	rememberForCommends(match)
 	local result = match.sim.result
 	match.results = result
 	if ROLE == "arena" then
@@ -2745,6 +2778,50 @@ function MatchService.start()
 	end)
 	Players.PlayerRemoving:Connect(function(player)
 		boardBusy[player] = nil
+	end)
+	-- A commend after a match (stage 7w): one per player and match, never to oneself. A bot's
+	-- seat is accepted and nothing happens: the screen does not tell bots apart.
+	Net.on(C2S.Commend, function(player, payload)
+		local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+		local matchId = Net.str(payload.matchId, 40)
+		local seatId = Net.int(payload.seat, 1, 8)
+		local kind = Net.str(payload.kind, 20)
+		if not requestId then
+			return
+		end
+		local rec = if matchId then commendable[matchId] else nil
+		local mySeat = if rec then rec.seatOf[player.UserId] else nil
+		if
+			not rec
+			or not mySeat
+			or not seatId
+			or seatId == mySeat
+			or seatId > rec.seats
+			or not table.find(Profile.commendKinds, kind)
+		then
+			reply(player, requestId, false, "badRequest", { kind = "commend" })
+			return
+		end
+		if rec.given[player.UserId] then
+			reply(player, requestId, false, "commendDone", { kind = "commend" })
+			return
+		end
+		if not Net.allow(player) then
+			reply(player, requestId, false, "rate", { kind = "commend" })
+			return
+		end
+		rec.given[player.UserId] = true
+		reply(player, requestId, true, nil, { kind = "commend", seat = seatId, commend = kind })
+		local target = rec.userOf[seatId]
+		if target then
+			task.spawn(function()
+				local counted = ProfileService.commend(target, player.UserId, kind :: string)
+				local other = Players:GetPlayerByUserId(target)
+				if counted and other then
+					Net.send(S2C.Commended, other, { from = player.DisplayName, kind = kind })
+				end
+			end)
+		end
 	end)
 	-- Search tickets carry the rating they are matched by.
 	Matchmaker.ratingFor = function(player: Player, modeId: string)

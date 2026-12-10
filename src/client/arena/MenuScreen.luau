@@ -84,6 +84,15 @@ local callbacks = {
 	end,
 }
 
+-- A short good news line on top of the status for a few seconds (a commend, stage 7w).
+local noticeText: string? = nil
+local noticeUntil = 0
+
+function MenuScreen.notice(text: string)
+	noticeText = text
+	noticeUntil = os.clock() + 6
+end
+
 local function request(name: string, payload: { [string]: any }?)
 	if busy then
 		return
@@ -662,6 +671,11 @@ function MenuScreen.update()
 	refs.party.Text = if party and party.members and #party.members > 1 then "🤝2" else "🤝"
 	if lastError then
 		status = lastError .. (if status ~= "" then "\n" .. status else "")
+	end
+	if noticeText and os.clock() < noticeUntil then
+		status = noticeText .. (if status ~= "" then "\n" .. status else "")
+	else
+		noticeText = nil
 	end
 	refs.status.Text = status
 	refs.rejoin.Visible = lobby.canRejoin == true

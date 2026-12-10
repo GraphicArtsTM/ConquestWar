@@ -19,6 +19,7 @@ export type Counts = {
 	top100: number, -- 1 once the player was in a season's top 100 (the leaderboard)
 	friendWins: number, -- public wins together with the lobby party mate (stage 7q)
 	frostWins: number, -- public wins on the Frost Vale (stage 7v)
+	commends: number, -- commends other players gave after matches (stage 7w)
 }
 
 export type Def = {
@@ -42,6 +43,8 @@ Achievements.list = {
 	{ id = "legend", stat = "top100", target = 1, embers = 0, royalKeys = 1 },
 	{ id = "brothers", stat = "friendWins", target = 10, embers = 0, royalKeys = 1 },
 	{ id = "ice_conqueror", stat = "frostWins", target = 10, embers = 0, royalKeys = 1 },
+	-- given by others, so only a title: nothing to farm with friends (stage 7w)
+	{ id = "respected", stat = "commends", target = 25, embers = 0, royalKeys = 0 },
 } :: { Def }
 
 local byId: { [string]: Def } = {}

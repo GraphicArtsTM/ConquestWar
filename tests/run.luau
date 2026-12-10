@@ -29,6 +29,7 @@ local Mastery = require("../src/shared/Mastery")
 local Collection = require("../src/shared/Collection")
 local Events = require("../src/shared/Events")
 local Profile = require("../src/shared/Profile")
+local Tips = require("../src/shared/Tips")
 local Quests = require("../src/shared/Quests")
 local Rng = require("../src/shared/Sim/Rng")
 
@@ -2272,6 +2273,78 @@ test("7v: capture effects: a slot to buy, wear and show; a set; per-map wins and
 	eq(data.mapStats.frost.wins, 10)
 	eq(data.mapStats.valley.wins, 1)
 	eq((Profile.view(data, 7, now + 100000) :: any).mapStats.frost.wins, 10)
+end)
+
+test("7w: commends: once per giver a day, never oneself, Respected at 25, on the card", function()
+	local now = 600 * 86400
+	local data = Profile.new(now - 86400)
+	eq(Profile.commendTotal(data), 0)
+	eq((Profile.addCommend(data, 7, "fighter", now, 7)), false, "not oneself")
+	eq((Profile.addCommend(data, 8, "cheater", now, 7)), false, "a known kind only")
+	truthy((Profile.addCommend(data, 8, "fighter", now, 7)))
+	eq((Profile.addCommend(data, 8, "fair", now + 60, 7)), false, "one giver once a day")
+	truthy((Profile.addCommend(data, 8, "fair", now + 86400, 7)), "the next day counts again")
+	eq(data.commends.fighter, 1)
+	eq(data.commends.fair, 1)
+	eq(Profile.commendTotal(data), 2)
+	eq((Profile.card(data, now) :: any).commends.fighter, 1)
+	-- the list of givers stays short
+	for i = 1, 60 do
+		Profile.addCommend(data, 1000 + i, "tactician", now + 86400, 7)
+	end
+	truthy(#data.commendFrom <= Profile.commendFromSize)
+	truthy(table.find(data.achievements, "respected"), "Respected after 25 commends")
+	truthy(Achievements.get("respected"))
+	for _, kind in Profile.commendKinds do
+		truthy(Locale.has("en", "commend." .. kind) and Locale.has("ru", "commend." .. kind), kind)
+	end
+	-- an old profile without the fields gets them
+	local old = Profile.new(now)
+	old.commends = nil :: any
+	old.commendFrom = nil :: any
+	local filled = Profile.migrate(old :: any, now)
+	eq(Profile.commendTotal(filled), 0)
+	truthy((Profile.addCommend(filled, 9, "fair", now, 7)))
+end)
+
+test("7w: a tip after a match fits what the player did", function()
+	local function seat(id: number, f: { [string]: any })
+		local row = {
+			seatId = id,
+			place = 2,
+			alive = true,
+			captures = 3,
+			gathered = 1000,
+			deliveries = 1,
+			kills = 20,
+			camps = 1,
+		}
+		for k, v in f do
+			row[k] = v
+		end
+		return row
+	end
+	local others = { seat(2, {}), seat(3, {}), seat(4, {}) }
+	local function tipFor(me: { [string]: any })
+		local places = { seat(1, me) }
+		for _, o in others do
+			table.insert(places, o)
+		end
+		return Tips.after(places, 1)
+	end
+	eq(tipFor({ captures = 0 }), "captures")
+	eq(tipFor({ gathered = 300 }), "economy")
+	eq(tipFor({ deliveries = 0 }), "cargo")
+	eq(tipFor({ kills = 2 }), "army")
+	eq(tipFor({ alive = false }), "defend")
+	eq(tipFor({ camps = 0 }), "camps")
+	eq(tipFor({ place = 1 }), "won")
+	eq(tipFor({}), "center")
+	eq(Tips.after({ seat(2, {}) }, 1), nil, "not in the result")
+	eq(Tips.after({ seat(2, {}) }, nil), nil, "a spectator")
+	for _, id in { "captures", "economy", "cargo", "army", "defend", "camps", "won", "center" } do
+		truthy(Locale.has("en", "advice." .. id) and Locale.has("ru", "advice." .. id), id)
+	end
 end)
 
 test("7u: a shared goal due is found without a write", function()

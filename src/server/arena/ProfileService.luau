@@ -460,6 +460,21 @@ function ProfileService.equip(player: Player, slot: string, id: string?): (any, 
 	end)
 end
 
+-- A commend from another player of a finished public match (stage 7w): written to the player's
+-- profile, online or not. Returns whether it counted (one person counts once a day).
+function ProfileService.commend(userId: number, fromUserId: number, kind: string): boolean
+	local ok, data, counted = update(userId, function(d)
+		local yes = Profile.addCommend(d, fromUserId, kind, now(), userId)
+		return if yes then true else false -- false: nothing to write
+	end)
+	local player = Players:GetPlayerByUserId(userId)
+	if ok and counted and data and player then
+		remember(userId, data)
+		changed(player)
+	end
+	return ok and counted == true
+end
+
 -- Boxes and the Forge (stage 7c) -------------------------------------------------------------------
 
 -- Roblox's rules on random items (GDD section 9): keys are never sold, so boxes are no paid random

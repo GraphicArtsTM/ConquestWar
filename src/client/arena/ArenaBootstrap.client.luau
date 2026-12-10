@@ -269,6 +269,21 @@ ClientNet.on(S2C.Granted, function(payload)
 	Sfx.play("reward")
 	ShopView.onGranted(payload)
 end)
+ClientNet.on(S2C.Commended, function(payload)
+	-- Someone from the last match commended this player (stage 7w).
+	if type(payload) ~= "table" or type(payload.kind) ~= "string" then
+		return
+	end
+	Sfx.play("reward")
+	local text = Lang.t("commend.got", tostring(payload.from or "?"), Lang.t("commend." .. payload.kind))
+	-- usually the results are still open; otherwise the HUD (a new match) or the menu line
+	if ResultsScreen.isOpen() then
+		ResultsScreen.flash(text)
+	else
+		Hud.toast(text, "good")
+		MenuScreen.notice(text)
+	end
+end)
 ClientNet.on(S2C.SeatLevels, function(payload)
 	MatchStore.applySeatLevels(payload)
 end)
