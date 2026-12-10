@@ -2422,6 +2422,60 @@ test("profile 7p: +10% xp with the party mate, recent players newest first", fun
 	truthy(Profile.view(together, 7, t).recent ~= nil)
 end)
 
+test("profile 7q: numbers with the party mate, Brothers in Arms after 10 wins together", function()
+	local t = 310 * 86400 + 100
+	local data = Profile.new(0)
+	local function play(i: number, place: number, mate: number?)
+		local e: Profile.MatchEntry = {
+			matchId = "pal" .. i,
+			mode = "quick_2v2",
+			place = place,
+			seats = 2,
+			qualified = true,
+			at = t + i * 60,
+			captures = 0,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+		}
+		if mate then
+			e.withFriend = true
+			e.mate = { userId = mate, name = "Mate" .. mate }
+		end
+		return Profile.applyMatch(data, e, 7) :: any
+	end
+	play(1, 2, 11)
+	for i = 2, 10 do
+		local a = play(i, 1, 11)
+		truthy(not (a.achievements and table.find(a.achievements, "brothers")), "not yet at " .. (i - 1) .. " wins")
+	end
+	play(11, 1, nil) -- alone: no win together
+	local a = play(12, 1, 11)
+	truthy(a.achievements and table.find(a.achievements, "brothers"), "10th win together")
+	eq(data.totals.friendWins, 10)
+	eq(data.pals["11"].matches, 11)
+	eq(data.pals["11"].wins, 10)
+	truthy(table.find(data.titles, "ach:brothers") ~= nil)
+	-- the list keeps the mates played with most recently
+	for i = 1, Profile.palsSize + 5 do
+		Profile.addPal(data, 1000 + i, "P" .. i, false, t + 10000 + i)
+	end
+	local count = 0
+	for _ in data.pals do
+		count += 1
+	end
+	eq(count, Profile.palsSize)
+	eq(data.pals["11"], nil, "the oldest went first")
+	truthy(data.pals[tostring(1000 + Profile.palsSize + 5)] ~= nil)
+	-- old profiles: the new totals and pals appear
+	local old = Profile.new(0) :: any
+	old.pals, old.totals.friendWins = nil, nil
+	local m = Profile.migrate(old, t)
+	eq(m.totals.friendWins, 0)
+	truthy(m.pals ~= nil)
+end)
+
 test("profile: login claim pays and boosts, quests pay with the match", function()
 	local DAY = 86400
 	local data = Profile.new(0)

@@ -52,6 +52,13 @@ local muted: { [number]: boolean } = {}
 local feed: { { text: string, color: Color3, at: number } } = {}
 local marks: { { part: BasePart, untilAt: number } } = {}
 
+-- A lobby party mate of mine in this match (stage 7q).
+local function isPartyMate(seatId: number): boolean
+	local snapshot = MatchStore.snapshot
+	local seats = snapshot and snapshot.partySeats
+	return type(seats) == "table" and table.find(seats, seatId) ~= nil
+end
+
 local function seatLabel(seatId: number?): string
 	local seat = MatchStore.seat(seatId)
 	if not seat then
@@ -563,6 +570,7 @@ local function updateBoard(state)
 				.. Looks.glyph(look.emblem)
 				.. " "
 				.. seat.name
+				.. (if isPartyMate(seat.seatId) then " 🤝" else "")
 				.. "  ·  "
 				.. relation(seat.seatId)
 			if not seat.alive then

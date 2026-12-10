@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 26
+Protocol.version = 27
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -51,6 +51,8 @@ Protocol.C2S = {
 	PartyInvite = "PartyInvite", -- { requestId, userId }: invite a player of this lobby server to a party
 	PartyAnswer = "PartyAnswer", -- { requestId, accept }: answer the invite waiting for this player
 	PartyLeave = "PartyLeave", -- { requestId }: leave the party (it ends; the search stops)
+	-- { requestId, userId }: invite a Roblox friend playing on another lobby server (stage 7q)
+	PartyInviteRemote = "PartyInviteRemote",
 }
 
 -- Server -> client

@@ -566,6 +566,7 @@ export type NetSnapshot = {
 	custom: any?, -- ModeConfig.CustomSettings of a custom game
 	tutorial: boolean?,
 	goneTrees: { number }, -- tree cells already cut down
+	partySeats: { number }?, -- seats of my lobby party mates (stage 7q)
 	state: NetState,
 }
 

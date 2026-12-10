@@ -18,6 +18,12 @@ export type Group = { id: string, leader: Player, members: { Player } }
 local partyOf: { [Player]: Group } = {}
 local invites: { [Player]: { from: Player, at: number } } = {} -- invited player -> invite
 local gone: { [Player]: boolean } = setmetatable({}, { __mode = "k" }) :: any -- leaving now
+local REMOTE_SECONDS = 90 -- an invite to another server waits this long (stage 7q)
+local remoteSent: { [number]: { from: Player, at: number } } = {} -- friend's userId -> inviter here
+local remoteInvites: { [Player]: { fromUserId: number, name: string, jobId: string, at: number } } = {}
+local failedAt: { [Player]: number } = {}
+local REMOTE_GAP = 5 -- seconds between one player's invites to other servers
+local lastRemote: { [Player]: number } = setmetatable({}, { __mode = "k" }) :: any
 
 function Party.of(player: Player): Group?
 	return partyOf[player]
@@ -54,17 +60,8 @@ function Party.invite(from: Player, to: Player?): (boolean?, string?)
 	return true, nil
 end
 
--- The invited player's answer. Returns (the party) or (nil, reason): "noInvite", "inParty", "partyFull".
-function Party.answer(player: Player, accept: boolean): (Group?, string?)
-	local invite = inviteOf(player)
-	invites[player] = nil
-	if not invite then
-		return nil, "noInvite"
-	end
-	if not accept then
-		return nil, nil
-	end
-	local from = invite.from
+-- `player` joins the party of `from` (made now when `from` has none).
+local function join(from: Player, player: Player): (Group?, string?)
 	if partyOf[player] then
 		return nil, "inParty"
 	end
@@ -79,7 +76,87 @@ function Party.answer(player: Player, accept: boolean): (Group?, string?)
 	local g = group :: Group
 	table.insert(g.members, player)
 	partyOf[player] = g
+	invites[player] = nil
+	remoteInvites[player] = nil
 	return g, nil
+end
+
+-- Invites to a Roblox friend on another lobby server (stage 7q) -----------------------------------
+-- The inviter's server keeps what it sent (`remoteSent`); the friend's server shows the invite;
+-- accepting teleports the friend here, and this server (never the teleport data) decides that
+-- the newcomer joins: Party.claimRemote on arrival.
+
+-- `from` invites the friend `toUserId` who plays on another lobby server. Returns (true) or
+-- (nil, reason): "partyFull", "pending".
+function Party.sendRemote(from: Player, toUserId: number): (boolean?, string?)
+	local mine = partyOf[from]
+	if mine and (#mine.members >= Party.size or mine.leader ~= from) then
+		return nil, "partyFull"
+	end
+	local sent = remoteSent[toUserId]
+	if sent and sent.from == from and os.clock() - sent.at < REMOTE_SECONDS then
+		return nil, "pending"
+	end
+	if os.clock() - (lastRemote[from] or -math.huge) < REMOTE_GAP then
+		return nil, "slowDown" -- invites to other servers cost the game's message budget
+	end
+	lastRemote[from] = os.clock()
+	remoteSent[toUserId] = { from = from, at = os.clock() }
+	return true, nil
+end
+
+-- The invite could not be sent: forget it.
+function Party.cancelRemote(from: Player, toUserId: number)
+	local sent = remoteSent[toUserId]
+	if sent and sent.from == from then
+		remoteSent[toUserId] = nil
+	end
+end
+
+-- An invite from another server arrived for `player`.
+function Party.remoteInvite(player: Player, fromUserId: number, name: string, jobId: string)
+	if partyOf[player] then
+		return -- already plays with someone: the invite is dropped
+	end
+	remoteInvites[player] = { fromUserId = fromUserId, name = name, jobId = jobId, at = os.clock() }
+end
+
+-- The other server's invite `player` answers (taken: one answer). Nil when there is none.
+function Party.takeRemote(player: Player): { fromUserId: number, name: string, jobId: string, at: number }?
+	local invite = remoteInvites[player]
+	remoteInvites[player] = nil
+	if invite and os.clock() - invite.at <= REMOTE_SECONDS then
+		return invite
+	end
+	return nil
+end
+
+-- A player arrived: if someone here invited them from this server, they join that party now.
+function Party.claimRemote(player: Player): Group?
+	local sent = remoteSent[player.UserId]
+	remoteSent[player.UserId] = nil
+	if not sent or os.clock() - sent.at > REMOTE_SECONDS + 60 or sent.from.Parent ~= Players or gone[sent.from] then
+		return nil
+	end
+	return (join(sent.from, player))
+end
+
+-- The teleport to the friend's server failed: the menu says so for a while.
+function Party.remoteFailed(player: Player)
+	failedAt[player] = os.clock()
+end
+
+-- The invited player's answer. Returns (the party) or (nil, reason): "noInvite", "inParty", "partyFull".
+function Party.answer(player: Player, accept: boolean): (Group?, string?)
+	local invite = inviteOf(player)
+	invites[player] = nil
+	if not invite then
+		return nil, "noInvite"
+	end
+	if not accept then
+		return nil, nil
+	end
+	return join(invite.from, player)
 end
 
 -- Stage 7p: a party back from its match. The first of the two waits here (RESTORE_SECONDS); when
@@ -129,6 +206,13 @@ end
 function Party.removed(player: Player): { Player }
 	gone[player] = true -- still in Players while PlayerRemoving runs
 	invites[player] = nil
+	remoteInvites[player] = nil
+	failedAt[player] = nil
+	for userId, sent in remoteSent do
+		if sent.from == player then
+			remoteSent[userId] = nil
+		end
+	end
 	for id, entry in waiting do
 		if entry.player == player then
 			waiting[id] = nil
@@ -156,6 +240,22 @@ function Party.stateFor(player: Player): { [string]: any }
 		end
 	end
 	local invite = inviteOf(player)
+	local stored = remoteInvites[player]
+	local remote = if stored and os.clock() - stored.at <= REMOTE_SECONDS then stored else nil
+	if stored and not remote then
+		remoteInvites[player] = nil
+	end
+	local sentRemote = {}
+	for userId, s in remoteSent do
+		if s.from == player and os.clock() - s.at <= REMOTE_SECONDS then
+			table.insert(sentRemote, userId)
+		end
+	end
+	local failedTime = failedAt[player]
+	local failed = failedTime ~= nil and os.clock() - failedTime <= 10
+	if failedTime and not failed then
+		failedAt[player] = nil
+	end
 	local sent = {}
 	local others = {}
 	for _, other in Players:GetPlayers() do
@@ -170,8 +270,13 @@ function Party.stateFor(player: Player): { [string]: any }
 	return {
 		members = members,
 		leader = group ~= nil and group.leader == player,
-		invite = if invite then { userId = invite.from.UserId, name = invite.from.DisplayName } else nil,
+		invite = if invite
+			then { userId = invite.from.UserId, name = invite.from.DisplayName }
+			elseif remote then { userId = remote.fromUserId, name = remote.name, remote = true }
+			else nil,
 		sent = sent,
+		sentRemote = sentRemote, -- friends on other servers invited here (stage 7q)
+		remoteFailed = if failed then true else nil,
 		others = others,
 	}
 end

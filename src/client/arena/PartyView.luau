@@ -5,10 +5,13 @@
 -- only shows `lobby.party` and asks.
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
+
+local PlaceConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PlaceConfig"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -27,6 +30,45 @@ local friendOf: { [number]: boolean } = {} -- Roblox friends (asked once per pla
 local asking: { [number]: boolean } = {}
 local INVITE_SECONDS = 60 -- as on the server (Party.luau): then the banner hides by itself
 local inviteSeen: { [number]: number } = {} -- inviter -> when the banner first showed
+-- Roblox friends on other servers of the lobby (stage 7q), asked when the window opens
+local FRIENDS_EVERY = 30
+local friendsAway: { { userId: number, name: string } } = {}
+local friendsAt = -math.huge
+local friendsBusy = false
+
+local function refreshFriends()
+	if friendsBusy or os.clock() - friendsAt < FRIENDS_EVERY then
+		return
+	end
+	friendsBusy = true
+	task.spawn(function()
+		local ok, list = pcall(function()
+			return Players.LocalPlayer:GetFriendsOnline(200)
+		end)
+		friendsBusy = false
+		friendsAt = os.clock()
+		if not ok or type(list) ~= "table" then
+			return
+		end
+		local away = {}
+		for _, f in list do
+			if
+				type(f) == "table"
+				and f.PlaceId == PlaceConfig.lobbyPlaceId
+				and f.GameId ~= game.JobId
+				and type(f.VisitorId) == "number"
+				and not Players:GetPlayerByUserId(f.VisitorId)
+			then
+				table.insert(away, { userId = f.VisitorId, name = tostring(f.DisplayName or f.UserName) })
+			end
+		end
+		table.sort(away, function(a, b)
+			return a.name < b.name
+		end)
+		friendsAway = away
+		PartyView.update()
+	end)
+end
 
 local function partyState(): { [string]: any }?
 	local lobby = MatchStore.lobby
@@ -114,6 +156,7 @@ function PartyView.update()
 	local inLobby = state ~= nil and MatchStore.lobby ~= nil and not MatchStore.lobby.inMatch
 	-- the invite banner
 	local invite = if state and inLobby then state.invite else nil
+	local failedHop = state ~= nil and inLobby and state.remoteFailed == true
 	if invite then
 		local seen = inviteSeen[invite.userId]
 		if not seen then
@@ -132,11 +175,16 @@ function PartyView.update()
 	else
 		table.clear(inviteSeen)
 	end
-	refs.banner.Visible = invite ~= nil
+	refs.banner.Visible = invite ~= nil or failedHop
+	refs.accept.Visible = invite ~= nil
+	refs.decline.Visible = invite ~= nil
 	if invite then
-		refs.bannerText.Text = Lang.t("party.invited", tostring(invite.name))
-		refs.accept.Text = Lang.t("party.accept")
+		refs.bannerText.Text =
+			Lang.t(if invite.remote then "party.remoteInvited" else "party.invited", tostring(invite.name))
+		refs.accept.Text = Lang.t(if invite.remote then "party.go" else "party.accept")
 		refs.decline.Text = Lang.t("party.decline")
+	elseif failedHop then
+		refs.bannerText.Text = Lang.t("party.remoteFailed")
 	end
 	if not window.Visible then
 		return
@@ -168,6 +216,13 @@ function PartyView.update()
 	-- people met in recent matches (stage 7p), newest first
 	local profile = MatchStore.profile
 	local recent: { any } = if profile and type(profile.recent) == "table" then profile.recent else {}
+	local pals: { [string]: any } = if profile and type(profile.pals) == "table" then profile.pals else {}
+	local function togetherText(userId: number): string
+		local pal = pals[tostring(userId)]
+		return if pal and (pal.matches or 0) > 0
+			then "  ·  " .. Lang.t("party.together", pal.matches, pal.wins or 0)
+			else ""
+	end
 	local recentAt: { [number]: number } = {}
 	for i, r in recent do
 		recentAt[r.userId] = i
@@ -195,6 +250,7 @@ function PartyView.update()
 		local sent = table.find(state.sent or {}, other.userId) ~= nil
 		local label = (if other.friend then "⭐ " elseif recentAt[other.userId] then "🕘 " else "")
 			.. tostring(other.name)
+			.. togetherText(other.userId)
 		if mine then
 			row(i, label, Lang.t("party.inYours"), false, nil)
 		elseif other.inParty then
@@ -209,12 +265,32 @@ function PartyView.update()
 			end)
 		end
 	end
+	local order = #others + 1
+	-- Roblox friends on other lobby servers (stage 7q): "Call here"
+	local canInvite = not full and (#members == 0 or state.leader)
+	if #friendsAway > 0 then
+		row(order, "👥 " .. Lang.t("party.friendsAway"), nil, false, nil)
+		order += 1
+		for _, f in friendsAway do
+			local userId = f.userId
+			if table.find(state.sentRemote or {}, userId) then
+				row(order, "⭐ " .. f.name, Lang.t("party.sent"), false, nil)
+			else
+				row(order, "⭐ " .. f.name, Lang.t("party.callHere"), canInvite, function()
+					request(ClientNet.C2S.PartyInviteRemote, { userId = userId })
+				end)
+			end
+			order += 1
+		end
+	end
 	-- recent players who are not on this server: their card
 	local here: { [number]: boolean } = {}
 	for _, other in others do
 		here[other.userId] = true
 	end
-	local order = #others + 1
+	for _, f in friendsAway do
+		here[f.userId] = true
+	end
 	local header = false
 	for _, r in recent do
 		if not here[r.userId] and type(r.userId) == "number" then
@@ -225,19 +301,26 @@ function PartyView.update()
 			end
 			local userId = r.userId
 			local tag = Lang.t(if r.ally then "party.recentAlly" else "party.recentRival")
-			row(order, tostring(r.name) .. "  ·  " .. tag, Lang.t("party.card"), true, function()
-				CareerView.openCard(userId)
-			end)
+			row(
+				order,
+				tostring(r.name) .. "  ·  " .. tag .. togetherText(userId),
+				Lang.t("party.card"),
+				true,
+				function()
+					CareerView.openCard(userId)
+				end
+			)
 			order += 1
 		end
 	end
-	refs.empty.Visible = #others == 0 and not header
+	refs.empty.Visible = #others == 0 and not header and #friendsAway == 0
 	refs.empty.Text = Lang.t("party.alone")
 end
 
 function PartyView.open()
 	note = nil
 	window.Visible = true
+	refreshFriends()
 	PartyView.update()
 end
 

@@ -23,6 +23,7 @@ Profile.schemaVersion = 3
 Profile.historySize = 20
 Profile.processedSize = 50
 Profile.recentSize = 10 -- people met in public matches, newest first (stage 7p)
+Profile.palsSize = 20 -- party mates with their numbers together (stage 7q)
 
 export type ModeStats = {
 	matches: number,
@@ -113,7 +114,7 @@ export type Data = {
 	inviteRewarded: boolean, -- this player's invite reward (level 5) was given
 	friends: { number }, -- invited friends whose level 5 rewarded this player
 	-- lifetime numbers the mode stats do not keep (achievements), counted from stage 7g on
-	totals: { townHalls: number, heroKills: number, gold: number },
+	totals: { townHalls: number, heroKills: number, gold: number, friendWins: number },
 	seasonMatches: { season: number, count: number }, -- public matches in that rating season
 	achievements: { string }, -- the achievements earned (Shared/Achievements ids)
 	-- the starter pack (stage 7h): offered for 7 days from the first public match, once
@@ -128,6 +129,8 @@ export type Data = {
 	-- player settings kept with the profile (stages 7l, 7m): Profile.settingRules
 	settings: { classicLooks: boolean, snow: boolean, volume: number },
 	recent: { RecentRow }, -- people met in public matches, newest first (stage 7p)
+	-- party mates (stage 7q): userId as a string -> the public matches and wins together
+	pals: { [string]: { name: string, matches: number, wins: number, at: number } },
 	rating: Rating,
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
 	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
@@ -172,6 +175,7 @@ export type MatchEntry = {
 	premium: boolean?, -- a Roblox Premium member (checked by the server): +10% match Embers
 	mastery: { [string]: number }?, -- mastery points earned in this match by kind (stage 7i)
 	withFriend: boolean?, -- the lobby party mate played this match too (stage 7p): +10% xp
+	mate: { userId: number, name: string }?, -- that party mate (stage 7q: numbers together)
 	met: { { userId: number, name: string, ally: boolean } }?, -- the other people (stage 7p)
 }
 
@@ -234,7 +238,7 @@ function Profile.new(now: number): Data
 		invitedBy = 0,
 		inviteRewarded = false,
 		friends = {},
-		totals = { townHalls = 0, heroKills = 0, gold = 0 },
+		totals = { townHalls = 0, heroKills = 0, gold = 0, friendWins = 0 },
 		seasonMatches = { season = (Elo.seasonOf(now)), count = 0 },
 		achievements = {},
 		firstMatchAt = 0,
@@ -247,6 +251,7 @@ function Profile.new(now: number): Data
 		eventKeys = { day = -1, count = 0 },
 		settings = { classicLooks = false, snow = true, volume = 75 },
 		recent = {},
+		pals = {},
 		rating = {
 			season = (Elo.seasonOf(now)),
 			value = Elo.start,
@@ -973,12 +978,19 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		applied.xp, applied.embers, applied.firstWin = xp, embers, reward.firstWin
 		applied.pass = Profile.passProgress(data, entry.at, xp)
 	end
+	if public and entry.met then
+		Profile.addRecent(data, entry.met, entry.mode, entry.at, userId)
+	end
+	if public and not entry.left and entry.mate and entry.mate.userId ~= userId then
+		local won = entry.place == 1
+		Profile.addPal(data, entry.mate.userId, entry.mate.name, won, entry.at)
+		if won then
+			data.totals.friendWins += 1
+		end
+	end
 	local earned = Profile.earnAchievements(data, entry.at)
 	if #earned > 0 then
 		applied.achievements = earned
-	end
-	if public and entry.met then
-		Profile.addRecent(data, entry.met, entry.mode, entry.at, userId)
 	end
 	table.insert(data.history, 1, {
 		matchId = entry.matchId,
@@ -1030,6 +1042,31 @@ function Profile.addRecent(
 	end
 	while #data.recent > Profile.recentSize do
 		table.remove(data.recent)
+	end
+end
+
+-- Counts one public match with the party mate `userId` (stage 7q); keeps the Profile.palsSize
+-- mates played with most recently.
+function Profile.addPal(data: Data, userId: number, name: string, won: boolean, at: number)
+	local key = tostring(userId)
+	local pal = data.pals[key]
+	if not pal then
+		pal = { name = "", matches = 0, wins = 0, at = 0 }
+		data.pals[key] = pal
+	end
+	pal.name = string.sub(tostring(name), 1, 40)
+	pal.matches += 1
+	pal.wins += if won then 1 else 0
+	pal.at = at
+	local count, oldestKey, oldestAt = 0, nil, math.huge
+	for k, p in data.pals do
+		count += 1
+		if p.at < oldestAt then
+			oldestKey, oldestAt = k, p.at
+		end
+	end
+	if count > Profile.palsSize and oldestKey then
+		data.pals[oldestKey] = nil
 	end
 end
 
@@ -1227,6 +1264,7 @@ function Profile.achievementCounts(data: Data, now: number): Achievements.Counts
 		winsDuel = wins("ranked_duel"),
 		seasonMatches = if data.seasonMatches.season == season then data.seasonMatches.count else 0,
 		top100 = if #data.top100 > 0 then 1 else 0,
+		friendWins = data.totals.friendWins,
 	}
 end
 
@@ -1564,6 +1602,7 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		stats = data.stats,
 		history = data.history,
 		recent = data.recent,
+		pals = data.pals,
 		tutorialDone = data.tutorialDone,
 		quests = {
 			daily = questRows(quests.daily),
