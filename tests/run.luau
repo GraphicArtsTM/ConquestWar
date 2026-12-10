@@ -3836,6 +3836,95 @@ test("7k: set frames, items of the month, the bundle of the week", function()
 	eq(Collection.bundleOf(Quests.week(t + 7 * DAY)) ~= set, true, "next week: another set")
 end)
 
+test("7s: the whole winter: teaser, New Year gift, second wave, trail to the veteran, shards", function()
+	local DAY = 86400
+	local winter = Events.events[1]
+	eq(winter.id, "winter")
+	eq(winter.to, 1803859200, "to the end of February 2027")
+	-- one player's winter on a shifted clock
+	local t0 = winter.from - 10 * DAY
+	local data = Profile.new(t0 - 60 * DAY)
+	Profile.touch(data, t0)
+	eq((Events.nextEvent(t0, Events.teaserDays) :: any).id, "winter", "the teaser 10 days before")
+	eq(Profile.view(data, 7, t0).event, nil)
+	local n = 0
+	local function match(at: number, place: number)
+		n += 1
+		return Profile.applyMatch(data, {
+			matchId = "w" .. n,
+			mode = "quick_ffa",
+			place = place,
+			seats = 4,
+			qualified = true,
+			at = at,
+			captures = 0,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+		}, 7) :: any
+	end
+	local rng = Rng.new(11)
+	local function openEvent(at: number): any
+		n += 1
+		return Profile.openBox(data, "event", "op" .. n, function(k)
+			return rng:int(1, k)
+		end, at)
+	end
+	-- December: the first wave only
+	local dec = winter.from + 2 * DAY
+	match(dec, 1)
+	truthy(data.keys.event >= 1)
+	local opened = openEvent(dec) :: any
+	for _, pick in opened.picks do
+		local item = Catalog.get(pick.id) :: any
+		eq(item.after, nil, "no second-wave item before 25 January: " .. pick.id)
+		eq(item.trail, nil)
+	end
+	-- the New Year gift: once, in its window, by a visit or by a match
+	local gift = Events.gifts[1]
+	local keysBefore, embersBefore = data.keys.event, data.embers
+	eq(#Profile.claimGifts(data, gift.from - 1), 0, "not before the window")
+	match(gift.from + 3600, 2) -- playing through the night
+	eq(data.keys.event, keysBefore + (gift.eventKeys or 0) + 1, "gift keys + the match key")
+	truthy(data.embers >= embersBefore + (gift.embers or 0))
+	Profile.touch(data, gift.from + 7200)
+	eq(#Profile.claimGifts(data, gift.from + 7200), 0, "once")
+	eq((Profile.view(data, 7, gift.from + 7200) :: any).gift.id, gift.id, "the menu shows it")
+	eq((Profile.view(data, 7, gift.from + 3600 + Events.giftShownSeconds + 1) :: any).gift, nil, "a day later: not")
+	-- February: the second wave can come out of the box
+	local feb = 1800835200 + 3 * DAY
+	local wave = {}
+	for _, item in Catalog.items do
+		if item.after then
+			table.insert(wave, item.id)
+			truthy(table.find(Boxes.eventItemsOf("winter", item.rarity, feb), item.id) ~= nil)
+			eq(table.find(Boxes.eventItemsOf("winter", item.rarity, dec), item.id), nil)
+		end
+	end
+	eq(#wave, 2)
+	-- the trail to the end: the star and the veteran frame
+	local day = feb
+	while data.eventTrail.steps < #Events.trails.winter do
+		match(day, 1)
+		day += 600
+		truthy(day < winter.to, "the trail fits in the winter")
+	end
+	truthy(Profile.owns(data, "emblem_winter_star"))
+	truthy(Profile.owns(data, "frame_winter_veteran"))
+	-- March: the box is closed, the keys left turn into shards
+	data.keys.event += 3
+	local left = data.keys.event
+	local shardsBefore = data.shards
+	local after = winter.to + 60
+	local _, err = openEvent(after)
+	eq(err, "eventOver")
+	Profile.touch(data, after)
+	eq(data.keys.event, 0)
+	eq(data.shards, shardsBefore + left * Events.eventKeyShards)
+	eq(Profile.view(data, 7, after).event, nil)
+end)
+
 test("7r: the event trail gives each step once, the star is never in the box; the teaser", function()
 	local DAY = 86400
 	local start = 1797638400
@@ -3915,7 +4004,7 @@ test("7l: the winter event: keys, the event box, leftovers to shards; settings",
 	local DAY = 86400
 	local before = 1797638400 - DAY -- 2026-12-18
 	local during = 1797638400 + 2 * DAY + 3600 -- 2026-12-21
-	local after = 1799539200 + DAY -- 2027-01-11
+	local after = 1803859200 + DAY -- 2027-03-02: the winter lasts to the end of February (7s)
 	eq(Events.eventAt(before), nil)
 	eq((Events.eventAt(during) :: any).id, "winter")
 	eq(Events.eventAt(after), nil)

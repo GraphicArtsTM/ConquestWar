@@ -85,10 +85,15 @@ end
 export type Pick = { id: string, rarity: string, repeated: boolean, shards: number }
 
 -- The items of event `eventId` of one rarity.
-function Boxes.eventItemsOf(eventId: string, rarity: string): { string }
+function Boxes.eventItemsOf(eventId: string, rarity: string, now: number?): { string }
 	local ids = {}
 	for _, item in Catalog.items do
-		if item.event == eventId and item.rarity == rarity and not item.trail then
+		if
+			item.event == eventId
+			and item.rarity == rarity
+			and not item.trail
+			and (item.after == nil or (now ~= nil and now >= item.after)) -- the second wave
+		then
 			table.insert(ids, item.id)
 		end
 	end
@@ -104,7 +109,8 @@ function Boxes.open(
 	owns: (string) -> boolean,
 	pityBefore: number,
 	roll: (number) -> number,
-	eventId: string?
+	eventId: string?,
+	now: number?
 ): ({ Pick }, number)
 	local box = Boxes.boxes[kind]
 	local picks: { Pick } = {}
@@ -116,7 +122,9 @@ function Boxes.open(
 		local force = box.pity > 0 and not legendary and i == box.picks and pity >= box.pity
 		local rarity = Boxes.rollRarity(box, roll, force)
 		legendary = legendary or rarity == "legendary"
-		local all: { string } = if box.event then Boxes.eventItemsOf(eventId or "", rarity) else Boxes.itemsOf(rarity)
+		local all: { string } = if box.event
+			then Boxes.eventItemsOf(eventId or "", rarity, now)
+			else Boxes.itemsOf(rarity)
 		local fresh = {}
 		for _, id in all do
 			if not owns(id) and not given[id] then

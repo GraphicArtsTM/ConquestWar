@@ -100,9 +100,9 @@ local function trailPanel(parent: Instance, trail: { [string]: any }, y: number)
 		Ui.label({
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.new(step.points / top, 0, 0.5, 0),
-			Size = UDim2.fromOffset(20, 20),
+			Size = UDim2.fromOffset(16, 16), -- small: the first steps sit close together
 			Text = if i <= (trail.reached or 0) then "✔" else (if step.item then "🌟" else "🎁"),
-			TextSize = 13,
+			TextSize = 11,
 			Parent = bar,
 		})
 	end
@@ -1119,6 +1119,8 @@ local function fill(profile)
 			-- items of the month: owned ones and the current month's only (others in the Forge)
 			local shown = (item.month == nil or item.id == monthItem or owns(profile, item.id))
 				and (item.event == nil or owns(profile, item.id) or (profile.event or {}).id == item.event)
+				-- the event's second wave shows from its date (stage 7s)
+				and (item.after == nil or owns(profile, item.id) or workspace:GetServerTimeNow() >= item.after)
 			if item.slot == tab and shown then
 				local cardFrame = card(scroll, profile, item.id, 182, offerOf(profile, item.id))
 				if cardFrame then

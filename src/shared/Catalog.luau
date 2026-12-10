@@ -27,7 +27,8 @@ export type Item = {
 	color: { number }?, -- frame: the ring colour { r, g, b } (0..255; the client makes a Color3)
 	colors: { { number } }?, -- frame: a gradient ring (legendary)
 	exclusive: boolean?, -- only from an offer (the starter pack): never sold, in boxes or forged
-	trail: boolean?, -- the event trail's last step (stage 7r): never in the event box
+	trail: boolean?, -- an event trail reward (stages 7r, 7s): never in the event box
+	after: number?, -- an event item's second wave (stage 7s): in the event box from this time
 	month: number?, -- an item of the month (1..12, stage 7k): the month calendar's reward
 	event: string?, -- an event item (Events.events id, stage 7l): only from that event's box
 }
@@ -87,7 +88,17 @@ Catalog.items = {
 		exclusive = true,
 		event = "winter",
 	},
-	-- the end of the winter trail (stage 7r): played for, never rolled
+	-- the second wave of the winter (stage 7s): in the event box from 2027-01-25 (UTC)
+	{
+		id = "emblem_winter_reindeer",
+		slot = "emblem",
+		rarity = "rare",
+		glyph = "🦌",
+		exclusive = true,
+		event = "winter",
+		after = 1800835200,
+	},
+	-- the winter trail (stage 7r): played for, never rolled
 	{
 		id = "emblem_winter_star",
 		slot = "emblem",
@@ -132,6 +143,24 @@ Catalog.items = {
 		exclusive = true,
 		event = "winter",
 		colors = { rgb(255, 255, 255), rgb(150, 210, 255), rgb(90, 130, 230) },
+	},
+	{
+		id = "frame_winter_aurora",
+		slot = "frame",
+		rarity = "epic",
+		exclusive = true,
+		event = "winter",
+		after = 1800835200, -- the second wave (stage 7s)
+		colors = { rgb(120, 255, 200), rgb(80, 180, 255), rgb(170, 110, 255) },
+	},
+	{
+		id = "frame_winter_veteran",
+		slot = "frame",
+		rarity = "epic",
+		exclusive = true,
+		event = "winter",
+		trail = true, -- the end of the winter trail (stage 7s)
+		colors = { rgb(230, 240, 255), rgb(255, 215, 110), rgb(140, 190, 255) },
 	},
 	-- frames of the collection book (stage 7k): a completed set gives its frame
 	{

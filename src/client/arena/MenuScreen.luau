@@ -34,6 +34,12 @@ local MenuScreen = {}
 -- left · 🌟 23 pts" during it, nil otherwise (stage 7r).
 function MenuScreen.eventLine(): string?
 	local now = workspace:GetServerTimeNow()
+	-- a gift of the day that just came (stage 7s) shows first
+	local profile = MatchStore.profile
+	local gift = profile and profile.gift
+	if gift then
+		return Lang.t("gift." .. tostring(gift.id), gift.eventKeys or 0, gift.embers or 0)
+	end
 	local function days(seconds: number): string
 		local h = math.max(0, math.floor(seconds / 3600))
 		return if h >= 24
@@ -42,7 +48,6 @@ function MenuScreen.eventLine(): string?
 	end
 	local event = Events.eventAt(now)
 	if event then
-		local profile = MatchStore.profile
 		local trail = profile and profile.event and profile.event.trail
 		return Lang.t("event.menu." .. event.id, days(event.to - now), if trail then trail.points or 0 else 0)
 	end

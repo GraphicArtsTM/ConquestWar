@@ -107,7 +107,8 @@ end
 export type Event = { id: string, from: number, to: number }
 
 Events.events = {
-	{ id = "winter", from = 1797638400, to = 1799539200 }, -- 2026-12-19 .. 2027-01-10 (UTC)
+	-- the whole winter (stage 7s): 2026-12-19 .. the end of February 2027 (to = 2027-03-01 UTC)
+	{ id = "winter", from = 1797638400, to = 1803859200 },
 } :: { Event }
 Events.eventKeysPerDay = 2
 Events.eventKeyShards = 10
@@ -131,6 +132,7 @@ Events.teaserDays = 14
 -- (a win more); reaching a step gives its reward once. Keys only by play, as always.
 export type TrailStep = { points: number, eventKeys: number?, embers: number?, item: string? }
 Events.trailPoints = { match = 1, win = 3 }
+-- Stage 7s: the winter runs ten weeks, so the trail goes on past the star to the veteran frame.
 Events.trails = {
 	winter = {
 		{ points = 5, eventKeys = 1 },
@@ -138,9 +140,22 @@ Events.trails = {
 		{ points = 30, eventKeys = 2 },
 		{ points = 45, embers = 120 },
 		{ points = 60, item = "emblem_winter_star" },
+		{ points = 80, eventKeys = 2 },
+		{ points = 100, embers = 150 },
+		{ points = 130, eventKeys = 3 },
+		{ points = 160, embers = 200 },
+		{ points = 200, item = "frame_winter_veteran" },
 	},
 } :: { [string]: { TrailStep } }
 Events.trailOwnedEmbers = 200 -- the trail item owned already (cannot be): Embers instead
+
+-- Gifts of a day (stage 7s): given once to everyone who comes (or plays) in the window. The New
+-- Year window is 48 hours around 1 January (UTC), so every time zone has its whole New Year's Day.
+export type Gift = { id: string, from: number, to: number, eventKeys: number?, embers: number? }
+Events.gifts = {
+	{ id = "newyear2027", from = 1798718400, to = 1798891200, eventKeys = 2, embers = 100 },
+} :: { Gift }
+Events.giftShownSeconds = 86400 -- the menu shows a gift this long after it came
 
 -- The event running at `now`, or nil.
 function Events.eventAt(now: number): Event?

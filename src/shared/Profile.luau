@@ -130,6 +130,8 @@ export type Data = {
 	-- player settings kept with the profile (stages 7l, 7m): Profile.settingRules
 	settings: { classicLooks: boolean, snow: boolean, volume: number },
 	recent: { RecentRow }, -- people met in public matches, newest first (stage 7p)
+	gifts: { string }, -- ids of the gifts of a day already given (stage 7s)
+	lastGift: { id: string, at: number }, -- the last gift given (the menu shows it a day)
 	-- party mates (stage 7q): userId as a string -> the public matches and wins together
 	pals: { [string]: { name: string, matches: number, wins: number, at: number } },
 	rating: Rating,
@@ -262,6 +264,8 @@ function Profile.new(now: number): Data
 		eventTrail = { id = "", points = 0, steps = 0 },
 		settings = { classicLooks = false, snow = true, volume = 75 },
 		recent = {},
+		gifts = {},
+		lastGift = { id = "", at = 0 },
 		pals = {},
 		rating = {
 			season = (Elo.seasonOf(now)),
@@ -718,7 +722,7 @@ function Profile.openBox(
 	keys[box.key] -= 1
 	local picks, pity = Boxes.open(kind, function(id)
 		return Profile.owns(data, id)
-	end, data.pity[kind] or 0, roll, if event then event.id else nil)
+	end, data.pity[kind] or 0, roll, if event then event.id else nil, now)
 	data.pity[kind] = pity
 	local shards = 0
 	for _, pick in picks do
@@ -862,6 +866,7 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 	if table.find(data.processed, entry.matchId) then
 		return nil
 	end
+	Profile.claimGifts(data, entry.at) -- playing right through New Year's night counts too
 	table.insert(data.processed, entry.matchId)
 	while #data.processed > Profile.processedSize do
 		table.remove(data.processed, 1)
@@ -1173,7 +1178,24 @@ end
 -- A visit (every profile load): back after Events.returnDays or more away gives a Royal key and
 -- a week of +50% match xp. Returns true when this visit is such a return. Profiles from before
 -- the visit time was kept use their last known activity instead.
+-- Gives the gifts of a day whose window is open and that were not given yet (stage 7s). Returns
+-- their ids.
+function Profile.claimGifts(data: Data, now: number): { string }
+	local given = {}
+	for _, gift in Events.gifts do
+		if now >= gift.from and now < gift.to and not table.find(data.gifts, gift.id) then
+			table.insert(data.gifts, gift.id)
+			data.keys.event += gift.eventKeys or 0
+			data.embers += gift.embers or 0
+			data.lastGift.id, data.lastGift.at = gift.id, now
+			table.insert(given, gift.id)
+		end
+	end
+	return given
+end
+
 function Profile.touch(data: Data, now: number): boolean
+	Profile.claimGifts(data, now)
 	Profile.closeEvent(data, now)
 	local last = data.lastSeen
 	if last <= 0 then
@@ -1401,6 +1423,19 @@ local function collectionView(data: Data): { any }
 end
 
 -- The running event (stage 7l): its id, the time left, today's match keys; nil when none.
+-- The gift of a day that came within the last Events.giftShownSeconds (stage 7s), or nil.
+local function giftView(data: Data, now: number?): any
+	if not now or data.lastGift.id == "" or now - data.lastGift.at > Events.giftShownSeconds then
+		return nil
+	end
+	for _, gift in Events.gifts do
+		if gift.id == data.lastGift.id then
+			return { id = gift.id, eventKeys = gift.eventKeys, embers = gift.embers }
+		end
+	end
+	return nil
+end
+
 local function eventView(data: Data, now: number?): any
 	local event = if now then Events.eventAt(now) else nil
 	if not event or not now then
@@ -1671,6 +1706,7 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		login = login,
 		boostLeft = if now then math.max(0, data.boostUntil - now) else 0,
 		returnLeft = if now then math.max(0, data.returnUntil - now) else 0,
+		gift = giftView(data, now),
 		achievements = achievementsView(data, now),
 		collections = collectionView(data),
 		month = {
