@@ -6,6 +6,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local RulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RulesConfig"))
 
+local Sfx = require(script.Parent:WaitForChild("Sfx"))
+
 local Ui = {}
 
 Ui.font = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Medium)
@@ -112,6 +114,9 @@ function Ui.button(props: { [string]: any }): TextButton
 	local button = Ui.make("TextButton", defaults) :: TextButton
 	Ui.corner(10).Parent = button
 	Ui.stroke(nil, 1, 0.75).Parent = button
+	button.Activated:Connect(function()
+		Sfx.play("click") -- stage 7m
+	end)
 	return button
 end
 

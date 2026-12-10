@@ -2189,7 +2189,7 @@ function MatchService.start()
 		local settingKey = Net.str(payload.key, 20)
 		local value = payload.value
 		profileRequest(player, payload, function()
-			if not settingKey or type(value) ~= "boolean" then
+			if not settingKey or (type(value) ~= "boolean" and type(value) ~= "number") then
 				return nil, "badRequest"
 			end
 			return ProfileService.setSetting(player, settingKey, value)

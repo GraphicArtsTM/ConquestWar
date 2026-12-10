@@ -26,6 +26,7 @@ local Events = require(Shared:WaitForChild("Events"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
+local Sfx = require(Common:WaitForChild("Sfx"))
 local Lang = require(Common:WaitForChild("Lang"))
 
 local ClientNet = require(script.Parent.ClientNet)
@@ -396,6 +397,7 @@ local function request(name: string, payload: { [string]: any })
 			message = Lang.t("pass.premiumOn")
 		end
 		if reply.ok and reply.kind == "daily" and reply.result then
+			Sfx.play("reward")
 			message = Lang.t("daily.claimed", reply.result.day)
 				.. (if reply.result.month then "  ·  " .. Lang.t("month.done") else "")
 				.. (if reply.result.monthItem
@@ -461,8 +463,13 @@ local function fillCareer(profile)
 	end
 	refs.summary.Text = summary
 	local keys = profile.keys or {}
-	refs.wallet.Text =
-		Lang.t("career.wallet", profile.embers or 0, keys.field or 0, keys.royal or 0, profile.unclaimedItems or 0)
+	refs.wallet.Text = Lang.t(
+		"career.wallet",
+		profile.embers or 0,
+		keys.field or 0,
+		keys.royal or 0,
+		profile.unclaimedItems or 0
+	) .. (if (keys.event or 0) > 0 then "  ·  " .. Lang.t("box.keys.event", keys.event) else "")
 	refs.next.Text = Lang.t("career.next", profile.level + 1, CareerView.levelRewardText(profile.nextReward or {}))
 	local invite = profile.invite
 	if invite and invite.pending then

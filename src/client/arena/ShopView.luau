@@ -22,6 +22,7 @@ local Collection = require(Shared:WaitForChild("Collection"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
+local Sfx = require(Common:WaitForChild("Sfx"))
 local Lang = require(Common:WaitForChild("Lang"))
 
 local ClientNet = require(script.Parent.ClientNet)
@@ -129,6 +130,9 @@ local function request(name: string, payload: { [string]: any }, done: ((any) ->
 		busy = false
 		messageGood = reply.ok
 		message = if reply.ok then nil else errorText(reply.err)
+		if not reply.ok then
+			Sfx.play("error")
+		end
 		if done and reply.ok then
 			done(reply)
 		end
@@ -147,6 +151,7 @@ end
 
 local function buy(id: string, token: boolean)
 	request(ClientNet.C2S.ShopBuy, { itemId = id, token = token }, function(reply)
+		Sfx.play("buy")
 		message = Lang.t("shop.bought", Looks.name(id)) .. setsText(reply.result and reply.result.sets)
 	end)
 end
@@ -592,6 +597,7 @@ end
 local function openBox(kind: string)
 	request(ClientNet.C2S.OpenBox, { box = kind }, function(reply)
 		if reply.result then
+			Sfx.play("box")
 			showReveal(reply.result)
 			if reply.result.sets then
 				message = (string.gsub(setsText(reply.result.sets), "^%s*·%s*", "")) -- without the leading " · "
@@ -602,6 +608,7 @@ end
 
 local function forge(id: string)
 	request(ClientNet.C2S.Forge, { itemId = id }, function(reply)
+		Sfx.play("buy")
 		message = Lang.t("shop.bought", Looks.name(id)) .. setsText(reply.result and reply.result.sets)
 	end)
 end
@@ -609,6 +616,7 @@ end
 -- The bundle of the week (stage 7k): the missing parts of this week's collection set.
 local function buyBundle(setId: string)
 	request(ClientNet.C2S.BuyBundle, { setId = setId }, function(reply)
+		Sfx.play("buy")
 		local result = reply.result or {}
 		message = Lang.t("bundle.bought", Lang.t("col." .. setId), #(result.items or {})) .. setsText(result.sets)
 	end)
@@ -997,41 +1005,6 @@ local function titleRow(parent: Instance, order: number, label: string, on: bool
 	end)
 end
 
--- The "classic looks for all" setting (stage 7l), at the top of the Titles tab.
-local function settingRow(parent: Instance, profile)
-	local on = (profile.settings or {}).classicLooks == true
-	local row = Ui.make("Frame", {
-		Size = UDim2.new(1, -10, 0, 44),
-		BackgroundColor3 = Ui.colors.panelLight,
-		BackgroundTransparency = 0.4,
-		LayoutOrder = -1,
-		Parent = parent,
-	}, { Ui.corner(8) })
-	text(row, {
-		Position = UDim2.fromOffset(10, 0),
-		Size = UDim2.new(1, -130, 1, 0),
-		Text = Lang.t("setting.classicLooks"),
-		TextSize = 13,
-		TextWrapped = true,
-		TextXAlignment = Enum.TextXAlignment.Left,
-	})
-	local button = Ui.button({
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -4, 0.5, 0),
-		Size = UDim2.fromOffset(110, 30),
-		Text = if on then "✓ " .. Lang.t("setting.on") else Lang.t("setting.off"),
-		TextSize = 13,
-		BackgroundColor3 = if busy then Ui.colors.disabled elseif on then Ui.colors.good else Ui.colors.panelLight,
-		AutoButtonColor = not busy,
-		Parent = row,
-	})
-	button.Activated:Connect(function()
-		if not busy then
-			request(ClientNet.C2S.SetSetting, { key = "classicLooks", value = not on })
-		end
-	end)
-end
-
 -- Filling ------------------------------------------------------------------------------------------
 
 local function fill(profile)
@@ -1093,7 +1066,6 @@ local function fill(profile)
 		codeCard(refs.embers, #Catalog.packs + 1)
 	else
 		clear(refs.titles)
-		settingRow(refs.titles, profile)
 		local current = wearing(profile, "title")
 		titleRow(refs.titles, 0, Lang.t("shop.noTitle"), current == nil, function()
 			equip("title", nil)

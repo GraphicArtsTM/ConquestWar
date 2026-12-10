@@ -16,6 +16,7 @@ local Protocol = require(Shared:WaitForChild("Protocol"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
+local Sfx = require(Common:WaitForChild("Sfx"))
 local Lang = require(Common:WaitForChild("Lang"))
 
 local Arena = script.Parent
@@ -34,6 +35,7 @@ local CampView = require(Arena:WaitForChild("CampView"))
 local QueueView = require(Arena:WaitForChild("QueueView"))
 local Fx = require(Arena:WaitForChild("Fx"))
 local Weather = require(Arena:WaitForChild("Weather"))
+local SettingsView = require(Arena:WaitForChild("SettingsView"))
 local HeroView = require(Arena:WaitForChild("HeroView"))
 local HeroControl = require(Arena:WaitForChild("HeroControl"))
 local MapPanel = require(Arena:WaitForChild("MapPanel"))
@@ -116,6 +118,7 @@ Hud.start()
 SocialView.start()
 CareerView.start()
 ShopView.start()
+SettingsView.start()
 MenuScreen.start({
 	training = startTraining,
 	needsTraining = function(): boolean
@@ -255,9 +258,13 @@ end)
 
 ClientNet.on(S2C.Reward, function(reward)
 	MatchStore.applyReward(reward)
+	if type(reward) == "table" and not reward.failed then
+		Sfx.play("reward")
+	end
 end)
 
 ClientNet.on(S2C.Granted, function(payload)
+	Sfx.play("reward")
 	ShopView.onGranted(payload)
 end)
 ClientNet.on(S2C.SeatLevels, function(payload)

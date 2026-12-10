@@ -5,7 +5,6 @@
 -- built-in rbxasset content; real audio comes with the art pass (stage 5).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local SoundService = game:GetService("SoundService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -13,6 +12,7 @@ local MapConfig = require(Shared:WaitForChild("MapConfig"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
+local Sfx = require(Common:WaitForChild("Sfx"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local SquadView = require(script.Parent.SquadView)
@@ -25,13 +25,10 @@ local GroundHeight = require(script.Parent.GroundHeight)
 
 local Fx = {}
 
-local PING = "rbxasset://sounds/electronicpingshort.wav"
-
 local holder: Part
 local emitter: ParticleEmitter
 local sparkEmitter: ParticleEmitter -- blade on blade, blade on shield
 local dustEmitter: ParticleEmitter -- falls, hooves, arrows landing
-local sounds: { [string]: Sound } = {}
 local folder: Folder
 local arrows: { { part: BasePart, from: Vector3, to: Vector3, t: number, speed: number } } = {}
 local arrowPool: { BasePart } = {}
@@ -91,15 +88,6 @@ function Fx.start()
 	dustEmitter.Transparency =
 		NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.45), NumberSequenceKeypoint.new(1, 1) })
 	dustEmitter.Parent = attachment
-	for name, speed in { ping = 1, capture = 0.8, deliver = 1.4, built = 1.2, alarm = 0.6 } do
-		local sound = Instance.new("Sound")
-		sound.Name = "FB_" .. name
-		sound.SoundId = PING
-		sound.PlaybackSpeed = speed
-		sound.Volume = 0.5
-		sound.Parent = SoundService
-		sounds[name] = sound
-	end
 end
 
 -- Particles come from three shared emitters (a pool: no instance per effect). A budget per
@@ -132,6 +120,11 @@ function Fx.spark(position: Vector3)
 	end
 	holder.CFrame = CFrame.new(position)
 	sparkEmitter:Emit(n)
+	-- the clash is heard only near the view (throttled in Sfx)
+	local camera = Workspace.CurrentCamera
+	if camera and (camera.Focus.Position - position).Magnitude < 110 then
+		Sfx.play("clash")
+	end
 end
 
 function Fx.dust(position: Vector3, count: number?)
@@ -143,13 +136,9 @@ function Fx.dust(position: Vector3, count: number?)
 	dustEmitter:Emit(n)
 end
 
+-- Sounds go through Sfx (stage 7m: one volume setting, throttled repeats).
 function Fx.sound(name: string)
-	local sound = sounds[name]
-	if sound then
-		pcall(function()
-			SoundService:PlayLocalSound(sound)
-		end)
-	end
+	Sfx.play(name)
 end
 
 local function seatColor(seatId: number?): Color3
@@ -299,6 +288,10 @@ function Fx.onEvents(events)
 			if pos then
 				Fx.burst(pos, Color3.fromRGB(110, 100, 90), 50)
 				Fx.burst(pos, Color3.fromRGB(255, 150, 60), 20)
+				local camera = Workspace.CurrentCamera
+				if camera and (camera.Focus.Position - pos).Magnitude < 160 then
+					Fx.sound("razed")
+				end
 			end
 		elseif kind == "eliminated" then
 			Fx.sound("alarm")

@@ -3754,6 +3754,26 @@ test("7l: the winter event: keys, the event box, leftovers to shards; settings",
 	eq(old.settings.classicLooks, false)
 end)
 
+test("7m: settings: volume steps, snow, classic looks; old profiles get defaults", function()
+	local data = Profile.new(0)
+	eq(data.settings.volume, 75)
+	eq(data.settings.snow, true)
+	for _, v in Profile.volumeSteps do
+		truthy(Profile.setSetting(data, "volume", v))
+		eq(data.settings.volume, v)
+	end
+	eq(select(2, Profile.setSetting(data, "volume", 60)), "badRequest", "only the steps")
+	eq(select(2, Profile.setSetting(data, "volume", true)), "badRequest")
+	truthy(Profile.setSetting(data, "snow", false))
+	eq(data.settings.snow, false)
+	eq(select(2, Profile.setSetting(data, "snow", 1)), "badRequest")
+	local old = Profile.migrate({ schemaVersion = 3, settings = { classicLooks = true } }, 0)
+	eq(old.settings.classicLooks, true, "kept")
+	eq(old.settings.volume, 75)
+	eq(old.settings.snow, true)
+	eq(Profile.view(old, 1, 0).settings.volume, 75)
+end)
+
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()
 	local data = Profile.new(0)
 	local entry: Profile.MatchEntry = {

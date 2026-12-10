@@ -22,6 +22,7 @@ local Events = require(Shared.Events)
 local Profile = require(Shared.Profile)
 local PromoCodes = require(script.Parent.PromoCodes)
 local CollectionStats = require(script.Parent.CollectionStats)
+local Analytics = require(script.Parent.Analytics)
 
 local ProfileService = {}
 
@@ -76,16 +77,20 @@ end
 
 -- One atomic update. `transform(data)` changes the migrated profile in place and returns a
 -- value for the caller (or false to write nothing). Returns (ok, data, result).
-local function update(userId: number, transform: (Profile.Data) -> any): (boolean, any, any)
+local function update(userId: number, transform: (Profile.Data) -> any): (boolean, any, any, number)
 	local result = nil
+	local delta = 0 -- the change of the Embers balance by the write (analytics, stage 7m)
 	local function apply(old)
 		local data = Profile.migrate(old, now())
+		local before = data.embers
 		local r = transform(data)
 		if r == false then
 			result = false
+			delta = 0
 			return nil -- nothing to write
 		end
 		result = r
+		delta = data.embers - before
 		return data
 	end
 	if memory then
@@ -93,7 +98,7 @@ local function update(userId: number, transform: (Profile.Data) -> any): (boolea
 		if data then
 			memory[key(userId)] = data
 		end
-		return true, data or Profile.migrate(memory[key(userId)], now()), result
+		return true, data or Profile.migrate(memory[key(userId)], now()), result, delta
 	end
 	for attempt = 1, RETRIES do
 		local ok, data = pcall(function()
@@ -107,7 +112,7 @@ local function update(userId: number, transform: (Profile.Data) -> any): (boolea
 				end)
 				data = if okRead then Profile.migrate(current, now()) else nil
 			end
-			return data ~= nil, data, result
+			return data ~= nil, data, result, if data ~= nil then delta else 0
 		end
 		if RunService:IsStudio() then
 			useMemory(data)
@@ -116,17 +121,24 @@ local function update(userId: number, transform: (Profile.Data) -> any): (boolea
 		warn("[FourBanners] profile update failed (" .. attempt .. "): " .. tostring(data))
 		task.wait(attempt * 1.5 + math.random())
 	end
-	return false, nil, nil
+	return false, nil, nil, 0
 end
 
 -- Every write bumps the counter as it starts and as it ends, so a refresh read that overlaps
 -- one in any way is dropped.
 local rawUpdate = update
-update = function(userId: number, transform: (Profile.Data) -> any): (boolean, any, any)
+update = function(userId: number, transform: (Profile.Data) -> any): (boolean, any, any, number)
 	writes[userId] = (writes[userId] or 0) + 1
-	local ok, data, result = rawUpdate(userId, transform)
+	local ok, data, result, delta = rawUpdate(userId, transform)
 	writes[userId] = (writes[userId] or 0) + 1
-	return ok, data, result
+	return ok, data, result, delta
+end
+
+-- Reports an Embers change of a write to analytics (stage 7m).
+local function logEmbers(userId: number, data: any, delta: number?, txType: string, sku: string?)
+	if delta and delta ~= 0 and type(data) == "table" then
+		Analytics.embers(Players:GetPlayerByUserId(userId), delta, data.embers, txType, sku)
+	end
 end
 
 function ProfileService.view(player: Player): { [string]: any }
@@ -195,7 +207,7 @@ local function load(player: Player)
 	local userId = player.UserId
 	local before = writes[userId] or 0
 	local loadSets = {}
-	local ok, data = update(userId, function(d)
+	local ok, data, _, delta = update(userId, function(d)
 		Profile.syncSeason(d, now())
 		Profile.passProgress(d, now()) -- a new season's pass, pass xp not counted yet
 		Profile.touch(d, now()) -- the visit: a return after a long time away
@@ -219,6 +231,11 @@ local function load(player: Player)
 	loading[userId] = nil
 	if ok then
 		CollectionStats.add(loadSets)
+		logEmbers(userId, data, delta, "Gameplay", "visit")
+		Analytics.step(player, "joined")
+		if data and data.tutorialDone then
+			Analytics.step(player, "tutorial")
+		end
 	end
 	if ok and data and player.Parent == Players then
 		remember(userId, data)
@@ -264,11 +281,26 @@ end
 -- already applied it.
 function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): any
 	local duplicate = false
-	local ok, data, applied = update(userId, function(d)
+	local ok, data, applied, delta = update(userId, function(d)
 		local a = Profile.applyMatch(d, entry, userId)
 		duplicate = a == nil
 		return a or false
 	end)
+	if ok and applied then
+		logEmbers(userId, data, delta, "Gameplay", "match_" .. tostring(entry.mode))
+		local player = Players:GetPlayerByUserId(userId)
+		local public = entry.mode ~= "custom" and entry.mode ~= "training"
+		if player and public and not entry.left and data then
+			Analytics.match(player, entry.mode, entry.place, entry.seats)
+			Analytics.step(player, "firstMatch")
+			if entry.place == 1 then
+				Analytics.step(player, "firstWin")
+			end
+			if Profile.level(data) >= 5 then
+				Analytics.step(player, "level5")
+			end
+		end
+	end
 	if ok and data then
 		local player = Players:GetPlayerByUserId(userId)
 		remember(userId, data)
@@ -299,9 +331,12 @@ function ProfileService.claimLogin(player: Player): (any, string?)
 		return nil, "profile"
 	end
 	local t = now()
-	local ok, data, claim = update(player.UserId, function(d)
+	local ok, data, claim, delta = update(player.UserId, function(d)
 		return Profile.claimLogin(d, t) or false
 	end)
+	if ok and claim then
+		logEmbers(player.UserId, data, delta, "TimedReward", "daily")
+	end
 	if not ok then
 		return nil, "profile"
 	end
@@ -342,12 +377,17 @@ end
 
 -- Runs one profile transform for a lobby button: (result) or (nil, reason). The transform returns
 -- (result) or (nil, reason); a refused one writes nothing new.
-local function act(player: Player, transform: (Profile.Data) -> (any, string?)): (any, string?)
+local function act(
+	player: Player,
+	transform: (Profile.Data) -> (any, string?),
+	txType: string?,
+	sku: string?
+): (any, string?)
 	if not cache[player.UserId] then
 		return nil, "profile"
 	end
 	local reason = nil
-	local ok, data, result = update(player.UserId, function(d)
+	local ok, data, result, delta = update(player.UserId, function(d)
 		local r, why = transform(d)
 		reason = why
 		return if r == nil then false else r
@@ -365,6 +405,7 @@ local function act(player: Player, transform: (Profile.Data) -> (any, string?)):
 	if type(result) == "table" then
 		CollectionStats.add(result.sets)
 	end
+	logEmbers(player.UserId, data, delta, txType or "Shop", sku)
 	return result, nil
 end
 
@@ -385,7 +426,7 @@ function ProfileService.buy(player: Player, itemId: string, opId: string, token:
 	local t = now()
 	return act(player, function(d)
 		return Profile.buy(d, itemId, opId, t, token)
-	end)
+	end, "Shop", itemId)
 end
 
 -- Puts on an owned emblem or frame or a held title (id nil: the default / no title).
@@ -458,7 +499,7 @@ function ProfileService.buyBundle(player: Player, setId: string, opId: string): 
 	local t = now()
 	return act(player, function(d)
 		return Profile.buyBundle(d, setId, opId, t)
-	end)
+	end, "Shop", "bundle_" .. setId)
 end
 
 -- Battle pass (stage 7d): the premium track for Embers. The request id is the operation id.
@@ -466,7 +507,7 @@ function ProfileService.buyPass(player: Player, opId: string): (any, string?)
 	local t = now()
 	return act(player, function(d)
 		return Profile.buyPass(d, t, opId)
-	end)
+	end, "Shop", "pass_embers")
 end
 
 -- Promo codes (stage 7e): `text` as typed; the server's list (PromoCodes) decides. Returns
@@ -480,7 +521,7 @@ function ProfileService.redeemCode(player: Player, text: string): (any, string?)
 	end
 	local result, err = act(player, function(d)
 		return Profile.redeemCode(d, code, { embers = entry.embers, fieldKeys = entry.fieldKeys })
-	end)
+	end, "Gameplay", "code")
 	if result then
 		result.code = code
 	end
@@ -520,11 +561,14 @@ end
 -- failed (the receipt is then retried by Roblox). Works whether or not the buyer is here.
 function ProfileService.grantProduct(userId: number, key: string, purchaseId: string): (any, string?)
 	local reason = nil
-	local ok, data, grant = update(userId, function(d)
+	local ok, data, grant, delta = update(userId, function(d)
 		local g, why = Profile.grantProduct(d, key, purchaseId, now())
 		reason = why
 		return g or false
 	end)
+	if ok and grant then
+		logEmbers(userId, data, delta, "IAP", key)
+	end
 	if not ok then
 		return nil, "profile"
 	end
@@ -713,6 +757,7 @@ function ProfileService.markTutorialDone(player: Player)
 		return -- unknown profile (still loading or failed) or already marked
 	end
 	data.tutorialDone = true -- at once, so repeated messages do not write again
+	Analytics.step(player, "tutorial")
 	task.spawn(function()
 		local ok, stored = update(player.UserId, function(d)
 			if d.tutorialDone then

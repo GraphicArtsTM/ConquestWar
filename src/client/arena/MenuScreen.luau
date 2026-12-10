@@ -25,6 +25,7 @@ local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
 local CareerView = require(script.Parent.CareerView)
 local ShopView = require(script.Parent.ShopView)
+local SettingsView = require(script.Parent.SettingsView)
 
 local MenuScreen = {}
 
@@ -437,10 +438,18 @@ function MenuScreen.start(options)
 		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
 		Parent = body,
 	})
+	-- Settings (stage 7m): sound, snow, classic looks
+	refs.settings = Ui.button({
+		Position = UDim2.new(0, 292, 1, -36),
+		Size = UDim2.fromOffset(44, 36),
+		Text = "⚙",
+		TextSize = 18,
+		Parent = body,
+	})
 	refs.slice = Ui.label({
 		AnchorPoint = Vector2.new(1, 1),
 		Position = UDim2.new(1, 0, 1, 0),
-		Size = UDim2.new(1, -296, 0, 30),
+		Size = UDim2.new(1, -342, 0, 30),
 		TextSize = 12,
 		TextColor3 = Ui.colors.textDim,
 		TextXAlignment = Enum.TextXAlignment.Right,
@@ -474,6 +483,9 @@ function MenuScreen.start(options)
 	end)
 	refs.language.Activated:Connect(function()
 		Lang.toggle()
+	end)
+	refs.settings.Activated:Connect(function()
+		SettingsView.open()
 	end)
 	refs.invite.Activated:Connect(function()
 		if inviting then

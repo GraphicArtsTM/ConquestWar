@@ -8,9 +8,11 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Events = require(Shared:WaitForChild("Events"))
 
+local MatchStore = require(script.Parent.MatchStore)
+
 local Weather = {}
 
-local CHECK_SECONDS = 30
+local CHECK_SECONDS = 2
 
 local part: Part? = nil
 local emitter: ParticleEmitter? = nil
@@ -60,7 +62,8 @@ function Weather.start()
 		local clock = os.clock()
 		if clock >= nextCheck then
 			nextCheck = clock + CHECK_SECONDS
-			snowing = season() == "winter"
+			local settings = (MatchStore.profile or {}).settings or {}
+			snowing = season() == "winter" and settings.snow ~= false -- the setting (stage 7m)
 			if snowing and not part then
 				part, emitter = build()
 			end

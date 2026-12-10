@@ -124,7 +124,8 @@ export type Data = {
 	collections: { string }, -- collection sets completed (Shared/Collection ids)
 	month: { key: number, days: number, rewarded: boolean }, -- the month calendar (stage 7j)
 	eventKeys: { day: number, count: number }, -- event keys from matches on that UTC day (7l)
-	settings: { classicLooks: boolean }, -- player settings kept with the profile (stage 7l)
+	-- player settings kept with the profile (stages 7l, 7m): Profile.settingRules
+	settings: { classicLooks: boolean, snow: boolean, volume: number },
 	rating: Rating,
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
 	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
@@ -236,7 +237,7 @@ function Profile.new(now: number): Data
 		collections = {},
 		month = { key = 0, days = 0, rewarded = false },
 		eventKeys = { day = -1, count = 0 },
-		settings = { classicLooks = false },
+		settings = { classicLooks = false, snow = true, volume = 75 },
 		rating = {
 			season = (Elo.seasonOf(now)),
 			value = Elo.start,
@@ -1027,11 +1028,19 @@ function Profile.closeEvent(data: Data, now: number): number
 	return shards
 end
 
--- Player settings (stage 7l): "classicLooks" — others' emblems and frames shown as the default
--- ones in a match (readability first). Returns (true) or (nil, "badRequest").
+-- Player settings (stages 7l, 7m): "classicLooks" — others' emblems and frames shown as the
+-- default ones in a match (readability first); "snow" — the event snow; "volume" — the sound
+-- volume in percent (Profile.volumeSteps).
+Profile.volumeSteps = { 0, 25, 50, 75, 100 }
+
+-- Returns (true) or (nil, "badRequest").
 function Profile.setSetting(data: Data, key: string, value: any): (boolean?, string?)
-	if key == "classicLooks" and type(value) == "boolean" then
-		data.settings.classicLooks = value
+	local settings = data.settings :: any
+	if (key == "classicLooks" or key == "snow") and type(value) == "boolean" then
+		settings[key] = value
+		return true, nil
+	elseif key == "volume" and type(value) == "number" and table.find(Profile.volumeSteps, value) then
+		settings.volume = value
 		return true, nil
 	end
 	return nil, "badRequest"
