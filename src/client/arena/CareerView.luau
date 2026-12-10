@@ -442,6 +442,10 @@ local function fillCareer(profile)
 	refs.wallet.Text =
 		Lang.t("career.wallet", profile.embers or 0, keys.field or 0, keys.royal or 0, profile.unclaimedItems or 0)
 	refs.next.Text = Lang.t("career.next", profile.level + 1, CareerView.levelRewardText(profile.nextReward or {}))
+	local invite = profile.invite
+	if invite and invite.pending then
+		refs.next.Text ..= "  ·  " .. Lang.t("career.invitePending", invite.level)
+	end
 	for i, column in STAT_COLUMNS do
 		refs.header.cells[i].Text = Lang.t(column.key)
 	end

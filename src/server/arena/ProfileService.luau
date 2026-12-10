@@ -133,8 +133,55 @@ function ProfileService.view(player: Player): { [string]: any }
 	return v
 end
 
+-- The friend whose game invite brought the player here (the invite's launch data), when they
+-- are Roblox friends; nil otherwise. Yields.
+local function inviterOf(player: Player): number?
+	local okJoin, join = pcall(function()
+		return player:GetJoinData()
+	end)
+	local inviterId = if okJoin and type(join) == "table" then Events.inviterOf(join.LaunchData) else nil
+	if not inviterId or inviterId == player.UserId then
+		return nil
+	end
+	local okFriend, friends = pcall(function()
+		return player:IsFriendsWith(inviterId)
+	end)
+	return if okFriend and friends then inviterId else nil
+end
+
+-- Invite a friend (stage 7f): once an invited player reaches the level, a Royal key to the
+-- inviter (first: that write is idempotent per friend) and then to the invited player.
+local function checkInvite(userId: number, data: any)
+	local inviterId = data and Profile.inviteDue(data)
+	if not inviterId then
+		return
+	end
+	local okInviter, inviterData = update(inviterId, function(d)
+		-- false (nothing to write): rewarded before, or over the limit; the invited player's
+		-- own key is given either way
+		return Profile.rewardInviter(d, userId) or false
+	end)
+	if not okInviter then
+		return -- tried again after the next match or visit
+	end
+	local inviter = Players:GetPlayerByUserId(inviterId)
+	if inviter and inviterData then
+		remember(inviterId, inviterData)
+		changed(inviter)
+	end
+	local ok, fresh = update(userId, function(d)
+		return Profile.rewardInvited(d) or false
+	end)
+	local player = Players:GetPlayerByUserId(userId)
+	if ok and fresh and player then
+		remember(userId, fresh)
+		changed(player)
+	end
+end
+
 local function load(player: Player)
 	loading[player.UserId] = true
+	local inviterId = inviterOf(player)
 	-- a read-modify-write that migrates (creates the record for a new player) and brings the
 	-- rating to the current season (the season reward is given here, at the first visit)
 	local userId = player.UserId
@@ -143,6 +190,9 @@ local function load(player: Player)
 		Profile.syncSeason(d, now())
 		Profile.passProgress(d, now()) -- a new season's pass, pass xp not counted yet
 		Profile.touch(d, now()) -- the visit: a return after a long time away
+		if inviterId then
+			Profile.setInviter(d, inviterId, userId, now())
+		end
 		return true
 	end)
 	-- Another write of this server overlapped the load (a Robux receipt, a match result): its
@@ -160,6 +210,9 @@ local function load(player: Player)
 		remember(userId, data)
 	end
 	changed(player)
+	if ok and data then
+		checkInvite(userId, data)
+	end
 end
 
 -- Reads the stored profile again (no write): the menu asks when the Career panel opens, so a
@@ -211,6 +264,9 @@ function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): a
 			cache[userId] = nil -- a leaver's rating write: only `known` keeps it
 		end
 	end
+	if ok and applied and applied.levelTo >= Events.inviteLevel then
+		task.spawn(checkInvite, userId, data)
+	end
 	if ok and applied then
 		local change = applied.rating
 		if change and data and data.rating.played >= Elo.calibrationMatches then
@@ -242,6 +298,7 @@ function ProfileService.claimLogin(player: Player): (any, string?)
 	if not claim then
 		return nil, "claimed"
 	end
+	task.spawn(checkInvite, player.UserId, data) -- the login xp can reach the level
 	return claim, nil
 end
 

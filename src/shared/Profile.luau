@@ -105,6 +105,9 @@ export type Data = {
 	lastSeen: number, -- unix seconds of the last profile load (0: before stage 7e)
 	returnedAt: number, -- unix seconds of the last return bonus (0: never)
 	codes: { string }, -- the promo codes redeemed (each once per account)
+	invitedBy: number, -- the friend whose invite brought this player (0: none)
+	inviteRewarded: boolean, -- this player's invite reward (level 5) was given
+	friends: { number }, -- invited friends whose level 5 rewarded this player
 	rating: Rating,
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
 	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
@@ -194,6 +197,9 @@ function Profile.new(now: number): Data
 		lastSeen = 0,
 		returnedAt = 0,
 		codes = {},
+		invitedBy = 0,
+		inviteRewarded = false,
+		friends = {},
 		rating = {
 			season = (Elo.seasonOf(now)),
 			value = Elo.start,
@@ -852,6 +858,51 @@ function Profile.touch(data: Data, now: number): boolean
 	return true
 end
 
+-- Invite a friend (stage 7f) -------------------------------------------------------------------
+
+-- Records the friend whose invite brought a new player: only once, only for a new profile
+-- (Events.inviteNewDays old at most, below Events.inviteLevel), never oneself.
+function Profile.setInviter(data: Data, inviterId: number, selfId: number, now: number): boolean
+	if data.invitedBy ~= 0 or inviterId <= 0 or inviterId == selfId then
+		return false
+	elseif now - (data.createdAt or now) > Events.inviteNewDays * 86400 then
+		return false
+	elseif Profile.level(data) >= Events.inviteLevel then
+		return false
+	end
+	data.invitedBy = inviterId
+	return true
+end
+
+-- The inviter to reward now (the invited player reached the level), or nil.
+function Profile.inviteDue(data: Data): number?
+	if data.invitedBy > 0 and not data.inviteRewarded and Profile.level(data) >= Events.inviteLevel then
+		return data.invitedBy
+	end
+	return nil
+end
+
+-- The inviter's side: a Royal key for friend `friendId`, once per friend and up to
+-- Events.inviteMax friends. Returns true when given (false: given before, or the limit).
+function Profile.rewardInviter(data: Data, friendId: number): boolean
+	if table.find(data.friends, friendId) or #data.friends >= Events.inviteMax then
+		return false
+	end
+	table.insert(data.friends, friendId)
+	data.keys.royal += Events.inviteRoyalKeys
+	return true
+end
+
+-- The invited player's side (after the inviter's): a Royal key, once.
+function Profile.rewardInvited(data: Data): boolean
+	if not Profile.inviteDue(data) then
+		return false
+	end
+	data.inviteRewarded = true
+	data.keys.royal += Events.inviteRoyalKeys
+	return true
+end
+
 -- Promo codes (stage 7e) ------------------------------------------------------------------------
 
 export type CodeReward = { embers: number?, fieldKeys: number? }
@@ -981,6 +1032,13 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		login = login,
 		boostLeft = if now then math.max(0, data.boostUntil - now) else 0,
 		returnLeft = if now then math.max(0, data.returnUntil - now) else 0,
+		invite = {
+			friends = #data.friends,
+			max = Events.inviteMax,
+			level = Events.inviteLevel,
+			-- the invited player's own progress to the shared reward
+			pending = if data.invitedBy > 0 and not data.inviteRewarded then true else nil,
+		},
 		doubleLeft = if now then (Events.doubleUntil(now) or now) - now else 0,
 		rating = ratingView(data, now),
 		shop = {

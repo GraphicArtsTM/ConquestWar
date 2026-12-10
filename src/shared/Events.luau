@@ -3,9 +3,11 @@
 -- rules and amounts; Shared/Profile applies them, the server checks Roblox Premium.
 --   * Double xp weekend: the first full weekend of every month (UTC Saturday and Sunday):
 --     x2 player xp for matches, and with it x2 pass xp.
---   * Return: a login after 14+ days away gives a Royal key and x1.5 match xp for 7 days.
+--   * Return: a visit after 14+ days away gives a Royal key and x1.5 match xp for 7 days.
 --   * Roblox Premium: +10% of a match's own Embers (not of quests), rounded up.
 --   * Promo codes: Latin letters and digits, once per account (the list is on the server).
+--   * Invite a friend: a Roblox friend who joins from the invite (new: at most 3 days old,
+--     below level 5) and reaches level 5 gives both a Royal key; up to 10 friends per player.
 -- The xp bonuses never stack: a match takes the largest one.
 
 local Events = {}
@@ -17,6 +19,11 @@ Events.returnFactor = 1.5
 Events.returnRoyalKeys = 1
 Events.premiumShare = 0.1
 Events.codesSize = 100 -- the redeemed codes kept in a profile
+Events.inviteLevel = 5
+Events.inviteRoyalKeys = 1
+Events.inviteMax = 10 -- friends rewarded per inviter
+Events.inviteNewDays = 3 -- an invite counts only for a profile this new
+Events.invitePrefix = "inv:" -- the launch data of an invite: "inv:<inviter user id>"
 
 local DAY = 86400
 
@@ -54,6 +61,18 @@ function Events.normalizeCode(text: string): string?
 		return nil
 	end
 	return code
+end
+
+-- The inviter's user id in an invite's launch data, or nil.
+function Events.inviterOf(launchData: any): number?
+	if type(launchData) ~= "string" or string.sub(launchData, 1, #Events.invitePrefix) ~= Events.invitePrefix then
+		return nil
+	end
+	local id = tonumber(string.sub(launchData, #Events.invitePrefix + 1, #Events.invitePrefix + 20))
+	if not id or id <= 0 or id % 1 ~= 0 then
+		return nil
+	end
+	return id
 end
 
 return Events

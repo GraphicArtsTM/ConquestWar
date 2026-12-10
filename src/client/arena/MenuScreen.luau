@@ -9,9 +9,11 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SocialService = game:GetService("SocialService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local ModeConfig = require(Shared:WaitForChild("ModeConfig"))
+local Events = require(Shared:WaitForChild("Events"))
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 
@@ -31,6 +33,7 @@ local PANEL_H = 396 + STRIP_H
 
 local gui: ScreenGui
 local refs = {}
+local inviting = false -- the invite window is being opened
 local room = {} -- the custom game panel
 local busy = false
 local lastError: string? = nil -- the last refused request, shown under the buttons
@@ -425,10 +428,19 @@ function MenuScreen.start(options)
 		TextSize = 14,
 		Parent = body,
 	})
+	-- Invite a friend (stage 7f): Roblox's own invite window; the invite carries the inviter's
+	-- id, and both get a Royal key when the friend reaches level 5.
+	refs.invite = Ui.button({
+		Position = UDim2.new(0, 116, 1, -36),
+		Size = UDim2.fromOffset(170, 36),
+		TextSize = 14,
+		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
+		Parent = body,
+	})
 	refs.slice = Ui.label({
 		AnchorPoint = Vector2.new(1, 1),
 		Position = UDim2.new(1, 0, 1, 0),
-		Size = UDim2.new(1, -120, 0, 30),
+		Size = UDim2.new(1, -296, 0, 30),
 		TextSize = 12,
 		TextColor3 = Ui.colors.textDim,
 		TextXAlignment = Enum.TextXAlignment.Right,
@@ -463,6 +475,31 @@ function MenuScreen.start(options)
 	refs.language.Activated:Connect(function()
 		Lang.toggle()
 	end)
+	refs.invite.Activated:Connect(function()
+		if inviting then
+			return
+		end
+		inviting = true
+		task.spawn(function()
+			local player = Players.LocalPlayer
+			local okCan, can = pcall(function()
+				return SocialService:CanSendGameInviteAsync(player)
+			end)
+			if okCan and can then
+				pcall(function()
+					local options = Instance.new("ExperienceInviteOptions")
+					options.PromptMessage = Lang.t("menu.inviteMessage", Events.inviteLevel)
+					options.LaunchData = Events.invitePrefix .. tostring(player.UserId)
+					SocialService:PromptGameInvite(player, options)
+				end)
+			else
+				refs.invite.Text = Lang.t("menu.inviteOff")
+				task.wait(2)
+			end
+			inviting = false
+			MenuScreen.update()
+		end)
+	end)
 	buildRoom()
 end
 
@@ -495,6 +532,12 @@ function MenuScreen.update()
 	refs.title.Text = Lang.t("game.title")
 	refs.subtitle.Text = Lang.t("menu.hint")
 	refs.language.Text = Lang.t("menu.language")
+	if not inviting then
+		local invite = (MatchStore.profile or {}).invite
+		refs.invite.Text = "👥 "
+			.. Lang.t("menu.invite")
+			.. (if invite and (invite.friends or 0) > 0 then " " .. invite.friends .. "/" .. invite.max else "")
+	end
 	refs.slice.Text = Lang.t("menu.slice")
 	refs.play.Text = if lobby.inQueue then Lang.t("menu.cancel") else Lang.t("menu.play")
 	refs.play.BackgroundColor3 = if lobby.inQueue then Color3.fromRGB(150, 70, 60) else Color3.fromRGB(70, 150, 80)

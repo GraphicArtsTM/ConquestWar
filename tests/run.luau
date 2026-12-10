@@ -3273,6 +3273,42 @@ test("profile: xp bonuses never stack, Premium Embers, a return, codes once", fu
 	eq(Profile.view(data, 1, SAT + 3600).doubleLeft, 2 * DAY - 3600)
 end)
 
+test("profile: invite a friend: new players only, both get a key at level 5, once", function()
+	local DAY = 86400
+	local t = 1796428800
+	eq(Events.inviterOf("inv:12345"), 12345)
+	eq(Events.inviterOf("inv:-5"), nil)
+	eq(Events.inviterOf("inv:1.5"), nil)
+	eq(Events.inviterOf("other"), nil)
+	eq(Events.inviterOf(nil), nil)
+	local friend = Profile.new(t)
+	eq(Profile.setInviter(friend, 7, 7, t), false, "not oneself")
+	truthy(Profile.setInviter(friend, 1, 2, t + DAY))
+	eq(Profile.setInviter(friend, 3, 2, t + DAY), false, "only the first inviter")
+	local old = Profile.new(t - 10 * DAY)
+	eq(Profile.setInviter(old, 1, 3, t), false, "not an old profile")
+	eq(Profile.inviteDue(friend), nil, "below the level")
+	Profile.addXp(friend, 100000)
+	truthy(Profile.level(friend) >= Events.inviteLevel)
+	eq(Profile.inviteDue(friend), 1)
+	local inviter = Profile.new(t - 30 * DAY)
+	local royal = inviter.keys.royal
+	truthy(Profile.rewardInviter(inviter, 2))
+	eq(Profile.rewardInviter(inviter, 2), false, "once per friend")
+	eq(inviter.keys.royal, royal + Events.inviteRoyalKeys)
+	local own = friend.keys.royal
+	truthy(Profile.rewardInvited(friend))
+	eq(Profile.rewardInvited(friend), false, "once")
+	eq(friend.keys.royal, own + Events.inviteRoyalKeys)
+	eq(Profile.inviteDue(friend), nil)
+	for id = 100, 100 + Events.inviteMax do
+		Profile.rewardInviter(inviter, id)
+	end
+	eq(#inviter.friends, Events.inviteMax, "up to the limit")
+	eq(Profile.view(inviter, 1, t).invite.friends, Events.inviteMax)
+	eq(Profile.migrate({ schemaVersion = 3 }, t).invitedBy, 0)
+end)
+
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()
 	local data = Profile.new(0)
 	local entry: Profile.MatchEntry = {
