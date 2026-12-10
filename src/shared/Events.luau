@@ -73,6 +73,30 @@ function Events.monthOf(now: number): number
 	return t.year * 12 + t.month - 1
 end
 
+-- Items of the month (stage 7k): the month calendar of a month gives that month's emblem
+-- (Catalog, `month` 1..12); Embers instead when it is owned already. After its first month
+-- (counted from the launch month) the item can be forged.
+Events.launchMonth = 2026 * 12 + 11 -- December 2026
+Events.monthOwnedEmbers = 200
+
+function Events.monthItemOf(key: number): string
+	return string.format("emblem_month%02d", key % 12 + 1)
+end
+
+-- The first month key (from the launch) whose calendar gave the item of month `m` (1..12).
+function Events.monthItemFirst(m: number): number
+	local key = Events.launchMonth
+	while key % 12 ~= m - 1 do
+		key += 1
+	end
+	return key
+end
+
+-- Whether the item of month `m` is past its first month at `now` (and so can be forged).
+function Events.monthItemPast(m: number, now: number): boolean
+	return Events.monthOf(now) > Events.monthItemFirst(m)
+end
+
 -- The inviter's user id in an invite's launch data, or nil.
 function Events.inviterOf(launchData: any): number?
 	if type(launchData) ~= "string" or string.sub(launchData, 1, #Events.invitePrefix) ~= Events.invitePrefix then

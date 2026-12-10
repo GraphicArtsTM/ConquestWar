@@ -194,6 +194,7 @@ export type LoginClaim = {
 	levelTo: number,
 	pass: PassGain?,
 	month: boolean?, -- the month calendar's reward came with this claim
+	monthItem: string?, -- ... with the item of the month (nil: owned, Embers instead)
 }
 
 function Profile.new(now: number): Data
@@ -699,11 +700,16 @@ end
 
 -- Forges a chosen common, rare or epic item for shards. Returns ({ itemId, price }) or
 -- (nil, "done" | "badRequest" | "owned" | "shards").
-function Profile.forge(data: Data, itemId: string, opId: string): ({ itemId: string, price: number }?, string?)
+function Profile.forge(
+	data: Data,
+	itemId: string,
+	opId: string,
+	now: number?
+): ({ itemId: string, price: number }?, string?)
 	if table.find(data.ops, opId) then
 		return nil, "done"
 	end
-	local price = Boxes.forgePrice(itemId)
+	local price = Boxes.forgePrice(itemId, now)
 	if not price then
 		return nil, "badRequest"
 	elseif Profile.owns(data, itemId) then
@@ -916,11 +922,20 @@ function Profile.claimLogin(data: Data, now: number): LoginClaim?
 	end
 	data.month.days += 1
 	local monthReward = false
+	local monthItem: string? = nil
 	if data.month.days >= Events.monthDays and not data.month.rewarded then
 		data.month.rewarded = true
 		monthReward = true
 		data.embers += Events.monthEmbers
 		data.keys.royal += Events.monthRoyalKeys
+		-- the item of the month (stage 7k); Embers instead when it is owned already
+		local itemId = Events.monthItemOf(month)
+		if Profile.owns(data, itemId) then
+			data.embers += Events.monthOwnedEmbers
+		else
+			table.insert(data.owned, itemId)
+			monthItem = itemId
+		end
 	end
 	data.embers += reward.embers
 	data.quests.passXp += reward.passXp
@@ -939,6 +954,7 @@ function Profile.claimLogin(data: Data, now: number): LoginClaim?
 		levelTo = to,
 		pass = pass,
 		month = if monthReward then true else nil,
+		monthItem = monthItem,
 	}
 end
 
@@ -1114,6 +1130,11 @@ function Profile.earnCollections(data: Data): { string }
 				table.insert(data.titles, title)
 			end
 		end
+		-- the set's frame (stage 7k; also for sets completed before it existed)
+		local frame = Collection.frame(set.id)
+		if table.find(data.collections, set.id) and Catalog.get(frame) and not table.find(data.owned, frame) then
+			table.insert(data.owned, frame)
+		end
 	end
 	return done
 end
@@ -1134,6 +1155,75 @@ local function collectionView(data: Data): { any }
 		})
 	end
 	return rows
+end
+
+-- The bundle of the week (stage 7k) -----------------------------------------------------------------
+
+local function bundlePrice(data: Data, set: Collection.Set): number
+	return Collection.bundlePrice(set, function(id: string): boolean
+		return Profile.owns(data, id)
+	end, function(id: string): number?
+		local item = Catalog.get(id)
+		return if item then Catalog.prices[item.rarity] else nil
+	end)
+end
+
+local function bundleView(data: Data, now: number): any
+	local set = Collection.bundleOf(Quests.week(now))
+	local full = 0
+	local missing = 0
+	for _, id in set.items do
+		local item = Catalog.get(id)
+		full += if item then Catalog.prices[item.rarity] or 0 else 0
+		if not Profile.owns(data, id) then
+			missing += 1
+		end
+	end
+	return {
+		id = set.id,
+		items = set.items,
+		price = bundlePrice(data, set),
+		full = full,
+		missing = missing,
+		embers = set.embers,
+		frame = Collection.frame(set.id),
+		left = Quests.untilNextWeek(now),
+	}
+end
+
+export type BundlePurchase = { setId: string, items: { string }, price: number, sets: { string }? }
+
+-- Buys the missing parts of this week's bundle (the whole collection set) at the bundle price.
+-- Returns (purchase) or (nil, reason): "done", "badRequest" (not this week's set), "owned"
+-- (nothing missing), "embers".
+function Profile.buyBundle(data: Data, setId: string, opId: string, now: number): (BundlePurchase?, string?)
+	if table.find(data.ops, opId) then
+		return nil, "done"
+	end
+	local set = Collection.bundleOf(Quests.week(now))
+	if set.id ~= setId then
+		return nil, "badRequest"
+	end
+	local items = {}
+	for _, id in set.items do
+		if not Profile.owns(data, id) then
+			table.insert(items, id)
+		end
+	end
+	if #items == 0 then
+		return nil, "owned"
+	end
+	local price = bundlePrice(data, set)
+	if data.embers < price then
+		return nil, "embers"
+	end
+	data.embers -= price
+	for _, id in items do
+		table.insert(data.owned, id)
+	end
+	remember(data, opId)
+	local sets = Profile.earnCollections(data)
+	return { setId = set.id, items = items, price = price, sets = if #sets > 0 then sets else nil }, nil
 end
 
 -- Invite a friend (stage 7f) -------------------------------------------------------------------
@@ -1317,7 +1407,9 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 			need = Events.monthDays,
 			rewarded = now ~= nil and data.month.key == Events.monthOf(now) and data.month.rewarded,
 			embers = Events.monthEmbers,
+			item = if now then Events.monthItemOf(Events.monthOf(now)) else nil,
 		},
+		bundle = if now then bundleView(data, now) else nil,
 		mastery = masteryView(data),
 		starter = {
 			left = if now then Profile.starterLeft(data, now) else 0,

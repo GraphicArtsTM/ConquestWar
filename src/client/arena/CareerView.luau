@@ -22,6 +22,7 @@ local Mastery = require(Shared:WaitForChild("Mastery"))
 local Collection = require(Shared:WaitForChild("Collection"))
 local Catalog = require(Shared:WaitForChild("Catalog"))
 local Products = require(Shared:WaitForChild("Products"))
+local Events = require(Shared:WaitForChild("Events"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -397,6 +398,12 @@ local function request(name: string, payload: { [string]: any })
 		if reply.ok and reply.kind == "daily" and reply.result then
 			message = Lang.t("daily.claimed", reply.result.day)
 				.. (if reply.result.month then "  ·  " .. Lang.t("month.done") else "")
+				.. (
+					if reply.result.monthItem
+						then Lang.t("month.itemGot", Lang.t("item." .. tostring(reply.result.monthItem)))
+						elseif reply.result.month then Lang.t("month.itemOwned", Events.monthOwnedEmbers)
+						else ""
+				)
 		end
 		dirty = true
 	end)
@@ -733,6 +740,7 @@ local function fillDaily(profile)
 				then Lang.t("month.rewarded")
 				else Lang.t("month.progress", math.min(month.days, month.need), month.need, month.embers)
 		)
+			.. (if month.item then "\n" .. Lang.t("month.item", Lang.t("item." .. tostring(month.item))) else "")
 			.. "\n"
 			.. note
 	end
@@ -821,7 +829,7 @@ local function fillCollection(profile)
 				local item = Catalog.get(id)
 				table.insert(glyphs, if item and item.glyph then item.glyph else "◯")
 			end
-			local prize = Lang.t("col.titleOnly")
+			local prize = Lang.t("col.titleOnly") .. " + " .. Lang.t("col.frame")
 			if (c.embers or 0) > 0 then
 				prize = Lang.t("reward.embers", c.embers) .. " + " .. prize
 			end

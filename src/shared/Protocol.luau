@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 20
+Protocol.version = 21
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -45,6 +45,7 @@ Protocol.C2S = {
 	Forge = "Forge", -- { requestId, itemId }: forge a chosen item for shards (reply: result)
 	BuyPass = "BuyPass", -- { requestId }: the season's premium pass for Embers (reply: result)
 	RedeemCode = "RedeemCode", -- { requestId, code }: a promo code (reply: result { code, embers?, fieldKeys? })
+	BuyBundle = "BuyBundle", -- { requestId, setId }: the bundle of the week for Embers (reply: result)
 }
 
 -- Server -> client

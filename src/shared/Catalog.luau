@@ -27,6 +27,7 @@ export type Item = {
 	color: { number }?, -- frame: the ring colour { r, g, b } (0..255; the client makes a Color3)
 	colors: { { number } }?, -- frame: a gradient ring (legendary)
 	exclusive: boolean?, -- only from an offer (the starter pack): never sold, in boxes or forged
+	month: number?, -- an item of the month (1..12, stage 7k): the month calendar's reward
 }
 
 -- Prices in Embers. Legendary items are never sold for Embers (GDD section 9): only for Robux
@@ -60,6 +61,19 @@ Catalog.items = {
 	{ id = "emblem_dragon", slot = "emblem", rarity = "legendary", glyph = "🐉" },
 	{ id = "emblem_trident", slot = "emblem", rarity = "legendary", glyph = "🔱" },
 	{ id = "emblem_vanguard", slot = "emblem", rarity = "epic", glyph = "🏹", exclusive = true },
+	-- items of the month (stage 7k): the month calendar's reward, later only in the Forge
+	{ id = "emblem_month01", slot = "emblem", rarity = "epic", glyph = "❄", exclusive = true, month = 1 },
+	{ id = "emblem_month02", slot = "emblem", rarity = "epic", glyph = "🕯", exclusive = true, month = 2 },
+	{ id = "emblem_month03", slot = "emblem", rarity = "epic", glyph = "🌱", exclusive = true, month = 3 },
+	{ id = "emblem_month04", slot = "emblem", rarity = "epic", glyph = "🌧", exclusive = true, month = 4 },
+	{ id = "emblem_month05", slot = "emblem", rarity = "epic", glyph = "🌸", exclusive = true, month = 5 },
+	{ id = "emblem_month06", slot = "emblem", rarity = "epic", glyph = "🌻", exclusive = true, month = 6 },
+	{ id = "emblem_month07", slot = "emblem", rarity = "epic", glyph = "🌊", exclusive = true, month = 7 },
+	{ id = "emblem_month08", slot = "emblem", rarity = "epic", glyph = "🍇", exclusive = true, month = 8 },
+	{ id = "emblem_month09", slot = "emblem", rarity = "epic", glyph = "🍂", exclusive = true, month = 9 },
+	{ id = "emblem_month10", slot = "emblem", rarity = "epic", glyph = "🎃", exclusive = true, month = 10 },
+	{ id = "emblem_month11", slot = "emblem", rarity = "epic", glyph = "🍁", exclusive = true, month = 11 },
+	{ id = "emblem_month12", slot = "emblem", rarity = "epic", glyph = "🎄", exclusive = true, month = 12 },
 	-- frames
 	{ id = "frame_plain", slot = "frame", rarity = "free", color = rgb(255, 255, 255) },
 	{ id = "frame_bronze", slot = "frame", rarity = "common", color = rgb(190, 125, 75) },
@@ -79,6 +93,49 @@ Catalog.items = {
 		slot = "frame",
 		rarity = "legendary",
 		colors = { rgb(255, 220, 90), rgb(255, 120, 40), rgb(200, 40, 40) },
+	},
+	-- frames of the collection book (stage 7k): a completed set gives its frame
+	{
+		id = "frame_set_sky",
+		slot = "frame",
+		rarity = "epic",
+		exclusive = true,
+		colors = { rgb(140, 200, 255), rgb(255, 230, 140) },
+	},
+	{
+		id = "frame_set_beasts",
+		slot = "frame",
+		rarity = "epic",
+		exclusive = true,
+		colors = { rgb(150, 95, 50), rgb(230, 190, 120) },
+	},
+	{
+		id = "frame_set_realm",
+		slot = "frame",
+		rarity = "epic",
+		exclusive = true,
+		colors = { rgb(40, 120, 70), rgb(240, 210, 90) },
+	},
+	{
+		id = "frame_set_metals",
+		slot = "frame",
+		rarity = "epic",
+		exclusive = true,
+		colors = { rgb(190, 125, 75), rgb(210, 220, 232), rgb(245, 200, 70) },
+	},
+	{
+		id = "frame_set_gems",
+		slot = "frame",
+		rarity = "epic",
+		exclusive = true,
+		colors = { rgb(80, 200, 150), rgb(225, 60, 80) },
+	},
+	{
+		id = "frame_set_legends",
+		slot = "frame",
+		rarity = "legendary",
+		exclusive = true,
+		colors = { rgb(255, 120, 40), rgb(120, 120, 255), rgb(90, 220, 200), rgb(255, 220, 90) },
 	},
 } :: { Item }
 

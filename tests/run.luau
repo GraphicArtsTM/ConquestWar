@@ -3557,6 +3557,110 @@ test("collection, legend and the month calendar: given once, with titles", funct
 	eq(Profile.migrate({ schemaVersion = 3 }, t).month.days, 0)
 end)
 
+test("7k: set frames, items of the month, the bundle of the week", function()
+	local DAY = 86400
+	local t = 1796601600 -- Monday 2026-12-07
+	-- every set has its exclusive frame; items of the month are exclusive epic emblems
+	for _, set in Collection.sets do
+		local frame = Catalog.get(Collection.frame(set.id)) :: any
+		truthy(frame and frame.exclusive and frame.slot == "frame" and frame.colors, "frame of " .. set.id)
+	end
+	for m = 1, 12 do
+		local item = Catalog.get(string.format("emblem_month%02d", m)) :: any
+		truthy(item and item.exclusive and item.month == m and item.glyph, "month item " .. m)
+		truthy(not Catalog.forEmbers(item), "not sold")
+		truthy(not table.find(Boxes.itemsOf("epic"), item.id), "not in boxes")
+		eq(Catalog.product(item.id), nil, "not a product")
+	end
+	-- a completed set gives its frame, also for sets completed before 7k
+	local data = Profile.new(t)
+	data.embers = 10000
+	Profile.buy(data, "emblem_moon", "f1", t)
+	Profile.buy(data, "emblem_sun", "f2", t)
+	truthy(Profile.owns(data, "frame_set_sky"), "the sky frame")
+	truthy(Profile.equip(data, "frame", "frame_set_sky"))
+	local old = Profile.new(t)
+	table.insert(old.collections, "gems")
+	Profile.earnCollections(old)
+	truthy(Profile.owns(old, "frame_set_gems"), "given late")
+	eq(#old.owned, 1, "once")
+	Profile.earnCollections(old)
+	eq(#old.owned, 1, "still once")
+	-- the month calendar gives December's emblem; the next December: Embers instead
+	local m = Profile.new(t)
+	local first = 1796083200 -- 2026-12-01
+	local got
+	for d = 0, Events.monthDays - 1 do
+		got = Profile.claimLogin(m, first + d * DAY + 60) :: any
+	end
+	eq(got.month, true)
+	eq(got.monthItem, "emblem_month12")
+	truthy(Profile.owns(m, "emblem_month12"))
+	eq(Profile.view(m, 1, first).month.item, "emblem_month12")
+	local nextDec = first + 365 * DAY
+	local embers
+	for d = 0, Events.monthDays - 1 do
+		embers = m.embers
+		got = Profile.claimLogin(m, nextDec + d * DAY + 60) :: any
+	end
+	eq(got.monthItem, nil, "owned")
+	truthy(m.embers - embers >= Events.monthEmbers + Events.monthOwnedEmbers, "Embers instead")
+	-- the Forge: an item of the month only after its first month
+	eq(Boxes.forgePrice("emblem_month12", first + 5 * DAY), nil, "December 2026: not yet")
+	eq(Boxes.forgePrice("emblem_month12", first + 31 * DAY), Boxes.forgePrices.epic, "January 2027")
+	eq(Boxes.forgePrice("emblem_month01", first + 40 * DAY), nil, "January 2027: its own month")
+	eq(Boxes.forgePrice("emblem_month01", first + 62 * DAY), Boxes.forgePrices.epic, "February 2027")
+	eq(Boxes.forgePrice("emblem_month12"), nil, "no time: no")
+	eq(Boxes.forgePrice("frame_set_sky", first + 400 * DAY), nil, "set frames never")
+	eq(Boxes.forgePrice("emblem_vanguard", first + 400 * DAY), nil, "the starter emblem never")
+	local smith = Profile.new(t)
+	smith.shards = 1000
+	eq(select(2, Profile.forge(smith, "emblem_month12", "s1", first)), "badRequest")
+	truthy(Profile.forge(smith, "emblem_month12", "s2", first + 31 * DAY), "forged later")
+	-- the bundle of the week: sets with Embers in turn, the missing parts at -30%
+	local seen = {}
+	for w = 0, 9 do
+		local set = Collection.bundleOf(w)
+		truthy(set.embers > 0, "no Robux set")
+		seen[set.id] = true
+	end
+	for _, set in Collection.sets do
+		eq(seen[set.id] == true, set.embers > 0, "every Embers set comes: " .. set.id)
+	end
+	local week = Quests.week(t)
+	local set = Collection.bundleOf(week)
+	local buyer = Profile.new(t)
+	buyer.embers = 5000
+	local full = 0
+	for _, id in set.items do
+		full += Catalog.prices[(Catalog.get(id) :: any).rarity]
+	end
+	local view = Profile.view(buyer, 1, t).bundle
+	eq(view.id, set.id)
+	eq(view.full, full)
+	-- own one part: it is not paid for
+	local part = set.items[#set.items]
+	table.insert(buyer.owned, part)
+	local partPrice = Catalog.prices[(Catalog.get(part) :: any).rarity]
+	local expect = math.floor((full - partPrice) * 0.7 + 0.5)
+	eq(Profile.view(buyer, 1, t).bundle.price, expect)
+	eq(select(2, Profile.buyBundle(buyer, "legends", "b0", t)), "badRequest", "not this week's")
+	local poor = Profile.new(t)
+	eq(select(2, Profile.buyBundle(poor, set.id, "b1", t)), "embers")
+	local before = buyer.embers
+	local r = Profile.buyBundle(buyer, set.id, "b2", t) :: any
+	truthy(r, "bought")
+	eq(r.price, expect)
+	eq(#r.items, #set.items - 1)
+	eq(r.sets and r.sets[1], set.id, "the set is complete")
+	eq(buyer.embers, before - expect + set.embers, "paid, then the set's reward")
+	truthy(Profile.owns(buyer, Collection.frame(set.id)), "with its frame")
+	eq(select(2, Profile.buyBundle(buyer, set.id, "b2", t)), "done", "a retry pays nothing")
+	eq(select(2, Profile.buyBundle(buyer, set.id, "b3", t)), "owned")
+	eq(Profile.view(buyer, 1, t).bundle.missing, 0)
+	eq(Collection.bundleOf(Quests.week(t + 7 * DAY)) ~= set, true, "next week: another set")
+end)
+
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()
 	local data = Profile.new(0)
 	local entry: Profile.MatchEntry = {

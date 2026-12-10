@@ -18,6 +18,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Catalog = require(Shared:WaitForChild("Catalog"))
 local Products = require(Shared:WaitForChild("Products"))
 local Boxes = require(Shared:WaitForChild("Boxes"))
+local Collection = require(Shared:WaitForChild("Collection"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -265,8 +266,12 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 		return frame
 	end
 	if item.exclusive then
-		-- only from an offer (the starter pack)
-		smallButton(frame, y, Lang.t("shop.exclusive"), nil, false)
+		-- only from an offer (the starter pack) or a reward (month calendar, collection set)
+		local how = if item.month
+			then "shop.exclusiveMonth"
+			elseif string.sub(id, 1, 10) == "frame_set_" then "shop.exclusiveSet"
+			else "shop.exclusive"
+		smallButton(frame, y, Lang.t(how), nil, false)
 		return frame
 	end
 	if not Catalog.forEmbers(item) then
@@ -507,7 +512,12 @@ end
 
 local function clear(container: Instance)
 	for _, child in container:GetChildren() do
-		if not child:IsA("UIGridLayout") and not child:IsA("UIListLayout") and not child:IsA("UIPadding") then
+		if
+			not child:IsA("UIGridLayout")
+			and not child:IsA("UIListLayout")
+			and not child:IsA("UIPadding")
+			and not child:IsA("UICorner")
+		then
 			child:Destroy()
 		end
 	end
@@ -593,6 +603,77 @@ local function forge(id: string)
 	end)
 end
 
+-- The bundle of the week (stage 7k): the missing parts of this week's collection set.
+local function buyBundle(setId: string)
+	request(ClientNet.C2S.BuyBundle, { setId = setId }, function(reply)
+		local result = reply.result or {}
+		message = Lang.t("bundle.bought", Lang.t("col." .. setId), #(result.items or {})) .. setsText(result.sets)
+	end)
+end
+
+local function fillBundle(profile)
+	local strip = refs.bundle
+	clear(strip)
+	local bundle = profile.bundle
+	strip.Visible = bundle ~= nil
+	if not bundle then
+		return
+	end
+	local name = Lang.t("col." .. tostring(bundle.id))
+	local glyphs = ""
+	for _, id in bundle.items or {} do
+		local item = Catalog.get(id)
+		if item and item.glyph then
+			glyphs ..= item.glyph
+		end
+	end
+	local line = if bundle.missing > 0
+		then Lang.t(
+			"bundle.line",
+			name,
+			bundle.missing,
+			#(bundle.items or {}),
+			bundle.price,
+			bundle.full,
+			Collection.bundlePercent
+		)
+		else Lang.t("bundle.done", name)
+	text(strip, {
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(1, -120, 1, 0),
+		Text = (if glyphs ~= "" then glyphs .. "  " else "") .. line,
+		TextSize = 13,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	if bundle.missing > 0 then
+		local canPay = (profile.embers or 0) >= bundle.price
+		local button = Ui.button({
+			Text = Lang.t("bundle.buy") .. "  ✦ " .. bundle.price,
+			AutoButtonColor = canPay and not busy,
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -8, 0.5, 0),
+			Size = UDim2.fromOffset(100, 32),
+			TextSize = 13,
+			BackgroundColor3 = if canPay then Ui.colors.accent else Ui.colors.disabled,
+			TextColor3 = if canPay then Ui.colors.panel else Ui.colors.textDim,
+			Parent = strip,
+		})
+		button.Activated:Connect(function()
+			if busy then
+				return
+			end
+			if not canPay then
+				messageGood = false
+				message = errorText("embers")
+				dirty = true
+				return
+			end
+			buyBundle(tostring(bundle.id))
+		end)
+	end
+end
+
 local function boxCard(parent: Instance, profile, kind: string, position: UDim2)
 	local box = Boxes.boxes[kind]
 	local keys = (profile.keys or {})[box.key] or 0
@@ -666,7 +747,7 @@ end
 
 local function forgeCard(parent: Instance, profile, id: string, order: number)
 	local item = Catalog.get(id) :: any
-	local price = Boxes.forgePrice(id) or 0
+	local price = Boxes.forgePrice(id, workspace:GetServerTimeNow()) or 0
 	local frame = Ui.make("Frame", {
 		BackgroundColor3 = Ui.colors.panelLight,
 		BackgroundTransparency = 0.2,
@@ -686,7 +767,7 @@ local function forgeCard(parent: Instance, profile, id: string, order: number)
 	text(frame, {
 		Position = UDim2.new(0, 4, 0, 88),
 		Size = UDim2.new(1, -8, 0, 15),
-		Text = Looks.rarityText(item.rarity),
+		Text = if item.month then Lang.t("forge.month") else Looks.rarityText(item.rarity),
 		TextSize = 12,
 		TextColor3 = Looks.rarityColors[item.rarity],
 	})
@@ -761,8 +842,9 @@ local function fillBoxes(profile)
 		Parent = grid,
 	})
 	local count = 0
+	local now = workspace:GetServerTimeNow()
 	for i, item in Catalog.items do
-		if Boxes.forgePrices[item.rarity] and not owns(profile, item.id) then
+		if Boxes.forgePrice(item.id, now) and not owns(profile, item.id) then
 			count += 1
 			local rarity = table.find(Catalog.rarityOrder, item.rarity) or 0
 			forgeCard(grid, profile, item.id, rarity * 100 + i)
@@ -803,11 +885,20 @@ local function buildShowcase(page: Frame)
 		Parent = refs.offers,
 	})
 	refs.showcaseNote = text(page, {
-		Position = UDim2.fromOffset(0, CONTENT_Y + 286),
+		Position = UDim2.fromOffset(0, CONTENT_Y + 282),
 		Size = UDim2.new(1, 0, 0, 18),
 		TextSize = 12,
 		TextColor3 = Ui.colors.textDim,
 	})
+	-- the bundle of the week (stage 7k)
+	refs.bundle = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, CONTENT_Y + 304),
+		Size = UDim2.new(1, 0, 0, 46),
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.2,
+		Visible = false,
+		Parent = page,
+	}, { Ui.corner(10) })
 end
 
 local function buildGrid(page: Frame, slot: string)
@@ -911,11 +1002,15 @@ local function fill(profile)
 		refs.showcaseNote.Text = if ((profile.starter or {}).left or 0) - since() > 0
 			then Lang.t("starter.hint")
 			else Lang.t("shop.note")
+		fillBundle(profile)
 	elseif tab == "emblem" or tab == "frame" then
 		local scroll = refs[tab]
 		clear(scroll)
+		local monthItem = (profile.month or {}).item
 		for i, item in Catalog.items do
-			if item.slot == tab then
+			-- items of the month: owned ones and the current month's only (others in the Forge)
+			local shown = item.month == nil or item.id == monthItem or owns(profile, item.id)
+			if item.slot == tab and shown then
 				local cardFrame = card(scroll, profile, item.id, 182, offerOf(profile, item.id))
 				if cardFrame then
 					-- owned first, then by rarity and catalog order

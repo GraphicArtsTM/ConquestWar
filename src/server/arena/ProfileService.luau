@@ -426,8 +426,17 @@ end
 
 -- Forges a chosen item for shards: (result) or (nil, reason).
 function ProfileService.forge(player: Player, itemId: string, opId: string): (any, string?)
+	local t = now()
 	return act(player, function(d)
-		return Profile.forge(d, itemId, opId)
+		return Profile.forge(d, itemId, opId, t)
+	end)
+end
+
+-- The bundle of the week (stage 7k): the missing parts of this week's set for Embers.
+function ProfileService.buyBundle(player: Player, setId: string, opId: string): (any, string?)
+	local t = now()
+	return act(player, function(d)
+		return Profile.buyBundle(d, setId, opId, t)
 	end)
 end
 

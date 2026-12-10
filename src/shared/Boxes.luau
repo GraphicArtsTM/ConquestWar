@@ -7,6 +7,7 @@
 -- Pure: the server passes its random numbers in (`roll(n)` gives 1..n), the tests pass theirs.
 
 local Catalog = require("./Catalog")
+local Events = require("./Events")
 
 local Boxes = {}
 
@@ -120,10 +121,20 @@ function Boxes.untilPity(kind: string, pity: number): number
 	return math.max(1, Boxes.boxes[kind].pity - pity)
 end
 
--- The Forge price of an item (nil: not forgeable — free, legendary or unknown).
-function Boxes.forgePrice(id: string): number?
+-- The Forge price of an item (nil: not forgeable — free, legendary, exclusive or unknown). An
+-- item of the month is forgeable once its first month is over (stage 7k; needs `now`).
+function Boxes.forgePrice(id: string, now: number?): number?
 	local item = Catalog.get(id)
-	return if item and not item.exclusive then Boxes.forgePrices[item.rarity] else nil
+	if not item then
+		return nil
+	elseif item.exclusive then
+		local month = item.month
+		if month and now and Events.monthItemPast(month, now) then
+			return Boxes.forgePrices[item.rarity]
+		end
+		return nil
+	end
+	return Boxes.forgePrices[item.rarity]
 end
 
 return Boxes
