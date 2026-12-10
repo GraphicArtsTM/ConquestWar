@@ -219,7 +219,7 @@ function CameraController.start()
 		end
 	end)
 
-	RunService:BindToRenderStep("FourBannersCamera", Enum.RenderPriority.Camera.Value + 1, function(dt)
+	RunService:BindToRenderStep("GeneralsConquestCamera", Enum.RenderPriority.Camera.Value + 1, function(dt)
 		camera = Workspace.CurrentCamera
 		if camera.CameraType ~= Enum.CameraType.Scriptable then
 			camera.CameraType = Enum.CameraType.Scriptable

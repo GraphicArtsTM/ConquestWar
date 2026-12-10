@@ -123,7 +123,7 @@ function Music.update(dt: number)
 	end
 	local ok, err = pcall(events :: any)
 	if not ok then
-		warn("[FourBanners] Music: " .. tostring(err))
+		warn("[GeneralsConquest] Music: " .. tostring(err))
 	end
 	local state = MatchStore.state
 	local running = state ~= nil and state.phase == "Running" and MatchStore.results == nil

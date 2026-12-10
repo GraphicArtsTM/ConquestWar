@@ -24,7 +24,7 @@ local function warnSometimes(what: string, err: any)
 	local t = os.clock()
 	if (lastWarn[what] or -math.huge) + 30 < t then
 		lastWarn[what] = t
-		warn("[FourBanners] " .. what .. ": " .. tostring(err))
+		warn("[GeneralsConquest] " .. what .. ": " .. tostring(err))
 	end
 end
 

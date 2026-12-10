@@ -49,7 +49,7 @@ function Net.on(name: string, handler: (Player, { [any]: any }) -> ())
 		end
 		local ok, err = pcall(handler, player, payload)
 		if not ok then
-			warn(string.format("[FourBanners] %s from %s failed: %s", name, player.Name, tostring(err)))
+			warn(string.format("[GeneralsConquest] %s from %s failed: %s", name, player.Name, tostring(err)))
 		end
 	end)
 end

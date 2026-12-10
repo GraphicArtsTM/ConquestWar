@@ -497,7 +497,7 @@ function TerrainView.prepare()
 		buildOutskirts(terrain)
 	end)
 	if not ok then
-		warn("[FourBanners] terrain outskirts: " .. tostring(err))
+		warn("[GeneralsConquest] terrain outskirts: " .. tostring(err))
 	end
 end
 
@@ -510,7 +510,7 @@ function TerrainView.build(world): boolean
 		buildArena(terrain, world)
 	end)
 	if not ok then
-		warn("[FourBanners] terrain: " .. tostring(err))
+		warn("[GeneralsConquest] terrain: " .. tostring(err))
 	end
 	-- The server's flat ground stays as a safety floor, hidden under the terrain.
 	local arena = Workspace:FindFirstChild("Arena")

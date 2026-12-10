@@ -290,7 +290,7 @@ local function launch(modeId: ModeConfig.ModeId, seats: { any }, custom: any?): 
 			OnlineStore.drop(queueName(modeId), tostring(seat.userId))
 		end
 	end
-	print(string.format("[FourBanners] lineup %s (%s): %d seat(s)", matchId, modeId, #seats))
+	print(string.format("[GeneralsConquest] lineup %s (%s): %d seat(s)", matchId, modeId, #seats))
 	return matchId
 end
 
@@ -553,7 +553,7 @@ function Matchmaker.start(onChanged: () -> ())
 			if holdLease() then
 				local ok, err = pcall(coordinate)
 				if not ok then
-					warn("[FourBanners] coordinator: " .. tostring(err))
+					warn("[GeneralsConquest] coordinator: " .. tostring(err))
 				end
 			end
 			task.wait(2)

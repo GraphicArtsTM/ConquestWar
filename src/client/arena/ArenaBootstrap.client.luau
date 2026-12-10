@@ -329,7 +329,7 @@ RunService.RenderStepped:Connect(function(dt)
 			local t = os.clock()
 			if not lastReport[view[1]] or t - lastReport[view[1]] > 5 then
 				lastReport[view[1]] = t
-				warn("[FourBanners] " .. view[1] .. ".update: " .. tostring(err))
+				warn("[GeneralsConquest] " .. view[1] .. ".update: " .. tostring(err))
 			end
 		end
 	end

@@ -49,7 +49,7 @@ function ClientNet.on(name: string, handler: (any) -> ())
 	remote(name).OnClientEvent:Connect(function(payload)
 		local ok, err = pcall(handler, payload)
 		if not ok then
-			warn("[FourBanners] " .. name .. " handler failed: " .. tostring(err))
+			warn("[GeneralsConquest] " .. name .. " handler failed: " .. tostring(err))
 		end
 	end)
 end

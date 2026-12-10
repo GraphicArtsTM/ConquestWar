@@ -203,7 +203,7 @@ local function takeBotName(taken: { [string]: boolean }): string
 	end
 	if not warnedUnchecked then
 		warnedUnchecked = true
-		warn("[FourBanners] bot names are not checked against Roblox accounts (name service unavailable)")
+		warn("[GeneralsConquest] bot names are not checked against Roblox accounts (name service unavailable)")
 	end
 	local name = BotNames.one(Rng.new(nameRng:NextInteger(1, 2 ^ 31 - 2)), taken)
 	taken[string.lower(name)] = true
@@ -854,7 +854,7 @@ local function startMatch(
 	fill = nil
 	print(
 		string.format(
-			"[FourBanners] match %s (%s on %s): %d human(s), seed %d",
+			"[GeneralsConquest] match %s (%s on %s): %d human(s), seed %d",
 			match.id,
 			mode.id,
 			match.sim.map,
@@ -1172,7 +1172,7 @@ local function finishMatch(match: Match)
 		for _, row in result.places do
 			table.insert(line, string.format("#%d %s %d", row.place, row.name, row.score))
 		end
-		print("[FourBanners] match " .. match.id .. " finished: " .. table.concat(line, ", "))
+		print("[GeneralsConquest] match " .. match.id .. " finished: " .. table.concat(line, ", "))
 	end
 	broadcastLobbyState()
 end
@@ -1321,7 +1321,7 @@ local function joinRunning(match: Match, player: Player): boolean
 	end
 	print(
 		string.format(
-			"[FourBanners] %s took seat %d of match %s at tick %d",
+			"[GeneralsConquest] %s took seat %d of match %s at tick %d",
 			player.Name,
 			seatId,
 			match.id,
@@ -1691,7 +1691,7 @@ end
 
 local function onClientReady(player: Player, payload)
 	if payload.protocol ~= Protocol.version then
-		warn("[FourBanners] protocol mismatch from " .. player.Name)
+		warn("[GeneralsConquest] protocol mismatch from " .. player.Name)
 	end
 	lastLobbyJson[player] = nil -- a fresh client: send the state even if it did not change
 	if ROLE == "lobby" then
@@ -2495,7 +2495,7 @@ function MatchService.start()
 				end)
 			end)
 			if not ok then
-				warn("[FourBanners] party invites from other servers are off: " .. tostring(err))
+				warn("[GeneralsConquest] party invites from other servers are off: " .. tostring(err))
 			end
 		end)
 	end
@@ -2779,7 +2779,7 @@ function MatchService.start()
 			task.spawn(lobbyArrival, player, data and data.queue, data ~= nil and data.party ~= nil)
 		end
 	end
-	print("[FourBanners] server role: " .. ROLE)
+	print("[GeneralsConquest] server role: " .. ROLE)
 	if ROLE == "lobby" then
 		Matchmaker.start(broadcastLobbyState)
 	end

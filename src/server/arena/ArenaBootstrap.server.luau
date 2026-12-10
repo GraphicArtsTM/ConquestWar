@@ -18,4 +18,4 @@ MatchService.start()
 StoreService.inPlay = MatchService.inPlay
 StoreService.start()
 
-print("[FourBanners] arena ready")
+print("[GeneralsConquest] arena ready")

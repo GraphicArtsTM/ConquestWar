@@ -71,7 +71,7 @@ end
 local function useMemory(reason: any)
 	if not memory then
 		memory = {}
-		warn("[FourBanners] profiles kept in memory for this Studio session: " .. tostring(reason))
+		warn("[GeneralsConquest] profiles kept in memory for this Studio session: " .. tostring(reason))
 	end
 end
 
@@ -118,7 +118,7 @@ local function update(userId: number, transform: (Profile.Data) -> any): (boolea
 			useMemory(data)
 			return update(userId, transform)
 		end
-		warn("[FourBanners] profile update failed (" .. attempt .. "): " .. tostring(data))
+		warn("[GeneralsConquest] profile update failed (" .. attempt .. "): " .. tostring(data))
 		task.wait(attempt * 1.5 + math.random())
 	end
 	return false, nil, nil, 0
@@ -698,7 +698,7 @@ function ProfileService.submitRating(userId: number, season: number, rating: num
 			boards[season] = nil
 			return
 		end
-		warn("[FourBanners] leaderboard write failed (" .. attempt .. "): " .. tostring(err))
+		warn("[GeneralsConquest] leaderboard write failed (" .. attempt .. "): " .. tostring(err))
 		task.wait(attempt * 2)
 	end
 end
@@ -785,7 +785,7 @@ function ProfileService.leaderboard(season: number): { any }
 			return boardStore(season):GetSortedAsync(false, LEADERBOARD_SIZE):GetCurrentPage()
 		end)
 		if not ok then
-			warn("[FourBanners] leaderboard read failed: " .. tostring(page))
+			warn("[GeneralsConquest] leaderboard read failed: " .. tostring(page))
 			return if cached then cached.rows else {}
 		end
 		for _, item in page do
@@ -872,7 +872,7 @@ function ProfileService.start(onChanged: (Player) -> ())
 		if RunService:IsStudio() then
 			useMemory(err)
 		else
-			warn("[FourBanners] DataStore unavailable: " .. tostring(err))
+			warn("[GeneralsConquest] DataStore unavailable: " .. tostring(err))
 		end
 	end
 	Players.PlayerAdded:Connect(function(player)

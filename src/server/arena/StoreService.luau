@@ -116,7 +116,7 @@ local function onReceipt(info)
 		end
 		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
-	warn("[FourBanners] receipt not granted yet (" .. tostring(out.reason) .. "): " .. tostring(info.ProductId))
+	warn("[GeneralsConquest] receipt not granted yet (" .. tostring(out.reason) .. "): " .. tostring(info.ProductId))
 	return Enum.ProductPurchaseDecision.NotProcessedYet
 end
 
@@ -126,7 +126,7 @@ function StoreService.start()
 		if ok then
 			return decision
 		end
-		warn("[FourBanners] ProcessReceipt failed: " .. tostring(decision))
+		warn("[GeneralsConquest] ProcessReceipt failed: " .. tostring(decision))
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 	Net.on(C2S.BuyProduct, function(player, payload)
@@ -208,7 +208,7 @@ function StoreService.start()
 			reply(player, requestId, true, nil, "ad")
 		else
 			if not ok then
-				warn("[FourBanners] rewarded ad failed: " .. tostring(result))
+				warn("[GeneralsConquest] rewarded ad failed: " .. tostring(result))
 			end
 			reply(player, requestId, false, "adNone", "ad")
 		end

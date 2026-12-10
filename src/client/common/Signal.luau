@@ -25,7 +25,7 @@ function Signal:fire(...)
 	for _, fn in table.clone(self.handlers) do
 		local ok, err = pcall(fn, ...)
 		if not ok then
-			warn("[FourBanners] signal handler failed: " .. tostring(err))
+			warn("[GeneralsConquest] signal handler failed: " .. tostring(err))
 		end
 	end
 end
