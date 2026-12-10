@@ -533,12 +533,12 @@ Icon sheet, 4 by 3 grid, 12 achievement medals, each a round gold medal with a
 short red ribbon on top and a picture in the middle, transparent background:
 Row 1: 1) legend: a glowing laurel crown; 2) first beacon: a lit stone beacon tower;
 3) arena winner: a gold cup; 4) courier: a loaded cargo cart.
-Row 2: 5) wall breaker: a siege ram cracking a wall; 6) general hunter: a helmet
-with a plume and crosshair-free target rings behind it; 7) economist: a pile of
+Row 2: 5) wall breaker: a siege ram cracking a wall; 6) general hunter: a plumed
+general's helmet with two crossed arrows behind it; 7) economist: a pile of
 gold and logs with scales; 8) team player: two hands in gauntlets clasping.
 Row 3: 9) brothers in arms: two shields side by side; 10) ice conqueror: a banner
-planted on an icy peak; 11) duelist: two crossed rapiers; 12) season veteran: a
-calendar-free hourglass with a laurel.
+planted on an icy peak; 11) duelist: two crossed rapiers; 12) season veteran: an
+hourglass wrapped in a laurel.
 ```
 
 ---
