@@ -121,6 +121,7 @@ function MatchStore.applySnapshot(snapshot)
 		buffer = {}
 		MatchStore.seatLevels = {}
 		MatchStore.seatLooks = {}
+		MatchStore.seatMastery = {}
 		MatchStore.results = nil
 		MatchStore.state = nil
 		buildWorld(snapshot)
@@ -397,13 +398,22 @@ MatchStore.seatLevels = {} :: { [string]: number }
 -- What every seat wears ({ [tostring(seatId)] = { emblem, frame, title? } }); a seat without
 -- an entry wears the defaults.
 MatchStore.seatLooks = {} :: { [string]: { [string]: string? } }
+MatchStore.seatMastery = {} :: { [string]: { [string]: number } }
 
 function MatchStore.applySeatLevels(payload)
 	local snapshot = MatchStore.snapshot
 	if snapshot and payload.matchId == snapshot.matchId and type(payload.levels) == "table" then
 		MatchStore.seatLevels = payload.levels
 		MatchStore.seatLooks = if type(payload.looks) == "table" then payload.looks else {}
+		MatchStore.seatMastery = if type(payload.mastery) == "table" then payload.mastery else {}
 	end
+end
+
+-- The mastery level of a seat's troop type or hero (stage 7i; 0: none or unknown).
+function MatchStore.masteryLevel(seatId: number?, kind: string): number
+	local levels = if seatId then MatchStore.seatMastery[tostring(seatId)] else nil
+	local level = if type(levels) == "table" then levels[kind] else nil
+	return if type(level) == "number" then level else 0
 end
 
 function MatchStore.seatLook(seatId: number?): { [string]: string? }

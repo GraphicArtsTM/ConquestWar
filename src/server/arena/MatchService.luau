@@ -379,8 +379,10 @@ for _, item in Catalog.items do
 	end
 end
 
-local function seatInfo(match: Match): ({ [string]: number }, { [string]: { [string]: string? } })
-	local levels, looks = {}, {}
+local function seatInfo(
+	match: Match
+): ({ [string]: number }, { [string]: { [string]: string? } }, { [string]: { [string]: number } })
+	local levels, looks, mastery = {}, {}, {}
 	for _, seat in match.sim.seats do
 		local userId = seat.userId
 		local key = tostring(seat.seatId)
@@ -388,6 +390,7 @@ local function seatInfo(match: Match): ({ [string]: number }, { [string]: { [str
 			local rating = ProfileService.ratingOf(userId)
 			levels[key] = (Elo.levelOf(rating))
 			looks[key] = ProfileService.looksOf(userId)
+			mastery[key] = ProfileService.masteryOf(userId)
 		elseif not userId then
 			local level = RulesConfig.botLevels[match.botLevel]
 			local base = if level then level.rating else Elo.start
@@ -400,12 +403,12 @@ local function seatInfo(match: Match): ({ [string]: number }, { [string]: { [str
 			}
 		end
 	end
-	return levels, looks
+	return levels, looks, mastery
 end
 
 local function sendSeatLevels(match: Match, player: Player?)
-	local levels, looks = seatInfo(match)
-	local payload = { matchId = match.id, levels = levels, looks = looks }
+	local levels, looks, mastery = seatInfo(match)
+	local payload = { matchId = match.id, levels = levels, looks = looks, mastery = mastery }
 	if player then
 		Net.send(S2C.SeatLevels, player, payload)
 	else
@@ -1000,6 +1003,13 @@ local function finishMatch(match: Match)
 				upgrades3 = own.upgrades3,
 				score = own.score,
 				heroManualSeconds = math.floor(seat.stats.heroManualTicks * RulesConfig.tickSeconds),
+				mastery = {
+					Guard = own.masteryGuard,
+					Ranger = own.masteryRanger,
+					Rider = own.masteryRider,
+					Ram = own.masteryRam,
+					Hero = own.masteryHero,
+				},
 				rated = if rated then rated.rated else nil,
 				skill = if not match.mode.ranked and qualified then skillFor(match, result, seatId) else nil,
 				left = if rated and rated.leaver then true else nil,

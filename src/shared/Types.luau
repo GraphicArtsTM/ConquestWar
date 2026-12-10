@@ -206,6 +206,13 @@ export type SeatStats = {
 	camps: number, -- neutral camps cleared
 	upgrades3: number, -- buildings and beacons brought to level 3
 	heroManualTicks: number, -- ticks the human drove the hero by hand
+	-- mastery points (stage 7i) by who landed the blow: 1 per enemy unit or hero slain, 3 per
+	-- enemy building razed
+	masteryGuard: number,
+	masteryRanger: number,
+	masteryRider: number,
+	masteryRam: number,
+	masteryHero: number,
 }
 
 -- The commander's own fighter: the player's avatar. Its position is the seat's commander

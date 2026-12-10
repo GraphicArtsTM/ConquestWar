@@ -25,6 +25,7 @@ local Catalog = require("../src/shared/Catalog")
 local Products = require("../src/shared/Products")
 local Elo = require("../src/shared/Elo")
 local Achievements = require("../src/shared/Achievements")
+local Mastery = require("../src/shared/Mastery")
 local Events = require("../src/shared/Events")
 local Profile = require("../src/shared/Profile")
 local Quests = require("../src/shared/Quests")
@@ -3433,6 +3434,64 @@ test("profile: the starter pack: a week from the first match, once, x2 xp, exclu
 	eq(old.firstMatchAt, t - 30 * DAY)
 	eq(Profile.starterLeft(old, t), 0)
 	eq(Profile.migrate({ schemaVersion = 3 }, t).firstMatchAt, 0)
+end)
+
+test("mastery: points from own blows, levels give Embers and titles, never strength", function()
+	eq(Mastery.levelOf(0), 0)
+	eq(Mastery.levelOf(10), 1)
+	eq(Mastery.levelOf(259), 4)
+	eq(Mastery.levelOf(260), 5)
+	eq(Mastery.levelOf(99999), 10)
+	eq(Mastery.nextAt(10), nil)
+	eq(Mastery.title("Ranger", 5), "mastery:Ranger:5")
+	eq(Mastery.title("Ranger", 4), nil)
+	-- the simulation credits the troop type that landed the blow
+	local sim, _ = runBotMatch(42)
+	local total = 0
+	for _, seat in sim.seats do
+		for _, kind in Mastery.kinds do
+			total += (seat.stats :: any)[Mastery.statKey(kind)]
+		end
+	end
+	truthy(total > 0, "mastery points in a bot match")
+	-- the profile: levels, Embers, titles; only qualified public matches
+	local t = 1796601600
+	local data = Profile.new(t)
+	local embers = data.embers
+	local ups = Profile.addMastery(data, { Ranger = 270, Guard = 5, Hero = -3 }) :: any
+	eq(#ups, 1)
+	eq(ups[1].kind, "Ranger")
+	eq(ups[1].to, 5)
+	eq(data.embers, embers + 5 * Mastery.levelEmbers)
+	truthy(table.find(data.titles, "mastery:Ranger:5"))
+	eq(data.mastery.Hero, 0, "never below zero")
+	eq(Profile.addMastery(data, { Guard = 1 }), nil, "no new level")
+	eq(Profile.masteryLevels(data).Ranger, 5)
+	local function entry(id: string, qualified: boolean, mode: string?): any
+		return {
+			matchId = id,
+			mode = mode or "quick_ffa",
+			place = 2,
+			seats = 4,
+			qualified = qualified,
+			at = t,
+			captures = 0,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+			mastery = { Rider = 50 },
+		}
+	end
+	Profile.applyMatch(data, entry("mq1", false))
+	eq(data.mastery.Rider, 0, "not qualified: nothing")
+	Profile.applyMatch(data, entry("mq2", true, "custom"))
+	eq(data.mastery.Rider, 0, "custom game: nothing")
+	local a = Profile.applyMatch(data, entry("mq3", true)) :: any
+	eq(data.mastery.Rider, 50)
+	eq(a.mastery[1].to, 2)
+	eq(#Profile.view(data, 1, t).mastery, #Mastery.kinds)
+	eq(Profile.migrate({ schemaVersion = 3 }, t).mastery.Guard, 0)
 end)
 
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()

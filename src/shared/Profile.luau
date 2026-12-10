@@ -10,6 +10,7 @@ local Boxes = require("./Boxes")
 local Pass = require("./Pass")
 local Elo = require("./Elo")
 local Events = require("./Events")
+local Mastery = require("./Mastery")
 local Progress = require("./Progress")
 local Quests = require("./Quests")
 
@@ -117,6 +118,7 @@ export type Data = {
 	firstMatchAt: number, -- unix seconds of the first public match (0: none yet)
 	starterBought: boolean,
 	starterUntil: number, -- unix seconds: the starter pack's x2 match xp lasts until then
+	mastery: { [string]: number }, -- mastery points of each troop type and the hero (stage 7i)
 	rating: Rating,
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
 	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
@@ -156,6 +158,7 @@ export type MatchEntry = {
 	skill: Skill?, -- quick modes
 	left: boolean?, -- left the match for good (ranked: a rating-only entry)
 	premium: boolean?, -- a Roblox Premium member (checked by the server): +10% match Embers
+	mastery: { [string]: number }?, -- mastery points earned in this match by kind (stage 7i)
 }
 
 export type Applied = {
@@ -174,6 +177,7 @@ export type Applied = {
 	rating: RatingChange?,
 	pass: PassGain?, -- battle pass levels reached by this match
 	achievements: { string }?, -- achievements earned by this match (their rewards are given)
+	mastery: { { kind: string, from: number, to: number } }?, -- mastery levels reached
 }
 
 -- Battle pass levels reached by one change (their rewards are already in the profile).
@@ -217,6 +221,7 @@ function Profile.new(now: number): Data
 		firstMatchAt = 0,
 		starterBought = false,
 		starterUntil = 0,
+		mastery = { Guard = 0, Ranger = 0, Rider = 0, Ram = 0, Hero = 0 },
 		rating = {
 			season = (Elo.seasonOf(now)),
 			value = Elo.start,
@@ -791,6 +796,9 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 			data.seasonMatches.season, data.seasonMatches.count = season, 0
 		end
 		data.seasonMatches.count += 1
+		if entry.qualified then
+			applied.mastery = Profile.addMastery(data, entry.mastery)
+		end
 	end
 	if entry.qualified then
 		local day = Progress.day(entry.at)
@@ -920,6 +928,56 @@ function Profile.touch(data: Data, now: number): boolean
 	data.returnUntil = now + Events.returnBoostDays * 86400
 	data.returnedAt = now
 	return true
+end
+
+-- Mastery (stage 7i) ---------------------------------------------------------------------------
+
+-- Adds a match's mastery points; every level reached gives Embers and, at 5 and 10, a title.
+-- Returns the kinds whose level rose, or nil.
+function Profile.addMastery(data: Data, points: { [string]: number }?): { { kind: string, from: number, to: number } }?
+	if not points then
+		return nil
+	end
+	local ups = {}
+	for _, kind in Mastery.kinds do
+		local add = math.max(0, math.floor(tonumber(points[kind]) or 0))
+		if add > 0 then
+			local before = data.mastery[kind] or 0
+			local from = Mastery.levelOf(before)
+			data.mastery[kind] = before + add
+			local to = Mastery.levelOf(before + add)
+			for level = from + 1, to do
+				data.embers += Mastery.levelEmbers
+				local title = Mastery.title(kind, level)
+				if title and not table.find(data.titles, title) then
+					table.insert(data.titles, title)
+				end
+			end
+			if to > from then
+				table.insert(ups, { kind = kind, from = from, to = to })
+			end
+		end
+	end
+	return if #ups > 0 then ups else nil
+end
+
+-- The mastery level of each kind (shown next to squads in battle).
+function Profile.masteryLevels(data: Data): { [string]: number }
+	local levels = {}
+	for _, kind in Mastery.kinds do
+		levels[kind] = Mastery.levelOf(data.mastery[kind] or 0)
+	end
+	return levels
+end
+
+local function masteryView(data: Data): { any }
+	local rows = {}
+	for _, kind in Mastery.kinds do
+		local points = data.mastery[kind] or 0
+		local level = Mastery.levelOf(points)
+		table.insert(rows, { kind = kind, points = points, level = level, nextAt = Mastery.nextAt(level) })
+	end
+	return rows
 end
 
 -- Starter pack (stage 7h) -----------------------------------------------------------------------
@@ -1168,6 +1226,7 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		boostLeft = if now then math.max(0, data.boostUntil - now) else 0,
 		returnLeft = if now then math.max(0, data.returnUntil - now) else 0,
 		achievements = achievementsView(data, now),
+		mastery = masteryView(data),
 		starter = {
 			left = if now then Profile.starterLeft(data, now) else 0,
 			bought = data.starterBought,

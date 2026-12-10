@@ -215,6 +215,11 @@ local OWN_STATS = {
 	"townHalls",
 	"camps",
 	"upgrades3",
+	"masteryGuard",
+	"masteryRanger",
+	"masteryRider",
+	"masteryRam",
+	"masteryHero",
 }
 
 local function ownSnapshot(seat: Seat): { [string]: number }
@@ -249,6 +254,11 @@ local function newStats(): Types.SeatStats
 		camps = 0,
 		upgrades3 = 0,
 		heroManualTicks = 0,
+		masteryGuard = 0,
+		masteryRanger = 0,
+		masteryRider = 0,
+		masteryRam = 0,
+		masteryHero = 0,
 	}
 end
 
@@ -2578,6 +2588,21 @@ local function heroHitDamage(sim: Sim, seat: Seat, targetId: number): number
 end
 
 -- A squad that finished an enemy: count it, and promote it at the kill thresholds.
+-- Mastery points (stage 7i) to the troop type (or the hero) that landed a blow.
+local function creditMastery(sim: Sim, seat: Seat, attackerId: number, points: number)
+	local key = nil
+	local u = sim.unitById[attackerId]
+	if u then
+		key = "mastery" .. u.unitType
+	elseif sim.heroById[attackerId] then
+		key = "masteryHero"
+	end
+	local stats = seat.stats :: any
+	if key and stats[key] ~= nil then
+		stats[key] += points
+	end
+end
+
 local function creditKill(sim: Sim, attackerId: number)
 	local u = sim.unitById[attackerId]
 	if not u or u.hp <= 0 then
@@ -2875,14 +2900,19 @@ local function stepCombat(sim: Sim)
 		if b.alive and b.hp <= 0 then
 			removeBuilding(sim, b)
 			local killer: number? = nil
+			local blow: Hit? = nil
 			for _, hit in hits do
 				if hit.target == b.id then
 					killer = hitSeat(sim, hit)
+					blow = hit
 				end
 			end
 			if killer and foe(sim, killer, b.seat) then
 				local ks = sim.seats[killer]
 				ks.stats.razed += 1
+				if blow then
+					creditMastery(sim, ks, blow.attacker, 3)
+				end
 				if b.btype == "TownHall" then
 					ks.stats.townHalls += 1
 				end
@@ -2974,6 +3004,7 @@ local function stepCombat(sim: Sim)
 					local killer = hitSeat(sim, hit)
 					if killer and foe(sim, killer, u.seat) then
 						sim.seats[killer].stats.kills += 1
+						creditMastery(sim, sim.seats[killer], hit.attacker, 1)
 						creditKill(sim, hit.attacker)
 						break
 					end
@@ -3017,6 +3048,7 @@ local function stepCombat(sim: Sim)
 						local ks = sim.seats[killer]
 						ks.stats.kills += 1
 						ks.stats.heroKills += 1
+						creditMastery(sim, ks, hit.attacker, 1)
 						ks.gold = math.min(RulesConfig.maxResource, ks.gold + RulesConfig.hero.bountyGold)
 						local trophy = RulesConfig.trophies.Hero
 						ks.score += trophy

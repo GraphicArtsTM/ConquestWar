@@ -52,7 +52,13 @@ local function remember(userId: number, data: any)
 	cache[userId] = data
 	if data then
 		local rating, skill = Profile.currentRating(data, now())
-		known[userId] = { rating = rating, skill = skill, level = Profile.level(data), looks = Profile.looks(data) }
+		known[userId] = {
+			rating = rating,
+			skill = skill,
+			level = Profile.level(data),
+			looks = Profile.looks(data),
+			mastery = Profile.masteryLevels(data),
+		}
 	end
 end
 
@@ -506,6 +512,12 @@ end
 function ProfileService.looksOf(userId: number): { [string]: string? }?
 	local k = known[userId]
 	return k and k.looks
+end
+
+-- The mastery level of each troop type and the hero, as last seen (stage 7i; nil: never seen).
+function ProfileService.masteryOf(userId: number): { [string]: number }?
+	local k = known[userId]
+	return k and k.mastery
 end
 
 -- Rating ----------------------------------------------------------------------------------------

@@ -1223,14 +1223,19 @@ function SquadView.update(dt: number)
 			-- veteran stars after the icon
 			local rank = squad.rank or 0
 			local tier = squad.tier or 0
+			-- the owner's mastery of this troop type (stage 7i): a badge, never strength
+			local mastery = MatchStore.masteryLevel(squad.seat, squad.unitType)
 			local text = visual.tagText
 				.. (if tier > 0 then " " .. (if tier >= 2 then "III" else "II") else "")
 				.. string.rep("★", rank)
+				.. (if mastery > 0 then " ◆" .. mastery else "")
 			visual.tagLabel.Text = if carrying then "💎 " .. text else text
-			if visual.shownRank ~= rank then
-				visual.shownRank = rank
+			local shown = rank * 100 + mastery
+			if visual.shownRank ~= shown then
+				visual.shownRank = shown
 				local width = if squad.seat == MatchStore.mySeat() then 46 else 54
-				visual.billboard.Size = UDim2.fromOffset(width + rank * 13, 26)
+				local extra = if mastery >= 10 then 30 elseif mastery > 0 then 22 else 0
+				visual.billboard.Size = UDim2.fromOffset(width + rank * 13 + extra, 26)
 			end
 		end
 		if visual.hpFill then

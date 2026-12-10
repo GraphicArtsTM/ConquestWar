@@ -18,6 +18,7 @@ local Quests = require(Shared:WaitForChild("Quests"))
 local Elo = require(Shared:WaitForChild("Elo"))
 local Pass = require(Shared:WaitForChild("Pass"))
 local Achievements = require(Shared:WaitForChild("Achievements"))
+local Mastery = require(Shared:WaitForChild("Mastery"))
 local Catalog = require(Shared:WaitForChild("Catalog"))
 local Products = require(Shared:WaitForChild("Products"))
 
@@ -131,6 +132,10 @@ function CareerView.titleText(id: string): string
 	local achievement = string.match(id, "^ach:([%w_]+)$")
 	if achievement then
 		return Lang.t("ach." .. achievement)
+	end
+	local kind, level = string.match(id, "^mastery:(%a+):(%d+)$")
+	if kind and level then
+		return Lang.t("mastery.title" .. level .. "." .. kind)
 	end
 	return Lang.t("title." .. id)
 end
@@ -756,7 +761,7 @@ local function buildAwards(page: Frame)
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ScrollBarThickness = 6,
-		CanvasSize = UDim2.fromOffset(0, #Achievements.list * 46),
+		CanvasSize = UDim2.fromOffset(0, (#Achievements.list + #Mastery.kinds) * 46 + 30),
 		Parent = page,
 	})
 	refs.aRows = {}
@@ -764,6 +769,44 @@ local function buildAwards(page: Frame)
 		local row = questRow(scroll :: any, (i - 1) * 46, nil)
 		row.frame.Size = UDim2.new(1, -10, 0, 42)
 		refs.aRows[i] = row
+	end
+	-- mastery of the troops and the hero (stage 7i)
+	local top = #Achievements.list * 46 + 4
+	refs.mTitle = line(scroll :: any, top, Ui.colors.text, true, 15)
+	refs.mRows = {}
+	for i = 1, #Mastery.kinds do
+		local row = questRow(scroll :: any, top + 26 + (i - 1) * 46, nil)
+		row.frame.Size = UDim2.new(1, -10, 0, 42)
+		refs.mRows[i] = row
+	end
+end
+
+local function masteryKindName(kind: string): string
+	return if kind == "Hero" then Lang.t("mastery.hero") else Lang.t("unit." .. kind)
+end
+
+local function fillMastery(profile)
+	refs.mTitle.Text = Lang.t("mastery.title", Mastery.levelEmbers)
+	local rows = profile.mastery or {}
+	for i, row in refs.mRows do
+		local m = rows[i]
+		row.frame.Visible = m ~= nil
+		if m then
+			local max = m.nextAt == nil
+			row.text.Text = (if max then "✔ " else "")
+				.. masteryKindName(m.kind)
+				.. " — "
+				.. Lang.t("mastery.level", m.level)
+				.. (if m.level > 0 then "  ◆" .. m.level else "")
+			row.text.TextColor3 = if max then DONE_COLOR else Ui.colors.text
+			local from = Mastery.thresholds[m.level] or 0
+			local to = m.nextAt or m.points
+			row.fill.Size = if max
+				then UDim2.fromScale(1, 1)
+				else UDim2.fromScale(math.clamp((m.points - from) / math.max(1, to - from), 0, 1), 1)
+			row.fill.BackgroundColor3 = if max then DONE_COLOR else Ui.colors.accent
+			row.count.Text = if max then tostring(m.points) else tostring(m.points) .. " / " .. tostring(to)
+		end
 	end
 end
 
@@ -791,6 +834,7 @@ local function fillAwards(profile)
 		end
 	end
 	refs.aTitle.Text = Lang.t("awards.title", done, #rows)
+	fillMastery(profile)
 end
 
 local function buildRating(page: Frame)
@@ -1386,6 +1430,9 @@ function CareerView.rewardText(results): (string, Color3)
 		end
 		for _, id in reward.achievements or {} do
 			text ..= "  ·  🏆 " .. Lang.t("ach." .. id)
+		end
+		for _, up in reward.mastery or {} do
+			text ..= "  ·  ◆" .. up.to .. " " .. masteryKindName(up.kind)
 		end
 		return text, Ui.colors.accent
 	end
