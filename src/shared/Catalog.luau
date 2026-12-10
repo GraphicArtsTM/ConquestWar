@@ -131,10 +131,16 @@ end
 -- for owned items, so this only covers a purchase made twice in a race).
 Catalog.ownedCompensation = 600
 
--- What a product key sells: ("pack", pack), ("item", a Robux-only item) or nil.
+-- The premium battle pass of the current season (Shared/Pass), for Robux.
+Catalog.passProduct = { id = "pass_premium", robux = 199 }
+
+-- What a product key sells: ("pack", pack), ("item", a Robux-only item), ("pass", the premium
+-- pass) or nil.
 function Catalog.product(key: string?): (string?, any)
 	if not key then
 		return nil, nil
+	elseif key == Catalog.passProduct.id then
+		return "pass", Catalog.passProduct
 	end
 	local pack = packById[key]
 	if pack then
@@ -147,12 +153,13 @@ function Catalog.product(key: string?): (string?, any)
 	return nil, nil
 end
 
--- Every product key: the packs, then the Robux-only items.
+-- Every product key: the packs, the premium pass, then the Robux-only items.
 function Catalog.productKeys(): { string }
 	local keys = {}
 	for _, pack in Catalog.packs do
 		table.insert(keys, pack.id)
 	end
+	table.insert(keys, Catalog.passProduct.id)
 	for _, item in Catalog.items do
 		if Catalog.robuxPrices[item.rarity] ~= nil then
 			table.insert(keys, item.id)

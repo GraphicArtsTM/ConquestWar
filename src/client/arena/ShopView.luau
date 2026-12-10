@@ -974,7 +974,9 @@ function ShopView.onGranted(grant)
 		return
 	end
 	messageGood = true
-	if grant.itemId then
+	if grant.pass then
+		message = Lang.t("pass.premiumOn")
+	elseif grant.itemId then
 		message = Lang.t("shop.bought", Looks.name(grant.itemId))
 	elseif grant.compensated then
 		message = Lang.t("shop.compensated", grant.embers or 0)

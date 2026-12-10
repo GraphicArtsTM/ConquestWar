@@ -20,6 +20,7 @@ local Matchmaking = require("../src/shared/Matchmaking")
 local PlaceConfig = require("../src/shared/PlaceConfig")
 local Progress = require("../src/shared/Progress")
 local Boxes = require("../src/shared/Boxes")
+local Pass = require("../src/shared/Pass")
 local Catalog = require("../src/shared/Catalog")
 local Products = require("../src/shared/Products")
 local Elo = require("../src/shared/Elo")
@@ -3100,6 +3101,80 @@ test("profile: boxes take keys, give items or shards; the Forge; retries are har
 	local old = Profile.migrate({ schemaVersion = 3, embers = 5 }, 0)
 	eq(old.shards, 0)
 	eq(old.pity.royal, 0)
+end)
+
+test("pass: 60 levels, keys only on the free track, premium pays for the next premium", function()
+	local free = Pass.between("free", 0, Pass.levels)
+	eq(free.fieldKeys, 4)
+	eq(free.royalKeys, 2)
+	eq(free.items, 14)
+	local premium = Pass.between("premium", 0, Pass.levels)
+	eq(premium.fieldKeys + premium.royalKeys, 0, "no keys for money")
+	eq(premium.embers, 20 * 60 + 300)
+	truthy(premium.embers >= Pass.premiumEmbers, "enough for the next premium")
+	eq((Pass.levelOf(0)), 0)
+	eq((Pass.levelOf(2500)), 2)
+	eq(select(2, Pass.levelOf(2500)), 500)
+	eq((Pass.levelOf(10 ^ 7)), Pass.levels)
+end)
+
+test("profile: the pass fills from matches, quests and login; premium gives back levels", function()
+	local DAY = 86400
+	local now = Elo.seasonStart + 3 * DAY
+	local data = Profile.new(now)
+	-- quest pass xp earned before the pass existed counts once
+	data.quests.passXp = 2500
+	local gain = Profile.passProgress(data, now, 600) :: any
+	eq(gain.xp, 3100)
+	eq(gain.from, 0)
+	eq(gain.to, 3)
+	eq(data.unclaimedItems, 1, "level 3: an item token")
+	eq(Profile.passProgress(data, now, 0), nil, "nothing new")
+	-- premium for Embers gives the premium rewards of levels 1..3
+	data.embers = 1000
+	local bought = Profile.buyPass(data, now, "pp1") :: any
+	eq(bought.price, Pass.premiumEmbers)
+	eq(data.embers, 1000 - 800 + 60, "level 3 premium: 60 Embers")
+	eq(data.shards, 40, "levels 1 and 2: shards")
+	eq(select(2, Profile.buyPass(data, now, "pp2")), "owned")
+	eq(select(2, Profile.buyPass(data, now, "pp1")), "done")
+	-- next levels give both tracks
+	Profile.passProgress(data, now, 2000)
+	eq(data.pass.free, 5)
+	eq(data.pass.premiumLevel, 5)
+	-- a match adds its xp to the pass
+	local applied = Profile.applyMatch(data, {
+		matchId = "pm1",
+		mode = "quick_ffa",
+		place = 1,
+		seats = 4,
+		qualified = true,
+		at = now,
+		captures = 0,
+		kills = 0,
+		razed = 0,
+		deliveries = 0,
+		gathered = 0,
+	}) :: any
+	local questXp = 0
+	for _, done in applied.quests do
+		questXp += done.passXp
+	end
+	eq(applied.pass.xp, applied.xp + questXp, "the match xp and its quests' pass xp")
+	-- a new season: a new pass, premium ends
+	Profile.syncPass(data, now + Elo.seasonSeconds)
+	eq(data.pass.xp, 0)
+	eq(data.pass.premium, false)
+	eq(data.pass.season, 2)
+	-- the Robux premium: once per season, then Embers instead
+	local g = Profile.grantProduct(data, "pass_premium", "rp1", now + Elo.seasonSeconds) :: any
+	truthy(g.pass)
+	truthy(data.pass.premium)
+	g = Profile.grantProduct(data, "pass_premium", "rp2", now + Elo.seasonSeconds) :: any
+	truthy(g.compensated)
+	eq(g.embers, Pass.premiumEmbers)
+	-- old profiles get a pass
+	eq(Profile.migrate({ schemaVersion = 3 }, now).pass.xp, 0)
 end)
 
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()

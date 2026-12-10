@@ -6,6 +6,7 @@
 
 local Catalog = require("./Catalog")
 local Boxes = require("./Boxes")
+local Pass = require("./Pass")
 local Elo = require("./Elo")
 local Progress = require("./Progress")
 local Quests = require("./Quests")
@@ -107,6 +108,9 @@ export type Data = {
 	packsBought: { string }, -- Embers packs bought at least once (the first gives double)
 	shards: number, -- from repeats in boxes; the Forge turns them into chosen items
 	pity: { [string]: number }, -- boxes of each kind opened since its last legendary
+	-- the battle pass of the current season: xp, the levels whose rewards were given on each
+	-- track, premium; `seen` is the lifetime quest/login pass xp already counted into it
+	pass: { season: number, xp: number, seen: number, free: number, premiumLevel: number, premium: boolean },
 }
 
 -- What the arena reports for one player of a finished match.
@@ -147,13 +151,18 @@ export type Applied = {
 	boosted: boolean, -- the login boost raised the xp
 	quests: { Quests.Done }, -- quests completed by this match (their Embers are in `embers`)
 	rating: RatingChange?,
+	pass: PassGain?, -- battle pass levels reached by this match
 }
+
+-- Battle pass levels reached by one change (their rewards are already in the profile).
+export type PassGain = { from: number, to: number, xp: number, reward: Pass.Reward }
 
 export type LoginClaim = {
 	day: number,
 	reward: Quests.LoginReward,
 	levelFrom: number,
 	levelTo: number,
+	pass: PassGain?,
 }
 
 function Profile.new(now: number): Data
@@ -189,6 +198,7 @@ function Profile.new(now: number): Data
 		packsBought = {},
 		shards = 0,
 		pity = { field = 0, royal = 0 },
+		pass = { season = (Elo.seasonOf(now)), xp = 0, seen = 0, free = 0, premiumLevel = 0, premium = false },
 	}
 end
 
@@ -412,6 +422,94 @@ function Profile.buy(data: Data, itemId: string, opId: string, now: number, toke
 	return { itemId = itemId, price = price, token = token == true }, nil
 end
 
+-- Battle pass (stage 7d) ---------------------------------------------------------------------------
+
+local function give(data: Data, r: Pass.Reward)
+	data.embers += r.embers
+	data.keys.field += r.fieldKeys
+	data.keys.royal += r.royalKeys
+	data.unclaimedItems += r.items
+	data.shards += r.shards
+end
+
+local function addRewards(a: Pass.Reward, b: Pass.Reward)
+	a.embers += b.embers
+	a.fieldKeys += b.fieldKeys
+	a.royalKeys += b.royalKeys
+	a.items += b.items
+	a.shards += b.shards
+end
+
+-- A new season starts a new pass (xp, levels and premium of the old one end with it).
+function Profile.syncPass(data: Data, now: number)
+	local season = (Elo.seasonOf(now))
+	local p = data.pass
+	if season > p.season then
+		p.season, p.xp, p.free, p.premiumLevel, p.premium = season, 0, 0, 0, false
+	end
+end
+
+-- Adds pass xp: `extra` (match or login xp) plus the quest/login pass xp earned since the last
+-- call; gives the rewards of every level reached (premium too when bought). Returns the gain, or
+-- nil when no xp was added.
+function Profile.passProgress(data: Data, now: number, extra: number?): PassGain?
+	Profile.syncPass(data, now)
+	local p = data.pass
+	local earned = data.quests.passXp
+	local xp = math.max(0, earned - p.seen) + math.max(0, extra or 0)
+	p.seen = math.max(p.seen, earned)
+	if xp <= 0 then
+		return nil
+	end
+	local from = (Pass.levelOf(p.xp))
+	p.xp += xp
+	local to = (Pass.levelOf(p.xp))
+	local reward = Pass.between("free", p.free, to)
+	p.free = math.max(p.free, to)
+	if p.premium then
+		addRewards(reward, Pass.between("premium", p.premiumLevel, to))
+		p.premiumLevel = math.max(p.premiumLevel, to)
+	end
+	give(data, reward)
+	return { from = from, to = to, xp = xp, reward = reward }
+end
+
+-- Turns the premium track on for the current season and gives every premium reward already
+-- passed. Returns the reward given, or nil when premium is on already.
+local function premiumOn(data: Data, now: number): Pass.Reward?
+	Profile.syncPass(data, now)
+	local p = data.pass
+	if p.premium then
+		return nil
+	end
+	p.premium = true
+	local level = (Pass.levelOf(p.xp))
+	local reward = Pass.between("premium", p.premiumLevel, level)
+	p.premiumLevel = math.max(p.premiumLevel, level)
+	give(data, reward)
+	return reward
+end
+
+-- Buys the premium track for Embers: ({ price, reward }) or (nil, "done" | "owned" | "embers").
+function Profile.buyPass(data: Data, now: number, opId: string): ({ price: number, reward: Pass.Reward }?, string?)
+	if table.find(data.ops, opId) then
+		return nil, "done"
+	end
+	Profile.syncPass(data, now)
+	if data.pass.premium then
+		return nil, "owned"
+	elseif data.embers < Pass.premiumEmbers then
+		return nil, "embers"
+	end
+	data.embers -= Pass.premiumEmbers
+	local reward = premiumOn(data, now) :: Pass.Reward
+	table.insert(data.ops, opId)
+	while #data.ops > Profile.opsSize do
+		table.remove(data.ops, 1)
+	end
+	return { price = Pass.premiumEmbers, reward = reward }, nil
+end
+
 -- Robux purchases (stage 7b) -----------------------------------------------------------------------
 
 Profile.receiptsSize = 100
@@ -421,13 +519,14 @@ export type Grant = {
 	embers: number, -- Embers added (a pack, or the compensation of an owned item)
 	itemId: string?, -- a Robux item given
 	doubled: boolean, -- the first purchase of this pack
-	compensated: boolean, -- the item was owned already: Embers instead
+	compensated: boolean, -- the item (or this season's premium) was owned already: Embers instead
+	pass: boolean?, -- the premium pass of the season was turned on
 }
 
 -- Grants a Robux product (ProcessReceipt). `purchaseId` is Roblox's: a receipt processed again
 -- (a lost answer, a second server) answers "done" and changes nothing. Returns (grant) or
 -- (nil, "done" | "badRequest").
-function Profile.grantProduct(data: Data, key: string, purchaseId: string): (Grant?, string?)
+function Profile.grantProduct(data: Data, key: string, purchaseId: string, now: number?): (Grant?, string?)
 	if table.find(data.receipts, purchaseId) then
 		return nil, "done"
 	end
@@ -441,6 +540,14 @@ function Profile.grantProduct(data: Data, key: string, purchaseId: string): (Gra
 		grant.embers = thing.embers * (if grant.doubled then 2 else 1)
 		if grant.doubled then
 			table.insert(data.packsBought, key)
+		end
+	elseif kind == "pass" then
+		-- the premium track of the season the receipt is processed in
+		if premiumOn(data, now or 0) == nil then
+			grant.compensated = true
+			grant.embers = Pass.premiumEmbers
+		else
+			grant.pass = true
 		end
 	elseif Profile.owns(data, key) then
 		grant.compensated = true
@@ -647,6 +754,7 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		data.embers += embers
 		applied.levelFrom, applied.levelTo = Profile.addXp(data, xp)
 		applied.xp, applied.embers, applied.firstWin = xp, embers, reward.firstWin
+		applied.pass = Profile.passProgress(data, entry.at, xp)
 	end
 	table.insert(data.history, 1, {
 		matchId = entry.matchId,
@@ -680,7 +788,8 @@ function Profile.claimLogin(data: Data, now: number): LoginClaim?
 		data.boostUntil = math.max(data.boostUntil, now) + reward.boostMinutes * 60
 	end
 	local from, to = Profile.addXp(data, reward.xp)
-	return { day = day, reward = reward, levelFrom = from, levelTo = to }
+	local pass = Profile.passProgress(data, now, reward.xp)
+	return { day = day, reward = reward, levelFrom = from, levelTo = to, pass = pass }
 end
 
 -- The free daily replacement of daily quest `index`: (new id) or (nil, reason).
@@ -728,6 +837,25 @@ end
 
 -- What the client sees of its own profile. With `now` (and the user id), the quests and the
 -- login row are shown as they stand at that time (a new day shows the new quests at once).
+-- The pass as the client shows it (the season of `now`, without changing the stored one).
+local function passView(data: Data, now: number?)
+	local p = data.pass
+	local season, _, ends = Elo.seasonOf(now or 0)
+	local current = p.season == season
+	local xp = if current then p.xp else 0
+	local level, into = Pass.levelOf(xp)
+	return {
+		season = season,
+		level = level,
+		into = into,
+		need = Pass.xpPerLevel,
+		levels = Pass.levels,
+		premium = current and p.premium,
+		price = Pass.premiumEmbers,
+		endsIn = if now then math.max(0, ends - now) else nil,
+	}
+end
+
 function Profile.view(data: Data, userId: number?, now: number?): { [string]: any }
 	local level, into, need = Progress.levelOf(data.xp)
 	local quests = table.clone(data.quests)
@@ -784,6 +912,7 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 			pity = data.pity,
 		},
 		looks = Profile.looks(data),
+		pass = passView(data, now),
 	}
 end
 

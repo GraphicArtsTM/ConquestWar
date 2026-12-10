@@ -4,7 +4,8 @@
 --   * Career — wallet, the next level reward, stats by mode, the last 20 matches;
 --   * Quests — 3 daily and 3 weekly quests with progress, the free daily replacement, timers;
 --   * Daily reward — the 7-day login row and the "Claim" button;
---   * Rating — the season's banner rating, its level 1..10 and the leaderboard.
+--   * Rating — the season's banner rating, its level 1..10 and the leaderboard;
+--   * Pass — the season's battle pass: level, both tracks, premium for Embers or Robux.
 -- Also the reward line of the results screen. All numbers come from the server
 -- (S2C.Profile, S2C.Reward, the replies of ClaimDaily / ReplaceQuest); the client only shows them.
 
@@ -15,6 +16,9 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local ModeConfig = require(Shared:WaitForChild("ModeConfig"))
 local Quests = require(Shared:WaitForChild("Quests"))
 local Elo = require(Shared:WaitForChild("Elo"))
+local Pass = require(Shared:WaitForChild("Pass"))
+local Catalog = require(Shared:WaitForChild("Catalog"))
+local Products = require(Shared:WaitForChild("Products"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -37,7 +41,7 @@ local STAT_COLUMNS = {
 	{ key = "career.kills", width = 0.13 },
 	{ key = "career.captures", width = 0.13 },
 }
-local TABS = { "career", "quests", "daily", "rating" }
+local TABS = { "career", "quests", "daily", "rating", "pass" }
 local DONE_COLOR = Color3.fromRGB(110, 200, 120)
 
 local gui: ScreenGui
@@ -367,6 +371,9 @@ local function request(name: string, payload: { [string]: any })
 			message = nil
 		else
 			message = Lang.t("err." .. tostring(reply.err or "badRequest"))
+		end
+		if reply.ok and reply.kind == "pass" then
+			message = Lang.t("pass.premiumOn")
 		end
 		if reply.ok and reply.kind == "daily" and reply.result then
 			message = Lang.t("daily.claimed", reply.result.day)
@@ -920,6 +927,171 @@ end
 
 -- Panel --------------------------------------------------------------------------------------------
 
+-- Battle pass tab ----------------------------------------------------------------------------------
+
+-- "✦ 50  🗝  🎟  💠 20" of one pass reward ("—" for none).
+local function passRewardText(r): string
+	local parts = {}
+	if r.embers > 0 then
+		table.insert(parts, "✦ " .. r.embers)
+	end
+	for _ = 1, r.fieldKeys do
+		table.insert(parts, "🗝")
+	end
+	for _ = 1, r.royalKeys do
+		table.insert(parts, "👑")
+	end
+	for _ = 1, r.items do
+		table.insert(parts, "🎟")
+	end
+	if r.shards > 0 then
+		table.insert(parts, "💠 " .. r.shards)
+	end
+	return if #parts > 0 then table.concat(parts, "  ") else "—"
+end
+
+local function buildPass(page: Frame)
+	refs.pTitle = line(page, 0, Ui.colors.text, true, 16)
+	refs.pLevel = line(page, 24, Ui.colors.accent, true, 15)
+	local bar = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, 50),
+		Size = UDim2.new(1, 0, 0, 14),
+		BackgroundColor3 = Ui.colors.panelLight,
+		ClipsDescendants = true,
+		Parent = page,
+	}, { Ui.corner(7) })
+	refs.pFill = Ui.make("Frame", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = Color3.fromRGB(180, 130, 240),
+		BorderSizePixel = 0,
+		Parent = bar,
+	}, { Ui.corner(7) })
+	refs.pPremium = line(page, 70, Ui.colors.textDim, false, 14)
+	refs.pBuy = Ui.button({
+		Position = UDim2.fromOffset(0, 94),
+		Size = UDim2.fromOffset(200, 32),
+		TextSize = 14,
+		Parent = page,
+	})
+	refs.pBuy.Activated:Connect(function()
+		local profile = MatchStore.profile
+		local pass = profile and profile.pass
+		if not pass or pass.premium or busy then
+			return
+		end
+		if (profile.embers or 0) < pass.price then
+			message = Lang.t("shop.err.embers")
+			dirty = true
+			return
+		end
+		request(ClientNet.C2S.BuyPass, {})
+	end)
+	refs.pRobux = Ui.button({
+		Position = UDim2.fromOffset(208, 94),
+		Size = UDim2.fromOffset(150, 32),
+		TextSize = 14,
+		Parent = page,
+	})
+	refs.pRobux.Activated:Connect(function()
+		local pass = MatchStore.profile and MatchStore.profile.pass
+		if pass and not pass.premium and not busy and Products.idOf(Catalog.passProduct.id) then
+			request(ClientNet.C2S.BuyProduct, { key = Catalog.passProduct.id })
+		end
+	end)
+	refs.pMessage = line(page, 130, Ui.colors.textDim, false, 13)
+	local header = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, 152),
+		Size = UDim2.new(1, 0, 0, 18),
+		BackgroundTransparency = 1,
+		Parent = page,
+	})
+	refs.pHeadFree = Ui.label({
+		Position = UDim2.new(0.16, 0, 0, 0),
+		Size = UDim2.new(0.42, 0, 1, 0),
+		TextSize = 12,
+		TextColor3 = Ui.colors.textDim,
+		Parent = header,
+	})
+	refs.pHeadPremium = Ui.label({
+		Position = UDim2.new(0.58, 0, 0, 0),
+		Size = UDim2.new(0.42, 0, 1, 0),
+		TextSize = 12,
+		TextColor3 = Ui.colors.textDim,
+		Parent = header,
+	})
+	refs.pList = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(0, 172),
+		Size = UDim2.new(1, 0, 1, -172),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 6,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		Parent = page,
+	})
+	Ui.make("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = refs.pList })
+	refs.pRows = {}
+	for level = 1, Pass.levels do
+		local row = Ui.make("Frame", {
+			Size = UDim2.new(1, -8, 0, 24),
+			BackgroundColor3 = Ui.colors.panelLight,
+			LayoutOrder = level,
+			Parent = refs.pList,
+		}, { Ui.corner(5) })
+		local cells = {}
+		for i, spec in { { 0, 0.16 }, { 0.16, 0.42 }, { 0.58, 0.42 } } do
+			cells[i] = Ui.label({
+				Position = UDim2.new(spec[1], 4, 0, 0),
+				Size = UDim2.new(spec[2], -8, 1, 0),
+				TextSize = 13,
+				TextWrapped = false,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = row,
+			})
+		end
+		cells[2].Text = passRewardText(Pass.free(level))
+		cells[3].Text = passRewardText(Pass.premium(level))
+		refs.pRows[level] = { frame = row, cells = cells }
+	end
+end
+
+local function fillPass(profile)
+	local pass = profile.pass
+	if not pass then
+		refs.pTitle.Text = "—"
+		return
+	end
+	local left = math.max(0, (pass.endsIn or 0) - since())
+	refs.pTitle.Text = Lang.t("pass.title", pass.season, duration(left))
+	refs.pLevel.Text = if pass.level >= pass.levels
+		then Lang.t("pass.max", pass.levels)
+		else Lang.t("pass.level", pass.level, pass.levels, pass.into, pass.need)
+	refs.pFill.Size = UDim2.fromScale(if pass.level >= pass.levels then 1 else pass.into / pass.need, 1)
+	refs.pPremium.Text = if pass.premium then Lang.t("pass.premiumActive") else Lang.t("pass.premiumOffer")
+	refs.pPremium.TextColor3 = if pass.premium then Color3.fromRGB(200, 160, 250) else Ui.colors.textDim
+	refs.pBuy.Visible = not pass.premium
+	refs.pBuy.Text = Lang.t("pass.buyEmbers", pass.price)
+	local canPay = (profile.embers or 0) >= pass.price
+	refs.pBuy.BackgroundColor3 = if canPay and not busy then Ui.colors.accent else Ui.colors.disabled
+	refs.pBuy.TextColor3 = if canPay then Ui.colors.panel else Ui.colors.textDim
+	local robuxReady = Products.idOf(Catalog.passProduct.id) ~= nil
+	refs.pRobux.Visible = not pass.premium
+	refs.pRobux.Text = if robuxReady
+		then Lang.t("shop.robux", Catalog.passProduct.robux)
+		else Lang.t("shop.robuxSoon", Catalog.passProduct.robux)
+	refs.pRobux.BackgroundColor3 = if robuxReady and not busy then Ui.colors.good else Ui.colors.disabled
+	refs.pMessage.Text = message or ""
+	refs.pHeadFree.Text = Lang.t("pass.free")
+	refs.pHeadPremium.Text = Lang.t("pass.premium")
+	for level, row in refs.pRows do
+		local reached = level <= pass.level
+		row.frame.BackgroundTransparency = if reached then 0.1 else 0.6
+		row.cells[1].Text = (if reached then "✓ " else "") .. Lang.t("pass.levelShort", level)
+		row.cells[1].TextColor3 = if reached then Ui.colors.good else Ui.colors.text
+		row.cells[3].TextTransparency = if pass.premium then 0 else 0.5
+	end
+end
+
 local function rebuild()
 	local profile = MatchStore.profile
 	for _, id in TABS do
@@ -943,6 +1115,8 @@ local function rebuild()
 		fillQuests(profile)
 	elseif tab == "rating" then
 		fillRating(profile)
+	elseif tab == "pass" then
+		fillPass(profile)
 	else
 		fillDaily(profile)
 	end
@@ -983,8 +1157,8 @@ function CareerView.start()
 
 	for i, id in TABS do
 		local button = Ui.button({
-			Position = UDim2.fromOffset((i - 1) * 122, 0),
-			Size = UDim2.fromOffset(117, 36),
+			Position = UDim2.fromOffset((i - 1) * 97, 0),
+			Size = UDim2.fromOffset(93, 36),
 			TextSize = 15,
 			TextScaled = true,
 			Parent = panel,
@@ -1021,6 +1195,7 @@ function CareerView.start()
 	buildQuests(pages.quests)
 	buildDaily(pages.daily)
 	buildRating(pages.rating)
+	buildPass(pages.pass)
 
 	MatchStore.profileChanged:connect(function()
 		dirty = true
@@ -1127,6 +1302,10 @@ function CareerView.rewardText(results): (string, Color3)
 		end
 		if (reward.levelTo or 0) > (reward.levelFrom or 0) then
 			text ..= "  ·  " .. Lang.t("reward.levelUp", reward.levelTo)
+		end
+		local pass = reward.pass
+		if pass and pass.to > pass.from then
+			text ..= "  ·  " .. Lang.t("reward.passLevel", pass.to)
 		end
 		return text, Ui.colors.accent
 	end

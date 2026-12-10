@@ -17,6 +17,7 @@ Products.ids = {
 	emblem_trident = 3742218611,
 	frame_aurora = 3742218623,
 	frame_ember = 3742218633,
+	pass_premium = 0,
 } :: { [string]: number }
 
 local byProductId: { [number]: string } = {}

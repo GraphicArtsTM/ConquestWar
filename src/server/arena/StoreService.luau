@@ -41,6 +41,8 @@ local function refusal(player: Player, key: string): string?
 		return "profile"
 	elseif kind == "item" and owned then
 		return "owned"
+	elseif kind == "pass" and ProfileService.passPremium(player) then
+		return "owned" -- this season's premium is on already
 	end
 	return nil
 end

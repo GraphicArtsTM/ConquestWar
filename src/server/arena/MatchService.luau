@@ -2174,6 +2174,15 @@ function MatchService.start()
 			return ProfileService.forge(player, itemId, requestId)
 		end, "forge")
 	end)
+	Net.on(C2S.BuyPass, function(player, payload)
+		profileRequest(player, payload, function()
+			local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+			if not requestId then
+				return nil, "badRequest"
+			end
+			return ProfileService.buyPass(player, requestId)
+		end, "pass")
+	end)
 	Net.on(C2S.Equip, function(player, payload)
 		local slot = Net.str(payload.slot, 10)
 		local id = if payload.id == nil then nil else Net.str(payload.id, 60)

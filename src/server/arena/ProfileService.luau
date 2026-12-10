@@ -135,13 +135,26 @@ local function load(player: Player)
 	loading[player.UserId] = true
 	-- a read-modify-write that migrates (creates the record for a new player) and brings the
 	-- rating to the current season (the season reward is given here, at the first visit)
-	local ok, data = update(player.UserId, function(d)
+	local userId = player.UserId
+	local before = writes[userId] or 0
+	local ok, data = update(userId, function(d)
 		Profile.syncSeason(d, now())
+		Profile.passProgress(d, now()) -- a new season's pass, pass xp not counted yet
 		return true
 	end)
-	loading[player.UserId] = nil
+	-- Another write of this server overlapped the load (a Robux receipt, a match result): its
+	-- copy may be newer than the load's, so read the stored one again rather than guess.
+	if ok and data and not memory and (writes[userId] or 0) ~= before + 2 then
+		local okRead, stored = pcall(function()
+			return store:GetAsync(key(userId))
+		end)
+		if okRead and stored ~= nil then
+			data = Profile.migrate(stored, now())
+		end
+	end
+	loading[userId] = nil
 	if ok and data and player.Parent == Players then
-		remember(player.UserId, data)
+		remember(userId, data)
 	end
 	changed(player)
 end
@@ -350,6 +363,24 @@ function ProfileService.forge(player: Player, itemId: string, opId: string): (an
 	end)
 end
 
+-- Battle pass (stage 7d): the premium track for Embers. The request id is the operation id.
+function ProfileService.buyPass(player: Player, opId: string): (any, string?)
+	local t = now()
+	return act(player, function(d)
+		return Profile.buyPass(d, t, opId)
+	end)
+end
+
+-- Whether a loaded player has this season's premium pass (nil: the profile is not loaded).
+function ProfileService.passPremium(player: Player): boolean?
+	local data = cache[player.UserId]
+	if not data then
+		return nil
+	end
+	local season = (Elo.seasonOf(now()))
+	return data.pass.season == season and data.pass.premium
+end
+
 -- Whether a loaded player owns an item (nil: the profile is not loaded).
 function ProfileService.owns(player: Player, itemId: string): boolean?
 	local data = cache[player.UserId]
@@ -365,7 +396,7 @@ end
 function ProfileService.grantProduct(userId: number, key: string, purchaseId: string): (any, string?)
 	local reason = nil
 	local ok, data, grant = update(userId, function(d)
-		local g, why = Profile.grantProduct(d, key, purchaseId)
+		local g, why = Profile.grantProduct(d, key, purchaseId, now())
 		reason = why
 		return g or false
 	end)
