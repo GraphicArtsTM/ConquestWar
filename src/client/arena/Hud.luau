@@ -21,6 +21,7 @@ local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
+local Art = require(Common:WaitForChild("Art"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
@@ -167,6 +168,7 @@ local function buildTop()
 		BackgroundTransparency = 0.15,
 		Parent = gui,
 	}, { Ui.corner(10) })
+	Art.skin(eco, "ui_tooltip", 12)
 	local function value(x: number, w: number)
 		return Ui.label({
 			Position = UDim2.fromOffset(x, 0),
@@ -181,6 +183,9 @@ local function buildTop()
 	refs.gold = value(10, 80)
 	refs.wood = value(92, 80)
 	refs.pop = value(174, 84)
+	Art.lead(refs.gold, "res_gold", 26)
+	Art.lead(refs.wood, "res_wood", 26)
+	Art.lead(refs.pop, "res_pop", 26)
 	local minus = Ui.button({
 		Position = UDim2.fromOffset(262, 3),
 		Size = UDim2.fromOffset(34, 34),
@@ -377,6 +382,11 @@ local function buildMapButtons()
 		Visible = false,
 		Parent = gui,
 	})
+	Art.lead(refs.heroMode, "unit_Hero", 36)
+	local heroLead = refs.heroMode:FindFirstChild("ArtLead")
+	if heroLead then
+		heroLead.Position = UDim2.new(0, 6, 0.5, 0)
+	end
 	refs.heroMode.Activated:Connect(function()
 		Hud.toggleHero()
 	end)
@@ -523,6 +533,16 @@ local function buildCluster()
 	refs.hold = orderButton(2)
 	refs.returnBase = orderButton(3)
 	refs.buildButton = orderButton(4, Color3.fromRGB(120, 92, 48))
+	Art.lead(refs.follow, "order_rally", 26)
+	Art.lead(refs.hold, "order_stop", 26)
+	Art.lead(refs.returnBase, "bld_TownHall", 26)
+	Art.lead(refs.buildButton, "order_repair", 26)
+	for _, button in { refs.follow, refs.hold, refs.returnBase, refs.buildButton } do
+		local lead = button:FindFirstChild("ArtLead")
+		if lead then
+			lead.Position = UDim2.new(0, 4, 0.5, 0)
+		end
+	end
 	refs.follow.Activated:Connect(function()
 		Controller.order("Follow")
 	end)
@@ -576,7 +596,16 @@ local function buildCluster()
 		card.Activated:Connect(function()
 			Controller.toggleCard(kind)
 		end)
-		refs.cards[kind] = { card = card, stroke = stroke, title = title, count = count, mark = mark }
+		local picture = if kind == "All"
+			then nil
+			else Art.image(Art.unit(kind), {
+				AnchorPoint = Vector2.new(0.5, 0),
+				Position = UDim2.new(0.5, 0, 0, 2),
+				Size = UDim2.fromOffset(28, 28),
+				Parent = card,
+			})
+		refs.cards[kind] =
+			{ card = card, stroke = stroke, title = title, count = count, mark = mark, picture = picture }
 	end
 	refs.cluster = cluster
 	-- An order with nothing selected: the cards blink to show where to choose.
@@ -738,16 +767,24 @@ local function addPanelButton(
 	order: number,
 	onClick: () -> (),
 	update: () -> (string, string, boolean),
-	tip: (() -> string)?
+	tip: (() -> string)?,
+	artKey: string?
 )
 	local button = Ui.button({
 		LayoutOrder = order,
 		BackgroundColor3 = Ui.colors.panelLight,
 		Parent = refs.panel.grid,
 	})
+	-- A picture on the left replaces the emoji at the start of the title.
+	local picture = Art.image(artKey, {
+		Position = UDim2.fromOffset(4, 7),
+		Size = UDim2.fromOffset(44, 44),
+		Parent = button,
+	})
+	local textX = if picture then 52 else 4
 	local name = Ui.label({
-		Position = UDim2.fromOffset(4, 4),
-		Size = UDim2.new(1, -8, 0, 24),
+		Position = UDim2.fromOffset(textX, 4),
+		Size = UDim2.new(1, -(textX + 4), 0, 24),
 		FontFace = Ui.fontBold,
 		TextSize = 14,
 		TextTruncate = Enum.TextTruncate.AtEnd,
@@ -755,8 +792,8 @@ local function addPanelButton(
 		Parent = button,
 	})
 	local sub = Ui.label({
-		Position = UDim2.fromOffset(4, 28),
-		Size = UDim2.new(1, -8, 0, 24),
+		Position = UDim2.fromOffset(textX, 28),
+		Size = UDim2.new(1, -(textX + 4), 0, 24),
 		TextSize = 13,
 		TextColor3 = Ui.colors.textDim,
 		Parent = button,
@@ -783,7 +820,7 @@ local function addPanelButton(
 			end
 		end)
 	end
-	table.insert(refs.panel.buttons, { button = button, name = name, sub = sub, update = update })
+	table.insert(refs.panel.buttons, { button = button, name = name, sub = sub, update = update, picture = picture })
 end
 
 -- Tooltip texts -----------------------------------------------------------------------------
@@ -917,7 +954,7 @@ local function buildMenuButtons()
 			return stats.icon .. " " .. Lang.t("building." .. btype), sub, reason ~= nil
 		end, function()
 			return Lang.t("buildingDesc." .. btype) .. "\n" .. buildingTip(btype)
-		end)
+		end, Art.building(btype))
 	end
 end
 
@@ -971,7 +1008,7 @@ local function buildBuildingButtons(b)
 		end, function()
 			local current = MatchStore.building(b.id)
 			return unitTip(kind, (current and current.level) or 1)
-		end)
+		end, Art.unit(kind))
 	end
 	for _, rid in stats.research do
 		order += 1
@@ -991,7 +1028,7 @@ local function buildBuildingButtons(b)
 			return rs.icon .. " " .. Lang.t("research." .. rid), sub, reason ~= nil
 		end, function()
 			return researchTip(rid)
-		end)
+		end, Art.research(rid))
 	end
 	-- Rally point: the next tap on the ground sets where new squads gather.
 	if #stats.trains > 0 and b.btype ~= "TownHall" then
@@ -1005,7 +1042,7 @@ local function buildBuildingButtons(b)
 				false
 		end, function()
 			return Lang.t("tip.rally")
-		end)
+		end, "order_rally")
 	end
 	-- Cancel the last queued item (refund).
 	if #stats.trains > 0 then
@@ -1046,7 +1083,7 @@ local function buildBuildingButtons(b)
 		return Lang.t("repair.on"), if full then Lang.t("repair.full") else Lang.t("repair.sub"), full
 	end, function()
 		return Lang.t("repair.tip", RulesConfig.repair.workers)
-	end)
+	end, "order_repair")
 end
 
 local function beaconGold(beacon): number
@@ -1431,9 +1468,9 @@ end
 
 local function updateEconomy(seat)
 	updateHero(seat)
-	refs.gold.Text = "💰 " .. seat.gold
-	refs.wood.Text = "🌲 " .. seat.wood
-	refs.pop.Text = string.format("👥 %d/%d", seat.pop, seat.popCap)
+	refs.gold.Text = Art.tag(refs.gold, "💰") .. seat.gold
+	refs.wood.Text = Art.tag(refs.wood, "🌲") .. seat.wood
+	refs.pop.Text = Art.tag(refs.pop, "👥") .. string.format("%d/%d", seat.pop, seat.popCap)
 	refs.pop.TextColor3 = if seat.pop >= seat.popCap then Ui.colors.bad else Ui.colors.text
 	local gold = math.min(Controller.goldWorkers(), seat.workers)
 	refs.goldWorkers.Text = "⛏ " .. gold
@@ -1465,10 +1502,10 @@ local function updateCluster()
 	local squads = Controller.selectedSquads()
 	local any = Controller.hasSelection()
 	local canOrder = #squads > 0
-	refs.follow.Text = "🚩 " .. Lang.t("order.Follow") .. keyHint("F")
-	refs.hold.Text = "✋ " .. Lang.t("order.Hold") .. keyHint("X")
-	refs.returnBase.Text = "🏰 " .. Lang.t("order.ReturnBase") .. keyHint("R")
-	refs.buildButton.Text = "🔨 " .. Lang.t("order.build") .. keyHint("B")
+	refs.follow.Text = Art.tag(refs.follow, "🚩") .. Lang.t("order.Follow") .. keyHint("F")
+	refs.hold.Text = Art.tag(refs.hold, "✋") .. Lang.t("order.Hold") .. keyHint("X")
+	refs.returnBase.Text = Art.tag(refs.returnBase, "🏰") .. Lang.t("order.ReturnBase") .. keyHint("R")
+	refs.buildButton.Text = Art.tag(refs.buildButton, "🔨") .. Lang.t("order.build") .. keyHint("B")
 	-- Orders only while an army is selected; otherwise Build takes the whole row.
 	for _, button in { refs.follow, refs.hold, refs.returnBase } do
 		button.Visible = canOrder
@@ -1499,7 +1536,10 @@ local function updateCluster()
 	for i, kind in CARD_TYPES do
 		local card = refs.cards[kind]
 		local state = Controller.cardState(if kind == "All" then nil else kind)
-		card.title.Text = if kind == "All" then Lang.t("hud.all") else RulesConfig.units[kind].icon
+		card.title.Text = if kind == "All"
+			then Lang.t("hud.all")
+			elseif card.picture then ""
+			else RulesConfig.units[kind].icon
 		card.count.Text = tostring(counts[kind]) .. (if showKeys() then " [" .. i .. "]" else "")
 		card.mark.Text = if state == "partial" then "•" else "✔"
 		card.mark.Visible = state ~= nil
@@ -1607,6 +1647,11 @@ local function updatePanel()
 	end
 	for _, entry in panel.buttons do
 		local title, sub, blocked = entry.update()
+		if entry.picture then
+			-- the picture stands for the emoji: "🛡 Guards" -> "Guards"
+			title = string.match(title, "^%S+%s+(.+)$") or title
+			entry.picture.ImageTransparency = if blocked then 0.45 else 0
+		end
 		entry.name.Text = title
 		entry.sub.Text = sub
 		entry.sub.TextColor3 = if blocked then Color3.fromRGB(240, 140, 130) else Ui.colors.textDim
@@ -1689,8 +1734,11 @@ function Hud.update(_dt: number)
 	local hasHero = visible and HeroControl.hasHero()
 	local auto = HeroControl.isAuto()
 	refs.heroMode.Visible = hasHero
-	refs.heroMode.Text = (if auto then "🎮 " .. Lang.t("hero.take") else "🤖 " .. Lang.t("hero.release"))
-		.. keyHint("Q")
+	refs.heroMode.Text = (
+		if auto
+			then Art.tag(refs.heroMode, "🎮") .. Lang.t("hero.take")
+			else Art.tag(refs.heroMode, "🤖") .. Lang.t("hero.release")
+	) .. keyHint("Q")
 	refs.heroMode.BackgroundColor3 = if auto then Color3.fromRGB(70, 110, 170) else Color3.fromRGB(70, 130, 70)
 	local ally = MatchStore.seat(MatchStore.allySeat())
 	local canGift = visible and not tutorial and ally ~= nil and ally.alive

@@ -19,6 +19,7 @@ local Catalog = require(Shared:WaitForChild("Catalog"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
+local Art = require(Common:WaitForChild("Art"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local GroundMarks = require(script.Parent.GroundMarks)
@@ -901,6 +902,13 @@ local function emblemOn(part: BasePart): TextLabel
 	label.TextStrokeTransparency = 0.4
 	label.Text = ""
 	label.Parent = surface
+	-- the emblem picture (stage 8b) sits over the glyph and hides it when it loads
+	local picture = Instance.new("ImageLabel")
+	picture.Name = "ArtEmblem"
+	picture.BackgroundTransparency = 1
+	picture.Size = UDim2.fromScale(1, 1)
+	picture.Visible = false
+	picture.Parent = label
 	return label
 end
 
@@ -913,7 +921,12 @@ local function showEmblem(visual)
 		visual.shownEmblem = id
 		local item = Catalog.get(id) or Catalog.get(Catalog.defaults.emblem)
 		for _, label in visual.emblems do
-			label.Text = if item then item.glyph or "" else ""
+			local picture = label:FindFirstChild("ArtEmblem") :: ImageLabel?
+			local shown = picture ~= nil and item ~= nil and Art.apply(picture, Art.item(item.id))
+			if picture then
+				picture.Visible = shown
+			end
+			label.Text = if shown then "" elseif item then item.glyph or "" else ""
 		end
 	end
 end

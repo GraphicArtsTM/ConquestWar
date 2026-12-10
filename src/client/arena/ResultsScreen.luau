@@ -14,6 +14,7 @@ local Tips = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Tips
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
+local Art = require(Common:WaitForChild("Art"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -298,10 +299,18 @@ function ResultsScreen.start()
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(16) })
 	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(600, 410), Parent = panel })
+	Art.skin(panel, "ui_window", 26)
 	refs.title = Ui.label({
 		Size = UDim2.new(1, 0, 0, 34),
 		FontFace = Ui.fontBold,
 		TextSize = 28,
+		Parent = panel,
+	})
+	-- your general by the title (stage 8b)
+	refs.general = Art.image("general_1", {
+		Position = UDim2.fromOffset(-4, -8),
+		Size = UDim2.fromOffset(64, 64),
+		Visible = false,
 		Parent = panel,
 	})
 	refs.subtitle = Ui.label({
@@ -427,6 +436,9 @@ function ResultsScreen.update()
 		end
 	end
 	refs.title.Text = if mine then Lang.t("results.youPlace", mine.place) else Lang.t("results.title")
+	if refs.general then
+		refs.general.Visible = mine ~= nil and Art.apply(refs.general, Art.general(mine.side))
+	end
 	local subtitle = Lang.t(if #winners > 1 then "results.winners" else "results.winner", table.concat(winners, ", "))
 	local mode = ModeConfig.resolve(results.mode, results.custom)
 	if mode.teams and mine then
@@ -452,7 +464,13 @@ function ResultsScreen.update()
 			name = "🤝 " .. name
 		end
 		r.cells[1].Text = "#" .. entry.place
-		r.cells[2].Text = Ui.sideSymbol(entry.side) .. "  " .. name
+		local lead = (r.cells[2]:FindFirstChild("ArtLead") :: ImageLabel?)
+			or Art.lead(r.cells[2], Art.side(entry.side), 20)
+		if lead and Art.apply(lead, Art.side(entry.side)) then
+			r.cells[2].Text = name
+		else
+			r.cells[2].Text = Ui.sideSymbol(entry.side) .. "  " .. name
+		end
 		r.cells[2].TextColor3 = Ui.sideColor(entry.side):Lerp(Color3.new(1, 1, 1), 0.35)
 		if entry.alive then
 			r.cells[3].Text = "✔ " .. Lang.t("results.alive")

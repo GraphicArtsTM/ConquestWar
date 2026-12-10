@@ -25,6 +25,7 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Sfx = require(Common:WaitForChild("Sfx"))
 local Lang = require(Common:WaitForChild("Lang"))
+local Art = require(Common:WaitForChild("Art"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -402,6 +403,15 @@ local function text(parent: Instance, props: { [string]: any }): TextLabel
 	return label
 end
 
+-- The big sign of a card: the picture when the atlas has it (stage 8b), else the emoji.
+local function sign(parent: Instance, key: string, props: { [string]: any }): GuiObject
+	local picture = Art.image(key, { Position = props.Position, Size = props.Size, Parent = parent })
+	if picture then
+		return picture
+	end
+	return text(parent, props)
+end
+
 local function smallButton(parent: Instance, y: number, label: string, color: Color3?, enabled: boolean)
 	local button = Ui.button({
 		Position = UDim2.new(0, 6, 0, y),
@@ -557,9 +567,9 @@ local function packCard(parent: Instance, profile, pack, order: number)
 			TextColor3 = Ui.colors.accent,
 		})
 	end
-	text(frame, {
-		Position = UDim2.new(0, 4, 0, 22),
-		Size = UDim2.new(1, -8, 0, 44),
+	sign(frame, Art.item(pack.id), {
+		Position = UDim2.new(0, 4, 0, 18),
+		Size = UDim2.new(1, -8, 0, 50),
 		Text = "✦",
 		TextSize = 40,
 		FontFace = Ui.fontBold,
@@ -778,7 +788,7 @@ local function adCard(parent: Instance, profile, order: number)
 		LayoutOrder = order,
 		Parent = parent,
 	}, { Ui.corner(10) })
-	text(frame, {
+	sign(frame, "pack_handful", {
 		Position = UDim2.new(0, 4, 0, 8),
 		Size = UDim2.new(1, -8, 0, 36),
 		Text = "📺",
@@ -895,7 +905,7 @@ local function presentCard(parent: Instance, present, order: number)
 		LayoutOrder = order,
 		Parent = parent,
 	}, { Ui.corner(10) })
-	text(frame, {
+	sign(frame, if present.pass then "shop_pass" else "shop_present", {
 		Position = UDim2.new(0, 4, 0, 8),
 		Size = UDim2.new(1, -8, 0, 36),
 		Text = "🎁",
@@ -1000,6 +1010,7 @@ end
 
 local BOX_ICON = { field = "🗝", royal = "👑", event = "❄" }
 local BOX_PREFIX = { field = "📦 ", royal = "👑📦 ", event = "❄📦 " }
+local BOX_KEY_ART = { field = "key_field", royal = "key_royal", event = "key_winter" }
 
 local function oddsText(kind: string): string
 	local parts = {}
@@ -1162,8 +1173,15 @@ local function boxCard(parent: Instance, profile, kind: string, position: UDim2)
 		BackgroundTransparency = 0.2,
 		Parent = parent,
 	}, { Ui.corner(10), Ui.padding(8) })
+	-- the key that opens this box, in the corner (stage 8b)
+	local keyArt = Art.image(BOX_KEY_ART[kind], {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 0),
+		Size = UDim2.fromOffset(40, 40),
+		Parent = frame,
+	})
 	text(frame, {
-		Size = UDim2.new(1, 0, 0, 24),
+		Size = UDim2.new(1, if keyArt then -44 else 0, 0, 24),
 		Text = BOX_PREFIX[kind] .. Lang.t("box.name." .. kind),
 		TextSize = 17,
 		FontFace = Ui.fontBold,
@@ -1612,6 +1630,7 @@ function ShopView.start()
 		Active = true,
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(16) })
+	Art.skin(panel, "ui_window", 24)
 	local scale = Ui.make("UIScale", { Parent = panel }) :: UIScale
 	local function fit()
 		local size = gui.AbsoluteSize

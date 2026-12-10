@@ -10,6 +10,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
+local Art = require(Common:WaitForChild("Art"))
 
 local PlaceConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PlaceConfig"))
 
@@ -341,6 +342,7 @@ function PartyView.start()
 		Visible = false,
 		Parent = gui,
 	}, { Ui.corner(14) :: Instance, Ui.padding(14) :: Instance }) :: Frame
+	Art.skin(window, "ui_window", 24)
 	refs.title = Ui.label({
 		Size = UDim2.new(1, -40, 0, 28),
 		TextSize = 19,

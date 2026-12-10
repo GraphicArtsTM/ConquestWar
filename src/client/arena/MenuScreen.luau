@@ -20,6 +20,8 @@ local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
+local Art = require(Common:WaitForChild("Art"))
+local ArtConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ArtConfig"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -211,6 +213,7 @@ local function buildRoom()
 		Visible = false,
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(14) })
+	Art.skin(panel, "ui_window", 24)
 	fitScale(panel, ROOM_W, ROOM_H)
 	room.panel = panel
 	room.title = Ui.label({
@@ -353,6 +356,19 @@ function MenuScreen.start(options)
 		BorderSizePixel = 0,
 		Parent = gui,
 	})
+	-- The menu picture (stage 8b): a general looks over the valley. It covers the screen
+	-- and keeps its proportions; the panel stands over the calm right part.
+	if Art.enabled and ArtConfig.backgrounds.menu then
+		backdrop.BackgroundTransparency = 1
+		Ui.make("ImageLabel", {
+			Name = "Picture",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundColor3 = Color3.new(0, 0, 0),
+			Image = Art.url(ArtConfig.backgrounds.menu),
+			ScaleType = Enum.ScaleType.Crop,
+			Parent = backdrop,
+		})
+	end
 	local panel = Ui.make("Frame", {
 		Name = "Panel",
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -363,6 +379,7 @@ function MenuScreen.start(options)
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(18) })
 	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(440, PANEL_H), Parent = panel })
+	Art.skin(panel, "ui_window", 26)
 	fitScale(panel, 440, PANEL_H)
 	-- Level, experience and Embers on top; the menu itself below.
 	refs.profile = CareerView.strip(panel, function()
@@ -401,6 +418,26 @@ function MenuScreen.start(options)
 		),
 		Parent = body,
 	})
+	-- the four side emblems as pictures in place of the coloured signs
+	if Art.has("side_1") then
+		refs.banners.Text = ""
+		local row = Ui.make("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 38),
+			Size = UDim2.fromOffset(4 * 28 + 3 * 8, 28),
+			BackgroundTransparency = 1,
+			Parent = body,
+		}, {
+			Ui.make("UIListLayout", {
+				FillDirection = Enum.FillDirection.Horizontal,
+				Padding = UDim.new(0, 8),
+				SortOrder = Enum.SortOrder.LayoutOrder,
+			}),
+		})
+		for side = 1, 4 do
+			Art.image(Art.side(side), { Size = UDim2.fromOffset(28, 28), LayoutOrder = side, Parent = row })
+		end
+	end
 	refs.subtitle = Ui.label({
 		Position = UDim2.fromOffset(0, 66),
 		Size = UDim2.new(1, 0, 0, 42),
@@ -438,6 +475,14 @@ function MenuScreen.start(options)
 			TextSize = 15,
 			Parent = body,
 		})
+		if Art.lead(chip, Art.mode(modeId), 24) then
+			chip.TextScaled = true
+			Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = chip })
+			local lead = chip:FindFirstChild("ArtLead")
+			if lead then
+				lead.Position = UDim2.new(0, 4, 0.5, 0)
+			end
+		end
 		chip.Activated:Connect(function()
 			local lobby = MatchStore.lobby
 			if lobby and lobby.inQueue then
@@ -472,6 +517,12 @@ function MenuScreen.start(options)
 		TextSize = 17,
 		Parent = body,
 	})
+	for button, key in { [refs.training] = "mode_training", [refs.custom] = "mode_custom" } do
+		local lead = Art.lead(button, key, 30)
+		if lead then
+			lead.Position = UDim2.new(0, 8, 0.5, 0)
+		end
+	end
 	refs.status = Ui.label({
 		Position = UDim2.fromOffset(0, 288),
 		Size = UDim2.new(1, 0, 0, 40),
@@ -681,12 +732,11 @@ function MenuScreen.update()
 	refs.rejoin.Visible = lobby.canRejoin == true
 	refs.rejoin.Text = Lang.t("menu.rejoin")
 	refs.training.Visible = not refs.rejoin.Visible
-	refs.training.Text = "🎓 " .. Lang.t("menu.training")
+	refs.training.Text = Art.tag(refs.training, "🎓") .. Lang.t("menu.training")
 	refs.custom.Visible = not refs.rejoin.Visible
 	-- Someone is gathering a custom game: the button joins it.
-	refs.custom.Text = if custom
-		then "⚙ " .. Lang.t("custom.join", #custom.members)
-		else "⚙ " .. Lang.t("mode.custom")
+	refs.custom.Text = Art.tag(refs.custom, "⚙")
+		.. (if custom then Lang.t("custom.join", #custom.members) else Lang.t("mode.custom"))
 end
 
 return MenuScreen

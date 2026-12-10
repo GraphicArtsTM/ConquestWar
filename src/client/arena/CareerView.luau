@@ -29,6 +29,7 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Sfx = require(Common:WaitForChild("Sfx"))
 local Lang = require(Common:WaitForChild("Lang"))
+local Art = require(Common:WaitForChild("Art"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -827,6 +828,20 @@ local function buildAwards(page: Frame)
 	for i = 1, #Achievements.list do
 		local row = questRow(scroll :: any, (i - 1) * 46, nil)
 		row.frame.Size = UDim2.new(1, -10, 0, 42)
+		-- the medal of the achievement on the left (stage 8b)
+		row.picture = Art.image(Art.achievement(Achievements.list[i].id), {
+			Position = UDim2.fromOffset(4, 2),
+			Size = UDim2.fromOffset(38, 38),
+			Parent = row.frame,
+		})
+		if row.picture then
+			for _, child in row.frame:GetChildren() do
+				if child:IsA("GuiObject") and child ~= row.picture and child.Position.X.Offset == 10 then
+					child.Position += UDim2.fromOffset(38, 0)
+					child.Size -= UDim2.fromOffset(38, 0)
+				end
+			end
+		end
 		refs.aRows[i] = row
 	end
 	-- mastery of the troops and the hero (stage 7i)
@@ -933,6 +948,10 @@ local function fillAwards(profile)
 				.. "   "
 				.. prize
 			row.text.TextColor3 = if a.done then DONE_COLOR else Ui.colors.text
+			if row.picture then
+				Art.apply(row.picture, Art.achievement(a.id))
+				row.picture.ImageTransparency = if a.done then 0 else 0.35
+			end
 			row.fill.Size = UDim2.fromScale(math.clamp(a.value / math.max(1, a.target), 0, 1), 1)
 			row.fill.BackgroundColor3 = if a.done then DONE_COLOR else Ui.colors.accent
 			row.count.Text = tostring(a.value) .. " / " .. tostring(a.target)
@@ -1042,6 +1061,23 @@ local function fillRating(profile)
 	end
 	local level = r.level or (Elo.levelOf(r.value))
 	setBadge(refs.rBadge, refs.rBadgeText, level)
+	-- the shield of the rating level with its number on it (stage 8b)
+	local shield = refs.rBadge:FindFirstChild("ArtLevel") :: ImageLabel?
+	if not shield then
+		shield = Art.image(Art.level(level), {
+			Name = "ArtLevel",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromScale(0.92, 0.92),
+			ZIndex = 0,
+			Parent = refs.rBadge,
+		})
+	end
+	if shield and Art.apply(shield, Art.level(level)) then
+		refs.rBadge.BackgroundTransparency = 1
+		refs.rBadgeText.TextColor3 = Color3.new(1, 1, 1)
+		refs.rBadgeText.TextStrokeTransparency = 0.2
+	end
 	Looks.applyFrame(refs.rBadge, profile.looks and profile.looks.frame)
 	refs.rValue.Text = tostring(r.value)
 	refs.rValue.TextColor3 = CareerView.levelColor(level)
@@ -1608,6 +1644,7 @@ function CareerView.start()
 		Active = true,
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(16) })
+	Art.skin(panel, "ui_window", 24)
 	local scale = Ui.make("UIScale", { Parent = panel }) :: UIScale
 	local function fit()
 		local size = gui.AbsoluteSize

@@ -13,6 +13,7 @@ local Catalog = require(Shared:WaitForChild("Catalog"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Lang = require(Common:WaitForChild("Lang"))
+local Art = require(Common:WaitForChild("Art"))
 
 local Looks = {}
 
@@ -126,25 +127,43 @@ function Looks.preview(parent: Instance, id: string, size: number): Frame
 		gradient.Color = ColorSequence.new(keys)
 		gradient.Rotation = 90
 		gradient.Parent = holder
-		local label = Instance.new("TextLabel")
-		label.BackgroundTransparency = 1
-		label.AnchorPoint = Vector2.new(0.5, 0.5)
-		label.Size = UDim2.fromScale(0.7, 0.7)
-		label.Position = UDim2.fromScale(0.5, 0.5)
-		label.TextScaled = true
-		label.Font = Enum.Font.GothamBold
-		label.TextColor3 = Color3.fromRGB(255, 255, 255)
-		label.Text = item.glyph or ""
-		label.Parent = holder
+		local label: GuiObject? = Art.image(Art.item(id), {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Size = UDim2.fromScale(0.7, 0.7),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Parent = holder,
+		})
+		if label then
+			-- the picture shows the burst itself: a dark disc makes it stand out
+			gradient.Enabled = false
+			holder.BackgroundColor3 = Color3.fromRGB(34, 38, 52)
+		else
+			local glyph = Instance.new("TextLabel")
+			glyph.BackgroundTransparency = 1
+			glyph.AnchorPoint = Vector2.new(0.5, 0.5)
+			glyph.Size = UDim2.fromScale(0.7, 0.7)
+			glyph.Position = UDim2.fromScale(0.5, 0.5)
+			glyph.TextScaled = true
+			glyph.Font = Enum.Font.GothamBold
+			glyph.TextColor3 = Color3.fromRGB(255, 255, 255)
+			glyph.Text = item.glyph or ""
+			glyph.Parent = holder
+			label = glyph
+		end
 		local pulse = TweenService:Create(
-			label,
+			label :: GuiObject,
 			TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
 			{ Size = UDim2.fromScale(0.85, 0.85) }
 		)
-		pulse:Play()
-		label.Destroying:Connect(function()
+		pulse:Play()(label :: GuiObject).Destroying:Connect(function()
 			pulse:Cancel()
 		end)
+	elseif item and item.slot == "emblem" and Art.has(Art.item(id)) then
+		Art.image(Art.item(id), {
+			Size = UDim2.fromScale(0.76, 0.76),
+			Position = UDim2.fromScale(0.12, 0.12),
+			Parent = holder,
+		})
 	elseif item and item.slot == "emblem" then
 		local label = Instance.new("TextLabel")
 		label.BackgroundTransparency = 1

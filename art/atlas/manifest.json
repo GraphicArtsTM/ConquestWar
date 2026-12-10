@@ -1,0 +1,1502 @@
+{
+ "ach_arena_winner": {
+  "atlas": "icons1",
+  "rect": [
+   0,
+   0,
+   128,
+   128
+  ]
+ },
+ "ach_brothers": {
+  "atlas": "icons1",
+  "rect": [
+   128,
+   0,
+   128,
+   128
+  ]
+ },
+ "ach_courier": {
+  "atlas": "icons1",
+  "rect": [
+   256,
+   0,
+   128,
+   128
+  ]
+ },
+ "ach_duelist": {
+  "atlas": "icons1",
+  "rect": [
+   384,
+   0,
+   128,
+   128
+  ]
+ },
+ "ach_economist": {
+  "atlas": "icons1",
+  "rect": [
+   512,
+   0,
+   128,
+   128
+  ]
+ },
+ "ach_first_beacon": {
+  "atlas": "icons1",
+  "rect": [
+   640,
+   0,
+   128,
+   128
+  ]
+ },
+ "ach_hero_hunter": {
+  "atlas": "icons1",
+  "rect": [
+   768,
+   0,
+   128,
+   128
+  ]
+ },
+ "ach_ice_conqueror": {
+  "atlas": "icons1",
+  "rect": [
+   896,
+   0,
+   128,
+   128
+  ]
+ },
+ "ach_legend": {
+  "atlas": "icons1",
+  "rect": [
+   0,
+   128,
+   128,
+   128
+  ]
+ },
+ "ach_season_veteran": {
+  "atlas": "icons1",
+  "rect": [
+   128,
+   128,
+   128,
+   128
+  ]
+ },
+ "ach_team_player": {
+  "atlas": "icons1",
+  "rect": [
+   256,
+   128,
+   128,
+   128
+  ]
+ },
+ "ach_wall_breaker": {
+  "atlas": "icons1",
+  "rect": [
+   384,
+   128,
+   128,
+   128
+  ]
+ },
+ "bld_Barracks": {
+  "atlas": "icons1",
+  "rect": [
+   512,
+   128,
+   128,
+   128
+  ]
+ },
+ "bld_Forge": {
+  "atlas": "icons1",
+  "rect": [
+   640,
+   128,
+   128,
+   128
+  ]
+ },
+ "bld_House": {
+  "atlas": "icons1",
+  "rect": [
+   768,
+   128,
+   128,
+   128
+  ]
+ },
+ "bld_Palisade": {
+  "atlas": "icons1",
+  "rect": [
+   896,
+   128,
+   128,
+   128
+  ]
+ },
+ "bld_Stable": {
+  "atlas": "icons1",
+  "rect": [
+   0,
+   256,
+   128,
+   128
+  ]
+ },
+ "bld_Storehouse": {
+  "atlas": "icons1",
+  "rect": [
+   128,
+   256,
+   128,
+   128
+  ]
+ },
+ "bld_Tower": {
+  "atlas": "icons1",
+  "rect": [
+   256,
+   256,
+   128,
+   128
+  ]
+ },
+ "bld_TownHall": {
+  "atlas": "icons1",
+  "rect": [
+   384,
+   256,
+   128,
+   128
+  ]
+ },
+ "capture_azure": {
+  "atlas": "icons1",
+  "rect": [
+   512,
+   256,
+   128,
+   128
+  ]
+ },
+ "capture_embers": {
+  "atlas": "icons1",
+  "rect": [
+   640,
+   256,
+   128,
+   128
+  ]
+ },
+ "capture_gold": {
+  "atlas": "icons1",
+  "rect": [
+   768,
+   256,
+   128,
+   128
+  ]
+ },
+ "capture_leaves": {
+  "atlas": "icons1",
+  "rect": [
+   896,
+   256,
+   128,
+   128
+  ]
+ },
+ "capture_petals": {
+  "atlas": "icons1",
+  "rect": [
+   0,
+   384,
+   128,
+   128
+  ]
+ },
+ "capture_phoenix": {
+  "atlas": "icons1",
+  "rect": [
+   128,
+   384,
+   128,
+   128
+  ]
+ },
+ "capture_plain": {
+  "atlas": "icons1",
+  "rect": [
+   256,
+   384,
+   128,
+   128
+  ]
+ },
+ "capture_royal": {
+  "atlas": "icons1",
+  "rect": [
+   384,
+   384,
+   128,
+   128
+  ]
+ },
+ "capture_thunder": {
+  "atlas": "icons1",
+  "rect": [
+   512,
+   384,
+   128,
+   128
+  ]
+ },
+ "emblem_anchor": {
+  "atlas": "icons1",
+  "rect": [
+   640,
+   384,
+   128,
+   128
+  ]
+ },
+ "emblem_bear": {
+  "atlas": "icons1",
+  "rect": [
+   768,
+   384,
+   128,
+   128
+  ]
+ },
+ "emblem_crown": {
+  "atlas": "icons1",
+  "rect": [
+   896,
+   384,
+   128,
+   128
+  ]
+ },
+ "emblem_dragon": {
+  "atlas": "icons1",
+  "rect": [
+   0,
+   512,
+   128,
+   128
+  ]
+ },
+ "emblem_eagle": {
+  "atlas": "icons1",
+  "rect": [
+   128,
+   512,
+   128,
+   128
+  ]
+ },
+ "emblem_fire": {
+  "atlas": "icons1",
+  "rect": [
+   256,
+   512,
+   128,
+   128
+  ]
+ },
+ "emblem_fleur": {
+  "atlas": "icons1",
+  "rect": [
+   384,
+   512,
+   128,
+   128
+  ]
+ },
+ "emblem_lion": {
+  "atlas": "icons1",
+  "rect": [
+   512,
+   512,
+   128,
+   128
+  ]
+ },
+ "emblem_moon": {
+  "atlas": "icons1",
+  "rect": [
+   640,
+   512,
+   128,
+   128
+  ]
+ },
+ "emblem_shield": {
+  "atlas": "icons1",
+  "rect": [
+   768,
+   512,
+   128,
+   128
+  ]
+ },
+ "emblem_star": {
+  "atlas": "icons1",
+  "rect": [
+   896,
+   512,
+   128,
+   128
+  ]
+ },
+ "emblem_sun": {
+  "atlas": "icons1",
+  "rect": [
+   0,
+   640,
+   128,
+   128
+  ]
+ },
+ "emblem_swords": {
+  "atlas": "icons1",
+  "rect": [
+   128,
+   640,
+   128,
+   128
+  ]
+ },
+ "emblem_tree": {
+  "atlas": "icons1",
+  "rect": [
+   256,
+   640,
+   128,
+   128
+  ]
+ },
+ "emblem_trident": {
+  "atlas": "icons1",
+  "rect": [
+   384,
+   640,
+   128,
+   128
+  ]
+ },
+ "emblem_vanguard": {
+  "atlas": "icons1",
+  "rect": [
+   512,
+   640,
+   128,
+   128
+  ]
+ },
+ "emblem_winter_bonfire": {
+  "atlas": "icons1",
+  "rect": [
+   640,
+   640,
+   128,
+   128
+  ]
+ },
+ "emblem_winter_fox": {
+  "atlas": "icons1",
+  "rect": [
+   768,
+   640,
+   128,
+   128
+  ]
+ },
+ "emblem_winter_owl": {
+  "atlas": "icons1",
+  "rect": [
+   896,
+   640,
+   128,
+   128
+  ]
+ },
+ "emblem_winter_reindeer": {
+  "atlas": "icons1",
+  "rect": [
+   0,
+   768,
+   128,
+   128
+  ]
+ },
+ "emblem_winter_snowman": {
+  "atlas": "icons1",
+  "rect": [
+   128,
+   768,
+   128,
+   128
+  ]
+ },
+ "emblem_winter_star": {
+  "atlas": "icons1",
+  "rect": [
+   256,
+   768,
+   128,
+   128
+  ]
+ },
+ "emblem_wolf": {
+  "atlas": "icons1",
+  "rect": [
+   384,
+   768,
+   128,
+   128
+  ]
+ },
+ "general_1": {
+  "atlas": "big",
+  "rect": [
+   0,
+   0,
+   204,
+   204
+  ]
+ },
+ "general_2": {
+  "atlas": "big",
+  "rect": [
+   204,
+   0,
+   204,
+   204
+  ]
+ },
+ "general_3": {
+  "atlas": "big",
+  "rect": [
+   408,
+   0,
+   204,
+   204
+  ]
+ },
+ "general_4": {
+  "atlas": "big",
+  "rect": [
+   612,
+   0,
+   204,
+   204
+  ]
+ },
+ "key_field": {
+  "atlas": "icons1",
+  "rect": [
+   512,
+   768,
+   128,
+   128
+  ]
+ },
+ "key_royal": {
+  "atlas": "icons1",
+  "rect": [
+   640,
+   768,
+   128,
+   128
+  ]
+ },
+ "key_winter": {
+  "atlas": "icons1",
+  "rect": [
+   768,
+   768,
+   128,
+   128
+  ]
+ },
+ "level_1": {
+  "atlas": "icons1",
+  "rect": [
+   896,
+   768,
+   128,
+   128
+  ]
+ },
+ "level_10": {
+  "atlas": "icons1",
+  "rect": [
+   0,
+   896,
+   128,
+   128
+  ]
+ },
+ "level_2": {
+  "atlas": "icons1",
+  "rect": [
+   128,
+   896,
+   128,
+   128
+  ]
+ },
+ "level_3": {
+  "atlas": "icons1",
+  "rect": [
+   256,
+   896,
+   128,
+   128
+  ]
+ },
+ "level_4": {
+  "atlas": "icons1",
+  "rect": [
+   384,
+   896,
+   128,
+   128
+  ]
+ },
+ "level_5": {
+  "atlas": "icons1",
+  "rect": [
+   512,
+   896,
+   128,
+   128
+  ]
+ },
+ "level_6": {
+  "atlas": "icons1",
+  "rect": [
+   640,
+   896,
+   128,
+   128
+  ]
+ },
+ "level_7": {
+  "atlas": "icons1",
+  "rect": [
+   768,
+   896,
+   128,
+   128
+  ]
+ },
+ "level_8": {
+  "atlas": "icons1",
+  "rect": [
+   896,
+   896,
+   128,
+   128
+  ]
+ },
+ "level_9": {
+  "atlas": "icons2",
+  "rect": [
+   0,
+   0,
+   128,
+   128
+  ]
+ },
+ "mode_custom": {
+  "atlas": "big",
+  "rect": [
+   816,
+   0,
+   204,
+   204
+  ]
+ },
+ "mode_quick_2v2": {
+  "atlas": "big",
+  "rect": [
+   0,
+   204,
+   204,
+   204
+  ]
+ },
+ "mode_quick_ffa": {
+  "atlas": "big",
+  "rect": [
+   204,
+   204,
+   204,
+   204
+  ]
+ },
+ "mode_ranked_duel": {
+  "atlas": "big",
+  "rect": [
+   408,
+   204,
+   204,
+   204
+  ]
+ },
+ "mode_ranked_ffa": {
+  "atlas": "big",
+  "rect": [
+   612,
+   204,
+   204,
+   204
+  ]
+ },
+ "mode_training": {
+  "atlas": "big",
+  "rect": [
+   816,
+   204,
+   204,
+   204
+  ]
+ },
+ "order_attack": {
+  "atlas": "icons2",
+  "rect": [
+   128,
+   0,
+   128,
+   128
+  ]
+ },
+ "order_move": {
+  "atlas": "icons2",
+  "rect": [
+   256,
+   0,
+   128,
+   128
+  ]
+ },
+ "order_rally": {
+  "atlas": "icons2",
+  "rect": [
+   384,
+   0,
+   128,
+   128
+  ]
+ },
+ "order_repair": {
+  "atlas": "icons2",
+  "rect": [
+   512,
+   0,
+   128,
+   128
+  ]
+ },
+ "order_stop": {
+  "atlas": "icons2",
+  "rect": [
+   640,
+   0,
+   128,
+   128
+  ]
+ },
+ "pack_beacon": {
+  "atlas": "big",
+  "rect": [
+   0,
+   408,
+   204,
+   204
+  ]
+ },
+ "pack_bonfire": {
+  "atlas": "big",
+  "rect": [
+   204,
+   408,
+   204,
+   204
+  ]
+ },
+ "pack_campfire": {
+  "atlas": "big",
+  "rect": [
+   408,
+   408,
+   204,
+   204
+  ]
+ },
+ "pack_eternal": {
+  "atlas": "big",
+  "rect": [
+   612,
+   408,
+   204,
+   204
+  ]
+ },
+ "pack_handful": {
+  "atlas": "big",
+  "rect": [
+   816,
+   408,
+   204,
+   204
+  ]
+ },
+ "pack_signal": {
+  "atlas": "big",
+  "rect": [
+   0,
+   612,
+   204,
+   204
+  ]
+ },
+ "rank_Master": {
+  "atlas": "icons2",
+  "rect": [
+   768,
+   0,
+   128,
+   128
+  ]
+ },
+ "rank_Recruit": {
+  "atlas": "icons2",
+  "rect": [
+   896,
+   0,
+   128,
+   128
+  ]
+ },
+ "rank_Soldier": {
+  "atlas": "icons2",
+  "rect": [
+   0,
+   128,
+   128,
+   128
+  ]
+ },
+ "rank_Veteran": {
+  "atlas": "icons2",
+  "rect": [
+   128,
+   128,
+   128,
+   128
+  ]
+ },
+ "rank_Warlord": {
+  "atlas": "icons2",
+  "rect": [
+   256,
+   128,
+   128,
+   128
+  ]
+ },
+ "res_embers": {
+  "atlas": "icons2",
+  "rect": [
+   384,
+   128,
+   128,
+   128
+  ]
+ },
+ "res_gold": {
+  "atlas": "icons2",
+  "rect": [
+   512,
+   128,
+   128,
+   128
+  ]
+ },
+ "res_pop": {
+  "atlas": "icons2",
+  "rect": [
+   640,
+   128,
+   128,
+   128
+  ]
+ },
+ "res_shards": {
+  "atlas": "icons2",
+  "rect": [
+   768,
+   128,
+   128,
+   128
+  ]
+ },
+ "res_wood": {
+  "atlas": "icons2",
+  "rect": [
+   896,
+   128,
+   128,
+   128
+  ]
+ },
+ "rs_Armor1": {
+  "atlas": "icons2",
+  "rect": [
+   0,
+   256,
+   128,
+   128
+  ]
+ },
+ "rs_Armor2": {
+  "atlas": "icons2",
+  "rect": [
+   128,
+   256,
+   128,
+   128
+  ]
+ },
+ "rs_Axes": {
+  "atlas": "icons2",
+  "rect": [
+   256,
+   256,
+   128,
+   128
+  ]
+ },
+ "rs_HeroArmor": {
+  "atlas": "icons2",
+  "rect": [
+   384,
+   256,
+   128,
+   128
+  ]
+ },
+ "rs_HeroSword": {
+  "atlas": "icons2",
+  "rect": [
+   512,
+   256,
+   128,
+   128
+  ]
+ },
+ "rs_HeroVitality": {
+  "atlas": "icons2",
+  "rect": [
+   640,
+   256,
+   128,
+   128
+  ]
+ },
+ "rs_Masonry": {
+  "atlas": "icons2",
+  "rect": [
+   768,
+   256,
+   128,
+   128
+  ]
+ },
+ "rs_Picks": {
+  "atlas": "icons2",
+  "rect": [
+   896,
+   256,
+   128,
+   128
+  ]
+ },
+ "rs_Weapons1": {
+  "atlas": "icons2",
+  "rect": [
+   0,
+   384,
+   128,
+   128
+  ]
+ },
+ "rs_Weapons2": {
+  "atlas": "icons2",
+  "rect": [
+   128,
+   384,
+   128,
+   128
+  ]
+ },
+ "shop_pass": {
+  "atlas": "big",
+  "rect": [
+   204,
+   612,
+   204,
+   204
+  ]
+ },
+ "shop_present": {
+  "atlas": "big",
+  "rect": [
+   408,
+   612,
+   204,
+   204
+  ]
+ },
+ "shop_starter": {
+  "atlas": "big",
+  "rect": [
+   612,
+   612,
+   204,
+   204
+  ]
+ },
+ "side_1": {
+  "atlas": "icons2",
+  "rect": [
+   256,
+   384,
+   128,
+   128
+  ]
+ },
+ "side_2": {
+  "atlas": "icons2",
+  "rect": [
+   384,
+   384,
+   128,
+   128
+  ]
+ },
+ "side_3": {
+  "atlas": "icons2",
+  "rect": [
+   512,
+   384,
+   128,
+   128
+  ]
+ },
+ "side_4": {
+  "atlas": "icons2",
+  "rect": [
+   640,
+   384,
+   128,
+   128
+  ]
+ },
+ "signal_attack": {
+  "atlas": "icons2",
+  "rect": [
+   768,
+   384,
+   128,
+   128
+  ]
+ },
+ "signal_defend": {
+  "atlas": "icons2",
+  "rect": [
+   896,
+   384,
+   128,
+   128
+  ]
+ },
+ "signal_help": {
+  "atlas": "icons2",
+  "rect": [
+   0,
+   512,
+   128,
+   128
+  ]
+ },
+ "ui_badge": {
+  "atlas": "ui",
+  "rect": [
+   152,
+   200,
+   130,
+   130
+  ]
+ },
+ "ui_bar_fill": {
+  "atlas": "ui",
+  "rect": [
+   294,
+   786,
+   243,
+   28
+  ],
+  "slice": [
+   14,
+   10,
+   14,
+   10
+  ]
+ },
+ "ui_bar_frame": {
+  "atlas": "ui",
+  "rect": [
+   236,
+   699,
+   260,
+   73
+  ],
+  "slice": [
+   36,
+   32,
+   36,
+   32
+  ]
+ },
+ "ui_btn_gold": {
+  "atlas": "ui",
+  "rect": [
+   300,
+   354,
+   302,
+   109
+  ],
+  "slice": [
+   29,
+   29,
+   29,
+   29
+  ]
+ },
+ "ui_btn_green": {
+  "atlas": "ui",
+  "rect": [
+   606,
+   354,
+   302,
+   109
+  ],
+  "slice": [
+   29,
+   29,
+   29,
+   29
+  ]
+ },
+ "ui_btn_off": {
+  "atlas": "ui",
+  "rect": [
+   4,
+   475,
+   300,
+   109
+  ],
+  "slice": [
+   29,
+   29,
+   29,
+   29
+  ]
+ },
+ "ui_btn_red": {
+  "atlas": "ui",
+  "rect": [
+   308,
+   475,
+   302,
+   109
+  ],
+  "slice": [
+   29,
+   29,
+   29,
+   29
+  ]
+ },
+ "ui_btn_steel": {
+  "atlas": "ui",
+  "rect": [
+   614,
+   475,
+   302,
+   109
+  ],
+  "slice": [
+   29,
+   29,
+   29,
+   29
+  ]
+ },
+ "ui_card": {
+  "atlas": "ui",
+  "rect": [
+   821,
+   4,
+   179,
+   168
+  ],
+  "slice": [
+   27,
+   27,
+   27,
+   27
+  ]
+ },
+ "ui_check": {
+  "atlas": "ui",
+  "rect": [
+   286,
+   200,
+   165,
+   129
+  ]
+ },
+ "ui_check_box": {
+  "atlas": "ui",
+  "rect": [
+   649,
+   4,
+   168,
+   169
+  ],
+  "slice": [
+   35,
+   35,
+   35,
+   35
+  ]
+ },
+ "ui_close": {
+  "atlas": "ui",
+  "rect": [
+   4,
+   200,
+   144,
+   146
+  ]
+ },
+ "ui_divider": {
+  "atlas": "ui",
+  "rect": [
+   541,
+   786,
+   274,
+   20
+  ],
+  "slice": [
+   19,
+   0,
+   19,
+   0
+  ]
+ },
+ "ui_knob": {
+  "atlas": "ui",
+  "rect": [
+   508,
+   592,
+   89,
+   90
+  ]
+ },
+ "ui_pill": {
+  "atlas": "ui",
+  "rect": [
+   4,
+   699,
+   228,
+   79
+  ],
+  "slice": [
+   38,
+   35,
+   38,
+   35
+  ]
+ },
+ "ui_plate": {
+  "atlas": "ui",
+  "rect": [
+   4,
+   786,
+   286,
+   50
+  ],
+  "slice": [
+   24,
+   16,
+   24,
+   16
+  ]
+ },
+ "ui_ribbon": {
+  "atlas": "ui",
+  "rect": [
+   500,
+   699,
+   273,
+   60
+  ],
+  "slice": [
+   74,
+   24,
+   74,
+   24
+  ]
+ },
+ "ui_round": {
+  "atlas": "ui",
+  "rect": [
+   475,
+   4,
+   170,
+   170
+  ]
+ },
+ "ui_slider": {
+  "atlas": "ui",
+  "rect": [
+   4,
+   844,
+   252,
+   18
+  ],
+  "slice": [
+   10,
+   6,
+   10,
+   6
+  ]
+ },
+ "ui_square": {
+  "atlas": "ui",
+  "rect": [
+   297,
+   4,
+   174,
+   171
+  ],
+  "slice": [
+   32,
+   32,
+   32,
+   32
+  ]
+ },
+ "ui_tab_off": {
+  "atlas": "ui",
+  "rect": [
+   4,
+   354,
+   292,
+   113
+  ],
+  "slice": [
+   48,
+   48,
+   48,
+   10
+  ]
+ },
+ "ui_tab_on": {
+  "atlas": "ui",
+  "rect": [
+   455,
+   200,
+   292,
+   114
+  ],
+  "slice": [
+   48,
+   48,
+   48,
+   10
+  ]
+ },
+ "ui_toggle_off": {
+  "atlas": "ui",
+  "rect": [
+   4,
+   592,
+   248,
+   99
+  ]
+ },
+ "ui_toggle_on": {
+  "atlas": "ui",
+  "rect": [
+   256,
+   592,
+   248,
+   99
+  ]
+ },
+ "ui_tooltip": {
+  "atlas": "ui",
+  "rect": [
+   601,
+   592,
+   255,
+   86
+  ],
+  "slice": [
+   21,
+   21,
+   21,
+   21
+  ]
+ },
+ "ui_window": {
+  "atlas": "ui",
+  "rect": [
+   4,
+   4,
+   289,
+   188
+  ],
+  "slice": [
+   32,
+   32,
+   32,
+   32
+  ]
+ },
+ "unit_Guard": {
+  "atlas": "big",
+  "rect": [
+   816,
+   612,
+   204,
+   204
+  ]
+ },
+ "unit_Hero": {
+  "atlas": "big",
+  "rect": [
+   0,
+   816,
+   204,
+   204
+  ]
+ },
+ "unit_Ram": {
+  "atlas": "big",
+  "rect": [
+   204,
+   816,
+   204,
+   204
+  ]
+ },
+ "unit_Ranger": {
+  "atlas": "big",
+  "rect": [
+   408,
+   816,
+   204,
+   204
+  ]
+ },
+ "unit_Rider": {
+  "atlas": "big",
+  "rect": [
+   612,
+   816,
+   204,
+   204
+  ]
+ },
+ "unit_Worker": {
+  "atlas": "big",
+  "rect": [
+   816,
+   816,
+   204,
+   204
+  ]
+ },
+ "winter_banner": {
+  "atlas": "icons2",
+  "rect": [
+   128,
+   512,
+   128,
+   128
+  ]
+ },
+ "winter_branch": {
+  "atlas": "icons2",
+  "rect": [
+   256,
+   512,
+   128,
+   128
+  ]
+ },
+ "winter_chest": {
+  "atlas": "icons2",
+  "rect": [
+   384,
+   512,
+   128,
+   128
+  ]
+ },
+ "winter_medal": {
+  "atlas": "icons2",
+  "rect": [
+   512,
+   512,
+   128,
+   128
+  ]
+ },
+ "winter_mug": {
+  "atlas": "icons2",
+  "rect": [
+   640,
+   512,
+   128,
+   128
+  ]
+ },
+ "winter_tower": {
+  "atlas": "icons2",
+  "rect": [
+   768,
+   512,
+   128,
+   128
+  ]
+ }
+}

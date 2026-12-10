@@ -12,6 +12,7 @@ local Profile = require(Shared:WaitForChild("Profile"))
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
+local Art = require(Common:WaitForChild("Art"))
 local Sfx = require(Common:WaitForChild("Sfx"))
 
 local ClientNet = require(script.Parent.ClientNet)
@@ -122,6 +123,7 @@ function SettingsView.start()
 		BackgroundColor3 = Ui.colors.panel,
 		Parent = gui,
 	}, { Ui.corner(14) :: Instance, Ui.padding(14) :: Instance })
+	Art.skin(panel, "ui_window", 24)
 	title = Ui.label({
 		Size = UDim2.new(1, -40, 0, 30),
 		TextSize = 20,

@@ -4798,6 +4798,88 @@ test("locale: every key exists in EN and RU", function()
 	end
 end)
 
+test("8b: pictures: every piece inside its atlas, nothing overlaps, nothing in the game without one", function()
+	local ArtConfig = require("../src/shared/ArtConfig")
+	local fs = require("@lune/fs")
+	for name, id in ArtConfig.atlases do
+		truthy(id > 0, "atlas " .. name)
+	end
+	-- inside the 1024 atlas, slices inside the piece, no two pieces of one atlas overlap
+	local byAtlas = {}
+	for key, piece in ArtConfig.pieces do
+		truthy(ArtConfig.atlases[piece.atlas], key .. " atlas")
+		truthy(piece.x >= 0 and piece.y >= 0 and piece.x + piece.w <= 1024 and piece.y + piece.h <= 1024, key)
+		if piece.slice then
+			local s = piece.slice
+			truthy(s[1] + s[3] < piece.w and s[2] + s[4] <= piece.h, key .. " slice")
+		end
+		byAtlas[piece.atlas] = byAtlas[piece.atlas] or {}
+		table.insert(byAtlas[piece.atlas], { key = key, p = piece })
+	end
+	for _, list in byAtlas do
+		for i = 1, #list do
+			for j = i + 1, #list do
+				local a, b = list[i].p, list[j].p
+				local apart = a.x + a.w <= b.x or b.x + b.w <= a.x or a.y + a.h <= b.y or b.y + b.h <= a.y
+				truthy(apart, list[i].key .. " / " .. list[j].key)
+			end
+		end
+	end
+	-- the same key rules as client/common/Art
+	local function research(rid: string): string
+		local hero = string.match(rid, "^(Hero%a+)%d$")
+		return "rs_" .. (hero or rid)
+	end
+	local function has(key: string)
+		truthy(ArtConfig.pieces[key], "picture " .. key)
+	end
+	for btype in RulesConfig.buildings do
+		has("bld_" .. btype)
+	end
+	for kind in RulesConfig.units do
+		has("unit_" .. kind)
+	end
+	has("unit_Worker")
+	has("unit_Hero")
+	for rid in RulesConfig.researches do
+		has(research(rid))
+	end
+	for _, mode in ModeConfig.modes do
+		has("mode_" .. mode.id)
+	end
+	for _, def in Achievements.list do
+		has("ach_" .. def.id)
+	end
+	-- the monthly emblems wait for their own sheet (sheet_flag_3 in docs/ART_PROMPTS.md):
+	-- until then they keep their emoji
+	for _, item in Catalog.items do
+		local monthly = string.match(item.id, "^emblem_month%d%d$") ~= nil
+		if (item.slot == "emblem" or item.slot == "capture") and not monthly then
+			has(item.id)
+		end
+	end
+	for _, pack in Catalog.packs do
+		has(pack.id)
+	end
+	for side = 1, #RulesConfig.sides do
+		has("side_" .. side)
+		has("general_" .. side)
+	end
+	for level = 1, #Elo.levels do
+		has("level_" .. level)
+	end
+	for _, key in { "res_gold", "res_wood", "res_pop", "key_field", "key_royal", "key_winter", "order_rally" } do
+		has(key)
+	end
+	for _, key in { "order_stop", "order_repair", "shop_pass", "shop_present", "ui_window", "ui_tooltip" } do
+		has(key)
+	end
+	-- the loading screen runs before the shared modules: its picture id is written there too
+	local loading = fs.readFile("src/first/Loading.client.luau")
+	eq(tonumber(string.match(loading, "local LOADING_IMAGE = (%d+)")), ArtConfig.backgrounds.loading)
+	truthy(ArtConfig.backgrounds.menu > 0)
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

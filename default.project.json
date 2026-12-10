@@ -7,6 +7,11 @@
         "$path": "src/shared"
       }
     },
+    "ReplicatedFirst": {
+      "Loading": {
+        "$path": "src/first/Loading.client.luau"
+      }
+    },
     "ServerScriptService": {
       "Arena": {
         "$path": "src/server/arena"

@@ -58,6 +58,7 @@
 | 20 | `sheet_levels.png` | Уровни рейтинга 1–10 | широкая | 10 (5×2) |
 | 21 | `sheet_capture.png` | Эффекты захвата (значки в магазине) | квадрат | 9 (3×3) |
 | 22 | `sheet_achievements.png` | Достижения | широкая | 12 (4×3) |
+| 23 | `sheet_flag_3.png` | Гербы месяца (12 штук) | широкая | 12 (4×3) |
 
 Листы интерфейса (13–15) лучше делать сразу после гербов: они меняют вид всей игры сильнее всего.
 Листы 16–22 заменяют оставшиеся эмодзи в магазине, меню и карьере.
@@ -541,6 +542,22 @@ planted on an icy peak; 11) duelist: two crossed rapiers; 12) season veteran: an
 hourglass wrapped in a laurel.
 ```
 
+### 23. Гербы месяца: `sheet_flag_3.png`
+
+Добавлено после первой загрузки: эти гербы игрок получает за вход каждый месяц, сейчас они
+показываются эмодзи.
+
+```
+Icon sheet, 4 by 3 grid, 12 heraldic charges for flags in exactly the same style as the
+previous flag sheets (pale gold-ivory metal, dark outline, no shield, no background):
+Row 1: 1) a snowflake; 2) a candle with a flame; 3) a young sprout with two leaves;
+4) a rain cloud with drops.
+Row 2: 5) a cherry blossom flower; 6) a sunflower; 7) a curling sea wave; 8) a bunch
+of grapes.
+Row 3: 9) a falling oak leaf; 10) a carved pumpkin lantern; 11) a maple leaf; 12) a
+decorated fir tree with a star.
+```
+
 ---
 
 ## Если что-то пошло не так
@@ -556,3 +573,15 @@ hourglass wrapped in a laurel.
 | На кнопках появился текст | `Remove all text from the buttons; plain empty buttons only.` |
 
 Если ChatGPT не может что-то нарисовать по правилам, просто пропусти это: на месте пропущенной иконки останется эмодзи.
+
+## Для разработчика: как картинки попадают в игру
+
+```bash
+python3 -I scripts/art/cut.py ПАПКА_С_PNG /tmp/art_cut
+python3 -I scripts/art/pack.py /tmp/art_cut ПАПКА_С_PNG /tmp/art_out
+# загрузить /tmp/art_out/atlas_*.png и bg_*.png как Decal через Open Cloud, id картинок
+# (не декалей) записать в scripts/art/ids.json
+python3 -I scripts/art/luau.py /tmp/art_out/manifest.json scripts/art/ids.json src/shared/ArtConfig.luau
+```
+
+Новый лист добавляется строкой в `SHEETS` в `cut.py`; если листа нет, его куски остаются эмодзи.
