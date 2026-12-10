@@ -127,6 +127,9 @@ export type Data = {
 	month: { key: number, days: number, rewarded: boolean }, -- the month calendar (stage 7j)
 	eventKeys: { day: number, count: number }, -- event keys from matches on that UTC day (7l)
 	eventTrail: { id: string, points: number, steps: number }, -- the event trail (stage 7r)
+	-- weekly event tasks (stage 7t): progress by task id in that UTC week, and the done ones
+	eventTasks: { id: string, week: number, progress: { [string]: number }, done: { string } },
+	community: { id: string, claimed: number }, -- "All together" goals given (stage 7t)
 	-- player settings kept with the profile (stages 7l, 7m): Profile.settingRules
 	settings: { classicLooks: boolean, snow: boolean, volume: number },
 	recent: { RecentRow }, -- people met in public matches, newest first (stage 7p)
@@ -150,6 +153,8 @@ export type Data = {
 -- What the arena reports for one player of a finished match.
 -- What one match gave on the event trail (stage 7r): the points, the total, and the rewards of
 -- the steps reached (already given).
+export type CommunityGain = { goal: number, eventKeys: number?, embers: number?, item: string? }
+
 export type TrailGain = {
 	points: number,
 	total: number,
@@ -184,6 +189,7 @@ export type MatchEntry = {
 	skill: Skill?, -- quick modes
 	left: boolean?, -- left the match for good (ranked: a rating-only entry)
 	premium: boolean?, -- a Roblox Premium member (checked by the server): +10% match Embers
+	community: number?, -- the shared count of the running event (server stats; stage 7t)
 	mastery: { [string]: number }?, -- mastery points earned in this match by kind (stage 7i)
 	withFriend: boolean?, -- the lobby party mate played this match too (stage 7p): +10% xp
 	mate: { userId: number, name: string }?, -- that party mate (stage 7q: numbers together)
@@ -210,6 +216,8 @@ export type Applied = {
 	eventKey: boolean?, -- an event key came with this match (stage 7l)
 	friendXp: number?, -- the xp the party mate bonus added (already in `xp`; stage 7p)
 	trail: TrailGain?, -- event trail points and steps reached by this match (stage 7r)
+	eventTasks: { string }?, -- weekly event tasks done by this match (their keys given; stage 7t)
+	community: { { goal: number, eventKeys: number?, embers: number?, item: string? } }?, -- 7t
 }
 
 -- Battle pass levels reached by one change (their rewards are already in the profile).
@@ -262,6 +270,8 @@ function Profile.new(now: number): Data
 		month = { key = 0, days = 0, rewarded = false },
 		eventKeys = { day = -1, count = 0 },
 		eventTrail = { id = "", points = 0, steps = 0 },
+		eventTasks = { id = "", week = -1, progress = {}, done = {} },
+		community = { id = "", claimed = 0 },
 		settings = { classicLooks = false, snow = true, volume = 75 },
 		recent = {},
 		gifts = {},
@@ -867,6 +877,7 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		return nil
 	end
 	Profile.claimGifts(data, entry.at) -- playing right through New Year's night counts too
+	local shared = if entry.community then Profile.claimCommunity(data, entry.at, entry.community) else {}
 	table.insert(data.processed, entry.matchId)
 	while #data.processed > Profile.processedSize do
 		table.remove(data.processed, 1)
@@ -924,6 +935,14 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 					applied.eventKey = true
 				end
 				applied.trail = Profile.addTrail(data, entry.at, entry.place == 1)
+				local tasks = Profile.countEventTasks(data, entry.at, {
+					matches = 1,
+					wins = if entry.place == 1 then 1 else 0,
+					captures = entry.captures,
+				})
+				if #tasks > 0 then
+					applied.eventTasks = tasks
+				end
 			end
 		end
 	end
@@ -1004,6 +1023,9 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		if won then
 			data.totals.friendWins += 1
 		end
+	end
+	if #shared > 0 then
+		applied.community = shared
 	end
 	local earned = Profile.earnAchievements(data, entry.at)
 	if #earned > 0 then
@@ -1096,6 +1118,67 @@ function Profile.addTrail(data: Data, now: number, won: boolean): TrailGain?
 	return gain
 end
 
+-- Weekly event tasks (stage 7t): adds a match's numbers in the running event's week; gives the
+-- keys of the tasks done now. Returns their ids.
+function Profile.countEventTasks(data: Data, now: number, add: { [string]: number }): { string }
+	local event = Events.eventAt(now)
+	local tasks = event and Events.eventTasks[event.id]
+	if not event or not tasks then
+		return {}
+	end
+	local state = data.eventTasks
+	local week = Quests.week(now)
+	if state.id ~= event.id or state.week ~= week then
+		state.id, state.week, state.progress, state.done = event.id, week, {}, {}
+	end
+	local done = {}
+	for _, task in tasks do
+		if not table.find(state.done, task.id) then
+			local value = (state.progress[task.id] or 0) + (add[task.stat] or 0)
+			state.progress[task.id] = value
+			if value >= task.goal then
+				table.insert(state.done, task.id)
+				data.keys.event += Events.eventTaskKeys
+				table.insert(done, task.id)
+			end
+		end
+	end
+	return done
+end
+
+-- "All together" (stage 7t): gives the shared goals of the running event that `total` reached and
+-- this profile did not get yet. Returns the steps given.
+function Profile.claimCommunity(data: Data, now: number, total: number): { CommunityGain }
+	local event = Events.eventAt(now)
+	local steps = event and Events.community[event.id]
+	if not event or not steps or type(total) ~= "number" then
+		return {}
+	end
+	local state = data.community
+	if state.id ~= event.id then
+		state.id, state.claimed = event.id, 0
+	end
+	local given: { CommunityGain } = {}
+	while state.claimed < #steps and total >= steps[state.claimed + 1].goal do
+		state.claimed += 1
+		local step = steps[state.claimed]
+		local gain: CommunityGain =
+			{ goal = step.goal, eventKeys = step.eventKeys, embers = step.embers, item = step.item }
+		data.keys.event += step.eventKeys or 0
+		data.embers += step.embers or 0
+		if step.item then
+			if Profile.owns(data, step.item) then
+				data.embers += Events.giftOwnedEmbers
+				gain.item, gain.embers = nil, (gain.embers or 0) + Events.giftOwnedEmbers
+			else
+				table.insert(data.owned, step.item)
+			end
+		end
+		table.insert(given, gain)
+	end
+	return given
+end
+
 -- Counts one public match with the party mate `userId` (stage 7q); keeps the Profile.palsSize
 -- mates played with most recently.
 function Profile.addPal(data: Data, userId: number, name: string, won: boolean, at: number)
@@ -1123,6 +1206,7 @@ end
 
 -- Claims today's login reward. Returns nil when it was already claimed today.
 function Profile.claimLogin(data: Data, now: number): LoginClaim?
+	Profile.claimGifts(data, now) -- someone who stays in the lobby gets the gift of the day too
 	local day, reward = Quests.claimLogin(data.login, now)
 	if not day or not reward then
 		return nil
@@ -1187,6 +1271,13 @@ function Profile.claimGifts(data: Data, now: number): { string }
 			table.insert(data.gifts, gift.id)
 			data.keys.event += gift.eventKeys or 0
 			data.embers += gift.embers or 0
+			if gift.item then
+				if Profile.owns(data, gift.item) then
+					data.embers += Events.giftOwnedEmbers
+				else
+					table.insert(data.owned, gift.item)
+				end
+			end
 			data.lastGift.id, data.lastGift.at = gift.id, now
 			table.insert(given, gift.id)
 		end
@@ -1194,8 +1285,11 @@ function Profile.claimGifts(data: Data, now: number): { string }
 	return given
 end
 
-function Profile.touch(data: Data, now: number): boolean
+function Profile.touch(data: Data, now: number, community: number?): boolean
 	Profile.claimGifts(data, now)
+	if community then
+		Profile.claimCommunity(data, now, community) -- "All together" goals reached while away
+	end
 	Profile.closeEvent(data, now)
 	local last = data.lastSeen
 	if last <= 0 then
@@ -1430,10 +1524,29 @@ local function giftView(data: Data, now: number?): any
 	end
 	for _, gift in Events.gifts do
 		if gift.id == data.lastGift.id then
-			return { id = gift.id, eventKeys = gift.eventKeys, embers = gift.embers }
+			return { id = gift.id, eventKeys = gift.eventKeys, embers = gift.embers, item = gift.item }
 		end
 	end
 	return nil
+end
+
+local function eventTasksView(data: Data, eventId: string, now: number): any
+	local tasks = Events.eventTasks[eventId]
+	if not tasks then
+		return nil
+	end
+	local state = data.eventTasks
+	local current = state.id == eventId and state.week == Quests.week(now)
+	local rows = {}
+	for _, task in tasks do
+		table.insert(rows, {
+			id = task.id,
+			goal = task.goal,
+			value = if current then math.min(task.goal, state.progress[task.id] or 0) else 0,
+			done = current and table.find(state.done, task.id) ~= nil,
+		})
+	end
+	return { rows = rows, keys = Events.eventTaskKeys, untilWeek = Quests.untilNextWeek(now) }
 end
 
 local function eventView(data: Data, now: number?): any
@@ -1450,6 +1563,14 @@ local function eventView(data: Data, now: number?): any
 		keys = data.keys.event,
 		matchKeys = if data.eventKeys.day == day then data.eventKeys.count else 0,
 		perDay = Events.eventKeysPerDay,
+		-- weekly tasks and the shared goal (stage 7t); the shared count itself the server adds
+		tasks = eventTasksView(data, event.id, now),
+		community = if Events.community[event.id]
+			then {
+				steps = Events.community[event.id],
+				claimed = if data.community.id == event.id then data.community.claimed else 0,
+			}
+			else nil,
 		-- the trail (stage 7r): its steps and how far the player came
 		trail = if trail
 			then {

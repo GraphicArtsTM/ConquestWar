@@ -17,6 +17,7 @@ local store: DataStore? = nil
 local pending: { [string]: number } = {}
 local totals: { [string]: number } = {}
 local readAt = -math.huge
+local known = false -- the totals were read (or written) once: a missing id means 0
 
 local function merge(into: { [string]: number }, add: { [string]: number })
 	for id, n in add do
@@ -37,6 +38,15 @@ function CollectionStats.add(sets: any)
 	end
 end
 
+-- Adds n to a counter by id (stage 7t: the event's community goal, "community:<event>").
+function CollectionStats.count(id: string, n: number)
+	if n <= 0 then
+		return
+	end
+	pending[id] = (pending[id] or 0) + n
+	totals[id] = (totals[id] or 0) + n
+end
+
 local function flush()
 	if not store or next(pending) == nil then
 		return
@@ -53,6 +63,7 @@ local function flush()
 	if ok and type(result) == "table" then
 		totals = result
 		readAt = os.clock()
+		known = true
 	elseif not ok then
 		merge(pending, batch) -- try again with the next flush
 	end
@@ -70,10 +81,18 @@ function CollectionStats.totals(): { [string]: number }
 				local fresh = table.clone(result)
 				merge(fresh, pending) -- not written yet
 				totals = fresh
+				known = true
+			elseif ok and result == nil then
+				known = true -- nothing counted anywhere yet
 			end
 		end)
 	end
 	return totals
+end
+
+-- Whether the totals were read: before that a missing id is "not known yet", not 0 (stage 7t).
+function CollectionStats.known(): boolean
+	return known
 end
 
 function CollectionStats.start()
@@ -91,6 +110,7 @@ function CollectionStats.start()
 		end
 	end)
 	game:BindToClose(flush)
+	CollectionStats.totals() -- the first read now: shared goals are claimed at the first visit
 end
 
 return CollectionStats

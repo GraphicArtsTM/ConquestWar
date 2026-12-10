@@ -3882,7 +3882,12 @@ test("7s: the whole winter: teaser, New Year gift, second wave, trail to the vet
 		eq(item.trail, nil)
 	end
 	-- the New Year gift: once, in its window, by a visit or by a match
-	local gift = Events.gifts[1]
+	local gift: any = nil
+	for _, g in Events.gifts do
+		if g.id == "newyear2027" then
+			gift = g
+		end
+	end
 	local keysBefore, embersBefore = data.keys.event, data.embers
 	eq(#Profile.claimGifts(data, gift.from - 1), 0, "not before the window")
 	match(gift.from + 3600, 2) -- playing through the night
@@ -3923,6 +3928,93 @@ test("7s: the whole winter: teaser, New Year gift, second wave, trail to the vet
 	eq(data.keys.event, 0)
 	eq(data.shards, shardsBefore + left * Events.eventKeyShards)
 	eq(Profile.view(data, 7, after).event, nil)
+end)
+
+test("7t: weekly event tasks, the shared goal, the pioneer frame", function()
+	local DAY = 86400
+	local winter = Events.events[1]
+	local start = winter.from
+	local data = Profile.new(start - 30 * DAY)
+	-- the pioneer frame: a visit in the first three days; never in a box or the trail
+	Profile.touch(data, start + DAY)
+	truthy(Profile.owns(data, "frame_winter_first"))
+	eq((Profile.view(data, 7, start + DAY) :: any).gift.id, "winter_first")
+	local late = Profile.new(start - 30 * DAY)
+	Profile.touch(late, start + 4 * DAY)
+	eq(Profile.owns(late, "frame_winter_first"), false, "too late for the pioneer frame")
+	for _, id in { "frame_winter_first", "emblem_winter_bonfire" } do
+		local item = Catalog.get(id) :: any
+		truthy(item and item.source, id)
+		for _, now in { start + DAY, 1800835200 + DAY } do
+			eq(table.find(Boxes.eventItemsOf("winter", item.rarity, now), id), nil, "never in the box: " .. id)
+		end
+	end
+	-- weekly tasks: each gives its key once a week; a new week starts again
+	local n = 0
+	local function match(at: number, place: number, captures: number, community: number?)
+		n += 1
+		return Profile.applyMatch(data, {
+			matchId = "t" .. n,
+			mode = "quick_ffa",
+			place = place,
+			seats = 4,
+			qualified = true,
+			at = at,
+			captures = captures,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+			community = community,
+		}, 7) :: any
+	end
+	local week = Quests.week(start + 2 * DAY)
+	local at = (week * 7 - 3) * DAY + 3600 -- the Monday of that week
+	if at < start then
+		week += 1
+		at += 7 * DAY
+	end
+	local done = {}
+	for i = 1, 12 do
+		local a = match(at + i * 600, if i <= 3 then 1 else 3, 2)
+		for _, id in a.eventTasks or {} do
+			table.insert(done, id)
+		end
+	end
+	table.sort(done)
+	eq(table.concat(done, ","), "captures,matches,wins", "all three tasks once")
+	local view = (Profile.view(data, 7, at + 9000) :: any).event.tasks
+	eq(#view.rows, 3)
+	for _, row in view.rows do
+		truthy(row.done, row.id)
+		eq(row.value, row.goal)
+	end
+	local a = match(at + 7 * DAY, 1, 2)
+	eq(a.eventTasks, nil, "one match of a new week completes nothing")
+	eq(data.eventTasks.week, week + 1)
+	eq((Profile.view(data, 7, at + 7 * DAY + 60) :: any).event.tasks.rows[1].value, 1)
+	-- the shared goal: each step once, past steps given together; the item at the end
+	local keys, embers = data.keys.event, data.embers
+	local c = match(at + 7 * DAY + 600, 3, 0, 1600)
+	eq(#c.community, 2, "500 and 1500 together")
+	eq(data.keys.event, keys + 1 + 1, "the step key + the match key")
+	truthy(data.embers >= embers + 100)
+	eq(#(match(at + 7 * DAY + 1200, 3, 0, 1600).community or {}), 0, "not again")
+	data.owned[#data.owned + 1] = "emblem_winter_bonfire" -- owned already: Embers instead
+	local before = data.embers
+	Profile.touch(data, at + 7 * DAY + 1800, 7000)
+	eq(data.community.claimed, #Events.community.winter)
+	truthy(data.embers >= before + Events.giftOwnedEmbers)
+	local count = 0
+	for _, id in data.owned do
+		if id == "emblem_winter_bonfire" then
+			count += 1
+		end
+	end
+	eq(count, 1, "no second copy")
+	-- after the event nothing is counted
+	eq(#Profile.claimCommunity(data, winter.to + 60, 9000), 0)
+	eq(#Profile.countEventTasks(data, winter.to + 60, { matches = 1 }), 0)
 end)
 
 test("7r: the event trail gives each step once, the star is never in the box; the teaser", function()

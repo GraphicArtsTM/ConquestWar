@@ -135,6 +135,16 @@ update = function(userId: number, transform: (Profile.Data) -> any): (boolean, a
 end
 
 -- Reports an Embers change of a write to analytics (stage 7m).
+-- The event's shared count of matches (stage 7t, "All together"); nil when no event runs or the
+-- count is not read yet.
+local function communityTotal(): number?
+	local event = Events.eventAt(now())
+	if not event or not CollectionStats.known() then
+		return nil
+	end
+	return CollectionStats.totals()[Events.communityKey(event.id)] or 0
+end
+
 local function logEmbers(userId: number, data: any, delta: number?, txType: string, sku: string?)
 	if delta and delta ~= 0 and type(data) == "table" then
 		Analytics.embers(Players:GetPlayerByUserId(userId), delta, data.embers, txType, sku)
@@ -150,6 +160,9 @@ function ProfileService.view(player: Player): { [string]: any }
 	v.loaded = true
 	v.boxesAllowed = ProfileService.boxesAllowed(player)
 	v.collectors = CollectionStats.totals() -- players who completed each set (stage 7l)
+	if v.event then
+		v.event.communityTotal = communityTotal() -- the event's shared goal (stage 7t)
+	end
 	return v
 end
 
@@ -210,7 +223,7 @@ local function load(player: Player)
 	local ok, data, _, delta = update(userId, function(d)
 		Profile.syncSeason(d, now())
 		Profile.passProgress(d, now()) -- a new season's pass, pass xp not counted yet
-		Profile.touch(d, now()) -- the visit: a return after a long time away
+		Profile.touch(d, now(), communityTotal()) -- the visit: a return after a long time away
 		Profile.earnAchievements(d, now()) -- earned before achievements existed (stage 7g)
 		loadSets = Profile.earnCollections(d) -- sets completed before the collection book (stage 7j)
 		if inviterId then
@@ -281,6 +294,7 @@ end
 -- already applied it.
 function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): any
 	local duplicate = false
+	entry.community = communityTotal()
 	local ok, data, applied, delta = update(userId, function(d)
 		local a = Profile.applyMatch(d, entry, userId)
 		duplicate = a == nil
@@ -288,6 +302,10 @@ function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): a
 	end)
 	if ok and applied then
 		logEmbers(userId, data, delta, "Gameplay", "match_" .. tostring(entry.mode))
+		local event = Events.eventAt(entry.at)
+		if event and applied.trail then -- a qualified public match during the event (stage 7t)
+			CollectionStats.count(Events.communityKey(event.id), 1)
+		end
 		local player = Players:GetPlayerByUserId(userId)
 		local public = entry.mode ~= "custom" and entry.mode ~= "training"
 		if player and public and not entry.left and data then

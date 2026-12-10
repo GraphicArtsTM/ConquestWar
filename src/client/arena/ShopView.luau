@@ -131,6 +131,137 @@ local function trailPanel(parent: Instance, trail: { [string]: any }, y: number)
 	return y + 120
 end
 
+-- The event's weekly tasks (stage 7t): three rows with progress, the keys each, the week's end.
+local function tasksPanel(parent: Instance, tasks: { [string]: any }, y: number): number
+	local rows = tasks.rows or {}
+	local height = 44 + #rows * 24
+	local panel = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, y),
+		Size = UDim2.new(1, -8, 0, height),
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.3,
+		Parent = parent,
+	}, { Ui.corner(10) :: Instance, Ui.padding(10) :: Instance })
+	Ui.label({
+		Size = UDim2.new(1, 0, 0, 22),
+		Text = Lang.t("eventTask.title", tasks.keys or 0, duration((tasks.untilWeek or 0) - since())),
+		TextSize = 16,
+		FontFace = Ui.fontBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = panel,
+	})
+	for i, row in rows do
+		local top = 4 + i * 24
+		Ui.label({
+			Position = UDim2.fromOffset(0, top),
+			Size = UDim2.new(0.6, 0, 0, 20),
+			Text = (if row.done then "✔ " else "• ") .. Lang.t("eventTask." .. tostring(row.id), row.goal or 0),
+			TextSize = 14,
+			TextColor3 = if row.done then Ui.colors.textDim else Ui.colors.text,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Parent = panel,
+		})
+		local bar = Ui.make("Frame", {
+			Position = UDim2.new(0.6, 6, 0, top + 5),
+			Size = UDim2.new(0.4, -60, 0, 10),
+			BackgroundColor3 = Ui.colors.panel,
+			Parent = panel,
+		}, { Ui.corner(5) :: Instance })
+		Ui.make("Frame", {
+			Size = UDim2.fromScale(math.clamp((row.value or 0) / math.max(1, row.goal or 1), 0, 1), 1),
+			BackgroundColor3 = Ui.colors.accent,
+			Parent = bar,
+		}, { Ui.corner(5) :: Instance })
+		Ui.label({
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, 0, 0, top),
+			Size = UDim2.fromOffset(50, 20),
+			Text = string.format("%d/%d", row.value or 0, row.goal or 0),
+			TextSize = 13,
+			TextXAlignment = Enum.TextXAlignment.Right,
+			Parent = panel,
+		})
+	end
+	return y + height + 8
+end
+
+-- "All together" (stage 7t): everyone's matches toward shared goals; each goal rewards all.
+local function communityPanel(parent: Instance, community: { [string]: any }, total: number?, y: number): number
+	local steps = community.steps or {}
+	local last = steps[#steps]
+	local top = if last then last.goal else 1
+	local count = total or 0
+	local panel = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, y),
+		Size = UDim2.new(1, -8, 0, 112),
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.3,
+		Parent = parent,
+	}, { Ui.corner(10) :: Instance, Ui.padding(10) :: Instance })
+	Ui.label({
+		Size = UDim2.new(1, 0, 0, 22),
+		Text = Lang.t("community.title"),
+		TextSize = 16,
+		FontFace = Ui.fontBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = panel,
+	})
+	local bar = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, 30),
+		Size = UDim2.new(1, 0, 0, 14),
+		BackgroundColor3 = Ui.colors.panel,
+		Parent = panel,
+	}, { Ui.corner(7) :: Instance })
+	Ui.make("Frame", {
+		Size = UDim2.fromScale(math.clamp(count / top, 0, 1), 1),
+		BackgroundColor3 = Color3.fromRGB(255, 150, 70),
+		Parent = bar,
+	}, { Ui.corner(7) :: Instance })
+	for i, step in steps do
+		Ui.label({
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(step.goal / top, 0, 0.5, 0),
+			Size = UDim2.fromOffset(16, 16),
+			Text = if i <= (community.claimed or 0) then "✔" else (if step.item then "🔥" else "🎁"),
+			TextSize = 11,
+			Parent = bar,
+		})
+	end
+	-- the goal after the ones this player was given (the count is read every few minutes, so it
+	-- can stand a little behind)
+	local nextStep = steps[(community.claimed or 0) + 1]
+	Ui.label({
+		Position = UDim2.fromOffset(0, 52),
+		Size = UDim2.new(1, 0, 0, 20),
+		Text = if total == nil
+			then Lang.t("community.loading")
+			elseif nextStep then Lang.t(
+				"community.progress",
+				math.min(count, nextStep.goal),
+				nextStep.goal,
+				CareerView.trailRewardText(nextStep)
+			)
+			else Lang.t("community.done", count),
+		TextSize = 14,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = panel,
+	})
+	Ui.label({
+		Position = UDim2.fromOffset(0, 74),
+		Size = UDim2.new(1, 0, 0, 18),
+		Text = Lang.t("community.rules"),
+		TextSize = 12,
+		TextColor3 = Ui.colors.textDim,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = panel,
+	})
+	return y + 120
+end
+
 local function shopOf(profile)
 	return profile and profile.shop or { offers = {}, owned = {}, tokens = 0 }
 end
@@ -344,6 +475,8 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 		local how = if item.month
 			then "shop.exclusiveMonth"
 			elseif item.trail then "shop.exclusiveTrail"
+			elseif item.source == "gift" then "shop.exclusiveGift"
+			elseif item.source == "community" then "shop.exclusiveCommunity"
 			elseif item.event then "shop.exclusiveEvent"
 			elseif string.sub(id, 1, 10) == "frame_set_" then "shop.exclusiveSet"
 			else "shop.exclusive"
@@ -906,6 +1039,12 @@ local function fillBoxes(profile)
 			local trail = profile.event.trail
 			if trail then
 				y = trailPanel(scroll, trail, y)
+			end
+			if profile.event.tasks then
+				y = tasksPanel(scroll, profile.event.tasks, y)
+			end
+			if profile.event.community then
+				y = communityPanel(scroll, profile.event.community, profile.event.communityTotal, y)
 			end
 		end
 		text(scroll, {

@@ -151,10 +151,42 @@ Events.trailOwnedEmbers = 200 -- the trail item owned already (cannot be): Ember
 
 -- Gifts of a day (stage 7s): given once to everyone who comes (or plays) in the window. The New
 -- Year window is 48 hours around 1 January (UTC), so every time zone has its whole New Year's Day.
-export type Gift = { id: string, from: number, to: number, eventKeys: number?, embers: number? }
+export type Gift = { id: string, from: number, to: number, eventKeys: number?, embers: number?, item: string? }
 Events.gifts = {
+	-- the first three days of the winter (stage 7t): the pioneer frame for those who came at once
+	{ id = "winter_first", from = 1797638400, to = 1797897600, item = "frame_winter_first" },
 	{ id = "newyear2027", from = 1798718400, to = 1798891200, eventKeys = 2, embers = 100 },
 } :: { Gift }
+Events.giftOwnedEmbers = 100 -- a gift item owned already: Embers instead
+
+-- Weekly event tasks (stage 7t): during the event, three tasks a week (UTC weeks), each done one
+-- gives Events.eventTaskKeys event keys. Counted from qualified public matches only.
+export type EventTask = { id: string, stat: string, goal: number }
+Events.eventTasks = {
+	winter = {
+		{ id = "matches", stat = "matches", goal = 10 },
+		{ id = "wins", stat = "wins", goal = 3 },
+		{ id = "captures", stat = "captures", goal = 15 },
+	},
+} :: { [string]: { EventTask } }
+Events.eventTaskKeys = 1
+
+-- "All together" (stage 7t): every qualified public match of everyone during the event adds one
+-- to a shared count (server stats); each goal reached gives every player its reward once.
+export type CommunityStep = { goal: number, eventKeys: number?, embers: number?, item: string? }
+Events.community = {
+	winter = {
+		{ goal = 500, eventKeys = 1 },
+		{ goal = 1500, embers = 100 },
+		{ goal = 3000, eventKeys = 2 },
+		{ goal = 6000, item = "emblem_winter_bonfire" },
+	},
+} :: { [string]: { CommunityStep } }
+
+-- The key of an event's shared count in the server stats.
+function Events.communityKey(eventId: string): string
+	return "community:" .. eventId
+end
 Events.giftShownSeconds = 86400 -- the menu shows a gift this long after it came
 
 -- The event running at `now`, or nil.

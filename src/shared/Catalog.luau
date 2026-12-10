@@ -29,6 +29,7 @@ export type Item = {
 	exclusive: boolean?, -- only from an offer (the starter pack): never sold, in boxes or forged
 	trail: boolean?, -- an event trail reward (stages 7r, 7s): never in the event box
 	after: number?, -- an event item's second wave (stage 7s): in the event box from this time
+	source: string?, -- "gift" | "community" (stage 7t): given, never in the event box
 	month: number?, -- an item of the month (1..12, stage 7k): the month calendar's reward
 	event: string?, -- an event item (Events.events id, stage 7l): only from that event's box
 }
@@ -98,6 +99,16 @@ Catalog.items = {
 		event = "winter",
 		after = 1800835200,
 	},
+	-- given, never rolled (stage 7t): the "All together" goal of the winter
+	{
+		id = "emblem_winter_bonfire",
+		slot = "emblem",
+		rarity = "epic",
+		glyph = "🔥",
+		exclusive = true,
+		event = "winter",
+		source = "community",
+	},
 	-- the winter trail (stage 7r): played for, never rolled
 	{
 		id = "emblem_winter_star",
@@ -152,6 +163,15 @@ Catalog.items = {
 		event = "winter",
 		after = 1800835200, -- the second wave (stage 7s)
 		colors = { rgb(120, 255, 200), rgb(80, 180, 255), rgb(170, 110, 255) },
+	},
+	{
+		id = "frame_winter_first",
+		slot = "frame",
+		rarity = "rare",
+		exclusive = true,
+		event = "winter",
+		source = "gift", -- the first three days of the winter (stage 7t)
+		color = rgb(200, 235, 255),
 	},
 	{
 		id = "frame_winter_veteran",

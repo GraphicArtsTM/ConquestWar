@@ -92,6 +92,7 @@ function Boxes.eventItemsOf(eventId: string, rarity: string, now: number?): { st
 			item.event == eventId
 			and item.rarity == rarity
 			and not item.trail
+			and not item.source -- given (a gift, the shared goal), never rolled
 			and (item.after == nil or (now ~= nil and now >= item.after)) -- the second wave
 		then
 			table.insert(ids, item.id)

@@ -1790,6 +1790,13 @@ function CareerView.rewardText(results): (string, Color3)
 				text ..= "  ·  🎁 " .. CareerView.trailRewardText(step)
 			end
 		end
+		-- weekly event tasks done and shared goals reached (stage 7t)
+		for _, id in reward.eventTasks or {} do
+			text ..= "  ·  ✔ " .. Lang.t("eventTask.short." .. tostring(id))
+		end
+		for _, step in reward.community or {} do
+			text ..= "  ·  🔥 " .. CareerView.trailRewardText(step)
+		end
 		return text, Ui.colors.accent
 	end
 	if results.rewardPending then
