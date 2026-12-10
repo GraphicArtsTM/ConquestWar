@@ -19,6 +19,8 @@ Products.ids = {
 	frame_ember = 3742218633,
 	pass_premium = 3742311585,
 	starter_pack = 3742321489,
+	present_pass = 0, -- presents for a friend (stage 7x): created once approved
+	present_embers = 0,
 } :: { [string]: number }
 
 local byProductId: { [number]: string } = {}

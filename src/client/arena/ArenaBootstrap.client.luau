@@ -268,6 +268,12 @@ end)
 ClientNet.on(S2C.Granted, function(payload)
 	Sfx.play("reward")
 	ShopView.onGranted(payload)
+	if type(payload) == "table" and payload.present then
+		-- a present from a friend (stage 7x): said outside the shop too
+		local text = Lang.t("shop.presentGot", tostring(payload.from or "?"))
+		MenuScreen.notice(text)
+		Hud.toast(text, "good")
+	end
 end)
 ClientNet.on(S2C.Commended, function(payload)
 	-- Someone from the last match commended this player (stage 7w).

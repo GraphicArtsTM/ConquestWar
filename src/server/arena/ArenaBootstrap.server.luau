@@ -15,6 +15,7 @@ ArenaBuilder.build()
 ArenaBuilder.watchWinter()
 Net.init()
 MatchService.start()
+StoreService.inPlay = MatchService.inPlay
 StoreService.start()
 
 print("[FourBanners] arena ready")

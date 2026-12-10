@@ -2275,6 +2275,78 @@ test("7v: capture effects: a slot to buy, wear and show; a set; per-map wins and
 	eq((Profile.view(data, 7, now + 100000) :: any).mapStats.frost.wins, 10)
 end)
 
+test("7x: rewarded ads: a fixed reward, never the first-purchase double, a few a day", function()
+	local now = 600 * 86400
+	local data = Profile.new(now - 86400)
+	eq(Profile.adsLeft(data, now), Catalog.adReward.perDay)
+	-- the reward is a product sold in the shop (Roblox's rule for ad rewards)
+	eq(Catalog.product(Catalog.adReward.productKey), "pack")
+	local g = Profile.grantAd(data, "ad:1", now) :: any
+	eq(g.embers, Catalog.adReward.embers)
+	truthy(g.ad)
+	eq(data.embers, Catalog.adReward.embers)
+	eq(select(2, Profile.grantAd(data, "ad:1", now)), "done", "a receipt retried never pays twice")
+	eq(Profile.adsLeft(data, now), Catalog.adReward.perDay - 1)
+	eq(#data.packsBought, 0, "an ad never uses the pack's first-purchase double")
+	for i = 2, Catalog.adReward.perDay do
+		Profile.grantAd(data, "ad:" .. i, now)
+	end
+	eq(Profile.adsLeft(data, now), 0)
+	truthy(Profile.grantAd(data, "ad:late", now), "shown already: given even past the limit")
+	eq(Profile.adsLeft(data, now + 86400), Catalog.adReward.perDay, "a new day")
+	eq((Profile.view(data, 7, now + 86400) :: any).adsLeft, Catalog.adReward.perDay)
+	-- keys are never an ad reward (keys are never sold)
+	eq(data.keys.field + data.keys.royal, Profile.new(now).keys.field + Profile.new(now).keys.royal)
+end)
+
+test("7x: presents: the friend gets it once, the buyer's side closes; no friend: the buyer", function()
+	local now = 600 * 86400
+	local buyer = Profile.new(now - 86400)
+	local friend = Profile.new(now - 86400)
+	for _, present in Catalog.presents do
+		eq(Catalog.product(present.id), "present")
+		truthy(Products.ids[present.id] ~= nil, present.id)
+		truthy(present.pass or (present.embers or 0) > 0, present.id)
+		truthy(Locale.has("en", "item." .. present.id) and Locale.has("ru", "item." .. present.id), present.id)
+	end
+	eq(Profile.choosePresent(buyer, "pack_handful", 9, "Friend", now), false, "not a present")
+	eq(Profile.choosePresent(buyer, "present_embers", 0, "Friend", now), false)
+	truthy(Profile.choosePresent(buyer, "present_embers", 9, "Friend", now))
+	eq(Profile.presentTarget(buyer, "present_pass"), nil, "another product: not this friend")
+	eq((Profile.presentTarget(buyer, "present_embers")), 9)
+	local g = Profile.receivePresent(friend, "present_embers", "P1", "Buyer", now) :: any
+	truthy(g.present)
+	eq(g.from, "Buyer")
+	eq(g.embers, 240)
+	eq(friend.embers, 240)
+	eq(#friend.packsBought, 0, "a present never takes the friend's own first double")
+	eq(select(2, Profile.receivePresent(friend, "present_embers", "P1", "Buyer", now)), "done")
+	eq(friend.embers, 240, "a retried receipt gives once")
+	local sent = Profile.presentSent(buyer, "present_embers", "P1", "Friend") :: any
+	eq(sent.sentTo, "Friend")
+	eq(buyer.embers, 0, "the buyer pays, the friend gets")
+	eq(buyer.presentsSent, 1)
+	eq(friend.presentsGot, 1)
+	eq(Profile.presentTarget(buyer, "present_embers"), nil, "the choice is cleared")
+	eq(select(2, Profile.presentSent(buyer, "present_embers", "P1", "Friend")), "done")
+	-- the pass: the friend's premium track of the season
+	local pg = Profile.receivePresent(friend, "present_pass", "P2", "Buyer", now) :: any
+	truthy(pg.pass)
+	local again = Profile.receivePresent(friend, "present_pass", "P3", "Buyer", now) :: any
+	truthy(again.compensated, "premium already on: Embers instead")
+	-- no friend chosen: the buyer gets the present (the purchase is never lost)
+	local own = Profile.grantProduct(buyer, "present_embers", "P4", now) :: any
+	eq(own.embers, 240)
+	eq(select(2, Profile.receivePresent(friend, "pack_handful", "P5", "Buyer", now)), "badRequest")
+	-- an old profile gets the new fields
+	local old = Profile.new(now)
+	old.ads = nil :: any
+	old.presentOut = nil :: any
+	local filled = Profile.migrate(old :: any, now)
+	eq(Profile.adsLeft(filled, now), Catalog.adReward.perDay)
+	eq(Profile.presentTarget(filled, "present_pass"), nil)
+end)
+
 test("7w: commends: once per giver a day, never oneself, Respected at 25, on the card", function()
 	local now = 600 * 86400
 	local data = Profile.new(now - 86400)

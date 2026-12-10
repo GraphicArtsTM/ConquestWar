@@ -10,6 +10,7 @@
 -- Only looks: nothing here changes a match. All prices and checks are the server's (the reply of
 -- ShopBuy / Equip and then S2C.Profile); the client only shows them.
 
+local AdService = game:GetService("AdService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -311,6 +312,10 @@ local function errorText(reason: string?): string
 		exclusive = true,
 		offerOver = true,
 		eventOver = true,
+		presentWho = true,
+		presentHas = true,
+		adsOver = true,
+		adNone = true,
 	}
 	if own[err] then
 		return Lang.t("shop.err." .. err)
@@ -730,6 +735,265 @@ local function clear(container: Instance)
 			child:Destroy()
 		end
 	end
+end
+
+-- Rewarded ads and presents for a friend (stage 7x) ------------------------------------------------
+
+-- Whether Roblox has an ad to show this player now: checked at most once a minute while the
+-- Embers tab is open (a private game, an ineligible device or no ad: no card at all).
+local adAvailable = false
+local adCheckedAt = -math.huge
+
+local function checkAd()
+	if os.clock() - adCheckedAt < 60 then
+		return
+	end
+	adCheckedAt = os.clock()
+	task.spawn(function()
+		local ok, result = pcall(function()
+			return AdService:GetAdAvailabilityNowAsync(Enum.AdFormat.RewardedVideo)
+		end)
+		local available = ok and result ~= nil and result.AdAvailabilityResult == Enum.AdAvailabilityResult.IsAvailable
+		if available ~= adAvailable then
+			adAvailable = available
+			dirty = true
+		end
+	end)
+end
+
+local function watchAd()
+	adAvailable = false -- one availability is good for one ad: check again afterwards
+	adCheckedAt = os.clock() - 50
+	request(ClientNet.C2S.WatchAd, {})
+end
+
+local function adCard(parent: Instance, profile, order: number)
+	local left = profile.adsLeft or 0
+	if not adAvailable or left <= 0 then
+		return
+	end
+	local frame = Ui.make("Frame", {
+		BackgroundColor3 = Color3.fromRGB(40, 70, 60),
+		BackgroundTransparency = 0.1,
+		LayoutOrder = order,
+		Parent = parent,
+	}, { Ui.corner(10) })
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 8),
+		Size = UDim2.new(1, -8, 0, 36),
+		Text = "📺",
+		TextSize = 30,
+	})
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 48),
+		Size = UDim2.new(1, -8, 0, 22),
+		Text = "+" .. Catalog.adReward.embers .. " ✦",
+		TextSize = 18,
+		FontFace = Ui.fontBold,
+		TextColor3 = Ui.colors.accent,
+	})
+	-- the disclosure: what to do and what it gives, before the press
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 74),
+		Size = UDim2.new(1, -8, 0, 48),
+		Text = Lang.t("shop.adText", Catalog.adReward.embers),
+		TextSize = 12,
+		TextColor3 = Ui.colors.textDim,
+	})
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 124),
+		Size = UDim2.new(1, -8, 0, 16),
+		Text = Lang.t("shop.adLeft", left),
+		TextSize = 12,
+		TextColor3 = Ui.colors.textDim,
+	})
+	local button = smallButton(frame, 182 - 34, "▶ " .. Lang.t("shop.adWatch"), Ui.colors.good, not busy)
+	button.Activated:Connect(function()
+		if not busy then
+			watchAd()
+		end
+	end)
+end
+
+-- Friends on this server, as far as known (IsFriendsWith yields: asked once per player).
+local friendOf: { [number]: boolean } = {}
+local friendAsked: { [number]: boolean } = {}
+local presentKey: string? = nil
+
+local function friendsHere(): { Player }
+	local me = Players.LocalPlayer
+	local out = {}
+	for _, other in Players:GetPlayers() do
+		if other ~= me then
+			local id = other.UserId
+			if not friendAsked[id] then
+				friendAsked[id] = true
+				task.spawn(function()
+					local ok, yes = pcall(function()
+						return me:IsFriendsWith(id)
+					end)
+					friendOf[id] = ok and yes == true
+					dirty = true
+				end)
+			elseif friendOf[id] then
+				table.insert(out, other)
+			end
+		end
+	end
+	table.sort(out, function(a, b)
+		return a.DisplayName < b.DisplayName
+	end)
+	return out
+end
+
+local function fillPicker()
+	local picker = refs.presentPicker
+	if not picker then
+		return
+	end
+	picker.frame.Visible = presentKey ~= nil
+	if not presentKey then
+		return
+	end
+	local present = select(2, Catalog.product(presentKey))
+	picker.title.Text = "🎁 "
+		.. Lang.t(
+			"shop.presentTo",
+			if present and present.pass
+				then Lang.t("shop.presentPass")
+				else "✦ " .. tostring(present and present.embers)
+		)
+	clear(picker.list)
+	local friends = friendsHere()
+	picker.empty.Text = if #friends == 0 then Lang.t("shop.presentNone") else ""
+	for i, friend in friends do
+		if i > 8 then
+			break
+		end
+		local button = Ui.button({
+			Size = UDim2.new(1, -8, 0, 30),
+			Text = friend.DisplayName,
+			TextSize = 15,
+			LayoutOrder = i,
+			ZIndex = 7,
+			Parent = picker.list,
+		})
+		local key = presentKey
+		button.Activated:Connect(function()
+			presentKey = nil
+			if not busy and key then
+				request(ClientNet.C2S.BuyPresent, { key = key, to = friend.UserId })
+			end
+		end)
+	end
+end
+
+local function presentCard(parent: Instance, present, order: number)
+	local frame = Ui.make("Frame", {
+		BackgroundColor3 = Color3.fromRGB(80, 50, 70),
+		BackgroundTransparency = 0.1,
+		LayoutOrder = order,
+		Parent = parent,
+	}, { Ui.corner(10) })
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 8),
+		Size = UDim2.new(1, -8, 0, 36),
+		Text = "🎁",
+		TextSize = 30,
+	})
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 48),
+		Size = UDim2.new(1, -8, 0, 22),
+		Text = if present.pass then Lang.t("shop.presentPass") else "✦ " .. present.embers,
+		TextSize = 16,
+		FontFace = Ui.fontBold,
+		TextColor3 = Ui.colors.accent,
+	})
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 74),
+		Size = UDim2.new(1, -8, 0, 48),
+		Text = Lang.t("shop.presentText"),
+		TextSize = 12,
+		TextColor3 = Ui.colors.textDim,
+	})
+	if Products.idOf(present.id) then
+		local button = smallButton(
+			frame,
+			182 - 34,
+			"🎁 " .. Lang.t("shop.robux", robuxPrice(present.id, present.robux)),
+			Ui.colors.good,
+			not busy
+		)
+		button.Activated:Connect(function()
+			if not busy then
+				presentKey = present.id
+				fillPicker()
+			end
+		end)
+	else
+		smallButton(frame, 182 - 34, Lang.t("shop.robuxSoon", present.robux), nil, false)
+	end
+end
+
+local function buildPresentPicker(panel: Instance)
+	local frame = Ui.make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.55),
+		Size = UDim2.fromOffset(300, 340),
+		BackgroundColor3 = Ui.colors.panel,
+		Visible = false,
+		ZIndex = 6,
+		Parent = panel,
+	}, { Ui.corner(14) })
+	Ui.make("UIStroke", { Color = Ui.colors.accent, Thickness = 2, Parent = frame })
+	local title = text(frame, {
+		Position = UDim2.fromOffset(12, 8),
+		Size = UDim2.new(1, -56, 0, 28),
+		TextSize = 16,
+		FontFace = Ui.fontBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 7,
+	})
+	local close = Ui.button({
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -8, 0, 8),
+		Size = UDim2.fromOffset(32, 28),
+		Text = "✖",
+		TextSize = 14,
+		ZIndex = 7,
+		Parent = frame,
+	})
+	close.Activated:Connect(function()
+		presentKey = nil
+		fillPicker()
+	end)
+	local list = Ui.make("Frame", {
+		Position = UDim2.fromOffset(8, 44),
+		Size = UDim2.new(1, -16, 1, -80),
+		BackgroundTransparency = 1,
+		ZIndex = 7,
+		Parent = frame,
+	})
+	Ui.make("UIListLayout", {
+		Padding = UDim.new(0, 4),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = list,
+	})
+	local empty = text(frame, {
+		Position = UDim2.fromOffset(12, 60),
+		Size = UDim2.new(1, -24, 0, 40),
+		TextSize = 13,
+		TextColor3 = Ui.colors.textDim,
+		ZIndex = 7,
+	})
+	local hint = text(frame, {
+		Position = UDim2.new(0, 12, 1, -32),
+		Size = UDim2.new(1, -24, 0, 24),
+		TextSize = 11,
+		TextColor3 = Ui.colors.textDim,
+		ZIndex = 7,
+	})
+	refs.presentPicker = { frame = frame, title = title, list = list, empty = empty, hint = hint }
 end
 
 -- Boxes and the Forge --------------------------------------------------------------------------------
@@ -1273,11 +1537,16 @@ local function fill(profile)
 		fillBoxes(profile)
 	elseif tab == "embers" then
 		clear(refs.embers)
+		checkAd()
+		adCard(refs.embers, profile, -1) -- free first, when Roblox has an ad (stage 7x)
 		starterCard(refs.embers, profile, 0)
 		for i, pack in Catalog.packs do
 			packCard(refs.embers, profile, pack, i)
 		end
-		codeCard(refs.embers, #Catalog.packs + 1)
+		for i, present in Catalog.presents do
+			presentCard(refs.embers, present, #Catalog.packs + i)
+		end
+		codeCard(refs.embers, #Catalog.packs + #Catalog.presents + 1)
 	else
 		clear(refs.titles)
 		local current = wearing(profile, "title")
@@ -1460,6 +1729,7 @@ function ShopView.start()
 		revealFrame.Visible = false
 	end)
 	buildTitles(pages.title)
+	buildPresentPicker(panel)
 	MatchStore.profileChanged:connect(function()
 		dirty = true
 	end)
@@ -1486,7 +1756,15 @@ function ShopView.onGranted(grant)
 		return
 	end
 	messageGood = true
-	if grant.starter then
+	if grant.ad then
+		message = Lang.t("shop.adGranted", grant.embers or 0) -- stage 7x
+	elseif grant.sentTo then
+		message = Lang.t("shop.presentSent", tostring(grant.sentTo))
+	elseif grant.present then
+		message = Lang.t("shop.presentGot", tostring(grant.from or "?"))
+			.. "  ·  "
+			.. (if grant.pass then Lang.t("pass.premiumOn") else "✦ " .. tostring(grant.embers or 0))
+	elseif grant.starter then
 		message = Lang.t("starter.granted")
 	elseif grant.pass then
 		message = Lang.t("pass.premiumOn")
@@ -1542,6 +1820,13 @@ function ShopView.update(menuVisible: boolean)
 		dirty = false
 		fill(profile)
 		tickTimer(profile)
+		if presentKey and tab ~= "embers" then
+			presentKey = nil
+		end
+		fillPicker()
+		if refs.presentPicker then
+			refs.presentPicker.hint.Text = Lang.t("shop.presentHint")
+		end
 	end
 end
 

@@ -136,6 +136,13 @@ export type Data = {
 	-- lately ({ userId, day }) so one person counts once a day
 	commends: { [string]: number },
 	commendFrom: { { userId: number, day: number } },
+	-- rewarded ads watched on a UTC day (stage 7x)
+	ads: { day: number, count: number },
+	-- presents for friends (stage 7x): the one being bought (kept before the purchase prompt, so a
+	-- receipt processed on another server still knows the friend), and the counts
+	presentOut: { key: string, to: number, name: string, at: number },
+	presentsSent: number,
+	presentsGot: number,
 	-- player settings kept with the profile (stages 7l, 7m): Profile.settingRules
 	settings: { classicLooks: boolean, snow: boolean, volume: number },
 	recent: { RecentRow }, -- people met in public matches, newest first (stage 7p)
@@ -282,6 +289,10 @@ function Profile.new(now: number): Data
 		mapStats = {},
 		commends = {},
 		commendFrom = {},
+		ads = { day = -1, count = 0 },
+		presentOut = { key = "", to = 0, name = "", at = 0 },
+		presentsSent = 0,
+		presentsGot = 0,
 		settings = { classicLooks = false, snow = true, volume = 75 },
 		recent = {},
 		gifts = {},
@@ -640,6 +651,10 @@ export type Grant = {
 	compensated: boolean, -- the item (or this season's premium) was owned already: Embers instead
 	pass: boolean?, -- the premium pass of the season was turned on
 	starter: boolean?, -- the starter pack was given (its item, Embers and x2 xp)
+	ad: boolean?, -- the reward of a watched ad (stage 7x)
+	present: boolean?, -- a present from a friend (stage 7x)
+	from: string?, -- the friend's name
+	sentTo: string?, -- a present delivered to this friend (the buyer's grant)
 	sets: { string }?, -- collection sets completed by it
 }
 
@@ -677,14 +692,17 @@ function Profile.grantProduct(data: Data, key: string, purchaseId: string, now: 
 			local at = now or 0
 			data.starterUntil = math.max(data.starterUntil, at) + thing.boostDays * 86400
 		end
-	elseif kind == "pass" then
-		-- the premium track of the season the receipt is processed in
+	elseif kind == "pass" or (kind == "present" and thing.pass) then
+		-- the premium track of the season the receipt is processed in (a present with no friend
+		-- known goes to the buyer: the purchase is never lost)
 		if premiumOn(data, now or 0) == nil then
 			grant.compensated = true
 			grant.embers = Pass.premiumEmbers
 		else
 			grant.pass = true
 		end
+	elseif kind == "present" then
+		grant.embers = thing.embers
 	elseif Profile.owns(data, key) then
 		grant.compensated = true
 		grant.embers = Catalog.ownedCompensation
@@ -700,6 +718,90 @@ function Profile.grantProduct(data: Data, key: string, purchaseId: string, now: 
 	local sets = Profile.earnCollections(data)
 	grant.sets = if #sets > 0 then sets else nil
 	return grant, nil
+end
+
+-- Rewarded ads and presents (stage 7x) -------------------------------------------------------------
+
+-- Ads still to watch today (UTC).
+function Profile.adsLeft(data: Data, now: number): number
+	local today = Progress.day(now)
+	local used = if data.ads.day == today then data.ads.count else 0
+	return math.max(0, Catalog.adReward.perDay - used)
+end
+
+-- The reward of a watched ad (a receipt of the ad channel): Embers, never the first-purchase
+-- bonus. Roblox showed the ad, so it is given even past the daily limit (the server checks the
+-- limit before showing one). Returns (grant) or (nil, "done").
+function Profile.grantAd(data: Data, purchaseId: string, now: number): (Grant?, string?)
+	if table.find(data.receipts, purchaseId) then
+		return nil, "done"
+	end
+	local today = Progress.day(now)
+	if data.ads.day ~= today then
+		data.ads = { day = today, count = 0 }
+	end
+	data.ads.count += 1
+	local embers = Catalog.adReward.embers
+	data.embers += embers
+	table.insert(data.receipts, purchaseId)
+	while #data.receipts > Profile.receiptsSize do
+		table.remove(data.receipts, 1)
+	end
+	return { key = "ad", embers = embers, doubled = false, compensated = false, ad = true }, nil
+end
+
+-- The buyer chose the friend of a present: kept until its receipt.
+function Profile.choosePresent(data: Data, key: string, to: number, name: string, now: number): boolean
+	if Catalog.product(key) ~= "present" or to <= 0 then
+		return false
+	end
+	data.presentOut = { key = key, to = to, name = string.sub(name, 1, 40), at = now }
+	return true
+end
+
+-- The friend a present receipt goes to, or nil (none chosen for this product: the buyer gets it).
+function Profile.presentTarget(data: Data, key: string): (number?, string?)
+	local out = data.presentOut
+	if out.key == key and out.to > 0 then
+		return out.to, out.name
+	end
+	return nil, nil
+end
+
+-- The friend receives a present (keyed by the buyer's PurchaseId: a retry never gives twice).
+-- Returns (grant) or (nil, "done" | "badRequest").
+function Profile.receivePresent(
+	data: Data,
+	key: string,
+	purchaseId: string,
+	from: string,
+	now: number
+): (Grant?, string?)
+	local kind = Catalog.product(key)
+	if kind ~= "present" then
+		return nil, "badRequest"
+	end
+	local grant, why = Profile.grantProduct(data, key, purchaseId, now)
+	if grant then
+		grant.present = true
+		grant.from = string.sub(from, 1, 40)
+		data.presentsGot += 1
+	end
+	return grant, why
+end
+
+-- The buyer's side once the friend has it: the receipt is done, the choice cleared.
+function Profile.presentSent(data: Data, key: string, purchaseId: string, name: string): (Grant?, string?)
+	if table.find(data.receipts, purchaseId) then
+		return nil, "done"
+	end
+	table.insert(data.receipts, purchaseId)
+	while #data.receipts > Profile.receiptsSize do
+		table.remove(data.receipts, 1)
+	end
+	data.presentOut = { key = "", to = 0, name = "", at = 0 }
+	data.presentsSent += 1
+	return { key = key, embers = 0, doubled = false, compensated = false, sentTo = name }, nil
 end
 
 -- Boxes and the Forge (stage 7c) -------------------------------------------------------------------
@@ -1919,6 +2021,8 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		},
 		bundle = if now then bundleView(data, now) else nil,
 		mastery = masteryView(data),
+		adsLeft = if now then Profile.adsLeft(data, now) else 0, -- stage 7x
+		presentsSent = data.presentsSent,
 		starter = {
 			left = if now then Profile.starterLeft(data, now) else 0,
 			bought = data.starterBought,

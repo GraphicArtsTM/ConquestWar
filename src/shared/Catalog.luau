@@ -370,8 +370,22 @@ Catalog.starterPack = {
 	offerDays = 7,
 }
 
+-- Presents for a friend (stage 7x): the buyer pays, a Roblox friend on the same server gets it.
+-- The premium pass of the season, or Embers (never doubled: the first-purchase bonus is the
+-- friend's own). Keys are never in a present: keys are never sold.
+export type Present = { id: string, robux: number, pass: boolean?, embers: number? }
+
+Catalog.presents = {
+	{ id = "present_pass", robux = 199, pass = true },
+	{ id = "present_embers", robux = 99, embers = 240 },
+} :: { Present }
+
+-- Rewarded video ads (stage 7x): the reward is the smallest Embers pack's product (a reward must
+-- be a product sold in the shop), granted without the first-purchase bonus, a few times a day.
+Catalog.adReward = { productKey = "pack_handful", embers = 40, perDay = 2 }
+
 -- What a product key sells: ("pack", pack), ("item", a Robux-only item), ("pass", the premium
--- pass), ("starter", the starter pack) or nil.
+-- pass), ("starter", the starter pack), ("present", a present for a friend) or nil.
 function Catalog.product(key: string?): (string?, any)
 	if not key then
 		return nil, nil
@@ -379,6 +393,11 @@ function Catalog.product(key: string?): (string?, any)
 		return "pass", Catalog.passProduct
 	elseif key == Catalog.starterPack.id then
 		return "starter", Catalog.starterPack
+	end
+	for _, present in Catalog.presents do
+		if present.id == key then
+			return "present", present
+		end
 	end
 	local pack = packById[key]
 	if pack then
@@ -399,6 +418,9 @@ function Catalog.productKeys(): { string }
 	end
 	table.insert(keys, Catalog.passProduct.id)
 	table.insert(keys, Catalog.starterPack.id)
+	for _, present in Catalog.presents do
+		table.insert(keys, present.id)
+	end
 	for _, item in Catalog.items do
 		if not item.exclusive and Catalog.robuxPrices[item.rarity] ~= nil then
 			table.insert(keys, item.id)

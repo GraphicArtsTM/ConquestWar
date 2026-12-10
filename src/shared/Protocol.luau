@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 29
+Protocol.version = 30
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -55,6 +55,8 @@ Protocol.C2S = {
 	PartyInviteRemote = "PartyInviteRemote",
 	-- { requestId, matchId, seat, kind }: commend a player of the finished match (stage 7w)
 	Commend = "Commend",
+	WatchAd = "WatchAd", -- { requestId }: show a rewarded video ad (stage 7x)
+	BuyPresent = "BuyPresent", -- { requestId, key, to }: buy a present for a friend here (7x)
 }
 
 -- Server -> client

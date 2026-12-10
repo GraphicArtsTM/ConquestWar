@@ -2899,4 +2899,10 @@ end
 
 MatchService.seatOf = seatOf
 
+-- Whether a player sits in a match that is still running (no ads then: stage 7x).
+function MatchService.inPlay(player: Player): boolean
+	local match = active
+	return match ~= nil and not match.finished and match.seatByUser[player.UserId] ~= nil
+end
+
 return MatchService
