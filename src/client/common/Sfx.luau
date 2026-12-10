@@ -70,9 +70,9 @@ function Sfx.play(name: string)
 		return
 	end
 	lastAt[name] = t
-	pcall(function()
-		SoundService:PlayLocalSound(sound)
-	end)
+	-- a client-made sound plays only here; Play keeps the group's volume
+	sound.TimePosition = 0
+	sound:Play()
 end
 
 return Sfx

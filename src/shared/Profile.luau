@@ -774,6 +774,45 @@ function Profile.looks(data: Data): { [string]: string? }
 	return looks
 end
 
+-- A player's public card (stage 7n): what anyone may see of a profile — level, looks, the
+-- season's rating, public matches and wins, how many achievements and sets, the best mastery.
+-- Nothing about the wallet, purchases or settings.
+function Profile.card(data: Data, now: number): { [string]: any }
+	local rating = Profile.currentRating(data, now)
+	local season = Elo.seasonOf(now)
+	local matches, wins = 0, 0
+	for mode, s in data.stats do
+		if mode ~= "custom" and mode ~= "training" then
+			matches += s.matches
+			wins += s.wins
+		end
+	end
+	local bestKind, bestLevel = nil, 0
+	for _, kind in Mastery.kinds do
+		local level = Mastery.levelOf(data.mastery[kind] or 0)
+		if level > bestLevel then
+			bestKind, bestLevel = kind, level
+		end
+	end
+	return {
+		level = Profile.level(data),
+		looks = Profile.looks(data),
+		rating = rating,
+		ratingLevel = (Elo.levelOf(rating)),
+		calibrating = (if data.rating.season == season then data.rating.played else 0) < Elo.calibrationMatches,
+		peak = data.rating.peak,
+		ratedThisSeason = if data.rating.season == season then data.rating.played else 0,
+		matches = matches,
+		wins = wins,
+		achievements = #data.achievements,
+		achievementsTotal = #Achievements.list,
+		collections = #data.collections,
+		collectionsTotal = #Collection.sets,
+		mastery = if bestKind then { kind = bestKind, level = bestLevel } else nil,
+		legend = #data.top100,
+	}
+end
+
 -- Adds xp and hands out the track rewards of every level passed.
 function Profile.addXp(data: Data, xp: number): (number, number)
 	local from = Profile.level(data)

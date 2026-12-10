@@ -96,7 +96,7 @@ function SettingsView.open()
 end
 
 function SettingsView.start()
-	gui = Ui.screen("FB_Settings", 20, Players.LocalPlayer:WaitForChild("PlayerGui"))
+	gui = Ui.screen("FB_Settings", 60, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	gui.Enabled = false
 	local backdrop = Ui.make("TextButton", {
 		Size = UDim2.fromScale(1, 1),

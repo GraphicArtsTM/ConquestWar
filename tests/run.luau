@@ -3774,6 +3774,41 @@ test("7m: settings: volume steps, snow, classic looks; old profiles get defaults
 	eq(Profile.view(old, 1, 0).settings.volume, 75)
 end)
 
+test("7n: the public card shows play, not the wallet", function()
+	local t = 1796601600
+	local data = Profile.new(t)
+	data.embers = 999
+	data.shards = 55
+	table.insert(data.achievements, "first_beacon")
+	table.insert(data.collections, "sky")
+	data.mastery.Ranger = 100
+	data.stats.quick_ffa = {
+		matches = 5,
+		wins = 2,
+		placeSum = 10,
+		captures = 0,
+		kills = 0,
+		razed = 0,
+		deliveries = 0,
+		gathered = 0,
+	} :: any
+	data.stats.custom =
+		{ matches = 9, wins = 9, placeSum = 9, captures = 0, kills = 0, razed = 0, deliveries = 0, gathered = 0 } :: any
+	local card = Profile.card(data, t)
+	eq(card.matches, 5, "custom games not counted")
+	eq(card.wins, 2)
+	eq(card.achievements, 1)
+	eq(card.collections, 1)
+	eq(card.mastery.kind, "Ranger")
+	eq(card.mastery.level, Mastery.levelOf(100))
+	eq(card.calibrating, true)
+	eq(card.level, Profile.level(data))
+	eq(card.looks.emblem, Catalog.defaults.emblem)
+	for _, hidden in { "embers", "shards", "owned", "keys", "receipts", "settings", "codes" } do
+		eq(card[hidden], nil, "no " .. hidden)
+	end
+end)
+
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()
 	local data = Profile.new(0)
 	local entry: Profile.MatchEntry = {

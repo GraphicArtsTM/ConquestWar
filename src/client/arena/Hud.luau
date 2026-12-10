@@ -27,6 +27,7 @@ local Controller = require(script.Parent.Controller)
 local CameraController = require(script.Parent.CameraController)
 local HeroControl = require(script.Parent.HeroControl)
 local MapPanel = require(script.Parent.MapPanel)
+local SettingsView = require(script.Parent.SettingsView)
 local BuildMode = require(script.Parent.BuildMode)
 
 local Hud = {}
@@ -297,7 +298,7 @@ local function buildMenu()
 		ZIndex = 20,
 		Parent = gui,
 	}, { Ui.corner(14), Ui.padding(14) })
-	local text = Ui.label({ Size = UDim2.new(1, 0, 0, 60), TextSize = 17, ZIndex = 21, Parent = dialog })
+	local text = Ui.label({ Size = UDim2.new(1, -46, 0, 60), TextSize = 17, ZIndex = 21, Parent = dialog })
 	local yes = Ui.button({
 		Position = UDim2.new(0, 0, 1, -52),
 		Size = UDim2.new(0.5, -6, 0, 52),
@@ -320,6 +321,20 @@ local function buildMenu()
 	end)
 	no.Activated:Connect(function()
 		leaveOpen = false
+	end)
+	-- the settings in a match (stage 7n): sound, snow, classic looks
+	local settings = Ui.button({
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 0),
+		Size = UDim2.fromOffset(40, 36),
+		Text = "⚙",
+		TextSize = 18,
+		ZIndex = 21,
+		Parent = dialog,
+	})
+	settings.Activated:Connect(function()
+		leaveOpen = false
+		SettingsView.open()
 	end)
 	refs.leave = { button = button, dialog = dialog, text = text, yes = yes, no = no }
 end

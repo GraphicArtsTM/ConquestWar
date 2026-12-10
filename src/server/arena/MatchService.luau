@@ -2283,6 +2283,33 @@ function MatchService.start()
 			rows = if ok then rows else nil,
 		})
 	end)
+	-- Player cards (stage 7n): anyone's public card, read at most once a minute per player.
+	Net.on(C2S.RequestCard, function(player, payload)
+		local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+		local userId = Net.int(payload.userId, 1, 2 ^ 53)
+		if not requestId then
+			return
+		end
+		if not userId then
+			reply(player, requestId, false, "badRequest", { kind = "card" })
+			return
+		end
+		if boardBusy[player] or not Net.allow(player) then
+			reply(player, requestId, false, "rate", { kind = "card" })
+			return
+		end
+		boardBusy[player] = true
+		local ok, card = pcall(ProfileService.card, userId)
+		boardBusy[player] = nil
+		if player.Parent ~= Players then
+			return
+		end
+		local found = ok and card ~= nil
+		reply(player, requestId, found, if found then nil elseif ok then "noCard" else "profile", {
+			kind = "card",
+			card = if found then card else nil,
+		})
+	end)
 	Players.PlayerRemoving:Connect(function(player)
 		boardBusy[player] = nil
 	end)

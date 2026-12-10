@@ -916,6 +916,19 @@ local function fillAwards(profile)
 	fillCollection(profile)
 end
 
+-- A player's Roblox head shot into `image` (stage 7n; empty until it arrives).
+local function headshot(image: ImageLabel, userId: number)
+	image.Image = ""
+	task.spawn(function()
+		local ok, url = pcall(function()
+			return Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+		end)
+		if ok and type(url) == "string" then
+			image.Image = url
+		end
+	end)
+end
+
 local function buildRating(page: Frame)
 	local card = Ui.make("Frame", {
 		Size = UDim2.new(1, 0, 0, 132),
@@ -1066,6 +1079,64 @@ local function fillRating(profile)
 		elseif rows == nil then Lang.t("profile.loading")
 		else Lang.t("rating.boardEmpty")
 	local me = Players.LocalPlayer.UserId
+	-- the Hall of Fame (stage 7n): the season's top 3 with their avatars
+	if rows and #rows > 0 then
+		local hall = Ui.make("Frame", {
+			Size = UDim2.new(1, -8, 0, 108),
+			LayoutOrder = 0,
+			BackgroundTransparency = 1,
+			Parent = refs.rBoard,
+		})
+		local medals = { "🥇", "🥈", "🥉" }
+		for i = 1, math.min(3, #rows) do
+			local row = rows[i]
+			local cell = Ui.make("TextButton", {
+				Position = UDim2.new((i - 1) / 3, if i > 1 then 3 else 0, 0, 0),
+				Size = UDim2.new(1 / 3, -4, 1, 0),
+				BackgroundColor3 = Ui.colors.panelLight,
+				BackgroundTransparency = 0.3,
+				AutoButtonColor = true,
+				Text = "",
+				Parent = hall,
+			}, { Ui.corner(10) }) :: TextButton
+			local avatar = Ui.make("ImageLabel", {
+				AnchorPoint = Vector2.new(0.5, 0),
+				Position = UDim2.new(0.5, 0, 0, 4),
+				Size = UDim2.fromOffset(54, 54),
+				BackgroundColor3 = Ui.colors.panel,
+				Parent = cell,
+			}, { Ui.corner(27) }) :: ImageLabel
+			headshot(avatar, row.userId)
+			Ui.label({
+				Position = UDim2.fromOffset(4, 2),
+				Size = UDim2.fromOffset(28, 24),
+				Text = medals[i],
+				TextSize = 20,
+				Parent = cell,
+			})
+			Ui.label({
+				Position = UDim2.new(0, 4, 0, 60),
+				Size = UDim2.new(1, -8, 0, 20),
+				Text = tostring(row.name),
+				TextSize = 13,
+				FontFace = Ui.fontBold,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = cell,
+			})
+			Ui.label({
+				Position = UDim2.new(0, 4, 0, 80),
+				Size = UDim2.new(1, -8, 0, 20),
+				Text = tostring(row.rating),
+				TextSize = 14,
+				FontFace = Ui.fontBold,
+				TextColor3 = CareerView.levelColor(row.level or 1),
+				Parent = cell,
+			})
+			cell.Activated:Connect(function()
+				CareerView.openCard(row.userId)
+			end)
+		end
+	end
 	for i, row in rows or {} do
 		local mine = row.userId == me
 		local frame = Ui.make("Frame", {
@@ -1108,6 +1179,18 @@ local function fillRating(profile)
 			TextXAlignment = Enum.TextXAlignment.Right,
 			Parent = frame,
 		})
+		-- the whole row opens the player's card (stage 7n)
+		local open = Ui.make("TextButton", {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			Text = "",
+			ZIndex = 2,
+			Parent = frame,
+		}) :: TextButton
+		local userId = row.userId
+		open.Activated:Connect(function()
+			CareerView.openCard(userId)
+		end)
 	end
 end
 
@@ -1310,6 +1393,144 @@ local function rebuild()
 	end
 end
 
+-- Player cards (stage 7n) -------------------------------------------------------------------------
+
+local cardBusy = false
+
+local function buildCard(parent: Instance)
+	local shade = Ui.make("TextButton", {
+		Size = UDim2.new(1, 32, 1, 32),
+		Position = UDim2.fromOffset(-16, -16),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 0.45,
+		AutoButtonColor = false,
+		Text = "",
+		Visible = false,
+		ZIndex = 30,
+		Parent = parent,
+	}) :: TextButton
+	local box = Ui.make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(380, 300),
+		BackgroundColor3 = Ui.colors.panel,
+		ZIndex = 31,
+		Parent = shade,
+	}, { Ui.corner(14), Ui.padding(14), Ui.make("UIStroke", { Color = Ui.colors.accent, Thickness = 2 }) })
+	local avatar = Ui.make("ImageLabel", {
+		Size = UDim2.fromOffset(84, 84),
+		BackgroundColor3 = Ui.colors.panelLight,
+		ZIndex = 32,
+		Parent = box,
+	}, { Ui.corner(42) }) :: ImageLabel
+	local badge, badgeText = levelBadge(box, 30, UDim2.fromOffset(60, 60))
+	badge.ZIndex = 33
+	badgeText.ZIndex = 34
+	local function cardLine(y: number, size: number, bold: boolean?): TextLabel
+		return Ui.label({
+			Position = UDim2.fromOffset(96, y),
+			Size = UDim2.new(1, -96, 0, size + 6),
+			TextSize = size,
+			FontFace = if bold then Ui.fontBold else Ui.font,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			ZIndex = 32,
+			Parent = box,
+		})
+	end
+	local name = cardLine(2, 20, true)
+	local title = cardLine(30, 14)
+	title.TextColor3 = Ui.colors.accent
+	local rating = cardLine(54, 16, true)
+	local body = Ui.label({
+		Position = UDim2.fromOffset(0, 100),
+		Size = UDim2.new(1, 0, 1, -146),
+		TextSize = 14,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		ZIndex = 32,
+		Parent = box,
+	})
+	local close = Ui.button({
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, 0),
+		Size = UDim2.fromOffset(140, 36),
+		TextSize = 15,
+		ZIndex = 32,
+		Parent = box,
+	})
+	shade.Activated:Connect(function()
+		shade.Visible = false
+	end)
+	close.Activated:Connect(function()
+		shade.Visible = false
+	end)
+	refs.card = {
+		shade = shade,
+		avatar = avatar,
+		badge = badge,
+		badgeText = badgeText,
+		name = name,
+		title = title,
+		rating = rating,
+		body = body,
+		close = close,
+	}
+end
+
+local function showCard(card)
+	local c = refs.card
+	c.close.Text = Lang.t("card.close")
+	headshot(c.avatar, card.userId)
+	setBadge(c.badge, c.badgeText, card.level or 1)
+	Looks.applyFrame(c.badge, card.looks and card.looks.frame)
+	local emblem = Catalog.get(card.looks and card.looks.emblem)
+	c.name.Text = (if emblem and emblem.glyph then emblem.glyph .. " " else "") .. tostring(card.name)
+	c.title.Text = if card.looks and card.looks.title then "🏅 " .. CareerView.titleText(card.looks.title) else ""
+	local level = card.ratingLevel or 1
+	c.rating.Text = if card.calibrating
+		then Lang.t("card.calibrating", card.rating)
+		else Lang.t("card.rating", card.rating, level, Lang.t("rating.name." .. Elo.levelName(level)))
+	c.rating.TextColor3 = CareerView.levelColor(level)
+	local lines = {
+		Lang.t("card.matches", card.matches or 0, card.wins or 0),
+		Lang.t(
+			"card.awards",
+			card.achievements or 0,
+			card.achievementsTotal or 0,
+			card.collections or 0,
+			card.collectionsTotal or 0
+		),
+		Lang.t("card.peak", card.peak or 0),
+	}
+	if card.mastery then
+		table.insert(lines, Lang.t("card.mastery", masteryKindName(card.mastery.kind), card.mastery.level))
+	end
+	if (card.legend or 0) > 0 then
+		table.insert(lines, Lang.t("card.legend", card.legend))
+	end
+	c.body.Text = table.concat(lines, "\n")
+	c.shade.Visible = true
+end
+
+-- Opens the public card of a player (asks the server; the reply fills the card).
+function CareerView.openCard(userId: number)
+	if cardBusy or not refs.card then
+		return
+	end
+	cardBusy = true
+	ClientNet.request(ClientNet.C2S.RequestCard, { userId = userId }, function(reply)
+		cardBusy = false
+		if reply.ok and reply.card then
+			showCard(reply.card)
+		else
+			message = Lang.t("card.failed")
+			dirty = true
+		end
+	end)
+end
+
 function CareerView.start()
 	gui = Ui.screen("FB_Career", 14, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	gui.Enabled = false
@@ -1385,6 +1606,7 @@ function CareerView.start()
 	buildRating(pages.rating)
 	buildPass(pages.pass)
 	buildAwards(pages.awards)
+	buildCard(panel)
 
 	MatchStore.profileChanged:connect(function()
 		dirty = true

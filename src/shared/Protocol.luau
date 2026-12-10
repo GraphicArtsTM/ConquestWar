@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 23
+Protocol.version = 24
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -47,6 +47,7 @@ Protocol.C2S = {
 	RedeemCode = "RedeemCode", -- { requestId, code }: a promo code (reply: result { code, embers?, fieldKeys? })
 	BuyBundle = "BuyBundle", -- { requestId, setId }: the bundle of the week for Embers (reply: result)
 	SetSetting = "SetSetting", -- { requestId, key, value }: a profile setting (Profile.setSetting)
+	RequestCard = "RequestCard", -- { requestId, userId }: a player's public card (reply: card)
 }
 
 -- Server -> client

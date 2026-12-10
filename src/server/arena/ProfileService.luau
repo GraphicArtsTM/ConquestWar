@@ -676,6 +676,47 @@ local function fillNames(rows: { any })
 	end
 end
 
+-- Player cards (stage 7n) ------------------------------------------------------------------------
+
+local CARD_SECONDS = 60
+local cards: { [number]: { at: number, card: any } } = {}
+
+-- The public card of any player (Profile.card + the display name), or nil when there is no
+-- such profile or the read failed. A player of this server is read from the cache; others from
+-- the store at most once a minute. Yields.
+function ProfileService.card(userId: number): any
+	local data = cache[userId]
+	if not data then
+		local cached = cards[userId]
+		if cached and os.clock() - cached.at < CARD_SECONDS then
+			return cached.card
+		end
+		local stored = nil
+		if memory then
+			stored = memory[key(userId)]
+		else
+			local ok, value = pcall(function()
+				return store:GetAsync(key(userId))
+			end)
+			if not ok then
+				return if cached then cached.card else nil
+			end
+			stored = value
+		end
+		data = if stored ~= nil then Profile.migrate(stored, now()) else nil
+	end
+	local card = nil
+	if data then
+		card = Profile.card(data, now())
+		card.userId = userId
+		local row: any = { userId = userId }
+		fillNames({ row })
+		card.name = row.name
+	end
+	cards[userId] = { at = os.clock(), card = card }
+	return card
+end
+
 -- The season's top players: { place, userId, name, rating, level, legend } (cached 60 s).
 function ProfileService.leaderboard(season: number): { any }
 	local cached = boards[season]

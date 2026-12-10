@@ -446,15 +446,6 @@ function MenuScreen.start(options)
 		TextSize = 18,
 		Parent = body,
 	})
-	refs.slice = Ui.label({
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, 0, 1, 0),
-		Size = UDim2.new(1, -342, 0, 30),
-		TextSize = 12,
-		TextColor3 = Ui.colors.textDim,
-		TextXAlignment = Enum.TextXAlignment.Right,
-		Parent = body,
-	})
 	refs.backdrop = backdrop
 	refs.panel = panel
 
@@ -550,7 +541,6 @@ function MenuScreen.update()
 			.. Lang.t("menu.invite")
 			.. (if invite and (invite.friends or 0) > 0 then " " .. invite.friends .. "/" .. invite.max else "")
 	end
-	refs.slice.Text = Lang.t("menu.slice")
 	refs.play.Text = if lobby.inQueue then Lang.t("menu.cancel") else Lang.t("menu.play")
 	refs.play.BackgroundColor3 = if lobby.inQueue then Color3.fromRGB(150, 70, 60) else Color3.fromRGB(70, 150, 80)
 	local selected = if lobby.inQueue and lobby.queueMode then lobby.queueMode else MatchStore.selectedMode
