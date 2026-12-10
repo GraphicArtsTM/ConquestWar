@@ -84,7 +84,7 @@ local callbacks = {
 	end,
 }
 
--- A short good news line on top of the status for a few seconds (a commend, stage 7w).
+-- A short good news line on top of the status for a few seconds (a present, stage 7x).
 local noticeText: string? = nil
 local noticeUntil = 0
 

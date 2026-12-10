@@ -1556,11 +1556,6 @@ local function showCard(c: { [string]: any }, card)
 	if (card.legend or 0) > 0 then
 		table.insert(lines, Lang.t("card.legend", card.legend))
 	end
-	local commends = if type(card.commends) == "table" then card.commends else {}
-	local t, f, p = commends.tactician or 0, commends.fighter or 0, commends.fair or 0
-	if t + f + p > 0 then
-		table.insert(lines, Lang.t("card.commends", t + f + p, t, f, p)) -- stage 7w
-	end
 	c.body.Text = table.concat(lines, "\n")
 	c.shade.Visible = true
 end

@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 30
+Protocol.version = 31
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -53,8 +53,6 @@ Protocol.C2S = {
 	PartyLeave = "PartyLeave", -- { requestId }: leave the party (it ends; the search stops)
 	-- { requestId, userId }: invite a Roblox friend playing on another lobby server (stage 7q)
 	PartyInviteRemote = "PartyInviteRemote",
-	-- { requestId, matchId, seat, kind }: commend a player of the finished match (stage 7w)
-	Commend = "Commend",
 	WatchAd = "WatchAd", -- { requestId }: show a rewarded video ad (stage 7x)
 	BuyPresent = "BuyPresent", -- { requestId, key, to }: buy a present for a friend here (7x)
 }
@@ -71,7 +69,6 @@ Protocol.S2C = {
 	Reward = "Reward", -- Profile.Applied of a finished match (or { matchId, failed = true })
 	Granted = "Granted", -- Profile.Grant of a Robux purchase (after Roblox's receipt)
 	SeatLevels = "SeatLevels", -- { matchId, levels = { [seat] = 1..10 }, looks = { [seat] = { emblem, frame, title? } } }
-	Commended = "Commended", -- { from, kind }: another player commended this one (stage 7w)
 }
 
 Protocol.maxRequestIdLength = 40

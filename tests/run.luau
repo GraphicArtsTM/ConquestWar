@@ -2342,41 +2342,11 @@ test("7x: presents: the friend gets it once, the buyer's side closes; no friend:
 	local old = Profile.new(now)
 	old.ads = nil :: any
 	old.presentOut = nil :: any
+	(old :: any).commends = { fair = 1 } -- commends (stage 7w) were removed
 	local filled = Profile.migrate(old :: any, now)
+	eq((filled :: any).commends, nil, "the removed commends are dropped")
 	eq(Profile.adsLeft(filled, now), Catalog.adReward.perDay)
 	eq(Profile.presentTarget(filled, "present_pass"), nil)
-end)
-
-test("7w: commends: once per giver a day, never oneself, Respected at 25, on the card", function()
-	local now = 600 * 86400
-	local data = Profile.new(now - 86400)
-	eq(Profile.commendTotal(data), 0)
-	eq((Profile.addCommend(data, 7, "fighter", now, 7)), false, "not oneself")
-	eq((Profile.addCommend(data, 8, "cheater", now, 7)), false, "a known kind only")
-	truthy((Profile.addCommend(data, 8, "fighter", now, 7)))
-	eq((Profile.addCommend(data, 8, "fair", now + 60, 7)), false, "one giver once a day")
-	truthy((Profile.addCommend(data, 8, "fair", now + 86400, 7)), "the next day counts again")
-	eq(data.commends.fighter, 1)
-	eq(data.commends.fair, 1)
-	eq(Profile.commendTotal(data), 2)
-	eq((Profile.card(data, now) :: any).commends.fighter, 1)
-	-- the list of givers stays short
-	for i = 1, 60 do
-		Profile.addCommend(data, 1000 + i, "tactician", now + 86400, 7)
-	end
-	truthy(#data.commendFrom <= Profile.commendFromSize)
-	truthy(table.find(data.achievements, "respected"), "Respected after 25 commends")
-	truthy(Achievements.get("respected"))
-	for _, kind in Profile.commendKinds do
-		truthy(Locale.has("en", "commend." .. kind) and Locale.has("ru", "commend." .. kind), kind)
-	end
-	-- an old profile without the fields gets them
-	local old = Profile.new(now)
-	old.commends = nil :: any
-	old.commendFrom = nil :: any
-	local filled = Profile.migrate(old :: any, now)
-	eq(Profile.commendTotal(filled), 0)
-	truthy((Profile.addCommend(filled, 9, "fair", now, 7)))
 end)
 
 test("7w: a tip after a match fits what the player did", function()

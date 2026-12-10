@@ -132,10 +132,6 @@ export type Data = {
 	eventTasks: { id: string, week: number, progress: { [string]: number }, done: { string } },
 	community: { id: string, claimed: number }, -- "All together" goals given (stage 7t)
 	mapStats: { [string]: { matches: number, wins: number } }, -- public matches per map (7v)
-	-- commends from other players after a match (stage 7w): counts per kind, and who gave one
-	-- lately ({ userId, day }) so one person counts once a day
-	commends: { [string]: number },
-	commendFrom: { { userId: number, day: number } },
 	-- rewarded ads watched on a UTC day (stage 7x)
 	ads: { day: number, count: number },
 	-- presents for friends (stage 7x): the one being bought (kept before the purchase prompt, so a
@@ -287,8 +283,6 @@ function Profile.new(now: number): Data
 		eventTasks = { id = "", week = -1, progress = {}, done = {} },
 		community = { id = "", claimed = 0 },
 		mapStats = {},
-		commends = {},
-		commendFrom = {},
 		ads = { day = -1, count = 0 },
 		presentOut = { key = "", to = 0, name = "", at = 0 },
 		presentsSent = 0,
@@ -333,6 +327,7 @@ function Profile.migrate(data: any, now: number): Data
 	if type(data) ~= "table" then
 		return Profile.new(now)
 	end
+	data.commends, data.commendFrom = nil, nil -- commends (stage 7w) were removed
 	local from = if type(data.schemaVersion) == "number" then data.schemaVersion else Profile.schemaVersion
 	if from < 2 and type(data.embers) == "number" then
 		data.embers = math.ceil(data.embers / 10) -- rounded up: nobody loses a part of an Ember
@@ -961,48 +956,7 @@ function Profile.card(data: Data, now: number): { [string]: any }
 		collectionsTotal = #Collection.sets,
 		mastery = if bestKind then { kind = bestKind, level = bestLevel } else nil,
 		legend = #data.top100,
-		commends = data.commends, -- per kind (stage 7w)
 	}
-end
-
--- Commends (stage 7w) ------------------------------------------------------------------------------
-
-Profile.commendKinds = { "tactician", "fighter", "fair" }
-Profile.commendFromSize = 40 -- people remembered for the once-a-day rule
-
-function Profile.commendTotal(data: Data): number
-	local total = 0
-	for _, kind in Profile.commendKinds do
-		total += data.commends[kind] or 0
-	end
-	return total
-end
-
--- Counts a commend from `fromUserId` (another player of a public match). One person counts once
--- a day (UTC): a second one the same day is refused. Returns whether it counted and the
--- achievements it earned.
-function Profile.addCommend(
-	data: Data,
-	fromUserId: number,
-	kind: string,
-	now: number,
-	userId: number?
-): (boolean, { string })
-	if not table.find(Profile.commendKinds, kind) or fromUserId == userId then
-		return false, {}
-	end
-	local day = Progress.day(now)
-	for _, row in data.commendFrom do
-		if row.userId == fromUserId and row.day == day then
-			return false, {}
-		end
-	end
-	table.insert(data.commendFrom, 1, { userId = fromUserId, day = day })
-	while #data.commendFrom > Profile.commendFromSize do
-		table.remove(data.commendFrom)
-	end
-	data.commends[kind] = (data.commends[kind] or 0) + 1
-	return true, Profile.earnAchievements(data, now)
 end
 
 -- Adds xp and hands out the track rewards of every level passed.
@@ -1607,7 +1561,6 @@ function Profile.achievementCounts(data: Data, now: number): Achievements.Counts
 		top100 = if #data.top100 > 0 then 1 else 0,
 		friendWins = data.totals.friendWins,
 		frostWins = if data.mapStats.frost then data.mapStats.frost.wins else 0,
-		commends = Profile.commendTotal(data),
 	}
 end
 
