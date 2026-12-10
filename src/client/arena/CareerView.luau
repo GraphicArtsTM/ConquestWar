@@ -22,6 +22,7 @@ local Lang = require(Common:WaitForChild("Lang"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
+local Looks = require(script.Parent.Looks)
 
 local CareerView = {}
 
@@ -181,7 +182,7 @@ end
 -- The profile strip --------------------------------------------------------------------------
 
 -- A 48 px row inside `parent`. Returns { update = (profile) -> () }.
-function CareerView.strip(parent: Instance, onCareer: () -> ())
+function CareerView.strip(parent: Instance, onCareer: () -> (), onShop: (() -> ())?)
 	local frame = Ui.make("Frame", {
 		Name = "Profile",
 		Size = UDim2.new(1, 0, 0, 48),
@@ -230,9 +231,10 @@ function CareerView.strip(parent: Instance, onCareer: () -> ())
 		ZIndex = 2,
 		Parent = bar,
 	})
-	local embers = Ui.label({
-		Position = UDim2.fromOffset(224, 0),
-		Size = UDim2.fromOffset(56, 48),
+	-- the Embers counter opens the shop
+	local embers = Ui.button({
+		Position = UDim2.fromOffset(224, 4),
+		Size = UDim2.fromOffset(56, 40),
 		TextSize = 16,
 		FontFace = Ui.fontBold,
 		TextColor3 = Ui.colors.accent,
@@ -241,6 +243,12 @@ function CareerView.strip(parent: Instance, onCareer: () -> ())
 		Parent = frame,
 	})
 	Ui.make("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 9, Parent = embers })
+	embers.Activated:Connect(function()
+		local profile = MatchStore.profile
+		if onShop and profile and profile.loaded then
+			onShop()
+		end
+	end)
 	-- 🎁 when today's login reward waits, 📜 (quests) otherwise
 	local extra = Ui.button({
 		Position = UDim2.fromOffset(284, 4),
@@ -292,6 +300,7 @@ function CareerView.strip(parent: Instance, onCareer: () -> ())
 			xpText.Text ..= "  ⚡" .. Lang.t("reward.boostShort")
 		end
 		embers.Text = "✦ " .. tostring(profile.embers or 0)
+		Looks.applyFrame(badge, profile.looks and profile.looks.frame)
 	end
 	return { frame = frame, update = update }
 end
@@ -800,6 +809,7 @@ local function fillRating(profile)
 	end
 	local level = r.level or (Elo.levelOf(r.value))
 	setBadge(refs.rBadge, refs.rBadgeText, level)
+	Looks.applyFrame(refs.rBadge, profile.looks and profile.looks.frame)
 	refs.rValue.Text = tostring(r.value)
 	refs.rValue.TextColor3 = CareerView.levelColor(level)
 	refs.rName.Text = Lang.t("rating.levelName", level, Lang.t("rating.name." .. tostring(r.name)))

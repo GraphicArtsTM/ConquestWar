@@ -4,6 +4,7 @@
 -- tests run them directly. Every change is idempotent where it can repeat: a match result is
 -- applied once per matchId, whatever server or retry writes it.
 
+local Catalog = require("./Catalog")
 local Elo = require("./Elo")
 local Progress = require("./Progress")
 local Quests = require("./Quests")
@@ -96,6 +97,9 @@ export type Data = {
 	login: Quests.Login,
 	boostUntil: number, -- unix seconds: matches give +50% xp until then (login day 5)
 	rating: Rating,
+	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
+	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
+	ops: { string }, -- the last shop operations done (a retried request never pays twice)
 }
 
 -- What the arena reports for one player of a finished match.
@@ -171,6 +175,9 @@ function Profile.new(now: number): Data
 			leaves = {},
 			seasons = {},
 		},
+		owned = {},
+		equipped = {},
+		ops = {},
 	}
 end
 
@@ -337,6 +344,86 @@ local function applySkill(data: Data, skill: Skill)
 		change = Elo.change(r.skill, skill.place, skill.opponents or {}, "ffa")
 	end
 	r.skill = Elo.apply(r.skill, change)
+end
+
+-- Shop and looks ----------------------------------------------------------------------------------
+
+Profile.opsSize = 50
+
+function Profile.owns(data: Data, id: string): boolean
+	return Catalog.isFree(id) or table.find(data.owned, id) ~= nil
+end
+
+export type Purchase = { itemId: string, price: number, token: boolean }
+
+-- Buys an item for Embers (the showcase price of the day) or takes it for an item token
+-- (common and rare items only). `opId` makes a retry harmless: an operation that was already
+-- done answers "done" and changes nothing. Returns (purchase) or (nil, reason).
+function Profile.buy(data: Data, itemId: string, opId: string, now: number, token: boolean?): (Purchase?, string?)
+	if table.find(data.ops, opId) then
+		return nil, "done"
+	end
+	local item = Catalog.get(itemId)
+	if not item or item.rarity == "free" then
+		return nil, "badRequest"
+	elseif Profile.owns(data, itemId) then
+		return nil, "owned"
+	elseif not Catalog.forEmbers(item) then
+		return nil, "robux" -- legendary: Robux only (stage 7b)
+	end
+	local price = 0
+	if token then
+		if not Catalog.tokenRarities[item.rarity] then
+			return nil, "badRequest"
+		elseif data.unclaimedItems <= 0 then
+			return nil, "noTokens"
+		end
+		data.unclaimedItems -= 1
+	else
+		price = Catalog.priceOn(itemId, Progress.day(now)) :: number
+		if data.embers < price then
+			return nil, "embers"
+		end
+		data.embers -= price
+	end
+	table.insert(data.owned, itemId)
+	table.insert(data.ops, opId)
+	while #data.ops > Profile.opsSize do
+		table.remove(data.ops, 1)
+	end
+	return { itemId = itemId, price = price, token = token == true }, nil
+end
+
+-- Puts on an item (emblem, frame) or a title the profile holds; `id` nil takes the slot's
+-- item off (the default look). Returns (true) or (nil, reason).
+function Profile.equip(data: Data, slot: string, id: string?): (boolean?, string?)
+	if slot == "title" then
+		if id ~= nil and not table.find(data.titles, id) then
+			return nil, "badRequest"
+		end
+	elseif slot == "emblem" or slot == "frame" then
+		local item = Catalog.get(id)
+		if id ~= nil and (not item or item.slot ~= slot or not Profile.owns(data, id)) then
+			return nil, "badRequest"
+		end
+	else
+		return nil, "badRequest"
+	end
+	(data.equipped :: { [string]: string? })[slot] = id -- nil: the slot is cleared
+	return true, nil
+end
+
+-- What others see of the player in a match: { emblem, frame, title } (defaults filled in; an
+-- item no longer owned falls back to the default).
+function Profile.looks(data: Data): { [string]: string? }
+	local looks = {}
+	for _, slot in { "emblem", "frame" } do
+		local id = data.equipped[slot]
+		looks[slot] = if id and Profile.owns(data, id) then id else Catalog.defaults[slot]
+	end
+	local title = data.equipped.title
+	looks.title = if title and table.find(data.titles, title) then title else nil
+	return looks
 end
 
 -- Adds xp and hands out the track rewards of every level passed.
@@ -560,6 +647,13 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		login = login,
 		boostLeft = if now then math.max(0, data.boostUntil - now) else 0,
 		rating = ratingView(data, now),
+		shop = {
+			offers = Catalog.showcase(Progress.day(now or 0)),
+			untilNext = if now then 86400 - now % 86400 else nil,
+			owned = data.owned,
+			tokens = data.unclaimedItems,
+		},
+		looks = Profile.looks(data),
 	}
 end
 

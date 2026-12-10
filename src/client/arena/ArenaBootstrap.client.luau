@@ -49,6 +49,7 @@ local Hud = require(Arena:WaitForChild("Hud"))
 local SocialView = require(Arena:WaitForChild("SocialView"))
 local MenuScreen = require(Arena:WaitForChild("MenuScreen"))
 local CareerView = require(Arena:WaitForChild("CareerView"))
+local ShopView = require(Arena:WaitForChild("ShopView"))
 local ResultsScreen = require(Arena:WaitForChild("ResultsScreen"))
 
 local S2C, C2S = ClientNet.S2C, ClientNet.C2S
@@ -112,6 +113,7 @@ end
 Hud.start()
 SocialView.start()
 CareerView.start()
+ShopView.start()
 MenuScreen.start({
 	training = startTraining,
 	needsTraining = function(): boolean

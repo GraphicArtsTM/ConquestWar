@@ -22,6 +22,7 @@ local Lang = require(Common:WaitForChild("Lang"))
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
 local CareerView = require(script.Parent.CareerView)
+local ShopView = require(script.Parent.ShopView)
 
 local MenuScreen = {}
 
@@ -314,6 +315,8 @@ function MenuScreen.start(options)
 	-- Level, experience and Embers on top; the menu itself below.
 	refs.profile = CareerView.strip(panel, function()
 		CareerView.open("career")
+	end, function()
+		ShopView.open("showcase")
 	end)
 	local body = Ui.make("Frame", {
 		Name = "Body",
@@ -474,6 +477,7 @@ function MenuScreen.update()
 		and not lobby.inMatch
 	gui.Enabled = visible
 	CareerView.update(visible and not (lobby.custom and lobby.custom.member))
+	ShopView.update(visible and not (lobby.custom and lobby.custom.member))
 	if not visible then
 		return
 	end

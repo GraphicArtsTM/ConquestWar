@@ -15,6 +15,7 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
+local Catalog = require(Shared:WaitForChild("Catalog"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -45,6 +46,7 @@ type Spec = {
 	wedge: boolean?, -- a WedgePart: tall at +Z, sloping down towards -Z
 	roof: boolean?, -- owner's colour muted towards old slate, so roofs do not glare
 	smoke: boolean?, -- chimney top: soft smoke rises from it while the camera is near
+	emblem: boolean?, -- a banner: the owner's emblem (GDD section 9) is drawn on its front
 }
 
 local function v(x: number, y: number, z: number): Vector3
@@ -338,7 +340,9 @@ local DESIGNS: { [string]: { Spec } } = {
 			table.insert(d, box(v(0.2, 1.8, 0.5), v(x + (if x < 0 then -2.35 else 2.35), 8, -5.5), GLASS))
 			table.insert(d, box(v(0.2, 1.8, 0.5), v(x + (if x < 0 then -2.35 else 2.35), 13, -5.5), GLASS))
 			-- a long banner down the tower's front, hung from a gilded bar
-			table.insert(d, team(v(2.2, 5.6, 0.15), v(x, 9.2, -7.88), 1.05, CLOTH))
+			local banner = team(v(2.2, 5.6, 0.15), v(x, 9.2, -7.88), 1.05, CLOTH)
+			banner.emblem = true
+			table.insert(d, banner)
 			table.insert(d, box(v(2.7, 0.3, 0.3), v(x, 12.1, -7.9), GOLD, METAL))
 			table.insert(d, team(v(1.1, 1.1, 0.15), v(x, 6, -7.88), 1.05, CLOTH, CFrame.Angles(0, 0, math.rad(45))))
 		end
@@ -877,6 +881,43 @@ local function setSmoking(visual, on: boolean)
 	end
 end
 
+-- The owner's emblem on the front of a banner (the part's -Z face): a glyph on the cloth.
+local function emblemOn(part: BasePart): TextLabel
+	local surface = Instance.new("SurfaceGui")
+	surface.Face = Enum.NormalId.Front
+	surface.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	surface.CanvasSize = Vector2.new(110, 280)
+	surface.LightInfluence = 0.6
+	surface.MaxDistance = 260
+	surface.Parent = part
+	local label = Instance.new("TextLabel")
+	label.BackgroundTransparency = 1
+	label.AnchorPoint = Vector2.new(0.5, 0.5)
+	label.Position = UDim2.fromScale(0.5, 0.42)
+	label.Size = UDim2.fromOffset(96, 96)
+	label.TextScaled = true
+	label.Font = Enum.Font.GothamBold
+	label.TextColor3 = Color3.fromRGB(250, 240, 210)
+	label.TextStrokeTransparency = 0.4
+	label.Text = ""
+	label.Parent = surface
+	return label
+end
+
+local function showEmblem(visual)
+	if #visual.emblems == 0 then
+		return
+	end
+	local id = MatchStore.seatLook(visual.seat).emblem or Catalog.defaults.emblem
+	if id ~= visual.shownEmblem then
+		visual.shownEmblem = id
+		local item = Catalog.get(id) or Catalog.get(Catalog.defaults.emblem)
+		for _, label in visual.emblems do
+			label.Text = if item then item.glyph or "" else ""
+		end
+	end
+end
+
 local function createVisual(b)
 	local stats = RulesConfig.buildings[b.btype]
 	local x, z = MapConfig.rectCenter(b.cx, b.cz, stats.size)
@@ -907,6 +948,7 @@ local function createVisual(b)
 	local origin = CFrame.new(x, base, z) * CFrame.Angles(0, yaw, 0)
 	local details = {}
 	local emitters = {}
+	local emblems = {}
 	for _, spec in specs do
 		local p = newPart(model, if spec.wedge then "WedgePart" else "Part")
 		p.Size = spec.size
@@ -928,6 +970,9 @@ local function createVisual(b)
 		end
 		if spec.smoke then
 			table.insert(emitters, chimneySmoke(p))
+		end
+		if spec.emblem then
+			table.insert(emblems, emblemOn(p))
 		end
 		table.insert(parts, p)
 		table.insert(bases, cf)
@@ -995,6 +1040,8 @@ local function createVisual(b)
 		bases = bases,
 		details = details,
 		emitters = emitters,
+		emblems = emblems,
+		shownEmblem = nil,
 		smoking = true,
 		far = false,
 		scaffold = scaffold,
@@ -1186,6 +1233,7 @@ function BuildingView.update(dt: number)
 			visual = nil
 		end
 		visual = visual or createVisual(b)
+		showEmblem(visual)
 		visual.hit = math.max(0, visual.hit - dt)
 		if b.built and not visual.collider then
 			ensureCollider(visual)

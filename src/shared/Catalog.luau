@@ -1,0 +1,163 @@
+--!strict
+-- The cosmetics catalog (GDD section 9): what can be owned and worn, its rarity and its price in
+-- Embers. Only looks: no item changes units, resources, speed, sight or how readable a side is
+-- (the side colour stays the main colour of everything a side owns).
+--
+-- Slots (stage 7a):
+--   * emblem — the sign on the banners of the Town Hall, next to the name in the scoreboard and
+--     the player card;
+--   * frame — the ring around the rating level badge (profile strip, scoreboard, leaderboard);
+--   * title — chosen from the titles the profile holds (levels, seasons); not sold.
+-- Free items are owned by everyone. Level and season rewards give item tokens: a token takes any
+-- common or rare item for free. Legendary items are for Robux only (stage 7b).
+-- Pure; Shared/Profile runs the purchases, the shop window shows the same numbers.
+
+local Rng = require("./Sim/Rng")
+
+local Catalog = {}
+
+export type Rarity = "free" | "common" | "rare" | "epic" | "legendary"
+export type Slot = "emblem" | "frame" | "title"
+
+export type Item = {
+	id: string,
+	slot: Slot,
+	rarity: Rarity,
+	glyph: string?, -- emblem: the sign
+	color: { number }?, -- frame: the ring colour { r, g, b } (0..255; the client makes a Color3)
+	colors: { { number } }?, -- frame: a gradient ring (legendary)
+}
+
+-- Prices in Embers. Legendary items are never sold for Embers (GDD section 9): only for Robux
+-- directly, at the guide price below, once Robux purchases exist (stage 7b); until then they
+-- are shown in the catalog, not sold.
+Catalog.prices = { free = 0, common = 300, rare = 800, epic = 3000 } :: { [Rarity]: number }
+Catalog.robuxPrices = { legendary = 399 } :: { [Rarity]: number }
+Catalog.rarityOrder = { "free", "common", "rare", "epic", "legendary" } :: { Rarity }
+Catalog.tokenRarities = { free = true, common = true, rare = true } :: { [Rarity]: boolean }
+Catalog.slots = { "emblem", "frame", "title" } :: { Slot }
+
+local function rgb(r: number, g: number, b: number): { number }
+	return { r, g, b }
+end
+
+Catalog.items = {
+	-- emblems
+	{ id = "emblem_swords", slot = "emblem", rarity = "free", glyph = "⚔" },
+	{ id = "emblem_shield", slot = "emblem", rarity = "free", glyph = "🛡" },
+	{ id = "emblem_star", slot = "emblem", rarity = "free", glyph = "⭐" },
+	{ id = "emblem_tree", slot = "emblem", rarity = "common", glyph = "🌲" },
+	{ id = "emblem_anchor", slot = "emblem", rarity = "common", glyph = "⚓" },
+	{ id = "emblem_moon", slot = "emblem", rarity = "common", glyph = "🌙" },
+	{ id = "emblem_sun", slot = "emblem", rarity = "common", glyph = "☀" },
+	{ id = "emblem_wolf", slot = "emblem", rarity = "rare", glyph = "🐺" },
+	{ id = "emblem_bear", slot = "emblem", rarity = "rare", glyph = "🐻" },
+	{ id = "emblem_eagle", slot = "emblem", rarity = "rare", glyph = "🦅" },
+	{ id = "emblem_fleur", slot = "emblem", rarity = "rare", glyph = "⚜" },
+	{ id = "emblem_lion", slot = "emblem", rarity = "epic", glyph = "🦁" },
+	{ id = "emblem_fire", slot = "emblem", rarity = "epic", glyph = "🔥" },
+	{ id = "emblem_crown", slot = "emblem", rarity = "epic", glyph = "👑" },
+	{ id = "emblem_dragon", slot = "emblem", rarity = "legendary", glyph = "🐉" },
+	{ id = "emblem_trident", slot = "emblem", rarity = "legendary", glyph = "🔱" },
+	-- frames
+	{ id = "frame_plain", slot = "frame", rarity = "free", color = rgb(255, 255, 255) },
+	{ id = "frame_bronze", slot = "frame", rarity = "common", color = rgb(190, 125, 75) },
+	{ id = "frame_iron", slot = "frame", rarity = "common", color = rgb(130, 140, 150) },
+	{ id = "frame_silver", slot = "frame", rarity = "rare", color = rgb(210, 220, 232) },
+	{ id = "frame_jade", slot = "frame", rarity = "rare", color = rgb(80, 200, 150) },
+	{ id = "frame_gold", slot = "frame", rarity = "epic", color = rgb(245, 200, 70) },
+	{ id = "frame_ruby", slot = "frame", rarity = "epic", color = rgb(225, 60, 80) },
+	{
+		id = "frame_aurora",
+		slot = "frame",
+		rarity = "legendary",
+		colors = { rgb(90, 220, 200), rgb(120, 120, 255), rgb(240, 110, 220) },
+	},
+	{
+		id = "frame_ember",
+		slot = "frame",
+		rarity = "legendary",
+		colors = { rgb(255, 220, 90), rgb(255, 120, 40), rgb(200, 40, 40) },
+	},
+} :: { Item }
+
+local byId: { [string]: Item } = {}
+for _, item in Catalog.items do
+	byId[item.id] = item
+end
+
+Catalog.defaults = { emblem = "emblem_swords", frame = "frame_plain" } :: { [string]: string }
+
+function Catalog.get(id: string?): Item?
+	return if id then byId[id] else nil
+end
+
+function Catalog.isFree(id: string): boolean
+	local item = byId[id]
+	return item ~= nil and item.rarity == "free"
+end
+
+-- The free items of a slot (bots wear these).
+function Catalog.freeOf(slot: Slot): { Item }
+	local list = {}
+	for _, item in Catalog.items do
+		if item.slot == slot and item.rarity == "free" then
+			table.insert(list, item)
+		end
+	end
+	return list
+end
+
+-- The daily showcase ------------------------------------------------------------------------------
+
+Catalog.showcaseSize = 4
+Catalog.dealPercent = 30 -- the deal of the day: one showcase item this much cheaper
+
+export type Offer = { id: string, price: number, deal: boolean }
+
+-- Sold for Embers: paid, not Robux-only.
+function Catalog.forEmbers(item: Item): boolean
+	return item.rarity ~= "free" and Catalog.prices[item.rarity] ~= nil
+end
+
+-- The showcase of a UTC day (the same for everyone): 4 different items sold for Embers; the
+-- first is the deal of the day.
+function Catalog.showcase(day: number): { Offer }
+	local rng = Rng.new(day * 7919 % 2147483646 + 1)
+	local pool = {}
+	for _, item in Catalog.items do
+		if Catalog.forEmbers(item) then
+			table.insert(pool, item)
+		end
+	end
+	local offers: { Offer } = {}
+	while #offers < Catalog.showcaseSize and #pool > 0 do
+		local i = rng:int(1, #pool)
+		local item = pool[i]
+		table.remove(pool, i)
+		local deal = #offers == 0
+		local price = Catalog.prices[item.rarity]
+		if deal then
+			price = math.floor(price * (100 - Catalog.dealPercent) / 100 / 10 + 0.5) * 10
+		end
+		table.insert(offers, { id = item.id, price = price, deal = deal })
+	end
+	return offers
+end
+
+-- The price of an item on a day: the showcase price when it is on the showcase, else the list
+-- price; nil for an item not sold for Embers (unknown, free, Robux-only).
+function Catalog.priceOn(id: string, day: number): number?
+	local item = byId[id]
+	if not item or not Catalog.forEmbers(item) then
+		return nil
+	end
+	for _, offer in Catalog.showcase(day) do
+		if offer.id == id then
+			return offer.price
+		end
+	end
+	return Catalog.prices[item.rarity]
+end
+
+return Catalog

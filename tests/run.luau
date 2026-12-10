@@ -19,6 +19,7 @@ local BotNames = require("../src/shared/BotNames")
 local Matchmaking = require("../src/shared/Matchmaking")
 local PlaceConfig = require("../src/shared/PlaceConfig")
 local Progress = require("../src/shared/Progress")
+local Catalog = require("../src/shared/Catalog")
 local Elo = require("../src/shared/Elo")
 local Profile = require("../src/shared/Profile")
 local Quests = require("../src/shared/Quests")
@@ -2871,6 +2872,98 @@ test("profile: ranked matches move the rating, leaves pause the search, seasons 
 	local old = Profile.migrate({ xp = 10 }, t0)
 	eq(old.rating.value, 1000)
 	eq(#old.rating.leaves, 0)
+end)
+
+test("catalog: a showcase of 4 a day, one deal, the same for everyone", function()
+	local a, b = Catalog.showcase(400), Catalog.showcase(400)
+	eq(#a, Catalog.showcaseSize)
+	local seen, legendary = {}, 0
+	for i, offer in a do
+		eq(offer.id, b[i].id, "the same showcase for the same day")
+		truthy(not seen[offer.id], "different items")
+		seen[offer.id] = true
+		local item = Catalog.get(offer.id) :: Catalog.Item
+		truthy(item.rarity ~= "free", "free items are not sold")
+		legendary += if item.rarity == "legendary" then 1 else 0 -- Robux only: never for Embers
+		eq(offer.deal, i == 1)
+		if offer.deal then
+			truthy(offer.price < Catalog.prices[item.rarity], "the deal is cheaper")
+			eq(Catalog.priceOn(offer.id, 400), offer.price)
+		end
+	end
+	eq(legendary, 0)
+	local differs = false
+	for day = 401, 410 do
+		if Catalog.showcase(day)[1].id ~= a[1].id then
+			differs = true
+		end
+	end
+	truthy(differs, "the showcase changes by day")
+	-- every item has a slot, a known rarity and what it shows
+	for _, item in Catalog.items do
+		truthy((Catalog.prices[item.rarity] or Catalog.robuxPrices[item.rarity]) ~= nil, item.id)
+		truthy(if item.slot == "emblem" then item.glyph ~= nil else (item.color or item.colors) ~= nil, item.id)
+	end
+end)
+
+test("profile: buying, tokens and looks; a retried purchase never pays twice", function()
+	local now = 500 * 86400 + 10
+	local data = Profile.new(now)
+	data.embers = 1000
+	-- find a common item that is not today's deal
+	local common = nil
+	local dealId = Catalog.showcase(500)[1].id
+	for _, item in Catalog.items do
+		if item.rarity == "common" and item.id ~= dealId then
+			common = item.id
+			break
+		end
+	end
+	local bought = Profile.buy(data, common, "op1", now) :: any
+	eq(bought.price, 300)
+	eq(data.embers, 700)
+	truthy(Profile.owns(data, common))
+	local again, why = Profile.buy(data, common, "op1", now)
+	eq(again, nil)
+	eq(why, "done", "the same operation is not paid again")
+	eq(data.embers, 700)
+	eq(select(2, Profile.buy(data, common, "op2", now)), "owned")
+	eq(select(2, Profile.buy(data, "emblem_lion", "op3", now)), "embers", "3000 is too much")
+	data.embers = 100000
+	eq(select(2, Profile.buy(data, "emblem_dragon", "op3b", now)), "robux", "legendary: Robux only")
+	eq(Catalog.priceOn("emblem_dragon", 500), nil)
+	data.embers = 700
+	eq(select(2, Profile.buy(data, "emblem_swords", "op4", now)), "badRequest", "free items are not sold")
+	-- tokens: common and rare only
+	data.unclaimedItems = 1
+	eq(select(2, Profile.buy(data, "emblem_lion", "op5", now, true)), "badRequest", "epic is not for a token")
+	local token = Profile.buy(data, "emblem_wolf", "op6", now, true) :: any
+	eq(token.price, 0)
+	eq(data.unclaimedItems, 0)
+	eq(data.embers, 700)
+	eq(select(2, Profile.buy(data, "frame_silver", "op7", now, true)), "noTokens")
+	-- looks: defaults, owned items, titles held
+	eq(Profile.looks(data).emblem, "emblem_swords")
+	eq(Profile.looks(data).frame, "frame_plain")
+	truthy(Profile.equip(data, "emblem", "emblem_wolf"))
+	eq(Profile.looks(data).emblem, "emblem_wolf")
+	eq(select(2, Profile.equip(data, "frame", "frame_gold")), "badRequest", "not owned")
+	eq(select(2, Profile.equip(data, "emblem", "frame_plain")), "badRequest", "wrong slot")
+	eq(select(2, Profile.equip(data, "title", "keeper")), "badRequest", "a title not held")
+	table.insert(data.titles, "season:1:knight")
+	truthy(Profile.equip(data, "title", "season:1:knight"))
+	eq(Profile.looks(data).title, "season:1:knight")
+	truthy(Profile.equip(data, "title", nil))
+	eq(Profile.looks(data).title, nil)
+	-- the view shows the showcase and the tokens
+	local view = Profile.view(data, 7, now)
+	eq(#view.shop.offers, Catalog.showcaseSize)
+	eq(view.shop.tokens, 0)
+	eq(view.looks.emblem, "emblem_wolf")
+	-- an old profile gets the new fields
+	local old = Profile.migrate({ xp = 5 }, now)
+	eq(#old.owned, 0)
+	eq(Profile.looks(old).frame, "frame_plain")
 end)
 
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()

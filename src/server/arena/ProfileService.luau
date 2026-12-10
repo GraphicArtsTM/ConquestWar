@@ -49,7 +49,7 @@ local function remember(userId: number, data: any)
 	cache[userId] = data
 	if data then
 		local rating, skill = Profile.currentRating(data, now())
-		known[userId] = { rating = rating, skill = skill, level = Profile.level(data) }
+		known[userId] = { rating = rating, skill = skill, level = Profile.level(data), looks = Profile.looks(data) }
 	end
 end
 
@@ -247,6 +247,59 @@ function ProfileService.replaceQuest(player: Player, index: number): (string?, s
 		changed(player)
 	end
 	return (if id then id else nil), (if id then nil else reason)
+end
+
+-- Shop (GDD section 9) -----------------------------------------------------------------------------
+
+-- Runs one profile transform for a lobby button: (result) or (nil, reason). The transform returns
+-- (result) or (nil, reason); a refused one writes nothing new.
+local function act(player: Player, transform: (Profile.Data) -> (any, string?)): (any, string?)
+	if not cache[player.UserId] then
+		return nil, "profile"
+	end
+	local reason = nil
+	local ok, data, result = update(player.UserId, function(d)
+		local r, why = transform(d)
+		reason = why
+		return if r == nil then false else r
+	end)
+	if not ok then
+		return nil, "profile"
+	end
+	if data and player.Parent == Players then
+		remember(player.UserId, data)
+		changed(player)
+	end
+	if result == nil or result == false then
+		return nil, reason or "badRequest"
+	end
+	return result, nil
+end
+
+-- Buys a catalog item for Embers (at today's showcase price) or for an earned item token. The
+-- request id is the operation id: a retried request never pays twice.
+function ProfileService.buy(player: Player, itemId: string, opId: string, token: boolean): (any, string?)
+	local t = now()
+	return act(player, function(d)
+		return Profile.buy(d, itemId, opId, t, token)
+	end)
+end
+
+-- Puts on an owned emblem or frame or a held title (id nil: the default / no title).
+function ProfileService.equip(player: Player, slot: string, id: string?): (any, string?)
+	return act(player, function(d)
+		local ok, why = Profile.equip(d, slot, id)
+		if not ok then
+			return nil, why
+		end
+		return { slot = slot, id = id or false }
+	end)
+end
+
+-- The emblem, frame and title a player wears, as last seen by this server (nil: never seen).
+function ProfileService.looksOf(userId: number): { [string]: string? }?
+	local k = known[userId]
+	return k and k.looks
 end
 
 -- Rating ----------------------------------------------------------------------------------------

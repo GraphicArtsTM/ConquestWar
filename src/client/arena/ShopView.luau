@@ -1,0 +1,574 @@
+--!nonstrict
+-- The shop (GDD section 9): opened from the Embers counter of the profile strip. Four tabs:
+--   * Showcase — today's 4 offers (the first is the deal of the day) and the time to the next;
+--   * Emblems, Frames — the whole catalog: buy for Embers, take for an item token (common and
+--     rare), put on what is owned;
+--   * Titles — put on one of the titles the profile holds (levels, seasons), or none.
+-- Only looks: nothing here changes a match. All prices and checks are the server's (the reply of
+-- ShopBuy / Equip and then S2C.Profile); the client only shows them.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Catalog = require(Shared:WaitForChild("Catalog"))
+
+local Common = script.Parent.Parent:WaitForChild("Common")
+local Ui = require(Common:WaitForChild("Ui"))
+local Lang = require(Common:WaitForChild("Lang"))
+
+local ClientNet = require(script.Parent.ClientNet)
+local MatchStore = require(script.Parent.MatchStore)
+local CareerView = require(script.Parent.CareerView)
+local Looks = require(script.Parent.Looks)
+
+local ShopView = {}
+
+local PANEL_W, PANEL_H = 560, 450
+local TOP = 44
+local TABS = { "showcase", "emblem", "frame", "title" }
+local CONTENT_Y = 52 -- below the wallet and message lines
+
+local gui: ScreenGui
+local refs: { [string]: any } = {}
+local pages: { [string]: Frame } = {}
+local tabButtons: { [string]: TextButton } = {}
+local tab = "showcase"
+local dirty = true
+local busy = false
+local message: string? = nil
+local messageGood = false
+
+local function since(): number
+	return os.clock() - (MatchStore.profileAt or os.clock())
+end
+
+local function duration(seconds: number): string
+	seconds = math.max(0, math.floor(seconds))
+	local h, m = seconds // 3600, (seconds % 3600) // 60
+	if h > 0 then
+		return Lang.t("time.hm", h, m)
+	elseif m > 0 then
+		return Lang.t("time.m", m)
+	end
+	return Lang.t("time.s", seconds)
+end
+
+local function shopOf(profile)
+	return profile and profile.shop or { offers = {}, owned = {}, tokens = 0 }
+end
+
+local function owns(profile, id: string): boolean
+	return Catalog.isFree(id) or table.find(shopOf(profile).owned or {}, id) ~= nil
+end
+
+local function offerOf(profile, id: string)
+	for _, offer in shopOf(profile).offers or {} do
+		if offer.id == id then
+			return offer
+		end
+	end
+	return nil
+end
+
+local function priceOf(profile, id: string): number
+	local offer = offerOf(profile, id)
+	if offer then
+		return offer.price
+	end
+	local item = Catalog.get(id)
+	return if item then Catalog.prices[item.rarity] or 0 else 0
+end
+
+local function wearing(profile, slot: string): string?
+	local looks = profile and profile.looks or {}
+	return looks[slot]
+end
+
+local function errorText(reason: string?): string
+	local err: string = tostring(reason or "badRequest")
+	if err == "owned" or err == "embers" or err == "noTokens" or err == "done" or err == "robux" then
+		return Lang.t("shop.err." .. err)
+	end
+	return Lang.t("err." .. err)
+end
+
+local function request(name: string, payload: { [string]: any }, done: ((any) -> ())?)
+	if busy then
+		return
+	end
+	busy = true
+	message = nil
+	dirty = true
+	ClientNet.request(name, payload, function(reply)
+		busy = false
+		messageGood = reply.ok
+		message = if reply.ok then nil else errorText(reply.err)
+		if done and reply.ok then
+			done(reply)
+		end
+		dirty = true
+	end)
+end
+
+local function buy(id: string, token: boolean)
+	request(ClientNet.C2S.ShopBuy, { itemId = id, token = token }, function()
+		message = Lang.t("shop.bought", Looks.name(id))
+	end)
+end
+
+local function equip(slot: string, id: string?)
+	request(ClientNet.C2S.Equip, { slot = slot, id = id })
+end
+
+-- Building blocks ----------------------------------------------------------------------------------
+
+local function text(parent: Instance, props: { [string]: any }): TextLabel
+	props.Parent = parent
+	props.TextWrapped = false
+	props.TextScaled = true
+	local label = Ui.label(props)
+	Ui.make("UITextSizeConstraint", { MaxTextSize = props.TextSize or 14, MinTextSize = 8, Parent = label })
+	return label
+end
+
+local function smallButton(parent: Instance, y: number, label: string, color: Color3?, enabled: boolean)
+	local button = Ui.button({
+		Position = UDim2.new(0, 6, 0, y),
+		Size = UDim2.new(1, -12, 0, 28),
+		Text = label,
+		TextSize = 13,
+		TextScaled = true,
+		AutoButtonColor = enabled,
+		BackgroundColor3 = if enabled then color or Ui.colors.panelLight else Ui.colors.disabled,
+		Parent = parent,
+	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 8, Parent = button })
+	return button
+end
+
+-- One item card: preview, name, rarity, price (deal), and the buttons that apply to it.
+local function card(parent: Instance, profile, id: string, height: number, offer): Frame?
+	local item = Catalog.get(id)
+	if not item then
+		return nil
+	end
+	local frame = Ui.make("Frame", {
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.2,
+		Size = UDim2.fromOffset(122, height),
+		Parent = parent,
+	}, { Ui.corner(10) })
+	if offer and offer.deal then
+		Ui.make("UIStroke", { Color = Ui.colors.accent, Thickness = 2, Parent = frame })
+		text(frame, {
+			Position = UDim2.new(0, 4, 0, 2),
+			Size = UDim2.new(1, -8, 0, 16),
+			Text = Lang.t("shop.deal", Catalog.dealPercent),
+			TextSize = 12,
+			FontFace = Ui.fontBold,
+			TextColor3 = Ui.colors.accent,
+		})
+	end
+	local preview = Looks.preview(frame, id, 56)
+	preview.AnchorPoint = Vector2.new(0.5, 0)
+	preview.Position = UDim2.new(0.5, 0, 0, 20)
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 82),
+		Size = UDim2.new(1, -8, 0, 18),
+		Text = Looks.name(id),
+		TextSize = 14,
+		FontFace = Ui.fontBold,
+	})
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 100),
+		Size = UDim2.new(1, -8, 0, 15),
+		Text = Looks.rarityText(item.rarity),
+		TextSize = 12,
+		TextColor3 = Looks.rarityColors[item.rarity],
+	})
+	local y = height - 34
+	local slot = item.slot
+	if owns(profile, id) then
+		local on = (wearing(profile, slot) or Catalog.defaults[slot]) == id
+		local button = smallButton(
+			frame,
+			y,
+			if on then "✓ " .. Lang.t("shop.wearing") else Lang.t("shop.equip"),
+			if on then nil else Ui.colors.good,
+			not on and not busy
+		)
+		button.Activated:Connect(function()
+			if not on and not busy then
+				equip(slot, id)
+			end
+		end)
+		return frame
+	end
+	if not Catalog.forEmbers(item) then
+		-- legendary: for Robux only, which comes with stage 7b
+		smallButton(frame, y, Lang.t("shop.robuxSoon", Catalog.robuxPrices[item.rarity] or 0), nil, false)
+		return frame
+	end
+	local price = priceOf(profile, id)
+	local list = Catalog.prices[item.rarity]
+	local priceLabel = "✦ " .. price
+	if price < list then
+		priceLabel = "✦ " .. price .. "  (" .. list .. ")"
+	end
+	local embers = profile and profile.embers or 0
+	local canPay = embers >= price
+	local buyButton = smallButton(frame, y, priceLabel, Ui.colors.accent, canPay and not busy)
+	buyButton.TextColor3 = if canPay then Ui.colors.panel else Ui.colors.textDim
+	buyButton.Activated:Connect(function()
+		if busy then
+			return
+		end
+		if not canPay then
+			messageGood = false
+			message = errorText("embers")
+			dirty = true
+			return
+		end
+		buy(id, false)
+	end)
+	local tokens = shopOf(profile).tokens or 0
+	if Catalog.tokenRarities[item.rarity] and tokens > 0 then
+		local tokenButton = smallButton(frame, y - 32, "🎟 " .. Lang.t("shop.forToken"), Ui.colors.good, not busy)
+		tokenButton.Activated:Connect(function()
+			if not busy then
+				buy(id, true)
+			end
+		end)
+	end
+	return frame
+end
+
+local function clear(container: Instance)
+	for _, child in container:GetChildren() do
+		if not child:IsA("UIGridLayout") and not child:IsA("UIListLayout") and not child:IsA("UIPadding") then
+			child:Destroy()
+		end
+	end
+end
+
+-- Tabs ---------------------------------------------------------------------------------------------
+
+local function buildShowcase(page: Frame)
+	refs.timer = text(page, {
+		Position = UDim2.fromOffset(0, CONTENT_Y),
+		Size = UDim2.new(1, 0, 0, 20),
+		TextSize = 14,
+		TextColor3 = Ui.colors.textDim,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	refs.offers = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, CONTENT_Y + 28),
+		Size = UDim2.new(1, 0, 0, 250),
+		BackgroundTransparency = 1,
+		Parent = page,
+	})
+	Ui.make("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		HorizontalAlignment = Enum.HorizontalAlignment.Center,
+		Padding = UDim.new(0, 12),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = refs.offers,
+	})
+	refs.showcaseNote = text(page, {
+		Position = UDim2.fromOffset(0, CONTENT_Y + 286),
+		Size = UDim2.new(1, 0, 0, 18),
+		TextSize = 12,
+		TextColor3 = Ui.colors.textDim,
+	})
+end
+
+local function buildGrid(page: Frame, slot: string)
+	local scroll = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(0, CONTENT_Y),
+		Size = UDim2.new(1, 0, 1, -CONTENT_Y),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 6,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		Parent = page,
+	})
+	Ui.make("UIGridLayout", {
+		CellSize = UDim2.fromOffset(122, 182),
+		CellPadding = UDim2.fromOffset(6, 6),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = scroll,
+	})
+	refs[slot] = scroll
+end
+
+local function buildTitles(page: Frame)
+	local scroll = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(0, CONTENT_Y),
+		Size = UDim2.new(1, 0, 1, -CONTENT_Y),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 6,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		Parent = page,
+	})
+	Ui.make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = scroll })
+	refs.titles = scroll
+end
+
+local function titleRow(parent: Instance, order: number, label: string, on: boolean, onPick: () -> ())
+	local row = Ui.make("Frame", {
+		Size = UDim2.new(1, -10, 0, 34),
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = if on then 0 else 0.4,
+		LayoutOrder = order,
+		Parent = parent,
+	}, { Ui.corner(8) })
+	text(row, {
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(1, -150, 1, 0),
+		Text = label,
+		TextSize = 14,
+		FontFace = if on then Ui.fontBold else Ui.font,
+		TextColor3 = if on then Ui.colors.accent else Ui.colors.text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	local button = Ui.button({
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -4, 0.5, 0),
+		Size = UDim2.fromOffset(130, 28),
+		Text = if on then "✓ " .. Lang.t("shop.wearing") else Lang.t("shop.equip"),
+		TextSize = 13,
+		BackgroundColor3 = if on or busy then Ui.colors.disabled else Ui.colors.good,
+		AutoButtonColor = not on,
+		Parent = row,
+	})
+	button.Activated:Connect(function()
+		if not on and not busy then
+			onPick()
+		end
+	end)
+end
+
+-- Filling ------------------------------------------------------------------------------------------
+
+local function fill(profile)
+	for id, button in tabButtons do
+		button.Text = Lang.t("shop.tab." .. id)
+		button.BackgroundColor3 = if id == tab then Ui.colors.accent else Ui.colors.panelLight
+		button.TextColor3 = if id == tab then Ui.colors.panel else Ui.colors.text
+		pages[id].Visible = id == tab and profile ~= nil and profile.loaded == true
+	end
+	if not profile or not profile.loaded then
+		refs.wallet.Text = Lang.t(if profile and profile.failed then "profile.failed" else "profile.loading")
+		refs.message.Text = ""
+		return
+	end
+	local shop = shopOf(profile)
+	refs.wallet.Text = Lang.t("shop.wallet", profile.embers or 0, shop.tokens or 0)
+	refs.message.Text = message or (if (shop.tokens or 0) > 0 then Lang.t("shop.tokenHint") else "")
+	refs.message.TextColor3 = if message and not messageGood
+		then Ui.colors.bad
+		elseif message then Ui.colors.good
+		else Ui.colors.textDim
+	if tab == "showcase" then
+		clear(refs.offers)
+		for i, offer in shop.offers or {} do
+			local cardFrame = card(refs.offers, profile, offer.id, 240, offer)
+			if cardFrame then
+				cardFrame.LayoutOrder = i
+			end
+		end
+		refs.showcaseNote.Text = Lang.t("shop.note")
+	elseif tab == "emblem" or tab == "frame" then
+		local scroll = refs[tab]
+		clear(scroll)
+		for i, item in Catalog.items do
+			if item.slot == tab then
+				local cardFrame = card(scroll, profile, item.id, 182, offerOf(profile, item.id))
+				if cardFrame then
+					-- owned first, then by rarity and catalog order
+					local rarity = table.find(Catalog.rarityOrder, item.rarity) or 0
+					cardFrame.LayoutOrder = (if owns(profile, item.id) then 0 else 1000) + rarity * 100 + i
+				end
+			end
+		end
+	else
+		clear(refs.titles)
+		local current = wearing(profile, "title")
+		titleRow(refs.titles, 0, Lang.t("shop.noTitle"), current == nil, function()
+			equip("title", nil)
+		end)
+		local titles = profile.titles or {}
+		for i, id in titles do
+			titleRow(refs.titles, i, "🏅 " .. CareerView.titleText(id), current == id, function()
+				equip("title", id)
+			end)
+		end
+		if #titles == 0 then
+			local note = text(refs.titles, {
+				Size = UDim2.new(1, -10, 0, 40),
+				Text = Lang.t("shop.noTitles"),
+				TextSize = 13,
+				TextColor3 = Ui.colors.textDim,
+			})
+			note.LayoutOrder = 1
+		end
+	end
+end
+
+local function tickTimer(profile)
+	if tab == "showcase" and profile and profile.loaded and refs.timer then
+		local left = (shopOf(profile).untilNext or 0) - since()
+		refs.timer.Text = Lang.t("shop.next", duration(left))
+	end
+end
+
+-- Lifecycle ----------------------------------------------------------------------------------------
+
+function ShopView.start()
+	gui = Ui.screen("FB_Shop", 15, Players.LocalPlayer:WaitForChild("PlayerGui"))
+	gui.Enabled = false
+	local shade = Ui.make("TextButton", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 0.5,
+		BorderSizePixel = 0,
+		Text = "",
+		AutoButtonColor = false,
+		Parent = gui,
+	})
+	shade.Activated:Connect(function()
+		ShopView.close()
+	end)
+	local panel = Ui.make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(PANEL_W, PANEL_H),
+		BackgroundColor3 = Ui.colors.panel,
+		Active = true,
+		Parent = gui,
+	}, { Ui.corner(18), Ui.padding(16) })
+	local scale = Ui.make("UIScale", { Parent = panel }) :: UIScale
+	local function fit()
+		local size = gui.AbsoluteSize
+		if size.X > 0 and size.Y > 0 then
+			scale.Scale = math.clamp(math.min((size.X - 16) / PANEL_W, (size.Y - 16) / PANEL_H), 0.5, 1)
+		end
+	end
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
+	for i, id in TABS do
+		local button = Ui.button({
+			Position = UDim2.fromOffset((i - 1) * 122, 0),
+			Size = UDim2.fromOffset(117, 36),
+			TextSize = 15,
+			TextScaled = true,
+			Parent = panel,
+		})
+		Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = button })
+		button.Activated:Connect(function()
+			tab = id
+			message = nil
+			dirty = true
+		end)
+		tabButtons[id] = button
+		pages[id] = Ui.make("Frame", {
+			Name = id,
+			Position = UDim2.fromOffset(0, TOP),
+			Size = UDim2.new(1, 0, 1, -TOP),
+			BackgroundTransparency = 1,
+			Visible = false,
+			Parent = panel,
+		}) :: Frame
+	end
+	local close = Ui.button({
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 0),
+		Size = UDim2.fromOffset(36, 36),
+		Text = "✕",
+		TextSize = 18,
+		Parent = panel,
+	})
+	close.Activated:Connect(function()
+		ShopView.close()
+	end)
+	refs.wallet = text(panel, {
+		Position = UDim2.fromOffset(0, TOP + 2),
+		Size = UDim2.new(1, 0, 0, 22),
+		TextSize = 16,
+		FontFace = Ui.fontBold,
+		TextColor3 = Ui.colors.accent,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	refs.message = text(panel, {
+		Position = UDim2.fromOffset(0, TOP + 26),
+		Size = UDim2.new(1, 0, 0, 18),
+		TextSize = 13,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	buildShowcase(pages.showcase)
+	buildGrid(pages.emblem, "emblem")
+	buildGrid(pages.frame, "frame")
+	buildTitles(pages.title)
+	MatchStore.profileChanged:connect(function()
+		dirty = true
+	end)
+	Lang.changed:connect(function()
+		dirty = true
+	end)
+end
+
+-- Opens the shop on a tab ("showcase" | "emblem" | "frame" | "title").
+function ShopView.open(which: string?)
+	if CareerView.isOpen() then
+		CareerView.close()
+	end
+	gui.Enabled = true
+	tab = if which and table.find(TABS, which) then which else "showcase"
+	message = nil
+	dirty = true
+	ClientNet.send(ClientNet.C2S.RequestProfile, {})
+end
+
+function ShopView.close()
+	gui.Enabled = false
+end
+
+function ShopView.isOpen(): boolean
+	return gui ~= nil and gui.Enabled
+end
+
+local lastTimer = 0
+local askedAt = -math.huge
+
+-- Called every frame by the menu: the shop lives only while the menu is shown.
+function ShopView.update(menuVisible: boolean)
+	if not gui or not gui.Enabled then
+		return
+	end
+	if not menuVisible then
+		ShopView.close()
+		return
+	end
+	local profile = MatchStore.profile
+	if os.clock() - lastTimer >= 1 then
+		lastTimer = os.clock()
+		tickTimer(profile)
+		-- a new day: a new showcase (asked at most every 20 s)
+		local left = profile and profile.loaded and (shopOf(profile).untilNext or 1) - since()
+		if left and left <= 0 and os.clock() - askedAt > 20 then
+			askedAt = os.clock()
+			ClientNet.send(ClientNet.C2S.RequestProfile, {})
+		end
+	end
+	if dirty then
+		dirty = false
+		fill(profile)
+		tickTimer(profile)
+	end
+end
+
+return ShopView

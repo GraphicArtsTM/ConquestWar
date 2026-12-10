@@ -37,6 +37,7 @@ local OnlineStore = require(script.Parent.OnlineStore)
 local Matchmaker = require(script.Parent.Matchmaker)
 local ProfileService = require(script.Parent.ProfileService)
 local Elo = require(Shared.Elo)
+local Catalog = require(Shared.Catalog)
 local Progress = require(Shared.Progress)
 
 local ROLE: PlaceConfig.Role = PlaceConfig.role(game.PlaceId, RunService:IsStudio())
@@ -356,31 +357,55 @@ local function snapshotFor(match: Match, player: Player)
 	}
 end
 
--- The rating level badge of every seat (GDD section 6: bots look like players). A person shows
--- their banner rating level once this server knows their profile; a bot shows the level of its
--- difficulty's nominal rating, spread by +-150 by its name, so bots of one level differ.
-local function seatLevels(match: Match): { [string]: number }
-	local levels = {}
+-- The rating level badge and the looks (emblem, frame, title) of every seat (GDD sections 6 and
+-- 9: bots look like players). A person shows their banner rating level and what they wear once
+-- this server knows their profile; a bot shows the level of its difficulty's nominal rating,
+-- spread by +-150 by its name, and an emblem and frame picked by its name, so bots differ.
+local function nameHash(name: string): number
+	local hash = 0
+	for i = 1, #name do
+		hash = (hash * 31 + string.byte(name, i)) % 100003
+	end
+	return hash
+end
+
+local botEmblems: { string } = {}
+local botFrames: { string } = {}
+for _, item in Catalog.items do
+	if item.rarity ~= "legendary" and item.slot == "emblem" then
+		table.insert(botEmblems, item.id)
+	elseif item.rarity ~= "legendary" and item.slot == "frame" then
+		table.insert(botFrames, item.id)
+	end
+end
+
+local function seatInfo(match: Match): ({ [string]: number }, { [string]: { [string]: string? } })
+	local levels, looks = {}, {}
 	for _, seat in match.sim.seats do
 		local userId = seat.userId
+		local key = tostring(seat.seatId)
 		if userId and ProfileService.isKnown(userId) then
 			local rating = ProfileService.ratingOf(userId)
-			levels[tostring(seat.seatId)] = (Elo.levelOf(rating))
+			levels[key] = (Elo.levelOf(rating))
+			looks[key] = ProfileService.looksOf(userId)
 		elseif not userId then
 			local level = RulesConfig.botLevels[match.botLevel]
 			local base = if level then level.rating else Elo.start
-			local hash = 0
-			for i = 1, #seat.name do
-				hash = (hash * 31 + string.byte(seat.name, i)) % 100003
-			end
-			levels[tostring(seat.seatId)] = (Elo.levelOf(base + hash % 301 - 150))
+			local hash = nameHash(seat.name)
+			levels[key] = (Elo.levelOf(base + hash % 301 - 150))
+			looks[key] = {
+				emblem = botEmblems[hash % #botEmblems + 1],
+				-- most bots, like most players, keep the plain frame
+				frame = if hash % 3 == 0 then botFrames[(hash // 3) % #botFrames + 1] else Catalog.defaults.frame,
+			}
 		end
 	end
-	return levels
+	return levels, looks
 end
 
 local function sendSeatLevels(match: Match, player: Player?)
-	local payload = { matchId = match.id, levels = seatLevels(match) }
+	local levels, looks = seatInfo(match)
+	local payload = { matchId = match.id, levels = levels, looks = looks }
 	if player then
 		Net.send(S2C.SeatLevels, player, payload)
 	else
@@ -2108,6 +2133,39 @@ function MatchService.start()
 			end
 			return ProfileService.replaceQuest(player, index)
 		end, "quest")
+	end)
+	-- The shop (GDD section 9): the request id is the purchase's operation id, so a retry
+	-- never pays twice.
+	local function equipped(player: Player)
+		local match = active
+		if match and controlledSeat(player) then
+			sendSeatLevels(match) -- the new looks show in the match at once
+		end
+	end
+	Net.on(C2S.ShopBuy, function(player, payload)
+		local itemId = Net.str(payload.itemId, 40)
+		local token = payload.token == true
+		profileRequest(player, payload, function()
+			local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+			if not itemId or not requestId then
+				return nil, "badRequest"
+			end
+			return ProfileService.buy(player, itemId, requestId, token)
+		end, "shop")
+	end)
+	Net.on(C2S.Equip, function(player, payload)
+		local slot = Net.str(payload.slot, 10)
+		local id = if payload.id == nil then nil else Net.str(payload.id, 60)
+		profileRequest(player, payload, function()
+			if not slot or (payload.id ~= nil and not id) then
+				return nil, "badRequest"
+			end
+			local result, err = ProfileService.equip(player, slot, id)
+			if result then
+				equipped(player)
+			end
+			return result, err
+		end, "equip")
 	end)
 	Players.PlayerRemoving:Connect(function(player)
 		profileBusy[player] = nil

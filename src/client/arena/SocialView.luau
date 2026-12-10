@@ -27,6 +27,7 @@ local Controller = require(script.Parent.Controller)
 local GroundHeight = require(script.Parent.GroundHeight)
 local Fx = require(script.Parent.Fx)
 local CareerView = require(script.Parent.CareerView)
+local Looks = require(script.Parent.Looks)
 
 local SocialView = {}
 
@@ -405,7 +406,7 @@ local function buildBoard()
 	local card = Ui.make("Frame", {
 		Name = "PlayerCard",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Size = UDim2.fromOffset(560, 150),
+		Size = UDim2.fromOffset(560, 172),
 		BackgroundColor3 = Ui.colors.panel,
 		BackgroundTransparency = 0.05,
 		Visible = false,
@@ -556,7 +557,14 @@ local function updateBoard(state)
 				then Color3.fromRGB(60, 66, 50)
 				elseif cardSeat == seat.seatId then Color3.fromRGB(56, 62, 80)
 				else Ui.colors.panelLight
-			local name = Ui.sideSymbol(seat.side) .. " " .. seat.name .. "  ·  " .. relation(seat.seatId)
+			local look = MatchStore.seatLook(seat.seatId)
+			local name = Ui.sideSymbol(seat.side)
+				.. " "
+				.. Looks.glyph(look.emblem)
+				.. " "
+				.. seat.name
+				.. "  ·  "
+				.. relation(seat.seatId)
 			if not seat.alive then
 				name ..= "  ·  " .. Lang.t("social.out")
 			end
@@ -575,6 +583,10 @@ local function updateBoard(state)
 			if level then
 				row.badge.BackgroundColor3 = CareerView.levelColor(level)
 				row.badgeText.Text = tostring(level)
+				if row.frameShown ~= look.frame then
+					row.frameShown = look.frame
+					Looks.applyFrame(row.badge, look.frame)
+				end
 			end
 		end
 	end
@@ -586,7 +598,14 @@ local function updateBoard(state)
 		return
 	end
 	refs.card.Position = UDim2.new(0.5, 0, 0, 96 + 60 + #order * ROW_H + 8)
-	refs.cardTitle.Text = Ui.sideSymbol(seat.side) .. " " .. seat.name .. "  ·  " .. relation(seat.seatId)
+	local look = MatchStore.seatLook(seat.seatId)
+	refs.cardTitle.Text = Ui.sideSymbol(seat.side)
+		.. " "
+		.. Looks.glyph(look.emblem)
+		.. " "
+		.. seat.name
+		.. "  ·  "
+		.. relation(seat.seatId)
 	local level = MatchStore.seatLevel(seat.seatId)
 	if level then
 		refs.cardTitle.Text ..= "  ·  " .. Lang.t(
@@ -597,6 +616,9 @@ local function updateBoard(state)
 	end
 	refs.cardTitle.TextColor3 = Ui.sideColor(seat.side)
 	refs.cardText.Text = cardText(seat, counts[seat.seatId])
+	if look.title then
+		refs.cardText.Text = "🏅 " .. CareerView.titleText(look.title) .. "\n" .. refs.cardText.Text
+	end
 	refs.mute.Visible = seat.seatId ~= mine
 	refs.mute.Text = if muted[seat.seatId] then "🔊 " .. Lang.t("social.unmute") else "🔇 " .. Lang.t("social.mute")
 end

@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 15
+Protocol.version = 16
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -38,6 +38,8 @@ Protocol.C2S = {
 	ClaimDaily = "ClaimDaily", -- { requestId }: today's login reward (reply: day, reward)
 	ReplaceQuest = "ReplaceQuest", -- { requestId, index }: the free daily replacement of a quest
 	RequestLeaderboard = "RequestLeaderboard", -- { requestId }: the season's top 100 (reply: season, rows)
+	ShopBuy = "ShopBuy", -- { requestId, itemId, token? }: buy for Embers or for an item token (reply: result)
+	Equip = "Equip", -- { requestId, slot = "emblem" | "frame" | "title", id? }: wear an owned item
 }
 
 -- Server -> client
@@ -50,7 +52,7 @@ Protocol.S2C = {
 	Results = "Results", -- NetResults (+ rewardPending when this player's reward is being saved)
 	Profile = "Profile", -- Profile.view of the player's own profile ({ loaded = false } until read)
 	Reward = "Reward", -- Profile.Applied of a finished match (or { matchId, failed = true })
-	SeatLevels = "SeatLevels", -- { matchId, levels = { [tostring(seatId)] = 1..10 } }: rating badges
+	SeatLevels = "SeatLevels", -- { matchId, levels = { [seat] = 1..10 }, looks = { [seat] = { emblem, frame, title? } } }
 }
 
 Protocol.maxRequestIdLength = 40
