@@ -68,19 +68,19 @@ end
 function Progress.levelReward(level: number): LevelReward
 	local r: LevelReward = { embers = 0, fieldKeys = 0, royalKeys = 0, items = 0, title = nil }
 	if level > 100 then
-		r.embers = 12
+		r.embers = 25
 	elseif level == 100 then
 		r.items = 1
 		r.title = "keeper"
 	elseif level % 25 == 0 then
 		r.royalKeys = 1
-		r.embers = 150
+		r.embers = 300
 	elseif level % 10 == 0 then
 		r.items = 1
 	elseif level % 5 == 0 then
 		r.fieldKeys = 1
 	else
-		r.embers = 10
+		r.embers = 20
 	end
 	return r
 end
@@ -100,11 +100,11 @@ end
 -- Match reward ---------------------------------------------------------------------------------
 
 local FFA_XP = { 120, 100, 85, 70 }
--- Embers are small numbers on purpose (no inflation): a match gives 7..16, a day of play
--- about 60, and no reward grows with the level or with time.
-local FFA_EMBERS = { 13, 11, 9, 7 }
+-- Embers are small numbers on purpose (no inflation): a match gives 14..31, a day of play
+-- about 120, and no reward grows with the level or with time.
+local FFA_EMBERS = { 26, 22, 18, 14 }
 Progress.firstWinBonus = 100 -- xp
-Progress.firstWinEmbers = 10
+Progress.firstWinEmbers = 20
 Progress.rankedBonus = 0.2
 
 -- The reward of one qualified player. `place` is 1 for a win in team modes and duels.
@@ -114,9 +114,9 @@ function Progress.matchReward(modeId: string, place: number, firstWinToday: bool
 		local i = math.clamp(place, 1, 4)
 		xp, embers = FFA_XP[i], FFA_EMBERS[i]
 	elseif modeId == "quick_2v2" then
-		xp, embers = if place == 1 then 115 else 80, if place == 1 then 12 else 8
+		xp, embers = if place == 1 then 115 else 80, if place == 1 then 24 else 16
 	elseif modeId == "ranked_duel" then
-		xp, embers = if place == 1 then 100 else 70, if place == 1 then 11 else 7
+		xp, embers = if place == 1 then 100 else 70, if place == 1 then 22 else 14
 	else
 		return { xp = 0, embers = 0, firstWin = false } -- custom games and training give nothing
 	end

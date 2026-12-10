@@ -2310,7 +2310,7 @@ test("quests: progress from matches, rewards once, distinct modes", function()
 	for _, d in done do
 		embers += d.embers
 	end
-	eq(embers, 8 + 8 + 20)
+	eq(embers, 15 + 15 + 40)
 	eq(state.daily[2].progress, 4, "capped at the goal")
 	done = Quests.count(state, 1, match("quick_2v2", 2, 9, 900), at)
 	eq(#done, 0, "done quests pay once")
@@ -2335,19 +2335,19 @@ test("login streak: day by day, a missed day starts again, full weeks raise day 
 	local login = Quests.newLogin()
 	local day, reward = Quests.claimLogin(login, 100 * DAY + 10)
 	eq(day, 1)
-	eq((reward :: any).embers, 25)
+	eq((reward :: any).embers, 50)
 	eq(Quests.claimLogin(login, 100 * DAY + 5000), nil, "once a day")
 	for d = 2, 7 do
 		day, reward = Quests.claimLogin(login, (99 + d) * DAY + 10)
 		eq(day, d)
 	end
 	eq((reward :: any).royalKeys, 1)
-	eq((reward :: any).embers, 75, "the first week: no bonus yet")
+	eq((reward :: any).embers, 150, "the first week: no bonus yet")
 	for d = 1, 7 do
 		day, reward = Quests.claimLogin(login, (106 + d) * DAY + 10)
 		eq(day, d, "the second week")
 	end
-	eq((reward :: any).embers, 75 + 25, "one full week before: +25")
+	eq((reward :: any).embers, 150 + 50, "one full week before: +50")
 	day = Quests.claimLogin(login, 116 * DAY)
 	eq(day, 1, "a missed day starts the row again")
 	eq(login.weeks, 0, "and drops the week bonus")
@@ -2362,7 +2362,7 @@ test("profile: login claim pays and boosts, quests pay with the match", function
 		eq((claim :: any).day, d)
 	end
 	eq(data.keys.field, 1, "day 3")
-	eq(data.embers, 25 + 50 + 20, "days 1 and 4 + the rewards of levels 2 and 3 (350 xp)")
+	eq(data.embers, 50 + 100 + 40, "days 1 and 4 + the rewards of levels 2 and 3 (350 xp)")
 	truthy(data.boostUntil > t + 4 * DAY, "day 5: +50% xp for 30 minutes")
 	local entry: Profile.MatchEntry = {
 		matchId = "b1",
@@ -2627,27 +2627,27 @@ test("progress: level curve 2 = 100, 5 = 550, 10 = 1800, 20 = 6175, then 900 a l
 	eq(Progress.step(20), "marshal")
 	eq(Progress.step(50), "warlord")
 	eq(Progress.step(100), "keeper")
-	eq(Progress.levelReward(3).embers, 10)
+	eq(Progress.levelReward(3).embers, 20)
 	eq(Progress.levelReward(5).fieldKeys, 1)
 	eq(Progress.levelReward(10).items, 1)
 	eq(Progress.levelReward(25).royalKeys, 1)
-	eq(Progress.levelReward(25).embers, 150)
+	eq(Progress.levelReward(25).embers, 300)
 	eq(Progress.levelReward(100).title, "keeper")
-	eq(Progress.levelReward(101).embers, 12)
+	eq(Progress.levelReward(101).embers, 25)
 end)
 
-test("progress: match rewards by mode and place, ranked +20%, first win of the day +100 xp, +10 Embers", function()
+test("progress: match rewards by mode and place, ranked +20%, first win of the day +100 xp, +20 Embers", function()
 	local r = Progress.matchReward("quick_ffa", 1, false)
 	eq(r.xp, 120)
-	eq(r.embers, 13)
+	eq(r.embers, 26)
 	eq(Progress.matchReward("quick_ffa", 4, true).xp, 70, "first win needs a win")
-	eq(Progress.matchReward("quick_2v2", 1, false).embers, 12)
+	eq(Progress.matchReward("quick_2v2", 1, false).embers, 24)
 	eq(Progress.matchReward("quick_2v2", 2, false).xp, 80)
 	eq(Progress.matchReward("ranked_duel", 1, false).xp, 120, "100 + 20%")
-	eq(Progress.matchReward("ranked_ffa", 2, false).embers, 13, "11 + 20%")
+	eq(Progress.matchReward("ranked_ffa", 2, false).embers, 26, "22 + 20%")
 	local first = Progress.matchReward("quick_ffa", 1, true)
 	eq(first.xp, 220)
-	eq(first.embers, 13 + 10)
+	eq(first.embers, 26 + 20)
 	truthy(first.firstWin)
 	eq(Progress.matchReward("custom", 1, true).xp, 0, "custom games give nothing")
 end)
@@ -2922,19 +2922,19 @@ test("profile: buying, tokens and looks; a retried purchase never pays twice", f
 		end
 	end
 	local bought = Profile.buy(data, common, "op1", now) :: any
-	eq(bought.price, 30)
-	eq(data.embers, 70)
+	eq(bought.price, 60)
+	eq(data.embers, 40)
 	truthy(Profile.owns(data, common))
 	local again, why = Profile.buy(data, common, "op1", now)
 	eq(again, nil)
 	eq(why, "done", "the same operation is not paid again")
-	eq(data.embers, 70)
+	eq(data.embers, 40)
 	eq(select(2, Profile.buy(data, common, "op2", now)), "owned")
-	eq(select(2, Profile.buy(data, "emblem_lion", "op3", now)), "embers", "300 is too much")
+	eq(select(2, Profile.buy(data, "emblem_lion", "op3", now)), "embers", "600 is too much")
 	data.embers = 10000
 	eq(select(2, Profile.buy(data, "emblem_dragon", "op3b", now)), "robux", "legendary: Robux only")
 	eq(Catalog.priceOn("emblem_dragon", 500), nil)
-	data.embers = 70
+	data.embers = 40
 	eq(select(2, Profile.buy(data, "emblem_swords", "op4", now)), "badRequest", "free items are not sold")
 	-- tokens: common and rare only
 	data.unclaimedItems = 1
@@ -2942,7 +2942,7 @@ test("profile: buying, tokens and looks; a retried purchase never pays twice", f
 	local token = Profile.buy(data, "emblem_wolf", "op6", now, true) :: any
 	eq(token.price, 0)
 	eq(data.unclaimedItems, 0)
-	eq(data.embers, 70)
+	eq(data.embers, 40)
 	eq(select(2, Profile.buy(data, "frame_silver", "op7", now, true)), "noTokens")
 	-- looks: defaults, owned items, titles held
 	eq(Profile.looks(data).emblem, "emblem_swords")
@@ -2971,15 +2971,15 @@ end)
 test("profile: Robux products: packs double once, items, a receipt never pays twice", function()
 	local data = Profile.new(0)
 	local g = Profile.grantProduct(data, "pack_campfire", "p1") :: any
-	eq(g.embers, 110, "the first purchase of a pack: double")
+	eq(g.embers, 220, "the first purchase of a pack: double")
 	truthy(g.doubled)
-	eq(data.embers, 110)
+	eq(data.embers, 220)
 	eq(select(2, Profile.grantProduct(data, "pack_campfire", "p1")), "done", "the same receipt again")
-	eq(data.embers, 110)
+	eq(data.embers, 220)
 	g = Profile.grantProduct(data, "pack_campfire", "p2") :: any
-	eq(g.embers, 55, "the second purchase: plain")
-	eq(data.embers, 165)
-	eq((Profile.grantProduct(data, "pack_handful", "p3") :: any).embers, 50, "another pack: its own first double")
+	eq(g.embers, 110, "the second purchase: plain")
+	eq(data.embers, 330)
+	eq((Profile.grantProduct(data, "pack_handful", "p3") :: any).embers, 80, "another pack: its own first double")
 	-- a Robux item
 	g = Profile.grantProduct(data, "emblem_dragon", "p4") :: any
 	eq(g.itemId, "emblem_dragon")
@@ -3025,7 +3025,7 @@ test("profile: a result applies once; levels give track rewards; migration keeps
 	eq(applied.xp, 220, "a win + first win of the day")
 	eq(applied.levelFrom, 1)
 	eq(applied.levelTo, 2, "220 xp: level 2 (level 3 needs 225)")
-	eq(data.embers, 23 + 10, "match + the level 2 reward")
+	eq(data.embers, 46 + 20, "match + the level 2 reward")
 	eq(Profile.applyMatch(data, entry), nil, "the same match never pays twice")
 	eq(data.stats.quick_ffa.matches, 1)
 	eq(data.stats.quick_ffa.kills, 7)
@@ -3053,11 +3053,12 @@ test("profile: a result applies once; levels give track rewards; migration keeps
 	local migrated = Profile.migrate(old, 0)
 	eq(migrated.xp, 640)
 	eq(migrated.embers, 55, "no schema version: written by this version")
-	-- schema 1 kept Embers ten times bigger: divided once, rounded up
+	-- schema 1 kept Embers ten times bigger: divided once (rounded up), then doubled (schema 3)
 	local v1 = Profile.migrate({ schemaVersion = 1, embers = 1234 }, 0)
-	eq(v1.embers, 124)
-	eq(v1.schemaVersion, 2)
-	eq(Profile.migrate(v1, 0).embers, 124, "only once")
+	eq(v1.embers, 248)
+	eq(v1.schemaVersion, 3)
+	eq(Profile.migrate(v1, 0).embers, 248, "only once")
+	eq(Profile.migrate({ schemaVersion = 2, embers = 33 }, 0).embers, 66, "schema 2: doubled once")
 	eq(migrated.keys.field, 2)
 	eq(migrated.keys.royal, 0)
 	eq(#migrated.processed, 0)

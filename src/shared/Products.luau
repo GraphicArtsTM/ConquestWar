@@ -2,21 +2,21 @@
 -- Roblox developer products of the experience (stage 7b): product key (a Catalog pack or a
 -- Robux-only item) -> developer product id. 0: not created yet; its button shows "soon" and the
 -- server never prompts it. The ids come from the Creator Hub (Monetization -> Developer
--- Products) of universe PlaceConfig.universeId.
+-- Products) of universe PlaceConfig.universeId; created through Open Cloud on 2026-12-10.
 
 local Products = {}
 
 Products.ids = {
-	pack_handful = 0,
-	pack_campfire = 0,
-	pack_bonfire = 0,
-	pack_signal = 0,
-	pack_beacon = 0,
-	pack_eternal = 0,
-	emblem_dragon = 0,
-	emblem_trident = 0,
-	frame_aurora = 0,
-	frame_ember = 0,
+	pack_handful = 3742218505,
+	pack_campfire = 3742218552,
+	pack_bonfire = 3742218560,
+	pack_signal = 3742218574,
+	pack_beacon = 3742218583,
+	pack_eternal = 3742218594,
+	emblem_dragon = 3742218600,
+	emblem_trident = 3742218611,
+	frame_aurora = 3742218623,
+	frame_ember = 3742218633,
 } :: { [string]: number }
 
 local byProductId: { [number]: string } = {}

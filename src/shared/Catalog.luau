@@ -30,8 +30,8 @@ export type Item = {
 
 -- Prices in Embers. Legendary items are never sold for Embers (GDD section 9): only for Robux
 -- directly (a developer product each, Shared/Products), at about the guide price below.
-Catalog.prices = { free = 0, common = 30, rare = 80, epic = 300 } :: { [Rarity]: number }
-Catalog.robuxPrices = { legendary = 399 } :: { [Rarity]: number }
+Catalog.prices = { free = 0, common = 60, rare = 160, epic = 600 } :: { [Rarity]: number }
+Catalog.robuxPrices = { legendary = 149 } :: { [Rarity]: number }
 Catalog.rarityOrder = { "free", "common", "rare", "epic", "legendary" } :: { Rarity }
 Catalog.tokenRarities = { free = true, common = true, rare = true } :: { [Rarity]: boolean }
 Catalog.slots = { "emblem", "frame", "title" } :: { Slot }
@@ -114,12 +114,12 @@ end
 export type Pack = { id: string, robux: number, embers: number }
 
 Catalog.packs = {
-	{ id = "pack_handful", robux = 49, embers = 25 },
-	{ id = "pack_campfire", robux = 99, embers = 55 },
-	{ id = "pack_bonfire", robux = 249, embers = 150 },
-	{ id = "pack_signal", robux = 499, embers = 325 },
-	{ id = "pack_beacon", robux = 999, embers = 700 },
-	{ id = "pack_eternal", robux = 2499, embers = 1875 },
+	{ id = "pack_handful", robux = 19, embers = 40 },
+	{ id = "pack_campfire", robux = 49, embers = 110 },
+	{ id = "pack_bonfire", robux = 99, embers = 240 },
+	{ id = "pack_signal", robux = 199, embers = 520 },
+	{ id = "pack_beacon", robux = 399, embers = 1120 },
+	{ id = "pack_eternal", robux = 799, embers = 2400 },
 } :: { Pack }
 
 local packById: { [string]: Pack } = {}
@@ -129,7 +129,7 @@ end
 
 -- Embers given instead of a Robux item the player already owns (the purchase prompt is refused
 -- for owned items, so this only covers a purchase made twice in a race).
-Catalog.ownedCompensation = 300
+Catalog.ownedCompensation = 600
 
 -- What a product key sells: ("pack", pack), ("item", a Robux-only item) or nil.
 function Catalog.product(key: string?): (string?, any)

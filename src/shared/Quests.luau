@@ -2,16 +2,16 @@
 -- Daily and weekly quests, the daily login streak (GDD section 8). Pure: the profile runs these
 -- inside its DataStore transforms, the tests run them directly.
 --
---   * 3 daily quests, new at 00:00 UTC, one free replacement a day; each gives 8 Embers and
+--   * 3 daily quests, new at 00:00 UTC, one free replacement a day; each gives 15 Embers and
 --     300 pass xp (kept for the battle pass, stage 7).
---   * 3 weekly quests, new on Monday 00:00 UTC; each gives 20 Embers and 1500 pass xp, the
+--   * 3 weekly quests, new on Monday 00:00 UTC; each gives 40 Embers and 1500 pass xp, the
 --     first of the three also a field key.
 --   * Progress counts in public modes only, from the player's own qualified matches, and is
 --     paid when the match result is applied (the results screen shows it). The quests of a
 --     player are chosen from the pools by a seed of the user id and the period, so every server
 --     shows and applies the same ones.
 --   * Login streak: 7 days, claimed with a button in the lobby. A missed day starts again at
---     day 1; every full week in a row adds 25 Embers to day 7 (up to +100).
+--     day 1; every full week in a row adds 50 Embers to day 7 (up to +200).
 
 local Rng = require("./Sim/Rng")
 
@@ -102,8 +102,8 @@ Quests.weekly = {
 } :: { Def }
 
 Quests.perPeriod = 3
-Quests.dailyReward = { embers = 8, passXp = 300 }
-Quests.weeklyReward = { embers = 20, passXp = 1500 }
+Quests.dailyReward = { embers = 15, passXp = 300 }
+Quests.weeklyReward = { embers = 40, passXp = 1500 }
 
 local byId: { [string]: Def } = {}
 for _, def in Quests.daily do
@@ -294,26 +294,26 @@ export type LoginReward = {
 }
 
 Quests.boostFactor = 1.5
-Quests.weekBonus = 25
-Quests.weekBonusMax = 100
+Quests.weekBonus = 50
+Quests.weekBonusMax = 200
 
 local function loginReward(day: number, weeks: number): LoginReward
 	local r: LoginReward = { embers = 0, xp = 0, passXp = 0, fieldKeys = 0, royalKeys = 0, items = 0, boostMinutes = 0 }
 	if day == 1 then
-		r.embers, r.xp = 25, 100
+		r.embers, r.xp = 50, 100
 	elseif day == 2 then
 		r.passXp, r.xp = 300, 100
 	elseif day == 3 then
 		r.fieldKeys = 1
 	elseif day == 4 then
-		r.embers, r.xp = 50, 150
+		r.embers, r.xp = 100, 150
 	elseif day == 5 then
 		r.boostMinutes = 30
 	elseif day == 6 then
 		r.items = 1
 	else
 		r.royalKeys = 1
-		r.embers = 75 + math.min(weeks * Quests.weekBonus, Quests.weekBonusMax)
+		r.embers = 150 + math.min(weeks * Quests.weekBonus, Quests.weekBonusMax)
 	end
 	return r
 end
