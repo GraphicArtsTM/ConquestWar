@@ -51,8 +51,22 @@
 | 13 | `ui_panels.png` | Интерфейс: окна, карточки, заголовки | квадрат | 6 (3×2) |
 | 14 | `ui_buttons.png` | Интерфейс: кнопки и вкладки | широкая | 10 (5×2) |
 | 15 | `ui_bars.png` | Интерфейс: полоски, переключатели, значки | широкая | 10 (5×2) |
+| 16 | `sheet_shop.png` | Магазин: пакеты искр, пропуск, наборы, подарок | квадрат | 9 (3×3) |
+| 17 | `sheet_flag_1.png` | Гербы на знамя, часть 1 | широкая | 12 (4×3) |
+| 18 | `sheet_flag_2.png` | Гербы на знамя, часть 2 (с зимними) | широкая | 11 (4×3) |
+| 19 | `sheet_modes.png` | Режимы игры | широкая | 6 (3×2) |
+| 20 | `sheet_levels.png` | Уровни рейтинга 1–10 | широкая | 10 (5×2) |
+| 21 | `sheet_capture.png` | Эффекты захвата (значки в магазине) | квадрат | 9 (3×3) |
+| 22 | `sheet_achievements.png` | Достижения | широкая | 12 (4×3) |
 
 Листы интерфейса (13–15) лучше делать сразу после гербов: они меняют вид всей игры сильнее всего.
+Листы 16–22 заменяют оставшиеся эмодзи в магазине, меню и карьере.
+
+**Не нужны промпты для:**
+- превью карт: их я делаю сам, снимком карты сверху из самой игры, так они точно совпадают с картой;
+- рамок аватара и цвета редкости: это цвет и обводка, их рисует код;
+- текстур материалов: на карте встроенные материалы Roblox;
+- кнопок «наведение / нажатие»: их тоже делает код.
 
 ---
 
@@ -408,6 +422,123 @@ Row 2:
 8) checkbox: dark rounded square with a steel border, empty;
 9) check mark: a bold gold tick alone;
 10) notification badge: small round red badge with a white rim, empty center.
+```
+
+---
+
+## Магазин, гербы, режимы, рейтинг, достижения (листы 16–22)
+
+### 16. Магазин: `sheet_shop.png`
+
+Пакеты искр идут по возрастанию: каждый следующий больше и богаче.
+
+```
+Icon sheet, 3 by 3 grid, 9 shop item icons on transparent background:
+Row 1, embers packs growing in size (an ember is a glowing orange-red flame inside
+a faceted crystal, as before):
+1) a handful: 3 ember crystals in an open palm-sized leather pouch;
+2) campfire: a small pile of ember crystals with a little flame;
+3) bonfire: a bigger heap of ember crystals with a strong flame.
+Row 2:
+4) signal: a wooden crate overflowing with ember crystals;
+5) beacon: an iron-bound chest bursting with ember crystals and light rays;
+6) eternal: a huge golden brazier full of ember crystals with a radiant glow.
+Row 3:
+7) premium war pass: a rolled parchment with a gold wax seal and a red ribbon,
+   crossed with a general's command baton (no writing on it);
+8) starter pack: an open travel chest with a small sword, a shield, a banner and
+   a few ember crystals;
+9) gift for a friend: a wrapped present box with a gold ribbon and a small
+   ember crystal on top.
+```
+
+### 17–18. Гербы на знамя: `sheet_flag_1.png`, `sheet_flag_2.png`
+
+Это косметика: игрок ставит герб на знамя своей ратуши. Герб лежит поверх цвета стороны,
+поэтому все гербы делаются **в одном стиле**: светлый металл с тёмной обводкой, без фона и без щита.
+
+```
+Icon sheet, 4 by 3 grid, 12 heraldic charges for flags, transparent background.
+Every charge is a single bold silhouette in polished pale gold-ivory metal with a
+dark outline and light engraved detail, NO shield and NO background behind it,
+so it can sit on a blue, amber, green or purple flag:
+Row 1: 1) two crossed swords; 2) a round shield with a boss; 3) a five-point star;
+4) a pine tree.
+Row 2: 5) an anchor; 6) a crescent moon; 7) a radiant sun; 8) a howling wolf head.
+Row 3: 9) a standing bear; 10) a spread eagle; 11) a fleur-de-lis; 12) a roaring
+lion head.
+```
+
+```
+Icon sheet, 4 by 3 grid, 11 heraldic charges for flags in exactly the same style as
+the previous sheet (pale gold-ivory metal, dark outline, no shield, no background),
+the last grid cell stays EMPTY:
+Row 1: 1) a flame; 2) a crown; 3) a coiled dragon; 4) a trident.
+Row 2: 5) a drawn bow with an arrow (vanguard); 6) a fox head with a fluffy
+winter collar; 7) a snowy owl; 8) a snowman with a scarf.
+Row 3: 9) a reindeer head with antlers; 10) a campfire bonfire; 11) a bright
+winter star with long rays; 12) EMPTY.
+```
+
+### 19. Режимы игры: `sheet_modes.png`
+
+```
+Icon sheet, 3 by 2 grid, 6 game mode icons, each a round medallion with a gold rim,
+transparent background:
+1) every man for himself: four small banners (blue, amber, green, purple) pointing
+   at each other in a circle;
+2) two versus two: two pairs of crossed swords facing each other, one pair blue
+   and amber, the other green and purple;
+3) ranked: a gold laurel wreath around a crossed sword and baton;
+4) ranked duel: two swords crossing point to point with a spark between them;
+5) custom game: a war table map with a pin flag and a compass;
+6) training: a straw training dummy with a target on its chest.
+```
+
+### 20. Уровни рейтинга 1–10: `sheet_levels.png`
+
+Номер уровня ставит код, поэтому середина значка **пустая**.
+
+```
+Icon sheet, 5 by 2 grid, 10 rank level badges growing in richness from 1 to 10,
+transparent background. Every badge is a shield-shaped plaque with an EMPTY flat
+center (a number goes there later), no numbers or text:
+1) rough wood; 2) dark iron; 3) iron with rivets; 4) bronze; 5) bronze with small
+wings; 6) silver; 7) silver with wings; 8) gold; 9) gold with wings and a gem;
+10) gold-and-ruby with wings, a crown on top and a glowing aura.
+```
+
+### 21. Эффекты захвата: `sheet_capture.png`
+
+Это значки для магазина: сам эффект в игре делает код.
+
+```
+Icon sheet, 3 by 3 grid, 9 small magical burst icons, each a round burst of
+particles with no background, transparent background:
+1) plain: a simple white-gold four-point star burst;
+2) gold: a shower of gold sparkles;
+3) leaves: a whirl of green leaves;
+4) embers: a ring of glowing orange embers;
+5) petals: a swirl of pink blossom petals;
+6) azure: a burst of blue crystal shards;
+7) thunder: a crackling blue-white lightning burst;
+8) royal: a gold crown rising from purple light;
+9) phoenix: a fiery bird spreading flame wings.
+```
+
+### 22. Достижения: `sheet_achievements.png`
+
+```
+Icon sheet, 4 by 3 grid, 12 achievement medals, each a round gold medal with a
+short red ribbon on top and a picture in the middle, transparent background:
+Row 1: 1) legend: a glowing laurel crown; 2) first beacon: a lit stone beacon tower;
+3) arena winner: a gold cup; 4) courier: a loaded cargo cart.
+Row 2: 5) wall breaker: a siege ram cracking a wall; 6) general hunter: a helmet
+with a plume and crosshair-free target rings behind it; 7) economist: a pile of
+gold and logs with scales; 8) team player: two hands in gauntlets clasping.
+Row 3: 9) brothers in arms: two shields side by side; 10) ice conqueror: a banner
+planted on an icy peak; 11) duelist: two crossed rapiers; 12) season veteran: a
+calendar-free hourglass with a laurel.
 ```
 
 ---
