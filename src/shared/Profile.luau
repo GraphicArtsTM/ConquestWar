@@ -102,6 +102,8 @@ export type Data = {
 	login: Quests.Login,
 	boostUntil: number, -- unix seconds: matches give +50% xp until then (login day 5)
 	returnUntil: number, -- unix seconds: back after 14+ days away, +50% match xp until then
+	lastSeen: number, -- unix seconds of the last profile load (0: before stage 7e)
+	returnedAt: number, -- unix seconds of the last return bonus (0: never)
 	codes: { string }, -- the promo codes redeemed (each once per account)
 	rating: Rating,
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
@@ -169,7 +171,6 @@ export type LoginClaim = {
 	levelFrom: number,
 	levelTo: number,
 	pass: PassGain?,
-	returned: boolean?, -- back after 14+ days away: a Royal key and +50% match xp for 7 days
 }
 
 function Profile.new(now: number): Data
@@ -190,6 +191,8 @@ function Profile.new(now: number): Data
 		login = Quests.newLogin(),
 		boostUntil = 0,
 		returnUntil = 0,
+		lastSeen = 0,
+		returnedAt = 0,
 		codes = {},
 		rating = {
 			season = (Elo.seasonOf(now)),
@@ -803,16 +806,9 @@ end
 
 -- Claims today's login reward. Returns nil when it was already claimed today.
 function Profile.claimLogin(data: Data, now: number): LoginClaim?
-	local lastDay = data.login.lastDay
 	local day, reward = Quests.claimLogin(data.login, now)
 	if not day or not reward then
 		return nil
-	end
-	-- back after a long time away: a Royal key and a week of +50% match xp
-	local returned = lastDay >= 0 and Quests.day(now) - lastDay >= Events.returnDays
-	if returned then
-		data.keys.royal += Events.returnRoyalKeys
-		data.returnUntil = now + Events.returnBoostDays * 86400
 	end
 	data.embers += reward.embers
 	data.quests.passXp += reward.passXp
@@ -830,8 +826,30 @@ function Profile.claimLogin(data: Data, now: number): LoginClaim?
 		levelFrom = from,
 		levelTo = to,
 		pass = pass,
-		returned = if returned then true else nil,
 	}
+end
+
+-- A visit (every profile load): back after Events.returnDays or more away gives a Royal key and
+-- a week of +50% match xp. Returns true when this visit is such a return. Profiles from before
+-- the visit time was kept use their last known activity instead.
+function Profile.touch(data: Data, now: number): boolean
+	local last = data.lastSeen
+	if last <= 0 then
+		local latest = data.history[1]
+		last = math.max(
+			data.createdAt or 0,
+			if latest then latest.at else 0,
+			if data.login.lastDay >= 0 then data.login.lastDay * 86400 else 0
+		)
+	end
+	data.lastSeen = math.max(data.lastSeen, now)
+	if last <= 0 or now - last < Events.returnDays * 86400 then
+		return false
+	end
+	data.keys.royal += Events.returnRoyalKeys
+	data.returnUntil = now + Events.returnBoostDays * 86400
+	data.returnedAt = now
+	return true
 end
 
 -- Promo codes (stage 7e) ------------------------------------------------------------------------

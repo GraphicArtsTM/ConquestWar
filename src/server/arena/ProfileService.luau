@@ -142,6 +142,7 @@ local function load(player: Player)
 	local ok, data = update(userId, function(d)
 		Profile.syncSeason(d, now())
 		Profile.passProgress(d, now()) -- a new season's pass, pass xp not counted yet
+		Profile.touch(d, now()) -- the visit: a return after a long time away
 		return true
 	end)
 	-- Another write of this server overlapped the load (a Robux receipt, a match result): its

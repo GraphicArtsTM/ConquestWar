@@ -3234,20 +3234,30 @@ test("profile: xp bonuses never stack, Premium Embers, a return, codes once", fu
 	local boosted = Profile.applyMatch(data, entry("e3", SAT + 2 * DAY + 10)) :: any
 	eq(boosted.xpBonus, "boost")
 	eq(boosted.premiumEmbers, nil, "not a Premium member")
-	-- a return after 14+ days: a Royal key and +50% for 7 days
+	-- a return after 14+ days away (by visits, not by daily claims): a Royal key and +50% for 7 days
 	local back = Profile.new(SAT - 40 * DAY)
-	Profile.claimLogin(back, SAT - 30 * DAY)
+	eq(Profile.touch(back, SAT - 40 * DAY), false, "a new player is not returning")
+	eq(Profile.touch(back, SAT - 30 * DAY), false, "10 days")
 	local royal = back.keys.royal
-	local claim = Profile.claimLogin(back, SAT + 3 * DAY) :: any
-	truthy(claim.returned)
-	eq(back.keys.royal, royal + Events.returnRoyalKeys + claim.reward.royalKeys)
+	eq(Profile.touch(back, SAT + 3 * DAY), true, "33 days away")
+	eq(back.keys.royal, royal + Events.returnRoyalKeys)
 	eq(back.returnUntil, SAT + 3 * DAY + Events.returnBoostDays * DAY)
+	eq(Profile.touch(back, SAT + 3 * DAY + 60), false, "the next visit is not a return")
+	-- daily visits without claiming the login reward are not a return
+	local daily = Profile.new(SAT - 30 * DAY)
+	Profile.claimLogin(daily, SAT - 30 * DAY)
+	for d = 29, 1, -1 do
+		Profile.touch(daily, SAT - d * DAY)
+	end
+	eq(Profile.touch(daily, SAT), false)
+	-- an old profile without visit times uses its last match
+	local older = Profile.migrate({ schemaVersion = 3, createdAt = SAT - 90 * DAY }, SAT - 90 * DAY)
+	older.history = { { matchId = "h", mode = "quick_ffa", place = 1, seats = 4, at = SAT - 5 * DAY, xp = 1 } }
+	eq(Profile.touch(older, SAT), false, "played 5 days ago")
 	back.lastWinDay = Progress.day(SAT + 4 * DAY)
 	local returned = Profile.applyMatch(back, entry("e4", SAT + 4 * DAY)) :: any
 	eq(returned.xpBonus, "return")
 	eq(returned.xp, math.floor(base.xp * Events.returnFactor + 0.5))
-	local next = Profile.claimLogin(back, SAT + 4 * DAY) :: any
-	eq(next.returned, nil, "the next day is not a return")
 	-- codes: once per account
 	local r = Profile.redeemCode(data, "FOURBANNERS", { embers = 100 }) :: any
 	eq(r.embers, 100)

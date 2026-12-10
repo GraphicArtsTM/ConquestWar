@@ -380,11 +380,7 @@ local function request(name: string, payload: { [string]: any })
 			message = Lang.t("pass.premiumOn")
 		end
 		if reply.ok and reply.kind == "daily" and reply.result then
-			local text = Lang.t("daily.claimed", reply.result.day)
-			if reply.result.returned then
-				text ..= "  ·  " .. Lang.t("daily.returned")
-			end
-			message = text
+			message = Lang.t("daily.claimed", reply.result.day)
 		end
 		dirty = true
 	end)
@@ -689,6 +685,9 @@ local function fillDaily(profile)
 		return
 	end
 	refs.dailyHead.Text = Lang.t("daily.title")
+	if (profile.returnLeft or 0) - since() > 0 then
+		refs.dailyHead.Text ..= "  ·  " .. Lang.t("daily.returned")
+	end
 	for d, cell in refs.cells do
 		local claimed = d < login.day or (d == login.day and not login.canClaim)
 		local current = d == login.day and login.canClaim
