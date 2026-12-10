@@ -27,6 +27,7 @@ export type Item = {
 	color: { number }?, -- frame: the ring colour { r, g, b } (0..255; the client makes a Color3)
 	colors: { { number } }?, -- frame: a gradient ring (legendary)
 	exclusive: boolean?, -- only from an offer (the starter pack): never sold, in boxes or forged
+	trail: boolean?, -- the event trail's last step (stage 7r): never in the event box
 	month: number?, -- an item of the month (1..12, stage 7k): the month calendar's reward
 	event: string?, -- an event item (Events.events id, stage 7l): only from that event's box
 }
@@ -85,6 +86,16 @@ Catalog.items = {
 		glyph = "⛄",
 		exclusive = true,
 		event = "winter",
+	},
+	-- the end of the winter trail (stage 7r): played for, never rolled
+	{
+		id = "emblem_winter_star",
+		slot = "emblem",
+		rarity = "epic",
+		glyph = "🌟",
+		exclusive = true,
+		event = "winter",
+		trail = true,
 	},
 	-- frames
 	{ id = "frame_plain", slot = "frame", rarity = "free", color = rgb(255, 255, 255) },

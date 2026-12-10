@@ -12,6 +12,7 @@ local StoreService = require(script.Parent.StoreService)
 Players.CharacterAutoLoads = true
 
 ArenaBuilder.build()
+ArenaBuilder.watchWinter()
 Net.init()
 MatchService.start()
 StoreService.start()

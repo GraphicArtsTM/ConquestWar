@@ -30,6 +30,29 @@ local PartyView = require(script.Parent.PartyView)
 
 local MenuScreen = {}
 
+-- "❄ Winter March starts in 6 d 3 h" in the two weeks before an event, "❄ Winter March: 12 d
+-- left · 🌟 23 pts" during it, nil otherwise (stage 7r).
+function MenuScreen.eventLine(): string?
+	local now = workspace:GetServerTimeNow()
+	local function days(seconds: number): string
+		local h = math.max(0, math.floor(seconds / 3600))
+		return if h >= 24
+			then Lang.t("time.dh", h // 24, h % 24)
+			else Lang.t("time.hm", h, math.floor(seconds % 3600 / 60))
+	end
+	local event = Events.eventAt(now)
+	if event then
+		local profile = MatchStore.profile
+		local trail = profile and profile.event and profile.event.trail
+		return Lang.t("event.menu." .. event.id, days(event.to - now), if trail then trail.points or 0 else 0)
+	end
+	local soon = Events.nextEvent(now, Events.teaserDays)
+	if soon then
+		return Lang.t("event.soon." .. soon.id, days(soon.from - now))
+	end
+	return nil
+end
+
 local STRIP_H = 58 -- the profile strip above the menu
 local PANEL_H = 396 + STRIP_H
 
@@ -364,6 +387,19 @@ function MenuScreen.start(options)
 		Parent = body,
 	})
 	Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = refs.subtitle })
+	-- The event line (stage 7r): a teaser before it starts, then the time left and the trail
+	-- points; opens the shop's boxes (the event box and the trail).
+	refs.event = Ui.button({
+		Position = UDim2.fromOffset(0, 66),
+		Size = UDim2.new(1, 0, 0, 20),
+		TextSize = 14,
+		BackgroundColor3 = Color3.fromRGB(60, 90, 140),
+		Visible = false,
+		Parent = body,
+	})
+	refs.event.Activated:Connect(function()
+		ShopView.open("boxes")
+	end)
 	-- Mode switch: one chip per queueable mode.
 	refs.modes = {}
 	local queueModes = ModeConfig.queueOrder
@@ -547,6 +583,12 @@ function MenuScreen.update()
 	refs.profile.update(MatchStore.profile)
 	refs.title.Text = Lang.t("game.title")
 	refs.subtitle.Text = Lang.t("menu.hint")
+	local eventLine = MenuScreen.eventLine()
+	refs.event.Visible = eventLine ~= nil
+	refs.event.Text = eventLine or ""
+	-- the rules line moves below the event line while it shows
+	refs.subtitle.Position = UDim2.fromOffset(0, if eventLine then 88 else 66)
+	refs.subtitle.Size = UDim2.new(1, 0, 0, if eventLine then 22 else 42)
 	refs.language.Text = Lang.t("menu.language")
 	if not inviting then
 		local invite = (MatchStore.profile or {}).invite

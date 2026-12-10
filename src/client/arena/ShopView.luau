@@ -55,12 +55,80 @@ end
 local function duration(seconds: number): string
 	seconds = math.max(0, math.floor(seconds))
 	local h, m = seconds // 3600, (seconds % 3600) // 60
-	if h > 0 then
+	if h >= 48 then
+		return Lang.t("time.dh", h // 24, h % 24) -- an event: days, not "503 h"
+	elseif h > 0 then
 		return Lang.t("time.hm", h, m)
 	elseif m > 0 then
 		return Lang.t("time.m", m)
 	end
 	return Lang.t("time.s", seconds)
+end
+
+-- The event trail (stage 7r): steps along a bar, the points, the next reward.
+local function trailPanel(parent: Instance, trail: { [string]: any }, y: number): number
+	local steps = trail.steps or {}
+	local last = steps[#steps]
+	local top = if last then last.points else 1
+	local panel = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, y),
+		Size = UDim2.new(1, -8, 0, 112),
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.3,
+		Parent = parent,
+	}, { Ui.corner(10) :: Instance, Ui.padding(10) :: Instance })
+	Ui.label({
+		Size = UDim2.new(1, 0, 0, 22),
+		Text = Lang.t("trail.title"),
+		TextSize = 16,
+		FontFace = Ui.fontBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = panel,
+	})
+	local bar = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, 30),
+		Size = UDim2.new(1, 0, 0, 14),
+		BackgroundColor3 = Ui.colors.panel,
+		Parent = panel,
+	}, { Ui.corner(7) :: Instance })
+	Ui.make("Frame", {
+		Size = UDim2.fromScale(math.clamp((trail.points or 0) / top, 0, 1), 1),
+		BackgroundColor3 = Ui.colors.accent,
+		Parent = bar,
+	}, { Ui.corner(7) :: Instance })
+	for i, step in steps do
+		Ui.label({
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(step.points / top, 0, 0.5, 0),
+			Size = UDim2.fromOffset(20, 20),
+			Text = if i <= (trail.reached or 0) then "✔" else (if step.item then "🌟" else "🎁"),
+			TextSize = 13,
+			Parent = bar,
+		})
+	end
+	local nextStep = steps[(trail.reached or 0) + 1]
+	Ui.label({
+		Position = UDim2.fromOffset(0, 52),
+		Size = UDim2.new(1, 0, 0, 20),
+		Text = if nextStep
+			then Lang.t("trail.progress", trail.points or 0, nextStep.points, CareerView.trailRewardText(nextStep))
+			else Lang.t("trail.done", trail.points or 0),
+		TextSize = 14,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = panel,
+	})
+	Ui.label({
+		Position = UDim2.fromOffset(0, 74),
+		Size = UDim2.new(1, 0, 0, 18),
+		Text = Lang.t("trail.rules"),
+		TextSize = 12,
+		TextColor3 = Ui.colors.textDim,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = panel,
+	})
+	return y + 120
 end
 
 local function shopOf(profile)
@@ -275,6 +343,7 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 		-- only from an offer (the starter pack) or a reward (month calendar, collection set)
 		local how = if item.month
 			then "shop.exclusiveMonth"
+			elseif item.trail then "shop.exclusiveTrail"
 			elseif item.event then "shop.exclusiveEvent"
 			elseif string.sub(id, 1, 10) == "frame_set_" then "shop.exclusiveSet"
 			else "shop.exclusive"
@@ -834,6 +903,10 @@ local function fillBoxes(profile)
 				TextYAlignment = Enum.TextYAlignment.Top,
 			})
 			y += 194
+			local trail = profile.event.trail
+			if trail then
+				y = trailPanel(scroll, trail, y)
+			end
 		end
 		text(scroll, {
 			Position = UDim2.fromOffset(0, y),

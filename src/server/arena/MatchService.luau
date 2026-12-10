@@ -332,14 +332,34 @@ local function lobbyStateFor(player: Player)
 	return state
 end
 
+-- Stage 7r: a busy lobby (30+ players) changes often; a player gets their state only when it
+-- differs from the last one sent, and the broadcasts of one frame go out once.
+local lastLobbyJson: { [Player]: string } = setmetatable({}, { __mode = "k" }) :: any
+local lobbyFlushQueued = false
+
 local function sendLobbyState(player: Player)
-	Net.send(S2C.LobbyState, player, lobbyStateFor(player))
+	local state = lobbyStateFor(player)
+	local ok, json = pcall(function()
+		return HttpService:JSONEncode(state)
+	end)
+	if ok and lastLobbyJson[player] == json then
+		return
+	end
+	lastLobbyJson[player] = if ok then json else nil
+	Net.send(S2C.LobbyState, player, state)
 end
 
 local function broadcastLobbyState()
-	for _, player in Players:GetPlayers() do
-		sendLobbyState(player)
+	if lobbyFlushQueued then
+		return
 	end
+	lobbyFlushQueued = true
+	task.defer(function()
+		lobbyFlushQueued = false
+		for _, player in Players:GetPlayers() do
+			sendLobbyState(player)
+		end
+	end)
 end
 
 -- The seats of the player's lobby party mates in this match (stage 7q: 🤝 on the scoreboard).
@@ -1642,6 +1662,7 @@ local function onClientReady(player: Player, payload)
 	if payload.protocol ~= Protocol.version then
 		warn("[FourBanners] protocol mismatch from " .. player.Name)
 	end
+	lastLobbyJson[player] = nil -- a fresh client: send the state even if it did not change
 	if ROLE == "lobby" then
 		broadcastLobbyState() -- the others' party window lists the newcomer (stage 7o)
 	else

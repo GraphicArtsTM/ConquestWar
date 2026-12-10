@@ -266,12 +266,19 @@ function PartyView.update()
 		end
 	end
 	local order = #others + 1
-	-- Roblox friends on other lobby servers (stage 7q): "Call here"
+	-- Roblox friends on other lobby servers (stage 7q): "Call here"; one who came here since the
+	-- list was asked is in the list above already
 	local canInvite = not full and (#members == 0 or state.leader)
-	if #friendsAway > 0 then
+	local away = {}
+	for _, f in friendsAway do
+		if not Players:GetPlayerByUserId(f.userId) then
+			table.insert(away, f)
+		end
+	end
+	if #away > 0 then
 		row(order, "👥 " .. Lang.t("party.friendsAway"), nil, false, nil)
 		order += 1
-		for _, f in friendsAway do
+		for _, f in away do
 			local userId = f.userId
 			if table.find(state.sentRemote or {}, userId) then
 				row(order, "⭐ " .. f.name, Lang.t("party.sent"), false, nil)
@@ -313,7 +320,7 @@ function PartyView.update()
 			order += 1
 		end
 	end
-	refs.empty.Visible = #others == 0 and not header and #friendsAway == 0
+	refs.empty.Visible = #others == 0 and not header and #away == 0
 	refs.empty.Text = Lang.t("party.alone")
 end
 

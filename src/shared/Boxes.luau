@@ -88,7 +88,7 @@ export type Pick = { id: string, rarity: string, repeated: boolean, shards: numb
 function Boxes.eventItemsOf(eventId: string, rarity: string): { string }
 	local ids = {}
 	for _, item in Catalog.items do
-		if item.event == eventId and item.rarity == rarity then
+		if item.event == eventId and item.rarity == rarity and not item.trail then
 			table.insert(ids, item.id)
 		end
 	end

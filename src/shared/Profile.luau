@@ -126,6 +126,7 @@ export type Data = {
 	collections: { string }, -- collection sets completed (Shared/Collection ids)
 	month: { key: number, days: number, rewarded: boolean }, -- the month calendar (stage 7j)
 	eventKeys: { day: number, count: number }, -- event keys from matches on that UTC day (7l)
+	eventTrail: { id: string, points: number, steps: number }, -- the event trail (stage 7r)
 	-- player settings kept with the profile (stages 7l, 7m): Profile.settingRules
 	settings: { classicLooks: boolean, snow: boolean, volume: number },
 	recent: { RecentRow }, -- people met in public matches, newest first (stage 7p)
@@ -145,6 +146,14 @@ export type Data = {
 }
 
 -- What the arena reports for one player of a finished match.
+-- What one match gave on the event trail (stage 7r): the points, the total, and the rewards of
+-- the steps reached (already given).
+export type TrailGain = {
+	points: number,
+	total: number,
+	steps: { { points: number, eventKeys: number?, embers: number?, item: string? } },
+}
+
 -- A person met in a public match (stage 7p): an ally (same team, or the party mate) or a rival.
 export type RecentRow = { userId: number, name: string, at: number, ally: boolean, mode: string }
 
@@ -198,6 +207,7 @@ export type Applied = {
 	mastery: { { kind: string, from: number, to: number } }?, -- mastery levels reached
 	eventKey: boolean?, -- an event key came with this match (stage 7l)
 	friendXp: number?, -- the xp the party mate bonus added (already in `xp`; stage 7p)
+	trail: TrailGain?, -- event trail points and steps reached by this match (stage 7r)
 }
 
 -- Battle pass levels reached by one change (their rewards are already in the profile).
@@ -249,6 +259,7 @@ function Profile.new(now: number): Data
 		collections = {},
 		month = { key = 0, days = 0, rewarded = false },
 		eventKeys = { day = -1, count = 0 },
+		eventTrail = { id = "", points = 0, steps = 0 },
 		settings = { classicLooks = false, snow = true, volume = 75 },
 		recent = {},
 		pals = {},
@@ -907,6 +918,7 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 					data.keys.event += 1
 					applied.eventKey = true
 				end
+				applied.trail = Profile.addTrail(data, entry.at, entry.place == 1)
 			end
 		end
 	end
@@ -1043,6 +1055,40 @@ function Profile.addRecent(
 	while #data.recent > Profile.recentSize do
 		table.remove(data.recent)
 	end
+end
+
+-- Event trail points for one qualified public match (stage 7r); gives the rewards of the steps
+-- reached. Nil when no event (or no trail) runs.
+function Profile.addTrail(data: Data, now: number, won: boolean): TrailGain?
+	local event = Events.eventAt(now)
+	local steps = event and Events.trails[event.id]
+	if not event or not steps then
+		return nil
+	end
+	local trail = data.eventTrail
+	if trail.id ~= event.id then
+		trail.id, trail.points, trail.steps = event.id, 0, 0
+	end
+	local points = if won then Events.trailPoints.win else Events.trailPoints.match
+	trail.points += points
+	local gain: TrailGain = { points = points, total = trail.points, steps = {} }
+	while trail.steps < #steps and trail.points >= steps[trail.steps + 1].points do
+		trail.steps += 1
+		local step = steps[trail.steps]
+		local given = { points = step.points, eventKeys = step.eventKeys, embers = step.embers, item = step.item }
+		data.keys.event += step.eventKeys or 0
+		data.embers += step.embers or 0
+		if step.item then
+			if Profile.owns(data, step.item) then
+				data.embers += Events.trailOwnedEmbers
+				given.item, given.embers = nil, (given.embers or 0) + Events.trailOwnedEmbers
+			else
+				table.insert(data.owned, step.item)
+			end
+		end
+		table.insert(gain.steps, given)
+	end
+	return gain
 end
 
 -- Counts one public match with the party mate `userId` (stage 7q); keeps the Profile.palsSize
@@ -1361,12 +1407,22 @@ local function eventView(data: Data, now: number?): any
 		return nil
 	end
 	local day = Progress.day(now)
+	local trail = Events.trails[event.id]
+	local mine = data.eventTrail
 	return {
 		id = event.id,
 		left = event.to - now,
 		keys = data.keys.event,
 		matchKeys = if data.eventKeys.day == day then data.eventKeys.count else 0,
 		perDay = Events.eventKeysPerDay,
+		-- the trail (stage 7r): its steps and how far the player came
+		trail = if trail
+			then {
+				steps = trail,
+				points = if mine.id == event.id then mine.points else 0,
+				reached = if mine.id == event.id then mine.steps else 0,
+			}
+			else nil,
 	}
 end
 

@@ -127,6 +127,21 @@ end
 
 -- A title as the player reads it: a level title ("title.<id>") or a season title
 -- ("season:<n>:<level name>" -> "Centurion of season 1").
+-- One event trail step's reward in words (stage 7r).
+function CareerView.trailRewardText(step: { [string]: any }): string
+	local parts = {}
+	if (step.eventKeys or 0) > 0 then
+		table.insert(parts, Lang.t("trail.keys", step.eventKeys))
+	end
+	if (step.embers or 0) > 0 then
+		table.insert(parts, Lang.t("reward.embers", step.embers))
+	end
+	if step.item then
+		table.insert(parts, Lang.t("item." .. step.item))
+	end
+	return table.concat(parts, " + ")
+end
+
 function CareerView.titleText(id: string): string
 	local season, name = string.match(id, "^season:(%d+):(%a+)$")
 	if season and name then
@@ -1767,6 +1782,13 @@ function CareerView.rewardText(results): (string, Color3)
 		end
 		if reward.eventKey then
 			text ..= "  ·  " .. Lang.t("event.key")
+		end
+		local trail = reward.trail
+		if trail then
+			text ..= "  ·  " .. Lang.t("trail.gain", trail.points, trail.total)
+			for _, step in trail.steps or {} do
+				text ..= "  ·  🎁 " .. CareerView.trailRewardText(step)
+			end
 		end
 		return text, Ui.colors.accent
 	end

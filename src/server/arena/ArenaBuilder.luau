@@ -11,6 +11,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapConfig = require(Shared.MapConfig)
+local Events = require(Shared.Events)
 
 local ArenaBuilder = {}
 
@@ -223,6 +224,104 @@ local function buildLobby(): SpawnLocation
 	spawn.Material = Enum.Material.Slate
 	spawn.Parent = lobby
 	return spawn
+end
+
+-- Winter decoration of the lobby platform while the winter event runs (stage 7r): a fir tree
+-- with lights in a corner and snow on the stones. Checked every minute (servers live long).
+local function buildWinterDecor(lobby: Instance, center: Vector3): Folder
+	local decor = Instance.new("Folder")
+	decor.Name = "WinterDecor"
+	part({
+		Name = "Snow",
+		Size = Vector3.new(68, 0.2, 48),
+		CFrame = CFrame.new(center + Vector3.new(0, 0.1, 0)),
+		Color = Color3.fromRGB(240, 245, 255),
+		Material = Enum.Material.Snow,
+		CanCollide = false,
+		CastShadow = false,
+		Parent = decor,
+	})
+	local base = center + Vector3.new(-24, 0, -14)
+	part({
+		Name = "Trunk",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(3, 1.6, 1.6),
+		CFrame = CFrame.new(base + Vector3.new(0, 1.5, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(100, 66, 40),
+		Material = Enum.Material.Wood,
+		Parent = decor,
+	})
+	local lights = {
+		Color3.fromRGB(255, 80, 80),
+		Color3.fromRGB(255, 210, 80),
+		Color3.fromRGB(90, 170, 255),
+		Color3.fromRGB(120, 230, 120),
+	}
+	for tier = 0, 3 do
+		local radius = 5.5 - tier * 1.3
+		local y = 3 + tier * 2.6
+		part({
+			Name = "Branches" .. tier,
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(2.6, radius * 2, radius * 2),
+			CFrame = CFrame.new(base + Vector3.new(0, y + 1.3, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color = Color3.fromRGB(30, 100 + tier * 10, 55),
+			Material = Enum.Material.Grass,
+			Parent = decor,
+		})
+		local count = 8 - tier
+		for i = 1, count do
+			local a = (i / count + tier * 0.13) * math.pi * 2
+			local bulb = part({
+				Name = "Light",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(0.6, 0.6, 0.6),
+				CFrame = CFrame.new(base + Vector3.new(math.cos(a) * radius, y + 0.4, math.sin(a) * radius)),
+				Color = lights[(i + tier) % #lights + 1],
+				Material = Enum.Material.Neon,
+				CanCollide = false,
+				CastShadow = false,
+				Parent = decor,
+			})
+			bulb.CanQuery = false
+		end
+	end
+	local star = part({
+		Name = "Star",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(1.4, 1.4, 1.4),
+		CFrame = CFrame.new(base + Vector3.new(0, 14.2, 0)),
+		Color = Color3.fromRGB(255, 220, 90),
+		Material = Enum.Material.Neon,
+		CanCollide = false,
+		Parent = decor,
+	})
+	local glow = Instance.new("PointLight")
+	glow.Color = Color3.fromRGB(255, 220, 140)
+	glow.Range = 18
+	glow.Brightness = 1.5
+	glow.Parent = star
+	decor.Parent = lobby
+	return decor
+end
+
+function ArenaBuilder.watchWinter()
+	task.spawn(function()
+		while true do
+			local lobby = Workspace:FindFirstChild("Lobby")
+			if lobby then
+				local event = Events.eventAt(os.time())
+				local on = event ~= nil and event.id == "winter"
+				local decor = lobby:FindFirstChild("WinterDecor")
+				if on and not decor then
+					buildWinterDecor(lobby, Vector3.new(MapConfig.lobby.x, 0, MapConfig.lobby.z))
+				elseif not on and decor then
+					decor:Destroy()
+				end
+			end
+			task.wait(60)
+		end
+	end)
 end
 
 -- Warm afternoon light: long soft shadows that model the trees, a light haze that gives

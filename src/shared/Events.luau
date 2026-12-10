@@ -112,6 +112,36 @@ Events.events = {
 Events.eventKeysPerDay = 2
 Events.eventKeyShards = 10
 
+-- The next event that starts within `days` after `now` (and has not started), or nil: the menu
+-- shows it a while before (stage 7r).
+function Events.nextEvent(now: number, days: number): Event?
+	local best: Event? = nil
+	for _, event in Events.events do
+		if event.from > now and event.from - now <= days * 86400 then
+			if not best or event.from < best.from then
+				best = event
+			end
+		end
+	end
+	return best
+end
+Events.teaserDays = 14
+
+-- The event trail (stage 7r): every qualified public match during the event gives trail points
+-- (a win more); reaching a step gives its reward once. Keys only by play, as always.
+export type TrailStep = { points: number, eventKeys: number?, embers: number?, item: string? }
+Events.trailPoints = { match = 1, win = 3 }
+Events.trails = {
+	winter = {
+		{ points = 5, eventKeys = 1 },
+		{ points = 15, embers = 60 },
+		{ points = 30, eventKeys = 2 },
+		{ points = 45, embers = 120 },
+		{ points = 60, item = "emblem_winter_star" },
+	},
+} :: { [string]: { TrailStep } }
+Events.trailOwnedEmbers = 200 -- the trail item owned already (cannot be): Embers instead
+
 -- The event running at `now`, or nil.
 function Events.eventAt(now: number): Event?
 	for _, event in Events.events do

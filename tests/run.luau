@@ -3836,6 +3836,81 @@ test("7k: set frames, items of the month, the bundle of the week", function()
 	eq(Collection.bundleOf(Quests.week(t + 7 * DAY)) ~= set, true, "next week: another set")
 end)
 
+test("7r: the event trail gives each step once, the star is never in the box; the teaser", function()
+	local DAY = 86400
+	local start = 1797638400
+	local during = start + DAY
+	-- the teaser: two weeks before, not earlier, not during
+	eq((Events.nextEvent(start - 13 * DAY, Events.teaserDays) :: any).id, "winter")
+	eq(Events.nextEvent(start - 15 * DAY, Events.teaserDays), nil)
+	eq(Events.nextEvent(during, Events.teaserDays), nil)
+	-- the star: an event item, never in the event box
+	local star = Catalog.get("emblem_winter_star") :: any
+	truthy(star and star.exclusive and star.trail and star.event == "winter")
+	for _, rarity in { "rare", "epic", "legendary" } do
+		truthy(not table.find(Boxes.eventItemsOf("winter", rarity), "emblem_winter_star"))
+	end
+	local steps = Events.trails.winter
+	local data = Profile.new(during - 30 * DAY)
+	local function match(i: number, at: number, place: number, qualified: boolean?)
+		return Profile.applyMatch(data, {
+			matchId = "t" .. i,
+			mode = "quick_ffa",
+			place = place,
+			seats = 4,
+			qualified = qualified ~= false,
+			at = at,
+			captures = 0,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+		}, 7) :: any
+	end
+	eq(match(0, start - DAY, 1).trail, nil, "no trail before the event")
+	eq(match(1, during, 2, false).trail, nil, "an unqualified match gives nothing")
+	local a = match(2, during, 2)
+	eq(a.trail.points, Events.trailPoints.match)
+	local b = match(3, during + 60, 1)
+	eq(b.trail.points, Events.trailPoints.win)
+	eq(b.trail.total, Events.trailPoints.match + Events.trailPoints.win)
+	-- play on until the whole trail is done: every step once, the keys and Embers given
+	local reached, keysFromTrail, i = 0, 0, 4
+	while data.eventTrail.steps < #steps do
+		local r = match(i, during + i * 60, 1)
+		for _, step in r.trail.steps do
+			reached += 1
+			eq(step.points, steps[reached].points)
+			keysFromTrail += step.eventKeys or 0
+		end
+		i += 1
+		truthy(i < 200)
+	end
+	eq(reached, #steps)
+	local expected = 0
+	for _, step in steps do
+		expected += step.eventKeys or 0
+	end
+	eq(keysFromTrail, expected)
+	truthy(Profile.owns(data, "emblem_winter_star"), "the star at the end")
+	local more = match(999, during + DAY, 1)
+	eq(#more.trail.steps, 0, "nothing more after the last step")
+	local view = Profile.view(data, 7, during + DAY).event
+	eq(view.trail.reached, #steps)
+	truthy(view.trail.points >= steps[#steps].points)
+	-- a new event starts the trail anew
+	data.eventTrail.id = "older"
+	local fresh = match(1000, during + 2 * DAY, 2)
+	eq(fresh.trail.total, Events.trailPoints.match)
+	eq(data.eventTrail.steps, 0)
+	-- the star owned already: Embers instead (second pass, e.g. a later event of the same trail)
+	local embersBefore = data.embers
+	data.eventTrail.points, data.eventTrail.steps = steps[#steps].points - 1, #steps - 1
+	local last = match(1001, during + 2 * DAY + 60, 2)
+	eq(last.trail.steps[1].item, nil)
+	truthy(data.embers >= embersBefore + Events.trailOwnedEmbers)
+end)
+
 test("7l: the winter event: keys, the event box, leftovers to shards; settings", function()
 	local DAY = 86400
 	local before = 1797638400 - DAY -- 2026-12-18
