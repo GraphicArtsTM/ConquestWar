@@ -48,6 +48,11 @@
 | 10 | `bg_menu.png` | Фон меню | широкая 1536×1024 | — |
 | 11 | `bg_loading.png` | Экран загрузки | широкая 1536×1024 | — |
 | 12 | `sheet_winter.png` | Зимнее событие (по желанию) | широкая | 6 (3×2) |
+| 13 | `ui_panels.png` | Интерфейс: окна, карточки, заголовки | квадрат | 6 (3×2) |
+| 14 | `ui_buttons.png` | Интерфейс: кнопки и вкладки | широкая | 10 (5×2) |
+| 15 | `ui_bars.png` | Интерфейс: полоски, переключатели, значки | широкая | 10 (5×2) |
+
+Листы интерфейса (13–15) лучше делать сразу после гербов: они меняют вид всей игры сильнее всего.
 
 ---
 
@@ -318,6 +323,95 @@ Icon sheet, 3 by 2 grid, 6 winter event icons in the same style, transparent bac
 
 ---
 
+## Интерфейс: окна, кнопки, полоски (листы 13–15)
+
+**Как это работает в Roblox.** Окна и кнопки бывают разного размера, поэтому каждая рамка
+растягивается кусочками (9-slice):
+- углы не меняются;
+- края тянутся по одной оси;
+- середина тянется в обе стороны.
+
+Поэтому важно:
+- все украшения стоят **только в углах и по краям**;
+- середина **ровная, однотонная**, без узоров, бликов и градиента;
+- края одинаковые по всей длине, без узора в середине стороны;
+- **никакого текста на кнопках**: надписи на двух языках ставит код. Иконки на кнопки тоже ставит код.
+
+Ровную середину и симметрию я дотягиваю сам: зеркалю половинки и выравниваю цвет. Мелкие огрехи ChatGPT
+не страшны. Состояния кнопок (наведение, нажатие, выключена) делаю кодом через подсветку,
+затемнение и сжатие, поэтому рисовать их отдельно не надо.
+
+Палитра совпадает с нынешней игрой: тёмно-сланцевые окна `#1C1E24` и золотая отделка `#F0C450`.
+
+### 13. Окна: `ui_panels.png`
+
+```
+UI kit sheet for my game GENERALS CONQUEST, 3 by 2 grid, 6 separate interface
+frames on transparent background, same style as before but flatter and cleaner,
+designed to be 9-slice stretched:
+STRICT: all decoration only in the corners and along the edges; the CENTER of
+every frame is one perfectly flat solid color with no texture, no gradient,
+no highlights; edges are uniform along their length; perfectly symmetrical
+left-right and top-bottom; no text, no icons inside.
+1) large window: dark slate (#1C1E24) panel, thin gold (#F0C450) inner border,
+   small ornate gold corner caps with a rivet, soft dark outer edge;
+2) small card: lighter slate (#2C2F38) rounded rectangle with a thin steel border
+   and tiny gold corner dots;
+3) tooltip: compact dark rounded rectangle with a thin gold border, no tail;
+4) title ribbon: a horizontal dark-red-and-gold war banner ribbon with folded
+   ends, flat solid red middle (a title text goes there);
+5) header plate: a horizontal steel plate with gold rivets at both ends and a
+   flat solid steel middle;
+6) divider: a thin horizontal gold line with a small rhombus ornament at each end
+   (no ornament in the middle).
+```
+
+### 14. Кнопки и вкладки: `ui_buttons.png`
+
+```
+UI kit sheet for my game GENERALS CONQUEST, 5 by 2 grid, 10 separate button
+shapes on transparent background, flat clean game UI, designed to be 9-slice
+stretched, NO text and NO icons on any button, perfectly symmetrical, flat solid
+color in the middle of each button, bevel and border only at the edges:
+Row 1:
+1) main wide button: warm gold (#F0C450) with a darker gold bevel and dark outline;
+2) secondary wide button: steel grey-blue with a light top edge;
+3) confirm wide button: green (#6EC878) with a darker bevel;
+4) danger wide button: red (#E65A50) with a darker bevel;
+5) disabled wide button: flat dark grey (#5A5A60), no shine.
+Row 2:
+6) round icon button: dark slate circle with a gold ring;
+7) square icon button: dark slate rounded square with a steel border;
+8) tab active: a dark slate tab with a rounded top and a gold top edge;
+9) tab inactive: the same tab shape, darker and with no gold;
+10) close button: small red round button with a white cross (the only
+    symbol allowed).
+```
+
+### 15. Полоски, переключатели, значки: `ui_bars.png`
+
+```
+UI kit sheet for my game GENERALS CONQUEST, 5 by 2 grid, 10 separate interface
+pieces on transparent background, flat clean game UI, no text, no numbers,
+perfectly symmetrical, flat solid color in all stretchable middles:
+Row 1:
+1) progress bar frame: long dark slate capsule with a thin gold border, empty
+   flat dark middle;
+2) progress bar fill: long plain capsule, flat white (I tint it by code);
+3) resource pill: short dark capsule with a steel border (a resource icon and a
+   number go inside);
+4) slider track: thin dark groove with rounded ends;
+5) slider knob: round gold knob with a small shine.
+Row 2:
+6) toggle off: dark rounded switch with a steel knob on the left;
+7) toggle on: green rounded switch with a gold knob on the right;
+8) checkbox: dark rounded square with a steel border, empty;
+9) check mark: a bold gold tick alone;
+10) notification badge: small round red badge with a white rim, empty center.
+```
+
+---
+
 ## Если что-то пошло не так
 
 | Проблема | Что написать ChatGPT |
@@ -327,5 +421,7 @@ Icon sheet, 3 by 2 grid, 6 winter event icons in the same style, transparent bac
 | Не то количество | `Exactly N icons in a A by B grid.` |
 | Стиль уехал | Вставь **Общий стиль** ещё раз и повтори промпт. |
 | Фон не прозрачный | `Fully transparent background, PNG with alpha.` Если не выходит, подойдёт ровный `#FF00FF`. |
+| На рамке или кнопке узор в середине | `Make the middle one flat solid color; decoration only in corners and edges.` |
+| На кнопках появился текст | `Remove all text from the buttons; plain empty buttons only.` |
 
 Если ChatGPT не может что-то нарисовать по правилам, просто пропусти это: на месте пропущенной иконки останется эмодзи.
