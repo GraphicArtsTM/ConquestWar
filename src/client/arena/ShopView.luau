@@ -107,6 +107,8 @@ local function errorText(reason: string?): string
 		code = true,
 		used = true,
 		codeLock = true,
+		exclusive = true,
+		offerOver = true,
 	}
 	if own[err] then
 		return Lang.t("shop.err." .. err)
@@ -253,6 +255,11 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 		end)
 		return frame
 	end
+	if item.exclusive then
+		-- only from an offer (the starter pack)
+		smallButton(frame, y, Lang.t("shop.exclusive"), nil, false)
+		return frame
+	end
 	if not Catalog.forEmbers(item) then
 		-- legendary: for Robux only, a developer product each
 		local guide = Catalog.robuxPrices[item.rarity] or 0
@@ -342,6 +349,67 @@ local function packCard(parent: Instance, profile, pack, order: number)
 		Size = UDim2.new(1, -8, 0, 16),
 		Text = Lang.t("item." .. pack.id),
 		TextSize = 13,
+		TextColor3 = Ui.colors.textDim,
+	})
+	local y = 182 - 34
+	if Products.idOf(pack.id) then
+		local button =
+			smallButton(frame, y, Lang.t("shop.robux", robuxPrice(pack.id, pack.robux)), Ui.colors.good, not busy)
+		button.Activated:Connect(function()
+			if not busy then
+				buyRobux(pack.id)
+			end
+		end)
+	else
+		smallButton(frame, y, Lang.t("shop.robuxSoon", pack.robux), nil, false)
+	end
+end
+
+-- The starter pack card (stage 7h): shown while it is offered, with the days left.
+local function starterCard(parent: Instance, profile, order: number)
+	local pack = Catalog.starterPack
+	local starter = profile.starter or {}
+	local left = (starter.left or 0) - since()
+	if left <= 0 then
+		return
+	end
+	local frame = Ui.make("Frame", {
+		BackgroundColor3 = Color3.fromRGB(70, 50, 100),
+		BackgroundTransparency = 0.1,
+		LayoutOrder = order,
+		Parent = parent,
+	}, { Ui.corner(10) })
+	Ui.make("UIStroke", { Color = Ui.colors.accent, Thickness = 2, Parent = frame })
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 2),
+		Size = UDim2.new(1, -8, 0, 16),
+		Text = Lang.t("starter.name"),
+		TextSize = 13,
+		FontFace = Ui.fontBold,
+		TextColor3 = Ui.colors.accent,
+	})
+	local preview = Looks.preview(frame, pack.itemId, 44)
+	preview.AnchorPoint = Vector2.new(0.5, 0)
+	preview.Position = UDim2.new(0.5, 0, 0, 20)
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 66),
+		Size = UDim2.new(1, -8, 0, 16),
+		Text = Looks.name(pack.itemId) .. " · " .. Looks.rarityText("epic"),
+		TextSize = 12,
+		TextColor3 = Looks.rarityColors.epic,
+	})
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 84),
+		Size = UDim2.new(1, -8, 0, 18),
+		Text = "✦ " .. pack.embers .. "  ·  " .. Lang.t("starter.boost", pack.boostDays),
+		TextSize = 13,
+		FontFace = Ui.fontBold,
+	})
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 106),
+		Size = UDim2.new(1, -8, 0, 15),
+		Text = Lang.t("starter.left", math.max(1, math.ceil(left / 86400))),
+		TextSize = 12,
 		TextColor3 = Ui.colors.textDim,
 	})
 	local y = 182 - 34
@@ -828,7 +896,9 @@ local function fill(profile)
 				cardFrame.LayoutOrder = i
 			end
 		end
-		refs.showcaseNote.Text = Lang.t("shop.note")
+		refs.showcaseNote.Text = if ((profile.starter or {}).left or 0) - since() > 0
+			then Lang.t("starter.hint")
+			else Lang.t("shop.note")
 	elseif tab == "emblem" or tab == "frame" then
 		local scroll = refs[tab]
 		clear(scroll)
@@ -846,6 +916,7 @@ local function fill(profile)
 		fillBoxes(profile)
 	elseif tab == "embers" then
 		clear(refs.embers)
+		starterCard(refs.embers, profile, 0)
 		for i, pack in Catalog.packs do
 			packCard(refs.embers, profile, pack, i)
 		end
@@ -1048,7 +1119,9 @@ function ShopView.onGranted(grant)
 		return
 	end
 	messageGood = true
-	if grant.pass then
+	if grant.starter then
+		message = Lang.t("starter.granted")
+	elseif grant.pass then
 		message = Lang.t("pass.premiumOn")
 	elseif grant.itemId then
 		message = Lang.t("shop.bought", Looks.name(grant.itemId))

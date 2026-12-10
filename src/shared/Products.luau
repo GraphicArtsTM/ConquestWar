@@ -18,6 +18,7 @@ Products.ids = {
 	frame_aurora = 3742218623,
 	frame_ember = 3742218633,
 	pass_premium = 3742311585,
+	starter_pack = 0, -- not created yet
 } :: { [string]: number }
 
 local byProductId: { [number]: string } = {}

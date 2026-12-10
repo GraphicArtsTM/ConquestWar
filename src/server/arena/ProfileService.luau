@@ -450,6 +450,15 @@ function ProfileService.redeemCode(player: Player, text: string): (any, string?)
 	return result, err
 end
 
+-- Seconds the starter pack is still offered to a loaded player (nil: not loaded).
+function ProfileService.starterLeft(player: Player): number?
+	local data = cache[player.UserId]
+	if not data then
+		return nil
+	end
+	return Profile.starterLeft(data, now())
+end
+
 -- Whether a loaded player has this season's premium pass (nil: the profile is not loaded).
 function ProfileService.passPremium(player: Player): boolean?
 	local data = cache[player.UserId]

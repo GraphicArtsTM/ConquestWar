@@ -49,7 +49,7 @@ Boxes.rarityOrder = { "common", "rare", "epic", "legendary" }
 function Boxes.itemsOf(rarity: string): { string }
 	local list = {}
 	for _, item in Catalog.items do
-		if item.rarity == rarity then
+		if item.rarity == rarity and not item.exclusive then
 			table.insert(list, item.id)
 		end
 	end
@@ -123,7 +123,7 @@ end
 -- The Forge price of an item (nil: not forgeable — free, legendary or unknown).
 function Boxes.forgePrice(id: string): number?
 	local item = Catalog.get(id)
-	return if item then Boxes.forgePrices[item.rarity] else nil
+	return if item and not item.exclusive then Boxes.forgePrices[item.rarity] else nil
 end
 
 return Boxes

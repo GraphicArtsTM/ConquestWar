@@ -26,6 +26,7 @@ export type Item = {
 	glyph: string?, -- emblem: the sign
 	color: { number }?, -- frame: the ring colour { r, g, b } (0..255; the client makes a Color3)
 	colors: { { number } }?, -- frame: a gradient ring (legendary)
+	exclusive: boolean?, -- only from an offer (the starter pack): never sold, in boxes or forged
 }
 
 -- Prices in Embers. Legendary items are never sold for Embers (GDD section 9): only for Robux
@@ -58,6 +59,7 @@ Catalog.items = {
 	{ id = "emblem_crown", slot = "emblem", rarity = "epic", glyph = "👑" },
 	{ id = "emblem_dragon", slot = "emblem", rarity = "legendary", glyph = "🐉" },
 	{ id = "emblem_trident", slot = "emblem", rarity = "legendary", glyph = "🔱" },
+	{ id = "emblem_vanguard", slot = "emblem", rarity = "epic", glyph = "🏹", exclusive = true },
 	-- frames
 	{ id = "frame_plain", slot = "frame", rarity = "free", color = rgb(255, 255, 255) },
 	{ id = "frame_bronze", slot = "frame", rarity = "common", color = rgb(190, 125, 75) },
@@ -134,34 +136,48 @@ Catalog.ownedCompensation = 600
 -- The premium battle pass of the current season (Shared/Pass), for Robux.
 Catalog.passProduct = { id = "pass_premium", robux = 199 }
 
+-- The starter pack (GDD section 9, stage 7h): once per account, in the first 7 days after the
+-- first match: an exclusive epic emblem, Embers and x2 match xp for 3 days.
+Catalog.starterPack = {
+	id = "starter_pack",
+	robux = 99,
+	embers = 300,
+	itemId = "emblem_vanguard",
+	boostDays = 3,
+	offerDays = 7,
+}
+
 -- What a product key sells: ("pack", pack), ("item", a Robux-only item), ("pass", the premium
--- pass) or nil.
+-- pass), ("starter", the starter pack) or nil.
 function Catalog.product(key: string?): (string?, any)
 	if not key then
 		return nil, nil
 	elseif key == Catalog.passProduct.id then
 		return "pass", Catalog.passProduct
+	elseif key == Catalog.starterPack.id then
+		return "starter", Catalog.starterPack
 	end
 	local pack = packById[key]
 	if pack then
 		return "pack", pack
 	end
 	local item = byId[key]
-	if item and Catalog.robuxPrices[item.rarity] ~= nil then
+	if item and not item.exclusive and Catalog.robuxPrices[item.rarity] ~= nil then
 		return "item", item
 	end
 	return nil, nil
 end
 
--- Every product key: the packs, the premium pass, then the Robux-only items.
+-- Every product key: the packs, the premium pass, the starter pack, then the Robux-only items.
 function Catalog.productKeys(): { string }
 	local keys = {}
 	for _, pack in Catalog.packs do
 		table.insert(keys, pack.id)
 	end
 	table.insert(keys, Catalog.passProduct.id)
+	table.insert(keys, Catalog.starterPack.id)
 	for _, item in Catalog.items do
-		if Catalog.robuxPrices[item.rarity] ~= nil then
+		if not item.exclusive and Catalog.robuxPrices[item.rarity] ~= nil then
 			table.insert(keys, item.id)
 		end
 	end
@@ -177,7 +193,7 @@ export type Offer = { id: string, price: number, deal: boolean }
 
 -- Sold for Embers: paid, not Robux-only.
 function Catalog.forEmbers(item: Item): boolean
-	return item.rarity ~= "free" and Catalog.prices[item.rarity] ~= nil
+	return item.rarity ~= "free" and not item.exclusive and Catalog.prices[item.rarity] ~= nil
 end
 
 -- The showcase of a UTC day (the same for everyone): 4 different items sold for Embers; the

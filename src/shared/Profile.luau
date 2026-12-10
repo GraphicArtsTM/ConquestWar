@@ -113,6 +113,10 @@ export type Data = {
 	totals: { townHalls: number, heroKills: number, gold: number },
 	seasonMatches: { season: number, count: number }, -- public matches in that rating season
 	achievements: { string }, -- the achievements earned (Shared/Achievements ids)
+	-- the starter pack (stage 7h): offered for 7 days from the first public match, once
+	firstMatchAt: number, -- unix seconds of the first public match (0: none yet)
+	starterBought: boolean,
+	starterUntil: number, -- unix seconds: the starter pack's x2 match xp lasts until then
 	rating: Rating,
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
 	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
@@ -163,7 +167,8 @@ export type Applied = {
 	levelTo: number,
 	qualified: boolean,
 	boosted: boolean, -- the login boost raised the xp
-	xpBonus: string?, -- the xp bonus used: "boost" (login day), "return" or "double" (weekend)
+	-- the xp bonus used: "boost" (login day), "return", "double" (weekend) or "starter" (pack)
+	xpBonus: string?,
 	premiumEmbers: number?, -- the Roblox Premium Embers (already in `embers`)
 	quests: { Quests.Done }, -- quests completed by this match (their Embers are in `embers`)
 	rating: RatingChange?,
@@ -209,6 +214,9 @@ function Profile.new(now: number): Data
 		totals = { townHalls = 0, heroKills = 0, gold = 0 },
 		seasonMatches = { season = (Elo.seasonOf(now)), count = 0 },
 		achievements = {},
+		firstMatchAt = 0,
+		starterBought = false,
+		starterUntil = 0,
 		rating = {
 			season = (Elo.seasonOf(now)),
 			value = Elo.start,
@@ -250,6 +258,16 @@ function Profile.migrate(data: any, now: number): Data
 	end
 	if from < 3 and type(data.embers) == "number" then
 		data.embers *= 2
+	end
+	if data.firstMatchAt == nil and type(data.history) == "table" then
+		-- profiles from before stage 7h: the oldest match kept (the starter pack's week)
+		local first = 0
+		for _, row in data.history do
+			if type(row) == "table" and type(row.at) == "number" and (first == 0 or row.at < first) then
+				first = row.at
+			end
+		end
+		data.firstMatchAt = first
 	end
 	fill(data, Profile.new(now))
 	data.schemaVersion = math.max(data.schemaVersion, Profile.schemaVersion)
@@ -423,6 +441,8 @@ function Profile.buy(data: Data, itemId: string, opId: string, now: number, toke
 		return nil, "badRequest"
 	elseif Profile.owns(data, itemId) then
 		return nil, "owned"
+	elseif item.exclusive then
+		return nil, "exclusive" -- only from an offer (stage 7h)
 	elseif not Catalog.forEmbers(item) then
 		return nil, "robux" -- legendary: Robux only (stage 7b)
 	end
@@ -548,6 +568,7 @@ export type Grant = {
 	doubled: boolean, -- the first purchase of this pack
 	compensated: boolean, -- the item (or this season's premium) was owned already: Embers instead
 	pass: boolean?, -- the premium pass of the season was turned on
+	starter: boolean?, -- the starter pack was given (its item, Embers and x2 xp)
 }
 
 -- Grants a Robux product (ProcessReceipt). `purchaseId` is Roblox's: a receipt processed again
@@ -567,6 +588,22 @@ function Profile.grantProduct(data: Data, key: string, purchaseId: string, now: 
 		grant.embers = thing.embers * (if grant.doubled then 2 else 1)
 		if grant.doubled then
 			table.insert(data.packsBought, key)
+		end
+	elseif kind == "starter" then
+		if data.starterBought then
+			-- bought twice in a race (the prompt is refused once bought): Embers instead
+			grant.compensated = true
+			grant.embers = thing.embers
+		else
+			data.starterBought = true
+			grant.starter = true
+			grant.embers = thing.embers
+			if not Profile.owns(data, thing.itemId) then
+				table.insert(data.owned, thing.itemId)
+				grant.itemId = thing.itemId
+			end
+			local at = now or 0
+			data.starterUntil = math.max(data.starterUntil, at) + thing.boostDays * 86400
 		end
 	elseif kind == "pass" then
 		-- the premium track of the season the receipt is processed in
@@ -733,6 +770,9 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		applySkill(data, entry.skill)
 	end
 	local public = entry.mode ~= "custom" and entry.mode ~= "training"
+	if public and not entry.left and data.firstMatchAt <= 0 then
+		data.firstMatchAt = entry.at -- the starter pack's week starts
+	end
 	if public and not entry.left then
 		local s = modeStats(data, entry.mode)
 		s.matches += 1
@@ -769,6 +809,9 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		end
 		if Events.doubleXp(entry.at) and Events.doubleFactor > factor then
 			factor, bonus = Events.doubleFactor, "double"
+		end
+		if entry.at < data.starterUntil and Events.doubleFactor > factor then
+			factor, bonus = Events.doubleFactor, "starter"
 		end
 		if bonus and xp > 0 then
 			xp = math.floor(xp * factor + 0.5)
@@ -877,6 +920,17 @@ function Profile.touch(data: Data, now: number): boolean
 	data.returnUntil = now + Events.returnBoostDays * 86400
 	data.returnedAt = now
 	return true
+end
+
+-- Starter pack (stage 7h) -----------------------------------------------------------------------
+
+-- Seconds the starter pack is still offered (0: not offered: bought, no public match yet, or
+-- its week is over).
+function Profile.starterLeft(data: Data, now: number): number
+	if data.starterBought or data.firstMatchAt <= 0 then
+		return 0
+	end
+	return math.max(0, data.firstMatchAt + Catalog.starterPack.offerDays * 86400 - now)
 end
 
 -- Achievements (stage 7g) ----------------------------------------------------------------------
@@ -1114,6 +1168,11 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		boostLeft = if now then math.max(0, data.boostUntil - now) else 0,
 		returnLeft = if now then math.max(0, data.returnUntil - now) else 0,
 		achievements = achievementsView(data, now),
+		starter = {
+			left = if now then Profile.starterLeft(data, now) else 0,
+			bought = data.starterBought,
+			boostLeft = if now then math.max(0, data.starterUntil - now) else 0,
+		},
 		invite = {
 			friends = #data.friends,
 			max = Events.inviteMax,

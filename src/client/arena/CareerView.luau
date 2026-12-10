@@ -307,7 +307,7 @@ function CareerView.strip(parent: Instance, onCareer: () -> (), onShop: (() -> (
 		xpText.Text = Lang.t("profile.xp", profile.xpInto or 0, need)
 		-- the largest xp bonus of the moment (the server uses the same order)
 		local left = since()
-		if (profile.doubleLeft or 0) - left > 0 then
+		if (profile.doubleLeft or 0) - left > 0 or ((profile.starter or {}).boostLeft or 0) - left > 0 then
 			xpText.Text ..= "  ⚡" .. Lang.t("reward.doubleShort")
 		elseif (profile.returnLeft or 0) - left > 0 or (profile.boostLeft or 0) - left > 0 then
 			xpText.Text ..= "  ⚡" .. Lang.t("reward.boostShort")
@@ -1350,6 +1350,8 @@ function CareerView.rewardText(results): (string, Color3)
 		local text = Lang.t("reward.line", reward.xp, reward.embers)
 		if reward.xpBonus == "double" then
 			text ..= "  ·  " .. Lang.t("reward.double")
+		elseif reward.xpBonus == "starter" then
+			text ..= "  ·  " .. Lang.t("reward.starter")
 		elseif reward.xpBonus == "return" then
 			text ..= "  ·  " .. Lang.t("reward.return")
 		elseif reward.boosted then

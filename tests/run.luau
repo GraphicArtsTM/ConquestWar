@@ -3357,27 +3357,82 @@ test("profile: achievements: counted from own public matches, given once with a 
 	eq(#view, #Achievements.list)
 	eq(view[1].done, true)
 	-- old profiles get the new fields and earn what their stats already show
-	local old = Profile.migrate(
-		{
-			schemaVersion = 3,
-			stats = {
-				quick_ffa = {
-					matches = 3,
-					wins = 1,
-					placeSum = 6,
-					captures = 2,
-					kills = 0,
-					razed = 0,
-					deliveries = 30,
-					gathered = 0,
-				},
+	local old = Profile.migrate({
+		schemaVersion = 3,
+		stats = {
+			quick_ffa = {
+				matches = 3,
+				wins = 1,
+				placeSum = 6,
+				captures = 2,
+				kills = 0,
+				razed = 0,
+				deliveries = 30,
+				gathered = 0,
 			},
 		},
-		t
-	)
+	}, t)
 	local got = Profile.earnAchievements(old, t)
 	eq(#got, 3, "first beacon, arena winner, courier")
 	eq(#Profile.earnAchievements(old, t), 0)
+end)
+
+test("profile: the starter pack: a week from the first match, once, x2 xp, exclusive item", function()
+	local DAY = 86400
+	local t = 1796601600 -- a Monday: no double xp weekend
+	local pack = Catalog.starterPack
+	local item = Catalog.get(pack.itemId) :: any
+	truthy(item and item.exclusive, "an exclusive item")
+	eq(Catalog.forEmbers(item), false)
+	eq(Boxes.forgePrice(pack.itemId), nil, "never forged")
+	eq(table.find(Boxes.itemsOf("epic"), pack.itemId), nil, "never in boxes")
+	eq(Catalog.product(pack.itemId), nil, "not sold alone")
+	eq(Catalog.product(pack.id), "starter")
+	truthy(table.find(Catalog.productKeys(), pack.id))
+	local data = Profile.new(t)
+	eq(Profile.starterLeft(data, t), 0, "no match yet")
+	local function entry(id: string, at: number): any
+		return {
+			matchId = id,
+			mode = "quick_ffa",
+			place = 2,
+			seats = 4,
+			qualified = true,
+			at = at,
+			captures = 0,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+		}
+	end
+	Profile.applyMatch(data, entry("s1", t))
+	eq(Profile.starterLeft(data, t + DAY), 6 * DAY)
+	eq(Profile.starterLeft(data, t + 8 * DAY), 0, "the week is over")
+	eq(select(2, Profile.buy(data, pack.itemId, "op1", t)), "exclusive")
+	local embers = data.embers
+	local g = Profile.grantProduct(data, pack.id, "rs1", t + DAY) :: any
+	truthy(g.starter)
+	eq(g.itemId, pack.itemId)
+	eq(data.embers, embers + pack.embers)
+	truthy(Profile.owns(data, pack.itemId))
+	eq(Profile.starterLeft(data, t + DAY), 0, "bought")
+	eq(select(2, Profile.grantProduct(data, pack.id, "rs1", t + DAY)), "done", "the same receipt")
+	local again = Profile.grantProduct(data, pack.id, "rs2", t + DAY) :: any
+	truthy(again.compensated, "a second purchase in a race: Embers")
+	-- x2 match xp for the pack's days
+	data.lastWinDay = Progress.day(t + 2 * DAY)
+	local base = Progress.matchReward("quick_ffa", 2, false)
+	local a = Profile.applyMatch(data, entry("s2", t + 2 * DAY)) :: any
+	eq(a.xpBonus, "starter")
+	eq(a.xp, base.xp * 2)
+	data.lastWinDay = Progress.day(t + 5 * DAY)
+	eq((Profile.applyMatch(data, entry("s3", t + 5 * DAY)) :: any).xpBonus, nil, "3 days only")
+	-- profiles from before: the week counts from their oldest match kept
+	local old = Profile.migrate({ schemaVersion = 3, history = { { at = t - 30 * DAY }, { at = t - 20 * DAY } } }, t)
+	eq(old.firstMatchAt, t - 30 * DAY)
+	eq(Profile.starterLeft(old, t), 0)
+	eq(Profile.migrate({ schemaVersion = 3 }, t).firstMatchAt, 0)
 end)
 
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()
