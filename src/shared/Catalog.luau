@@ -29,8 +29,7 @@ export type Item = {
 }
 
 -- Prices in Embers. Legendary items are never sold for Embers (GDD section 9): only for Robux
--- directly, at the guide price below, once Robux purchases exist (stage 7b); until then they
--- are shown in the catalog, not sold.
+-- directly (a developer product each, Shared/Products), at about the guide price below.
 Catalog.prices = { free = 0, common = 30, rare = 80, epic = 300 } :: { [Rarity]: number }
 Catalog.robuxPrices = { legendary = 399 } :: { [Rarity]: number }
 Catalog.rarityOrder = { "free", "common", "rare", "epic", "legendary" } :: { Rarity }
@@ -106,6 +105,60 @@ function Catalog.freeOf(slot: Slot): { Item }
 		end
 	end
 	return list
+end
+
+-- Robux products (stage 7b) ------------------------------------------------------------------------
+
+-- Embers packs (GDD section 9). The first purchase of every pack gives double Embers, once per
+-- account. Robux prices are guides: the real price is the product's, shown by Roblox.
+export type Pack = { id: string, robux: number, embers: number }
+
+Catalog.packs = {
+	{ id = "pack_handful", robux = 49, embers = 25 },
+	{ id = "pack_campfire", robux = 99, embers = 55 },
+	{ id = "pack_bonfire", robux = 249, embers = 150 },
+	{ id = "pack_signal", robux = 499, embers = 325 },
+	{ id = "pack_beacon", robux = 999, embers = 700 },
+	{ id = "pack_eternal", robux = 2499, embers = 1875 },
+} :: { Pack }
+
+local packById: { [string]: Pack } = {}
+for _, pack in Catalog.packs do
+	packById[pack.id] = pack
+end
+
+-- Embers given instead of a Robux item the player already owns (the purchase prompt is refused
+-- for owned items, so this only covers a purchase made twice in a race).
+Catalog.ownedCompensation = 300
+
+-- What a product key sells: ("pack", pack), ("item", a Robux-only item) or nil.
+function Catalog.product(key: string?): (string?, any)
+	if not key then
+		return nil, nil
+	end
+	local pack = packById[key]
+	if pack then
+		return "pack", pack
+	end
+	local item = byId[key]
+	if item and Catalog.robuxPrices[item.rarity] ~= nil then
+		return "item", item
+	end
+	return nil, nil
+end
+
+-- Every product key: the packs, then the Robux-only items.
+function Catalog.productKeys(): { string }
+	local keys = {}
+	for _, pack in Catalog.packs do
+		table.insert(keys, pack.id)
+	end
+	for _, item in Catalog.items do
+		if Catalog.robuxPrices[item.rarity] ~= nil then
+			table.insert(keys, item.id)
+		end
+	end
+	return keys
 end
 
 -- The daily showcase ------------------------------------------------------------------------------

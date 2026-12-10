@@ -20,6 +20,7 @@ local Matchmaking = require("../src/shared/Matchmaking")
 local PlaceConfig = require("../src/shared/PlaceConfig")
 local Progress = require("../src/shared/Progress")
 local Catalog = require("../src/shared/Catalog")
+local Products = require("../src/shared/Products")
 local Elo = require("../src/shared/Elo")
 local Profile = require("../src/shared/Profile")
 local Quests = require("../src/shared/Quests")
@@ -2965,6 +2966,43 @@ test("profile: buying, tokens and looks; a retried purchase never pays twice", f
 	local old = Profile.migrate({ xp = 5 }, now)
 	eq(#old.owned, 0)
 	eq(Profile.looks(old).frame, "frame_plain")
+end)
+
+test("profile: Robux products: packs double once, items, a receipt never pays twice", function()
+	local data = Profile.new(0)
+	local g = Profile.grantProduct(data, "pack_campfire", "p1") :: any
+	eq(g.embers, 110, "the first purchase of a pack: double")
+	truthy(g.doubled)
+	eq(data.embers, 110)
+	eq(select(2, Profile.grantProduct(data, "pack_campfire", "p1")), "done", "the same receipt again")
+	eq(data.embers, 110)
+	g = Profile.grantProduct(data, "pack_campfire", "p2") :: any
+	eq(g.embers, 55, "the second purchase: plain")
+	eq(data.embers, 165)
+	eq((Profile.grantProduct(data, "pack_handful", "p3") :: any).embers, 50, "another pack: its own first double")
+	-- a Robux item
+	g = Profile.grantProduct(data, "emblem_dragon", "p4") :: any
+	eq(g.itemId, "emblem_dragon")
+	truthy(Profile.owns(data, "emblem_dragon"))
+	g = Profile.grantProduct(data, "emblem_dragon", "p5") :: any
+	truthy(g.compensated, "bought twice in a race: Embers instead")
+	eq(g.embers, Catalog.ownedCompensation)
+	eq(select(2, Profile.grantProduct(data, "emblem_wolf", "p6")), "badRequest", "not a Robux item")
+	eq(select(2, Profile.grantProduct(data, "nothing", "p7")), "badRequest")
+	-- every product key is known to the catalog and to the products list
+	for _, key in Catalog.productKeys() do
+		truthy(Catalog.product(key) ~= nil, key)
+		truthy(Products.ids[key] ~= nil, "Products has " .. key)
+	end
+	for key in Products.ids do
+		truthy(Catalog.product(key) ~= nil, "Catalog sells " .. key)
+	end
+	-- old receipts are forgotten past the limit, the newest kept
+	for i = 1, Profile.receiptsSize + 5 do
+		Profile.grantProduct(data, "pack_handful", "r" .. i)
+	end
+	eq(#data.receipts, Profile.receiptsSize)
+	eq(select(2, Profile.grantProduct(data, "pack_handful", "r" .. Profile.receiptsSize)), "done")
 end)
 
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()

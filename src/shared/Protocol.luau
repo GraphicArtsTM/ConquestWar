@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 16
+Protocol.version = 17
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -40,6 +40,7 @@ Protocol.C2S = {
 	RequestLeaderboard = "RequestLeaderboard", -- { requestId }: the season's top 100 (reply: season, rows)
 	ShopBuy = "ShopBuy", -- { requestId, itemId, token? }: buy for Embers or for an item token (reply: result)
 	Equip = "Equip", -- { requestId, slot = "emblem" | "frame" | "title", id? }: wear an owned item
+	BuyProduct = "BuyProduct", -- { requestId, key }: open Roblox's purchase prompt of a product
 }
 
 -- Server -> client
@@ -52,6 +53,7 @@ Protocol.S2C = {
 	Results = "Results", -- NetResults (+ rewardPending when this player's reward is being saved)
 	Profile = "Profile", -- Profile.view of the player's own profile ({ loaded = false } until read)
 	Reward = "Reward", -- Profile.Applied of a finished match (or { matchId, failed = true })
+	Granted = "Granted", -- Profile.Grant of a Robux purchase (after Roblox's receipt)
 	SeatLevels = "SeatLevels", -- { matchId, levels = { [seat] = 1..10 }, looks = { [seat] = { emblem, frame, title? } } }
 }
 

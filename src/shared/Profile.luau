@@ -101,6 +101,8 @@ export type Data = {
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
 	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
 	ops: { string }, -- the last shop operations done (a retried request never pays twice)
+	receipts: { string }, -- the last Robux PurchaseIds granted (a retried receipt never pays twice)
+	packsBought: { string }, -- Embers packs bought at least once (the first gives double)
 }
 
 -- What the arena reports for one player of a finished match.
@@ -179,6 +181,8 @@ function Profile.new(now: number): Data
 		owned = {},
 		equipped = {},
 		ops = {},
+		receipts = {},
+		packsBought = {},
 	}
 end
 
@@ -397,6 +401,51 @@ function Profile.buy(data: Data, itemId: string, opId: string, now: number, toke
 		table.remove(data.ops, 1)
 	end
 	return { itemId = itemId, price = price, token = token == true }, nil
+end
+
+-- Robux purchases (stage 7b) -----------------------------------------------------------------------
+
+Profile.receiptsSize = 100
+
+export type Grant = {
+	key: string,
+	embers: number, -- Embers added (a pack, or the compensation of an owned item)
+	itemId: string?, -- a Robux item given
+	doubled: boolean, -- the first purchase of this pack
+	compensated: boolean, -- the item was owned already: Embers instead
+}
+
+-- Grants a Robux product (ProcessReceipt). `purchaseId` is Roblox's: a receipt processed again
+-- (a lost answer, a second server) answers "done" and changes nothing. Returns (grant) or
+-- (nil, "done" | "badRequest").
+function Profile.grantProduct(data: Data, key: string, purchaseId: string): (Grant?, string?)
+	if table.find(data.receipts, purchaseId) then
+		return nil, "done"
+	end
+	local kind, thing = Catalog.product(key)
+	if not kind then
+		return nil, "badRequest"
+	end
+	local grant: Grant = { key = key, embers = 0, itemId = nil, doubled = false, compensated = false }
+	if kind == "pack" then
+		grant.doubled = not table.find(data.packsBought, key)
+		grant.embers = thing.embers * (if grant.doubled then 2 else 1)
+		if grant.doubled then
+			table.insert(data.packsBought, key)
+		end
+	elseif Profile.owns(data, key) then
+		grant.compensated = true
+		grant.embers = Catalog.ownedCompensation
+	else
+		grant.itemId = key
+		table.insert(data.owned, key)
+	end
+	data.embers += grant.embers
+	table.insert(data.receipts, purchaseId)
+	while #data.receipts > Profile.receiptsSize do
+		table.remove(data.receipts, 1)
+	end
+	return grant, nil
 end
 
 -- Puts on an item (emblem, frame) or a title the profile holds; `id` nil takes the slot's
@@ -657,6 +706,7 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 			untilNext = if now then 86400 - now % 86400 else nil,
 			owned = data.owned,
 			tokens = data.unclaimedItems,
+			packsBought = data.packsBought,
 		},
 		looks = Profile.looks(data),
 	}

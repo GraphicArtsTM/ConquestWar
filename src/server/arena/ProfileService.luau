@@ -296,6 +296,39 @@ function ProfileService.equip(player: Player, slot: string, id: string?): (any, 
 	end)
 end
 
+-- Whether a loaded player owns an item (nil: the profile is not loaded).
+function ProfileService.owns(player: Player, itemId: string): boolean?
+	local data = cache[player.UserId]
+	if not data then
+		return nil
+	end
+	return Profile.owns(data, itemId)
+end
+
+-- Grants a Robux product of a ProcessReceipt: (grant), (nil, "done") when that PurchaseId was
+-- granted before, (nil, "badRequest") for an unknown key, or (nil, "profile") when the write
+-- failed (the receipt is then retried by Roblox). Works whether or not the buyer is here.
+function ProfileService.grantProduct(userId: number, key: string, purchaseId: string): (any, string?)
+	local reason = nil
+	local ok, data, grant = update(userId, function(d)
+		local g, why = Profile.grantProduct(d, key, purchaseId)
+		reason = why
+		return g or false
+	end)
+	if not ok then
+		return nil, "profile"
+	end
+	local player = Players:GetPlayerByUserId(userId)
+	if data and player then
+		remember(userId, data)
+		changed(player)
+	end
+	if not grant then
+		return nil, reason or "badRequest"
+	end
+	return grant, nil
+end
+
 -- The emblem, frame and title a player wears, as last seen by this server (nil: never seen).
 function ProfileService.looksOf(userId: number): { [string]: string? }?
 	local k = known[userId]

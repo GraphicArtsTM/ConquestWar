@@ -7,11 +7,13 @@ local Players = game:GetService("Players")
 local ArenaBuilder = require(script.Parent.ArenaBuilder)
 local Net = require(script.Parent.Net)
 local MatchService = require(script.Parent.MatchService)
+local StoreService = require(script.Parent.StoreService)
 
 Players.CharacterAutoLoads = true
 
 ArenaBuilder.build()
 Net.init()
 MatchService.start()
+StoreService.start()
 
 print("[FourBanners] arena ready")

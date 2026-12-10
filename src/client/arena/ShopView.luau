@@ -1,17 +1,22 @@
 --!nonstrict
--- The shop (GDD section 9): opened from the Embers counter of the profile strip. Four tabs:
+-- The shop (GDD section 9): opened from the Embers counter of the profile strip. Five tabs:
 --   * Showcase — today's 4 offers (the first is the deal of the day) and the time to the next;
 --   * Emblems, Frames — the whole catalog: buy for Embers, take for an item token (common and
 --     rare), put on what is owned;
---   * Titles — put on one of the titles the profile holds (levels, seasons), or none.
+--   * Titles — put on one of the titles the profile holds (levels, seasons), or none;
+--   * Embers — Embers packs for Robux (the first of each pack gives double).
+-- Legendary items and packs are developer products: Roblox's own window shows the price and
+-- confirms; the server grants them by receipt (StoreService).
 -- Only looks: nothing here changes a match. All prices and checks are the server's (the reply of
 -- ShopBuy / Equip and then S2C.Profile); the client only shows them.
 
+local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Catalog = require(Shared:WaitForChild("Catalog"))
+local Products = require(Shared:WaitForChild("Products"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -26,7 +31,8 @@ local ShopView = {}
 
 local PANEL_W, PANEL_H = 560, 450
 local TOP = 44
-local TABS = { "showcase", "emblem", "frame", "title" }
+local TABS = { "showcase", "emblem", "frame", "title", "embers" }
+local TAB_W, TAB_STEP = 94, 98
 local CONTENT_Y = 52 -- below the wallet and message lines
 
 local gui: ScreenGui
@@ -87,7 +93,8 @@ end
 
 local function errorText(reason: string?): string
 	local err: string = tostring(reason or "badRequest")
-	if err == "owned" or err == "embers" or err == "noTokens" or err == "done" or err == "robux" then
+	local own = { owned = true, embers = true, noTokens = true, done = true, robux = true, notReady = true }
+	if own[err] then
 		return Lang.t("shop.err." .. err)
 	end
 	return Lang.t("err." .. err)
@@ -119,6 +126,33 @@ end
 
 local function equip(slot: string, id: string?)
 	request(ClientNet.C2S.Equip, { slot = slot, id = id })
+end
+
+-- Robux: the server checks the product and opens Roblox's own purchase window; what is bought
+-- arrives later as S2C.Granted (ShopView.onGranted) with the new profile.
+local function buyRobux(key: string)
+	request(ClientNet.C2S.BuyProduct, { key = key })
+end
+
+-- The Robux price shown on a product: Roblox's real price once read, the catalog's guide until
+-- then (the purchase window always shows the real one).
+local robuxPrices: { [string]: number } = {}
+local asked: { [string]: boolean } = {}
+local function robuxPrice(key: string, guide: number): number
+	local id = Products.idOf(key)
+	if id and not asked[key] then
+		asked[key] = true
+		task.spawn(function()
+			local ok, info = pcall(function()
+				return MarketplaceService:GetProductInfo(id, Enum.InfoType.Product)
+			end)
+			if ok and info and type(info.PriceInRobux) == "number" then
+				robuxPrices[key] = info.PriceInRobux
+				dirty = true
+			end
+		end)
+	end
+	return robuxPrices[key] or guide
 end
 
 -- Building blocks ----------------------------------------------------------------------------------
@@ -206,8 +240,18 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 		return frame
 	end
 	if not Catalog.forEmbers(item) then
-		-- legendary: for Robux only, which comes with stage 7b
-		smallButton(frame, y, Lang.t("shop.robuxSoon", Catalog.robuxPrices[item.rarity] or 0), nil, false)
+		-- legendary: for Robux only, a developer product each
+		local guide = Catalog.robuxPrices[item.rarity] or 0
+		if Products.idOf(id) then
+			local button = smallButton(frame, y, Lang.t("shop.robux", robuxPrice(id, guide)), Ui.colors.good, not busy)
+			button.Activated:Connect(function()
+				if not busy then
+					buyRobux(id)
+				end
+			end)
+		else
+			smallButton(frame, y, Lang.t("shop.robuxSoon", guide), nil, false)
+		end
 		return frame
 	end
 	local price = priceOf(profile, id)
@@ -242,6 +286,62 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 		end)
 	end
 	return frame
+end
+
+-- An Embers pack: the amount (doubled the first time), the Robux button.
+local function packCard(parent: Instance, profile, pack, order: number)
+	local first = not table.find(shopOf(profile).packsBought or {}, pack.id)
+	local frame = Ui.make("Frame", {
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.2,
+		LayoutOrder = order,
+		Parent = parent,
+	}, { Ui.corner(10) })
+	if first then
+		Ui.make("UIStroke", { Color = Ui.colors.accent, Thickness = 2, Parent = frame })
+		text(frame, {
+			Position = UDim2.new(0, 4, 0, 2),
+			Size = UDim2.new(1, -8, 0, 16),
+			Text = Lang.t("shop.firstDouble"),
+			TextSize = 12,
+			FontFace = Ui.fontBold,
+			TextColor3 = Ui.colors.accent,
+		})
+	end
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 22),
+		Size = UDim2.new(1, -8, 0, 44),
+		Text = "✦",
+		TextSize = 40,
+		FontFace = Ui.fontBold,
+		TextColor3 = Ui.colors.accent,
+	})
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 70),
+		Size = UDim2.new(1, -8, 0, 22),
+		Text = if first then "✦ " .. pack.embers * 2 .. "  (" .. pack.embers .. ")" else "✦ " .. pack.embers,
+		TextSize = 18,
+		FontFace = Ui.fontBold,
+	})
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 96),
+		Size = UDim2.new(1, -8, 0, 16),
+		Text = Lang.t("item." .. pack.id),
+		TextSize = 13,
+		TextColor3 = Ui.colors.textDim,
+	})
+	local y = 182 - 34
+	if Products.idOf(pack.id) then
+		local button =
+			smallButton(frame, y, Lang.t("shop.robux", robuxPrice(pack.id, pack.robux)), Ui.colors.good, not busy)
+		button.Activated:Connect(function()
+			if not busy then
+				buyRobux(pack.id)
+			end
+		end)
+	else
+		smallButton(frame, y, Lang.t("shop.robuxSoon", pack.robux), nil, false)
+	end
 end
 
 local function clear(container: Instance)
@@ -395,6 +495,11 @@ local function fill(profile)
 				end
 			end
 		end
+	elseif tab == "embers" then
+		clear(refs.embers)
+		for i, pack in Catalog.packs do
+			packCard(refs.embers, profile, pack, i)
+		end
 	else
 		clear(refs.titles)
 		local current = wearing(profile, "title")
@@ -462,8 +567,8 @@ function ShopView.start()
 	fit()
 	for i, id in TABS do
 		local button = Ui.button({
-			Position = UDim2.fromOffset((i - 1) * 122, 0),
-			Size = UDim2.fromOffset(117, 36),
+			Position = UDim2.fromOffset((i - 1) * TAB_STEP, 0),
+			Size = UDim2.fromOffset(TAB_W, 36),
 			TextSize = 15,
 			TextScaled = true,
 			Parent = panel,
@@ -512,6 +617,7 @@ function ShopView.start()
 	buildShowcase(pages.showcase)
 	buildGrid(pages.emblem, "emblem")
 	buildGrid(pages.frame, "frame")
+	buildGrid(pages.embers, "embers")
 	buildTitles(pages.title)
 	MatchStore.profileChanged:connect(function()
 		dirty = true
@@ -531,6 +637,24 @@ function ShopView.open(which: string?)
 	message = nil
 	dirty = true
 	ClientNet.send(ClientNet.C2S.RequestProfile, {})
+end
+
+-- A Robux purchase was granted (S2C.Granted): say what came.
+function ShopView.onGranted(grant)
+	if type(grant) ~= "table" then
+		return
+	end
+	messageGood = true
+	if grant.itemId then
+		message = Lang.t("shop.bought", Looks.name(grant.itemId))
+	elseif grant.compensated then
+		message = Lang.t("shop.compensated", grant.embers or 0)
+	elseif grant.doubled then
+		message = Lang.t("shop.grantedDouble", grant.embers or 0)
+	else
+		message = Lang.t("shop.granted", grant.embers or 0)
+	end
+	dirty = true
 end
 
 function ShopView.close()
