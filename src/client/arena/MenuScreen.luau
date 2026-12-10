@@ -26,6 +26,7 @@ local MatchStore = require(script.Parent.MatchStore)
 local CareerView = require(script.Parent.CareerView)
 local ShopView = require(script.Parent.ShopView)
 local SettingsView = require(script.Parent.SettingsView)
+local PartyView = require(script.Parent.PartyView)
 
 local MenuScreen = {}
 
@@ -446,6 +447,15 @@ function MenuScreen.start(options)
 		TextSize = 18,
 		Parent = body,
 	})
+	-- Party (stage 7o): play together with a friend on this server
+	refs.party = Ui.button({
+		Position = UDim2.new(0, 342, 1, -36),
+		Size = UDim2.fromOffset(56, 36),
+		Text = "🤝",
+		TextSize = 18,
+		BackgroundColor3 = Color3.fromRGB(120, 90, 160),
+		Parent = body,
+	})
 	refs.backdrop = backdrop
 	refs.panel = panel
 
@@ -477,6 +487,9 @@ function MenuScreen.start(options)
 	end)
 	refs.settings.Activated:Connect(function()
 		SettingsView.open()
+	end)
+	refs.party.Activated:Connect(function()
+		PartyView.open()
 	end)
 	refs.invite.Activated:Connect(function()
 		if inviting then
@@ -572,6 +585,20 @@ function MenuScreen.update()
 	elseif matchRunning then
 		status = Lang.t("menu.matchRunning")
 	end
+	-- the party (stage 7o): who plays together, and who starts the search
+	local party = lobby.party
+	if party and party.members and #party.members > 1 then
+		local mates = {}
+		for _, member in party.members do
+			table.insert(mates, (if member.leader then "👑 " else "") .. tostring(member.name))
+		end
+		local line = "🤝 " .. table.concat(mates, " + ")
+		if not party.leader and not lobby.inQueue then
+			line ..= " · " .. Lang.t("party.memberHint")
+		end
+		status = line .. (if status ~= "" then "\n" .. status else "")
+	end
+	refs.party.Text = if party and party.members and #party.members > 1 then "🤝2" else "🤝"
 	if lastError then
 		status = lastError .. (if status ~= "" then "\n" .. status else "")
 	end

@@ -36,6 +36,7 @@ local QueueView = require(Arena:WaitForChild("QueueView"))
 local Fx = require(Arena:WaitForChild("Fx"))
 local Weather = require(Arena:WaitForChild("Weather"))
 local SettingsView = require(Arena:WaitForChild("SettingsView"))
+local PartyView = require(Arena:WaitForChild("PartyView"))
 local HeroView = require(Arena:WaitForChild("HeroView"))
 local HeroControl = require(Arena:WaitForChild("HeroControl"))
 local MapPanel = require(Arena:WaitForChild("MapPanel"))
@@ -119,6 +120,7 @@ SocialView.start()
 CareerView.start()
 ShopView.start()
 SettingsView.start()
+PartyView.start()
 MenuScreen.start({
 	training = startTraining,
 	needsTraining = function(): boolean

@@ -1482,6 +1482,7 @@ end
 local function showCard(card)
 	local c = refs.card
 	c.close.Text = Lang.t("card.close")
+	c.badge.Visible = true
 	headshot(c.avatar, card.userId)
 	setBadge(c.badge, c.badgeText, card.level or 1)
 	Looks.applyFrame(c.badge, card.looks and card.looks.frame)
@@ -1525,8 +1526,16 @@ function CareerView.openCard(userId: number)
 		if reply.ok and reply.card then
 			showCard(reply.card)
 		else
-			message = Lang.t("card.failed")
-			dirty = true
+			-- shown in the card window itself: the rating tab has no message line
+			local c = refs.card
+			c.close.Text = Lang.t("card.close")
+			c.avatar.Image = ""
+			c.name.Text = ""
+			c.title.Text = ""
+			c.rating.Text = ""
+			c.body.Text = Lang.t(if reply.err == "rate" then "card.rate" else "card.failed")
+			c.badge.Visible = false
+			c.shade.Visible = true
 		end
 	end)
 end

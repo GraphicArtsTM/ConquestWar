@@ -5,7 +5,8 @@
 --
 --   * Quick match (FFA and 2 v 2): people first; after the oldest search waited `firstDelay`
 --     seconds, bots "arrive" one by one every `gap` seconds (a person who comes meanwhile takes
---     a seat no bot has taken yet). 2 v 2 keeps a party of two on one team.
+--     a seat no bot has taken yet). A party (stage 7o) stays whole: one match in FFA, one team
+--     in 2 v 2; a party whose other ticket has not arrived waits for it up to `partyWait`.
 --   * Ranked FFA: four people in each other's rating window start at once; three wait up to 40 s
 --     for a fourth, then one bot joins; two start only after both waited 4 minutes (two bots);
 --     one never starts. Friends are kept apart when another lineup is possible.
@@ -21,7 +22,8 @@ export type Ticket = {
 	userId: number,
 	joinedAt: number,
 	rating: number?,
-	party: string?, -- 2 v 2: two tickets with the same party id play on one team
+	party: string?, -- quick modes: tickets with the same party id play together (2 v 2: one team)
+	partySize: number?, -- how many tickets the party has (a part waits for the rest a while)
 	friends: { number }?, -- ranked FFA: kept apart when possible
 }
 
@@ -46,6 +48,7 @@ Matchmaking.rules = {
 	ratingWindowMax = 500, -- reached by 3 minutes
 	ratingWindowAnyAfter = 360, -- after 6 minutes any rating fits
 	rankedThreeWait = 40, -- three people wait this long for a fourth, then one bot
+	partyWait = 15, -- a party's part waits this long for the other's ticket (stage 7o)
 	rankedTwoWait = 240, -- two people both waited this long: two bots
 	declinePauses = { 60, 300, 900 }, -- a declined ready check: 1, 5, 15 minutes within a day
 	defaultRating = 1000,
@@ -167,23 +170,37 @@ local function seatGroup(mode: ModeConfig.Mode, units: { { Ticket } }): { number
 	return seats
 end
 
--- Splits a queue into units: a 2 v 2 party of two is one unit, everyone else alone.
-local function unitsOf(mode: ModeConfig.Mode, list: { Ticket }): { { Ticket } }
+-- Splits a queue into units: a party is one unit (up to two), everyone else alone. A party
+-- missing a ticket waits (no unit) until Matchmaking.rules.partyWait after its search began.
+local function unitsOf(mode: ModeConfig.Mode, list: { Ticket }, now: number?): { { Ticket } }
 	local units: { { Ticket } } = {}
 	local byParty: { [string]: { Ticket } } = {}
 	for _, t in list do
-		local party = if mode.teams then t.party else nil
+		local party = t.party
 		if party then
 			local unit = byParty[party]
 			if unit and #unit < 2 then
 				table.insert(unit, t)
 			else
-				unit = { t }
-				byParty[party] = unit
-				table.insert(units, unit)
+				local fresh: { Ticket } = { t }
+				byParty[party] = fresh
+				table.insert(units, fresh)
 			end
 		else
 			table.insert(units, { t })
+		end
+	end
+	if now then
+		for i = #units, 1, -1 do
+			local unit = units[i]
+			local first = unit[1]
+			if
+				first.party
+				and #unit < math.min(first.partySize or 1, mode.seats, 2)
+				and now - first.joinedAt < Matchmaking.rules.partyWait
+			then
+				table.remove(units, i)
+			end
 		end
 	end
 	return units
@@ -204,15 +221,20 @@ local function assembleQuick(
 	while #rest > 0 do
 		local group: { { Ticket } } = {}
 		local count = 0
-		for _, unit in unitsOf(mode, rest) do
+		for _, unit in unitsOf(mode, rest, now) do
 			if count + #unit <= mode.seats then
 				table.insert(group, unit)
 				count += #unit
 			end
 		end
+		if count == 0 then
+			break -- only parties still waiting for their other ticket: never a lineup of bots
+		end
 		local need = mode.seats - count
-		local groupTiming = if type(timing) == "function" then timing(rest[1]) else timing
-		local shown = Matchmaking.botsShown(rest[1].joinedAt, now, need, groupTiming)
+		-- the group's oldest search (a party part still waiting for its other ticket is not in it)
+		local oldest = group[1][1]
+		local groupTiming = if type(timing) == "function" then timing(oldest) else timing
+		local shown = Matchmaking.botsShown(oldest.joinedAt, now, need, groupTiming)
 		if count + shown < mode.seats then
 			break
 		end

@@ -35,6 +35,8 @@ type Local = {
 	joinedAt: number,
 	refreshedAt: number,
 	teleporting: boolean,
+	party: string?, -- the lobby party searching together (stage 7o)
+	partySize: number?,
 }
 
 local queued: { [Player]: Local } = {}
@@ -99,6 +101,8 @@ local function ticketOf(player: Player, entry: Local)
 		jobId = game.JobId,
 		rating = rating,
 		level = level,
+		party = entry.party,
+		partySize = entry.partySize,
 	}
 end
 
@@ -123,7 +127,13 @@ end
 -- Starts (or keeps) the player's search. Refused while the player is already on the way to a
 -- match (an assignment was taken, or a custom game launched): a second ticket would put them
 -- into another lineup they never reach.
-function Matchmaker.enqueue(player: Player, modeId: ModeConfig.ModeId, joinedAt: number?): boolean
+function Matchmaker.enqueue(
+	player: Player,
+	modeId: ModeConfig.ModeId,
+	joinedAt: number?,
+	party: string?,
+	partySize: number?
+): boolean
 	local old = queued[player]
 	if old and (old.teleporting or old.mode == "custom") and joinedAt == nil then
 		return false
@@ -136,6 +146,8 @@ function Matchmaker.enqueue(player: Player, modeId: ModeConfig.ModeId, joinedAt:
 		joinedAt = joinedAt or (if old and old.mode == modeId then old.joinedAt else OnlineStore.now()),
 		refreshedAt = 0,
 		teleporting = false,
+		party = party,
+		partySize = partySize,
 	}
 	queued[player] = entry
 	task.spawn(writeTicket, player, entry)
@@ -452,7 +464,7 @@ local function pollAssignments()
 					-- a failed teleport puts the player back in the search with the time already waited
 					local function back(p: Player)
 						if p.Parent == Players and entry.mode ~= "custom" then
-							Matchmaker.enqueue(p, entry.mode, entry.joinedAt)
+							Matchmaker.enqueue(p, entry.mode, entry.joinedAt, entry.party, entry.partySize)
 						elseif p.Parent == Players then
 							queued[p] = nil
 							changed()

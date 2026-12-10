@@ -2522,6 +2522,63 @@ test("matchmaking 2 v 2: a party plays on one team, singles balance the teams", 
 	eq(b, 1, "team 2")
 end)
 
+test("matchmaking party (7o): one lineup in FFA, waits for its other ticket, no bot-only lineups", function()
+	-- FFA: a party of two and three singles: the party never splits across lineups
+	local list: { Matchmaking.Ticket } = {
+		{ userId = 1, joinedAt = 0 },
+		{ userId = 2, joinedAt = 0, party = "p", partySize = 2 },
+		{ userId = 3, joinedAt = 1 },
+		{ userId = 4, joinedAt = 2 },
+		{ userId = 5, joinedAt = 0, party = "p", partySize = 2 },
+	}
+	local lineups, rest = Matchmaking.assemble("quick_ffa", list, 2, TIMING)
+	eq(#lineups, 1, "four people at once")
+	local seated = {}
+	for _, userId in lineups[1].seats do
+		seated[userId] = true
+	end
+	eq(seated[2] == true, seated[5] == true, "the party is seated together or not at all")
+	eq(#rest, 1)
+	truthy(rest[1].party == nil, "a single waits, not half of the party")
+	-- only one ticket of the party has come: it waits for the other up to partyWait
+	local half: { Matchmaking.Ticket } = { { userId = 7, joinedAt = 0, party = "q", partySize = 2 } }
+	local wait = Matchmaking.rules.partyWait
+	local l0, r0 = Matchmaking.assemble("quick_ffa", half, wait - 0.1, TIMING)
+	eq(#l0, 0, "no lineup of bots alone while the party waits")
+	eq(#r0, 1)
+	local l1 = Matchmaking.assemble("quick_ffa", half, wait + 99, TIMING)
+	eq(#l1, 1, "after partyWait the part goes alone")
+	eq(l1[1].bots, 3)
+	-- a waiting half does not hold up a single: the single's bots come by its own timing
+	local mixed: { Matchmaking.Ticket } = {
+		{ userId = 8, joinedAt = 0, party = "r", partySize = 2 },
+		{ userId = 9, joinedAt = 1 },
+	}
+	local ready = 1 + TIMING.firstDelay + 2 * TIMING.gap -- 13 s: before partyWait
+	truthy(ready < wait)
+	local l2 = Matchmaking.assemble("quick_ffa", mixed, ready - 0.1, TIMING)
+	eq(#l2, 0, "the single's bots are timed from the single's own search")
+	local l3, r3 = Matchmaking.assemble("quick_ffa", mixed, ready, TIMING)
+	eq(#l3, 1)
+	eq(l3[1].seats[1], 9)
+	eq(#r3, 1, "the half of the party still waits")
+	eq(r3[1].userId, 8)
+	-- 2 v 2: a full party is one team even with bots
+	local duo: { Matchmaking.Ticket } = {
+		{ userId = 11, joinedAt = 0, party = "s", partySize = 2 },
+		{ userId = 12, joinedAt = 0, party = "s", partySize = 2 },
+	}
+	local l4 = Matchmaking.assemble("quick_2v2", duo, 99, TIMING)
+	eq(#l4, 1)
+	eq(l4[1].bots, 2)
+	local mode = ModeConfig.get("quick_2v2")
+	local teamOf = {}
+	for seatId, userId in l4[1].seats do
+		teamOf[userId] = (mode.teams :: { number })[seatId]
+	end
+	eq(teamOf[11], teamOf[12], "the party on one team")
+end)
+
 test("matchmaking: join in progress routed until 0:45, accepted at 0:30, refused at 1:05", function()
 	local tps = RulesConfig.ticksPerSecond
 	truthy(Matchmaking.canAccept("quick_ffa", 30 * tps), "0:30 accepted")

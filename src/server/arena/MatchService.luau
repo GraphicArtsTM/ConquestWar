@@ -35,6 +35,7 @@ local ArenaBuilder = require(script.Parent.ArenaBuilder)
 local PlaceConfig = require(Shared.PlaceConfig)
 local OnlineStore = require(script.Parent.OnlineStore)
 local Matchmaker = require(script.Parent.Matchmaker)
+local Party = require(script.Parent.Party)
 local ProfileService = require(script.Parent.ProfileService)
 local Elo = require(Shared.Elo)
 local Catalog = require(Shared.Catalog)
@@ -322,6 +323,7 @@ local function lobbyStateFor(player: Player)
 		state.queueMode = Matchmaker.modeOf(player)
 		state.teleporting = Matchmaker.isTeleporting(player)
 		state.canRejoin = Matchmaker.canRejoin(player)
+		state.party = Party.stateFor(player) -- stage 7o
 	elseif ROLE == "arena" and (not match or leaving[player]) then
 		state.teleporting = true -- the lineup is gathering here, or the player is leaving for the lobby
 	end
@@ -1574,6 +1576,39 @@ local function onRequestQueue(player: Player, payload)
 	inResults[player] = nil
 	leaveCustom(player)
 	if ROLE == "lobby" then
+		-- a party (stage 7o): the leader searches for both, quick modes only
+		local group = Party.of(player)
+		if group then
+			if group.leader ~= player then
+				reply(player, requestId, false, "partyLeader")
+				return
+			elseif ModeConfig.get(modeId).ranked then
+				reply(player, requestId, false, "partyRanked")
+				return
+			end
+			for _, member in group.members do
+				-- the leader too: a shared joinedAt passes Matchmaker's own on-the-way check
+				if Matchmaker.isTeleporting(member) or (member ~= player and controlledSeat(member)) then
+					reply(player, requestId, false, "partyBusy")
+					return
+				end
+			end
+			local joinedAt = DateTime.now().UnixTimestamp
+			local ok = true
+			for _, member in group.members do
+				leaveCustom(member)
+				inResults[member] = nil
+				ok = Matchmaker.enqueue(member, modeId, joinedAt, group.id, #group.members) and ok
+			end
+			if not ok then
+				for _, member in group.members do
+					Matchmaker.cancel(member) -- both or neither: never half a party in the queue
+				end
+			end
+			reply(player, requestId, ok, if ok then nil else "phase")
+			broadcastLobbyState()
+			return
+		end
 		local ok = Matchmaker.enqueue(player, modeId)
 		reply(player, requestId, ok, if ok then nil else "phase")
 		broadcastLobbyState()
@@ -1705,6 +1740,10 @@ local function onCancelQueue(player: Player, payload)
 	removeFromQueue(player)
 	if ROLE == "lobby" then
 		Matchmaker.cancel(player)
+		local group = Party.of(player)
+		for _, member in (if group then group.members else {}) do
+			Matchmaker.cancel(member) -- a party searches together and stops together
+		end
 	end
 	if requestId then
 		reply(player, requestId, true, nil)
@@ -2081,6 +2120,63 @@ end
 function MatchService.start()
 	Net.on(C2S.ClientReady, onClientReady)
 	Net.on(C2S.RequestQueue, onRequestQueue)
+	-- Parties (stage 7o), lobby only
+	local function partyReply(player: Player, payload, run: () -> (boolean?, string?))
+		local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+		if not requestId then
+			return
+		end
+		if ROLE ~= "lobby" and not RunService:IsStudio() then
+			reply(player, requestId, false, "phase")
+			return
+		end
+		if not Net.allow(player) then
+			reply(player, requestId, false, "rate")
+			return
+		end
+		local ok, err = run()
+		reply(player, requestId, ok == true, err, { kind = "party" })
+		broadcastLobbyState()
+	end
+	local function stopSearch(members: { Player })
+		for _, member in members do
+			if member.Parent == Players then
+				Matchmaker.cancel(member)
+			end
+		end
+	end
+	Net.on(C2S.PartyInvite, function(player, payload)
+		partyReply(player, payload, function()
+			local userId = Net.int(payload.userId, 1, 2 ^ 53)
+			return Party.invite(player, if userId then Players:GetPlayerByUserId(userId) else nil)
+		end)
+	end)
+	Net.on(C2S.PartyAnswer, function(player, payload)
+		partyReply(player, payload, function()
+			local group, err = Party.answer(player, payload.accept == true)
+			if group then
+				stopSearch(group.members) -- a new party starts its search together
+			end
+			return err == nil, err
+		end)
+	end)
+	Net.on(C2S.PartyLeave, function(player, payload)
+		partyReply(player, payload, function()
+			stopSearch(Party.leave(player))
+			return true, nil
+		end)
+	end)
+	Players.PlayerRemoving:Connect(function(player)
+		local members = Party.removed(player)
+		for _, member in members do
+			if member ~= player and member.Parent == Players then
+				Matchmaker.cancel(member) -- no-op while that one is already on the way to a match
+			end
+		end
+		if #members > 0 then
+			broadcastLobbyState()
+		end
+	end)
 	Net.on(C2S.CancelQueue, onCancelQueue)
 	Net.on(C2S.RequestRejoin, onRequestRejoin)
 	Net.on(C2S.ReturnToMenu, onReturnToMenu)

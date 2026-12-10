@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 24
+Protocol.version = 25
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -48,6 +48,9 @@ Protocol.C2S = {
 	BuyBundle = "BuyBundle", -- { requestId, setId }: the bundle of the week for Embers (reply: result)
 	SetSetting = "SetSetting", -- { requestId, key, value }: a profile setting (Profile.setSetting)
 	RequestCard = "RequestCard", -- { requestId, userId }: a player's public card (reply: card)
+	PartyInvite = "PartyInvite", -- { requestId, userId }: invite a player of this lobby server to a party
+	PartyAnswer = "PartyAnswer", -- { requestId, accept }: answer the invite waiting for this player
+	PartyLeave = "PartyLeave", -- { requestId }: leave the party (it ends; the search stops)
 }
 
 -- Server -> client
