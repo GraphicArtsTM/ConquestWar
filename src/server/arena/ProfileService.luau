@@ -190,6 +190,7 @@ local function load(player: Player)
 		Profile.syncSeason(d, now())
 		Profile.passProgress(d, now()) -- a new season's pass, pass xp not counted yet
 		Profile.touch(d, now()) -- the visit: a return after a long time away
+		Profile.earnAchievements(d, now()) -- earned before achievements existed (stage 7g)
 		if inviterId then
 			Profile.setInviter(d, inviterId, userId, now())
 		end

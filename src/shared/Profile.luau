@@ -4,6 +4,7 @@
 -- tests run them directly. Every change is idempotent where it can repeat: a match result is
 -- applied once per matchId, whatever server or retry writes it.
 
+local Achievements = require("./Achievements")
 local Catalog = require("./Catalog")
 local Boxes = require("./Boxes")
 local Pass = require("./Pass")
@@ -108,6 +109,10 @@ export type Data = {
 	invitedBy: number, -- the friend whose invite brought this player (0: none)
 	inviteRewarded: boolean, -- this player's invite reward (level 5) was given
 	friends: { number }, -- invited friends whose level 5 rewarded this player
+	-- lifetime numbers the mode stats do not keep (achievements), counted from stage 7g on
+	totals: { townHalls: number, heroKills: number, gold: number },
+	seasonMatches: { season: number, count: number }, -- public matches in that rating season
+	achievements: { string }, -- the achievements earned (Shared/Achievements ids)
 	rating: Rating,
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
 	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
@@ -163,6 +168,7 @@ export type Applied = {
 	quests: { Quests.Done }, -- quests completed by this match (their Embers are in `embers`)
 	rating: RatingChange?,
 	pass: PassGain?, -- battle pass levels reached by this match
+	achievements: { string }?, -- achievements earned by this match (their rewards are given)
 }
 
 -- Battle pass levels reached by one change (their rewards are already in the profile).
@@ -200,6 +206,9 @@ function Profile.new(now: number): Data
 		invitedBy = 0,
 		inviteRewarded = false,
 		friends = {},
+		totals = { townHalls = 0, heroKills = 0, gold = 0 },
+		seasonMatches = { season = (Elo.seasonOf(now)), count = 0 },
+		achievements = {},
 		rating = {
 			season = (Elo.seasonOf(now)),
 			value = Elo.start,
@@ -734,6 +743,14 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		s.razed += entry.razed
 		s.deliveries += entry.deliveries
 		s.gathered += entry.gathered
+		data.totals.townHalls += entry.townHalls or 0
+		data.totals.heroKills += entry.heroKills or 0
+		data.totals.gold += entry.goldGathered or 0
+		local season = (Elo.seasonOf(entry.at))
+		if data.seasonMatches.season ~= season then
+			data.seasonMatches.season, data.seasonMatches.count = season, 0
+		end
+		data.seasonMatches.count += 1
 	end
 	if entry.qualified then
 		local day = Progress.day(entry.at)
@@ -792,6 +809,10 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		applied.levelFrom, applied.levelTo = Profile.addXp(data, xp)
 		applied.xp, applied.embers, applied.firstWin = xp, embers, reward.firstWin
 		applied.pass = Profile.passProgress(data, entry.at, xp)
+	end
+	local earned = Profile.earnAchievements(data, entry.at)
+	if #earned > 0 then
+		applied.achievements = earned
 	end
 	table.insert(data.history, 1, {
 		matchId = entry.matchId,
@@ -856,6 +877,66 @@ function Profile.touch(data: Data, now: number): boolean
 	data.returnUntil = now + Events.returnBoostDays * 86400
 	data.returnedAt = now
 	return true
+end
+
+-- Achievements (stage 7g) ----------------------------------------------------------------------
+
+-- The numbers the achievements look at, as of `now` (a past season's matches count as 0).
+function Profile.achievementCounts(data: Data, now: number): Achievements.Counts
+	local function wins(mode: string): number
+		local s = data.stats[mode]
+		return if s then s.wins else 0
+	end
+	local captures, deliveries, allWins = 0, 0, 0
+	for _, s in data.stats do
+		captures += s.captures
+		deliveries += s.deliveries
+		allWins += s.wins
+	end
+	local season = (Elo.seasonOf(now))
+	return {
+		captures = captures,
+		deliveries = deliveries,
+		wins = allWins,
+		townHalls = data.totals.townHalls,
+		heroKills = data.totals.heroKills,
+		gold = data.totals.gold,
+		wins2v2 = wins("quick_2v2"),
+		winsDuel = wins("ranked_duel"),
+		seasonMatches = if data.seasonMatches.season == season then data.seasonMatches.count else 0,
+	}
+end
+
+-- Gives every achievement reached and not earned yet (title and reward). Returns their ids.
+function Profile.earnAchievements(data: Data, now: number): { string }
+	local earned = {}
+	for _, def in Achievements.newly(Profile.achievementCounts(data, now), data.achievements) do
+		table.insert(data.achievements, def.id)
+		table.insert(earned, def.id)
+		data.embers += def.embers
+		data.keys.royal += def.royalKeys
+		local title = Achievements.title(def.id)
+		if not table.find(data.titles, title) then
+			table.insert(data.titles, title)
+		end
+	end
+	return earned
+end
+
+local function achievementsView(data: Data, now: number?): { any }
+	local counts = Profile.achievementCounts(data, now or 0)
+	local rows = {}
+	for _, def in Achievements.list do
+		table.insert(rows, {
+			id = def.id,
+			value = math.min(def.target, Achievements.value(def, counts)),
+			target = def.target,
+			done = table.find(data.achievements, def.id) ~= nil,
+			embers = def.embers,
+			royalKeys = def.royalKeys,
+		})
+	end
+	return rows
 end
 
 -- Invite a friend (stage 7f) -------------------------------------------------------------------
@@ -1032,6 +1113,7 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		login = login,
 		boostLeft = if now then math.max(0, data.boostUntil - now) else 0,
 		returnLeft = if now then math.max(0, data.returnUntil - now) else 0,
+		achievements = achievementsView(data, now),
 		invite = {
 			friends = #data.friends,
 			max = Events.inviteMax,

@@ -17,6 +17,7 @@ local ModeConfig = require(Shared:WaitForChild("ModeConfig"))
 local Quests = require(Shared:WaitForChild("Quests"))
 local Elo = require(Shared:WaitForChild("Elo"))
 local Pass = require(Shared:WaitForChild("Pass"))
+local Achievements = require(Shared:WaitForChild("Achievements"))
 local Catalog = require(Shared:WaitForChild("Catalog"))
 local Products = require(Shared:WaitForChild("Products"))
 
@@ -41,7 +42,7 @@ local STAT_COLUMNS = {
 	{ key = "career.kills", width = 0.13 },
 	{ key = "career.captures", width = 0.13 },
 }
-local TABS = { "career", "quests", "daily", "rating", "pass" }
+local TABS = { "career", "quests", "daily", "rating", "pass", "awards" }
 local DONE_COLOR = Color3.fromRGB(110, 200, 120)
 
 local gui: ScreenGui
@@ -126,6 +127,10 @@ function CareerView.titleText(id: string): string
 	local season, name = string.match(id, "^season:(%d+):(%a+)$")
 	if season and name then
 		return Lang.t("title.season", Lang.t("rating.name." .. name), season)
+	end
+	local achievement = string.match(id, "^ach:([%w_]+)$")
+	if achievement then
+		return Lang.t("ach." .. achievement)
 	end
 	return Lang.t("title." .. id)
 end
@@ -741,6 +746,53 @@ local function requestBoard(force: boolean?)
 	end)
 end
 
+-- Achievements tab (stage 7g) --------------------------------------------------------------------
+
+local function buildAwards(page: Frame)
+	refs.aTitle = line(page, 0, Ui.colors.text, true, 15)
+	local scroll = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(0, 26),
+		Size = UDim2.new(1, 0, 1, -26),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 6,
+		CanvasSize = UDim2.fromOffset(0, #Achievements.list * 46),
+		Parent = page,
+	})
+	refs.aRows = {}
+	for i = 1, #Achievements.list do
+		local row = questRow(scroll :: any, (i - 1) * 46, nil)
+		row.frame.Size = UDim2.new(1, -10, 0, 42)
+		refs.aRows[i] = row
+	end
+end
+
+local function fillAwards(profile)
+	local rows = profile.achievements or {}
+	local done = 0
+	for i, row in refs.aRows do
+		local a = rows[i]
+		row.frame.Visible = a ~= nil
+		if a then
+			done += if a.done then 1 else 0
+			local prize = if (a.royalKeys or 0) > 0
+				then Lang.t("reward.royalKey")
+				else Lang.t("reward.embers", a.embers or 0)
+			row.text.Text = (if a.done then "✔ " else "")
+				.. Lang.t("ach." .. a.id)
+				.. " — "
+				.. Lang.t("achDesc." .. a.id, a.target)
+				.. "   "
+				.. prize
+			row.text.TextColor3 = if a.done then DONE_COLOR else Ui.colors.text
+			row.fill.Size = UDim2.fromScale(math.clamp(a.value / math.max(1, a.target), 0, 1), 1)
+			row.fill.BackgroundColor3 = if a.done then DONE_COLOR else Ui.colors.accent
+			row.count.Text = tostring(a.value) .. " / " .. tostring(a.target)
+		end
+	end
+	refs.aTitle.Text = Lang.t("awards.title", done, #rows)
+end
+
 local function buildRating(page: Frame)
 	local card = Ui.make("Frame", {
 		Size = UDim2.new(1, 0, 0, 132),
@@ -1128,6 +1180,8 @@ local function rebuild()
 		fillRating(profile)
 	elseif tab == "pass" then
 		fillPass(profile)
+	elseif tab == "awards" then
+		fillAwards(profile)
 	else
 		fillDaily(profile)
 	end
@@ -1168,8 +1222,8 @@ function CareerView.start()
 
 	for i, id in TABS do
 		local button = Ui.button({
-			Position = UDim2.fromOffset((i - 1) * 97, 0),
-			Size = UDim2.fromOffset(93, 36),
+			Position = UDim2.fromOffset((i - 1) * 81, 0),
+			Size = UDim2.fromOffset(77, 36),
 			TextSize = 15,
 			TextScaled = true,
 			Parent = panel,
@@ -1207,6 +1261,7 @@ function CareerView.start()
 	buildDaily(pages.daily)
 	buildRating(pages.rating)
 	buildPass(pages.pass)
+	buildAwards(pages.awards)
 
 	MatchStore.profileChanged:connect(function()
 		dirty = true
@@ -1326,6 +1381,9 @@ function CareerView.rewardText(results): (string, Color3)
 		local pass = reward.pass
 		if pass and pass.to > pass.from then
 			text ..= "  ·  " .. Lang.t("reward.passLevel", pass.to)
+		end
+		for _, id in reward.achievements or {} do
+			text ..= "  ·  🏆 " .. Lang.t("ach." .. id)
 		end
 		return text, Ui.colors.accent
 	end

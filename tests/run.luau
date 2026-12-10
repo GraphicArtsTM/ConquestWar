@@ -24,6 +24,7 @@ local Pass = require("../src/shared/Pass")
 local Catalog = require("../src/shared/Catalog")
 local Products = require("../src/shared/Products")
 local Elo = require("../src/shared/Elo")
+local Achievements = require("../src/shared/Achievements")
 local Events = require("../src/shared/Events")
 local Profile = require("../src/shared/Profile")
 local Quests = require("../src/shared/Quests")
@@ -3309,6 +3310,76 @@ test("profile: invite a friend: new players only, both get a key at level 5, onc
 	eq(Profile.migrate({ schemaVersion = 3 }, t).invitedBy, 0)
 end)
 
+test("profile: achievements: counted from own public matches, given once with a title", function()
+	local t = Elo.seasonStart + 86400
+	local data = Profile.new(t)
+	local n = 0
+	local function play(mode: string, place: number, extra: { [string]: any }?): any
+		n += 1
+		local e: any = {
+			matchId = "a" .. n,
+			mode = mode,
+			place = place,
+			seats = 4,
+			qualified = true,
+			at = t + n,
+			captures = 0,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+		}
+		for k, v in extra or {} do
+			e[k] = v
+		end
+		return Profile.applyMatch(data, e, 1)
+	end
+	local a = play("quick_ffa", 2, { captures = 1 })
+	eq(a.achievements and a.achievements[1], "first_beacon")
+	truthy(table.find(data.titles, "ach:first_beacon"), "the title")
+	eq(play("quick_ffa", 2, { captures = 3 }).achievements, nil, "only once")
+	-- custom games count for nothing
+	eq(play("custom", 1, { townHalls = 50 }).achievements, nil)
+	eq(data.totals.townHalls, 0)
+	-- a first place, and Town Halls over several matches: a Royal key
+	local royal = data.keys.royal
+	local won = play("quick_ffa", 1, { townHalls = 6 })
+	truthy(table.find(won.achievements, "arena_winner"))
+	won = play("quick_ffa", 3, { townHalls = 4 })
+	truthy(table.find(won.achievements, "wall_breaker"))
+	truthy(data.keys.royal >= royal + 1)
+	-- the season veteran counts this season only
+	data.seasonMatches = { season = 0, count = 99 }
+	local counts = Profile.achievementCounts(data, t)
+	eq(counts.seasonMatches, 0, "an old season")
+	-- the view lists every achievement with its progress
+	local view = Profile.view(data, 1, t).achievements
+	eq(#view, #Achievements.list)
+	eq(view[1].done, true)
+	-- old profiles get the new fields and earn what their stats already show
+	local old = Profile.migrate(
+		{
+			schemaVersion = 3,
+			stats = {
+				quick_ffa = {
+					matches = 3,
+					wins = 1,
+					placeSum = 6,
+					captures = 2,
+					kills = 0,
+					razed = 0,
+					deliveries = 30,
+					gathered = 0,
+				},
+			},
+		},
+		t
+	)
+	local got = Profile.earnAchievements(old, t)
+	eq(#got, 3, "first beacon, arena winner, courier")
+	eq(#Profile.earnAchievements(old, t), 0)
+end)
+
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()
 	local data = Profile.new(0)
 	local entry: Profile.MatchEntry = {
@@ -3329,7 +3400,9 @@ test("profile: a result applies once; levels give track rewards; migration keeps
 	eq(applied.xp, 220, "a win + first win of the day")
 	eq(applied.levelFrom, 1)
 	eq(applied.levelTo, 2, "220 xp: level 2 (level 3 needs 225)")
-	eq(data.embers, 46 + 20, "match + the level 2 reward")
+	-- captures and a first place: the "First Beacon" and "Arena Winner" achievements
+	eq(#applied.achievements, 2)
+	eq(data.embers, 46 + 20 + 30 + 30, "match + the level 2 reward + two achievements")
 	eq(Profile.applyMatch(data, entry), nil, "the same match never pays twice")
 	eq(data.stats.quick_ffa.matches, 1)
 	eq(data.stats.quick_ffa.kills, 7)
