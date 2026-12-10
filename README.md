@@ -1,4 +1,4 @@
-# Четыре знамени / Four Banners — стратегический слой
+# CONQUEST WAR — стратегический слой
 
 Roblox 3D, ПК и телефон. Полный дизайн — в [`docs/GDD.md`](docs/GDD.md), план стратегического
 слоя — в [`docs/STRATEGY_PLAN.md`](docs/STRATEGY_PLAN.md), план режимов, рейтинга и

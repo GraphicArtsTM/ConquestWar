@@ -1,5 +1,5 @@
 --!strict
--- Authoritative Four Banners match simulation (strategy layer). Pure Luau: no Roblox
+-- Authoritative CONQUEST WAR match simulation (strategy layer). Pure Luau: no Roblox
 -- APIs, so the same code runs on the arena server, in the client tutorial and in the
 -- headless tests (tests/run.luau).
 --

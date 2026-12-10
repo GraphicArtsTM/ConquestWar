@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Original music and sound effects of Four Banners (stage 8a), made from scratch with numpy.
+"""Original music and sound effects of CONQUEST WAR (stage 8a), made from scratch with numpy.
 
 Nothing is sampled: every instrument is synthesized here (plucked strings by Karplus-Strong,
 brass and strings by additive saw waves, drums from pitched sines and noise, bells from

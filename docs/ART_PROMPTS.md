@@ -1,4 +1,4 @@
-# Пакет промптов для картинок «Четыре знамени»
+# Пакет промптов для картинок CONQUEST WAR
 
 Промпты для генерации в ChatGPT. Мелкие иконки идут **листами**: несколько штук на одной картинке.
 Я сам режу лист на отдельные иконки, подгоняю размер, загружаю в Roblox и подключаю в код.
@@ -48,7 +48,7 @@
 ## Общий стиль (вставить первым сообщением)
 
 ```
-I am making original art for my own Roblox strategy game called "Four Banners":
+I am making original art for my own Roblox strategy game called "CONQUEST WAR":
 a medieval-fantasy RTS where four sides (blue, amber, green, purple) fight over
 a map with farms, forests, towers and keeps.
 
