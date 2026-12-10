@@ -10,6 +10,7 @@
 
 local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
+local PolicyService = game:GetService("PolicyService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
@@ -126,6 +127,7 @@ function ProfileService.view(player: Player): { [string]: any }
 	end
 	local v = Profile.view(data, player.UserId, now())
 	v.loaded = true
+	v.boxesAllowed = ProfileService.boxesAllowed(player)
 	return v
 end
 
@@ -293,6 +295,58 @@ function ProfileService.equip(player: Player, slot: string, id: string?): (any, 
 			return nil, why
 		end
 		return { slot = slot, id = id or false }
+	end)
+end
+
+-- Boxes and the Forge (stage 7c) -------------------------------------------------------------------
+
+-- Roblox's rules on random items (GDD section 9): keys are never sold, so boxes are no paid random
+-- items, but where the player's policy restricts paid random items the boxes are hidden anyway
+-- (the Forge stays). Read once per player; a failed read hides them and is tried again later.
+local policies: { [number]: { allowed: boolean, at: number } } = {}
+
+function ProfileService.boxesAllowed(player: Player): boolean
+	local known = policies[player.UserId]
+	if known and (known.allowed or os.clock() - known.at < 60) then
+		return known.allowed
+	end
+	policies[player.UserId] = { allowed = false, at = os.clock() }
+	if RunService:IsStudio() then
+		policies[player.UserId].allowed = true
+		return true
+	end
+	task.spawn(function()
+		local ok, info = pcall(function()
+			return PolicyService:GetPolicyInfoForPlayerAsync(player)
+		end)
+		if ok and info then
+			policies[player.UserId] = { allowed = info.ArePaidRandomItemsRestricted ~= true, at = os.clock() }
+			if player.Parent == Players then
+				changed(player) -- the shop shows or hides the boxes
+			end
+		end
+	end)
+	return false
+end
+
+local boxRandom = Random.new()
+
+-- Opens a box with a key: (opened) or (nil, reason). The request id is the operation id.
+function ProfileService.openBox(player: Player, kind: string, opId: string): (any, string?)
+	if not ProfileService.boxesAllowed(player) then
+		return nil, "policy"
+	end
+	return act(player, function(d)
+		return Profile.openBox(d, kind, opId, function(n)
+			return boxRandom:NextInteger(1, n)
+		end)
+	end)
+end
+
+-- Forges a chosen item for shards: (result) or (nil, reason).
+function ProfileService.forge(player: Player, itemId: string, opId: string): (any, string?)
+	return act(player, function(d)
+		return Profile.forge(d, itemId, opId)
 	end)
 end
 
@@ -499,6 +553,7 @@ function ProfileService.start(onChanged: (Player) -> ())
 		loading[player.UserId] = nil
 		readAt[player.UserId] = nil
 		writes[player.UserId] = nil
+		policies[player.UserId] = nil
 	end)
 end
 

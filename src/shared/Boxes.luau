@@ -1,0 +1,129 @@
+--!strict
+-- Boxes, keys, shards and the Forge (GDD section 9, stage 7c). A box opens only with its key, and
+-- keys come only from play (levels, the login row, weekly quests): never for Robux or Embers, so
+-- a box is a free reward, not a paid random item. The odds are shown on every box before it is
+-- opened; a legendary item is guaranteed by the pity counter. A repeat of an item already owned
+-- turns into shards; the Forge turns shards into a chosen common, rare or epic item.
+-- Pure: the server passes its random numbers in (`roll(n)` gives 1..n), the tests pass theirs.
+
+local Catalog = require("./Catalog")
+
+local Boxes = {}
+
+export type Kind = "field" | "royal"
+
+export type Box = {
+	key: string, -- the key it needs (Profile keys.field / keys.royal)
+	picks: number, -- items inside
+	odds: { [string]: number }, -- rarity -> per mille (sums to 1000)
+	atLeast: string?, -- every pick is at least this rarity (the royal box: rare)
+	pity: number, -- a legendary item is guaranteed on this box at the latest
+}
+
+Boxes.kinds = { "field", "royal" } :: { Kind }
+
+Boxes.boxes = {
+	field = {
+		key = "field",
+		picks = 1,
+		odds = { common = 620, rare = 280, epic = 80, legendary = 20 },
+		pity = 40,
+	},
+	royal = {
+		key = "royal",
+		picks = 2,
+		odds = { rare = 700, epic = 220, legendary = 80 },
+		atLeast = "rare",
+		pity = 20,
+	},
+} :: { [string]: Box }
+
+-- Shards for a repeat, by its rarity; the Forge prices by rarity (about four repeats of a rarity
+-- forge one item of it).
+Boxes.shardsFor = { common = 10, rare = 25, epic = 60, legendary = 150 } :: { [string]: number }
+Boxes.forgePrices = { common = 40, rare = 100, epic = 240 } :: { [string]: number }
+
+Boxes.rarityOrder = { "common", "rare", "epic", "legendary" }
+
+-- The items a box can give of a rarity (every catalog item of it, Robux ones included).
+function Boxes.itemsOf(rarity: string): { string }
+	local list = {}
+	for _, item in Catalog.items do
+		if item.rarity == rarity then
+			table.insert(list, item.id)
+		end
+	end
+	return list
+end
+
+-- The rarity of one pick: by the odds, or legendary when the pity counter says so.
+function Boxes.rollRarity(box: Box, roll: (number) -> number, forceLegendary: boolean): string
+	if forceLegendary then
+		return "legendary"
+	end
+	local r = roll(1000)
+	local acc = 0
+	for _, rarity in Boxes.rarityOrder do
+		acc += box.odds[rarity] or 0
+		if r <= acc then
+			return rarity
+		end
+	end
+	return box.atLeast or "common"
+end
+
+export type Pick = { id: string, rarity: string, repeated: boolean, shards: number }
+
+-- Opens a box over the owned list (a function: is it owned?) and the pity count before it (boxes
+-- since the last legendary). Prefers items not owned yet within the rolled rarity, so a repeat
+-- happens only when that whole rarity is owned (or was just given by this same box). Returns the
+-- picks and the new pity count.
+function Boxes.open(
+	kind: string,
+	owns: (string) -> boolean,
+	pityBefore: number,
+	roll: (number) -> number
+): ({ Pick }, number)
+	local box = Boxes.boxes[kind]
+	local picks: { Pick } = {}
+	local given: { [string]: boolean } = {}
+	local legendary = false
+	local pity = pityBefore + 1
+	for i = 1, box.picks do
+		-- the guarantee falls on the last pick of the pity box, unless a legendary came already
+		local force = not legendary and i == box.picks and pity >= box.pity
+		local rarity = Boxes.rollRarity(box, roll, force)
+		legendary = legendary or rarity == "legendary"
+		local all = Boxes.itemsOf(rarity)
+		local fresh = {}
+		for _, id in all do
+			if not owns(id) and not given[id] then
+				table.insert(fresh, id)
+			end
+		end
+		local pool = if #fresh > 0 then fresh else all
+		local id = pool[roll(#pool)]
+		local repeated = #fresh == 0
+		given[id] = true
+		table.insert(picks, {
+			id = id,
+			rarity = rarity,
+			repeated = repeated,
+			shards = if repeated then Boxes.shardsFor[rarity] or 0 else 0,
+		})
+	end
+	return picks, if legendary then 0 else pity
+end
+
+-- Boxes left until the guaranteed legendary (1: the next box).
+function Boxes.untilPity(kind: string, pity: number): number
+	return math.max(1, Boxes.boxes[kind].pity - pity)
+end
+
+-- The Forge price of an item (nil: not forgeable — free, legendary or unknown).
+function Boxes.forgePrice(id: string): number?
+	local item = Catalog.get(id)
+	return if item then Boxes.forgePrices[item.rarity] else nil
+end
+
+return Boxes

@@ -5,6 +5,7 @@
 -- applied once per matchId, whatever server or retry writes it.
 
 local Catalog = require("./Catalog")
+local Boxes = require("./Boxes")
 local Elo = require("./Elo")
 local Progress = require("./Progress")
 local Quests = require("./Quests")
@@ -104,6 +105,8 @@ export type Data = {
 	ops: { string }, -- the last shop operations done (a retried request never pays twice)
 	receipts: { string }, -- the last Robux PurchaseIds granted (a retried receipt never pays twice)
 	packsBought: { string }, -- Embers packs bought at least once (the first gives double)
+	shards: number, -- from repeats in boxes; the Forge turns them into chosen items
+	pity: { [string]: number }, -- boxes of each kind opened since its last legendary
 }
 
 -- What the arena reports for one player of a finished match.
@@ -184,6 +187,8 @@ function Profile.new(now: number): Data
 		ops = {},
 		receipts = {},
 		packsBought = {},
+		shards = 0,
+		pity = { field = 0, royal = 0 },
 	}
 end
 
@@ -452,6 +457,70 @@ function Profile.grantProduct(data: Data, key: string, purchaseId: string): (Gra
 	return grant, nil
 end
 
+-- Boxes and the Forge (stage 7c) -------------------------------------------------------------------
+
+local function remember(data: Data, opId: string)
+	table.insert(data.ops, opId)
+	while #data.ops > Profile.opsSize do
+		table.remove(data.ops, 1)
+	end
+end
+
+export type Opened = { kind: string, picks: { Boxes.Pick }, shards: number, untilPity: number }
+
+-- Opens a box with its key: new items are owned, repeats become shards. `roll(n)` gives 1..n (the
+-- server's randomness). `opId` makes a retried request harmless. Returns (opened) or
+-- (nil, "done" | "badRequest" | "noKey").
+function Profile.openBox(data: Data, kind: string, opId: string, roll: (number) -> number): (Opened?, string?)
+	if table.find(data.ops, opId) then
+		return nil, "done"
+	end
+	local box = Boxes.boxes[kind]
+	if not box then
+		return nil, "badRequest"
+	end
+	local keys = data.keys :: any
+	if (keys[box.key] or 0) <= 0 then
+		return nil, "noKey"
+	end
+	keys[box.key] -= 1
+	local picks, pity = Boxes.open(kind, function(id)
+		return Profile.owns(data, id)
+	end, data.pity[kind] or 0, roll)
+	data.pity[kind] = pity
+	local shards = 0
+	for _, pick in picks do
+		if pick.repeated then
+			shards += pick.shards
+		else
+			table.insert(data.owned, pick.id)
+		end
+	end
+	data.shards += shards
+	remember(data, opId)
+	return { kind = kind, picks = picks, shards = shards, untilPity = Boxes.untilPity(kind, pity) }, nil
+end
+
+-- Forges a chosen common, rare or epic item for shards. Returns ({ itemId, price }) or
+-- (nil, "done" | "badRequest" | "owned" | "shards").
+function Profile.forge(data: Data, itemId: string, opId: string): ({ itemId: string, price: number }?, string?)
+	if table.find(data.ops, opId) then
+		return nil, "done"
+	end
+	local price = Boxes.forgePrice(itemId)
+	if not price then
+		return nil, "badRequest"
+	elseif Profile.owns(data, itemId) then
+		return nil, "owned"
+	elseif data.shards < price then
+		return nil, "shards"
+	end
+	data.shards -= price
+	table.insert(data.owned, itemId)
+	remember(data, opId)
+	return { itemId = itemId, price = price }, nil
+end
+
 -- Puts on an item (emblem, frame) or a title the profile holds; `id` nil takes the slot's
 -- item off (the default look). Returns (true) or (nil, reason).
 function Profile.equip(data: Data, slot: string, id: string?): (boolean?, string?)
@@ -711,6 +780,8 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 			owned = data.owned,
 			tokens = data.unclaimedItems,
 			packsBought = data.packsBought,
+			shards = data.shards,
+			pity = data.pity,
 		},
 		looks = Profile.looks(data),
 	}

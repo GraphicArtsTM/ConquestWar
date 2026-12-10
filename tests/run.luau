@@ -19,6 +19,7 @@ local BotNames = require("../src/shared/BotNames")
 local Matchmaking = require("../src/shared/Matchmaking")
 local PlaceConfig = require("../src/shared/PlaceConfig")
 local Progress = require("../src/shared/Progress")
+local Boxes = require("../src/shared/Boxes")
 local Catalog = require("../src/shared/Catalog")
 local Products = require("../src/shared/Products")
 local Elo = require("../src/shared/Elo")
@@ -3003,6 +3004,102 @@ test("profile: Robux products: packs double once, items, a receipt never pays tw
 	end
 	eq(#data.receipts, Profile.receiptsSize)
 	eq(select(2, Profile.grantProduct(data, "pack_handful", "r" .. Profile.receiptsSize)), "done")
+end)
+
+test("boxes: odds add up, 100 000 opens match them, the royal box is at least rare", function()
+	for _, kind in Boxes.kinds do
+		local sum = 0
+		for _, permille in Boxes.boxes[kind].odds do
+			sum += permille
+		end
+		eq(sum, 1000, kind)
+	end
+	local rng = Rng.new(7)
+	local function roll(n: number): number
+		return rng:int(1, n)
+	end
+	local counts = {}
+	local N = 100000
+	for _ = 1, N do
+		local r = Boxes.rollRarity(Boxes.boxes.field, roll, false)
+		counts[r] = (counts[r] or 0) + 1
+	end
+	for rarity, permille in Boxes.boxes.field.odds do
+		local share = (counts[rarity] or 0) / N * 1000
+		truthy(math.abs(share - permille) < 6, rarity .. ": " .. share .. " vs " .. permille)
+	end
+	for _ = 1, 2000 do
+		truthy(Boxes.rollRarity(Boxes.boxes.royal, roll, false) ~= "common", "royal: no common")
+	end
+end)
+
+test("boxes: new items first, repeats give shards, the pity guarantees a legendary", function()
+	local always1 = function(_n: number): number
+		return 1
+	end
+	-- roll 1 of 1000 is common in a field box; the first common not owned is given
+	local owned = {}
+	local picks, pity = Boxes.open("field", function(id)
+		return owned[id] == true
+	end, 0, always1)
+	eq(#picks, 1)
+	eq(picks[1].rarity, "common")
+	eq(picks[1].repeated, false)
+	eq(pity, 1)
+	-- every common owned: a repeat, shards
+	for _, id in Boxes.itemsOf("common") do
+		owned[id] = true
+	end
+	picks = Boxes.open("field", function(id)
+		return owned[id] == true
+	end, 0, always1)
+	truthy(picks[1].repeated)
+	eq(picks[1].shards, Boxes.shardsFor.common)
+	-- the 40th field box since the last legendary is legendary, and the count starts again
+	picks, pity = Boxes.open("field", function()
+		return false
+	end, 39, always1)
+	eq(picks[1].rarity, "legendary")
+	eq(pity, 0)
+	-- the royal box: two picks, never the same new item twice
+	picks = Boxes.open("royal", function()
+		return false
+	end, 0, always1)
+	eq(#picks, 2)
+	truthy(picks[1].id ~= picks[2].id)
+	eq(Boxes.untilPity("field", 0), 40)
+end)
+
+test("profile: boxes take keys, give items or shards; the Forge; retries are harmless", function()
+	local data = Profile.new(0)
+	local always1 = function(_n: number): number
+		return 1
+	end
+	eq(select(2, Profile.openBox(data, "field", "b0", always1)), "noKey")
+	data.keys.field = 2
+	local opened = Profile.openBox(data, "field", "b1", always1) :: any
+	eq(data.keys.field, 1)
+	truthy(Profile.owns(data, opened.picks[1].id))
+	eq(opened.untilPity, 39)
+	eq(data.pity.field, 1)
+	eq(select(2, Profile.openBox(data, "field", "b1", always1)), "done", "the same request again")
+	eq(data.keys.field, 1)
+	eq(select(2, Profile.openBox(data, "nothing", "b2", always1)), "badRequest")
+	-- the Forge
+	data.shards = 50
+	local common = Boxes.itemsOf("common")[2]
+	local made = Profile.forge(data, common, "f1") :: any
+	eq(made.price, 40)
+	eq(data.shards, 10)
+	truthy(Profile.owns(data, common))
+	eq(select(2, Profile.forge(data, common, "f2")), "owned")
+	eq(select(2, Profile.forge(data, "emblem_lion", "f3")), "shards", "240 shards")
+	eq(select(2, Profile.forge(data, "emblem_dragon", "f4")), "badRequest", "legendary: not forged")
+	eq(select(2, Profile.forge(data, "emblem_swords", "f5")), "badRequest", "free")
+	-- an old profile gets shards and pity
+	local old = Profile.migrate({ schemaVersion = 3, embers = 5 }, 0)
+	eq(old.shards, 0)
+	eq(old.pity.royal, 0)
 end)
 
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()

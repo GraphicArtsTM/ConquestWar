@@ -2153,6 +2153,27 @@ function MatchService.start()
 			return ProfileService.buy(player, itemId, requestId, token)
 		end, "shop")
 	end)
+	-- Boxes (one key each) and the Forge (shards): the request id is the operation id.
+	Net.on(C2S.OpenBox, function(player, payload)
+		local kind = Net.str(payload.box, 10)
+		profileRequest(player, payload, function()
+			local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+			if not kind or not requestId then
+				return nil, "badRequest"
+			end
+			return ProfileService.openBox(player, kind, requestId)
+		end, "box")
+	end)
+	Net.on(C2S.Forge, function(player, payload)
+		local itemId = Net.str(payload.itemId, 40)
+		profileRequest(player, payload, function()
+			local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+			if not itemId or not requestId then
+				return nil, "badRequest"
+			end
+			return ProfileService.forge(player, itemId, requestId)
+		end, "forge")
+	end)
 	Net.on(C2S.Equip, function(player, payload)
 		local slot = Net.str(payload.slot, 10)
 		local id = if payload.id == nil then nil else Net.str(payload.id, 60)

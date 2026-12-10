@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 17
+Protocol.version = 18
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -41,6 +41,8 @@ Protocol.C2S = {
 	ShopBuy = "ShopBuy", -- { requestId, itemId, token? }: buy for Embers or for an item token (reply: result)
 	Equip = "Equip", -- { requestId, slot = "emblem" | "frame" | "title", id? }: wear an owned item
 	BuyProduct = "BuyProduct", -- { requestId, key }: open Roblox's purchase prompt of a product
+	OpenBox = "OpenBox", -- { requestId, box = "field" | "royal" }: open a box with a key (reply: result)
+	Forge = "Forge", -- { requestId, itemId }: forge a chosen item for shards (reply: result)
 }
 
 -- Server -> client

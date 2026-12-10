@@ -17,6 +17,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Catalog = require(Shared:WaitForChild("Catalog"))
 local Products = require(Shared:WaitForChild("Products"))
+local Boxes = require(Shared:WaitForChild("Boxes"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -31,8 +32,8 @@ local ShopView = {}
 
 local PANEL_W, PANEL_H = 560, 450
 local TOP = 44
-local TABS = { "showcase", "emblem", "frame", "title", "embers" }
-local TAB_W, TAB_STEP = 94, 98
+local TABS = { "showcase", "emblem", "frame", "title", "boxes", "embers" }
+local TAB_W, TAB_STEP = 78, 82
 local CONTENT_Y = 52 -- below the wallet and message lines
 
 local gui: ScreenGui
@@ -93,7 +94,17 @@ end
 
 local function errorText(reason: string?): string
 	local err: string = tostring(reason or "badRequest")
-	local own = { owned = true, embers = true, noTokens = true, done = true, robux = true, notReady = true }
+	local own = {
+		owned = true,
+		embers = true,
+		noTokens = true,
+		done = true,
+		robux = true,
+		notReady = true,
+		noKey = true,
+		shards = true,
+		policy = true,
+	}
 	if own[err] then
 		return Lang.t("shop.err." .. err)
 	end
@@ -352,6 +363,269 @@ local function clear(container: Instance)
 	end
 end
 
+-- Boxes and the Forge --------------------------------------------------------------------------------
+
+local BOX_ICON = { field = "🗝", royal = "👑" }
+
+local function oddsText(kind: string): string
+	local parts = {}
+	for _, rarity in Boxes.rarityOrder do
+		local permille = Boxes.boxes[kind].odds[rarity]
+		if permille then
+			local pct = permille / 10
+			local shown = if pct == math.floor(pct) then tostring(math.floor(pct)) else tostring(pct)
+			table.insert(parts, Looks.rarityText(rarity) .. " " .. shown .. "%")
+		end
+	end
+	return table.concat(parts, " · ")
+end
+
+local function showReveal(opened)
+	local reveal = refs.reveal
+	for _, child in reveal.list:GetChildren() do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+	for i, pick in opened.picks or {} do
+		local cell = Ui.make("Frame", {
+			Size = UDim2.fromOffset(150, 180),
+			BackgroundColor3 = Ui.colors.panelLight,
+			LayoutOrder = i,
+			Parent = reveal.list,
+		}, { Ui.corner(12) })
+		Ui.make("UIStroke", { Color = Looks.rarityColors[pick.rarity] or Ui.colors.text, Thickness = 3, Parent = cell })
+		local preview = Looks.preview(cell, pick.id, 72)
+		preview.AnchorPoint = Vector2.new(0.5, 0)
+		preview.Position = UDim2.new(0.5, 0, 0, 14)
+		text(cell, {
+			Position = UDim2.new(0, 6, 0, 94),
+			Size = UDim2.new(1, -12, 0, 22),
+			Text = Looks.name(pick.id),
+			TextSize = 16,
+			FontFace = Ui.fontBold,
+		})
+		text(cell, {
+			Position = UDim2.new(0, 6, 0, 118),
+			Size = UDim2.new(1, -12, 0, 18),
+			Text = Looks.rarityText(pick.rarity),
+			TextSize = 14,
+			TextColor3 = Looks.rarityColors[pick.rarity],
+		})
+		text(cell, {
+			Position = UDim2.new(0, 6, 0, 142),
+			Size = UDim2.new(1, -12, 0, 18),
+			Text = if pick.repeated then Lang.t("box.repeat", pick.shards or 0) else Lang.t("box.new"),
+			TextSize = 13,
+			TextColor3 = if pick.repeated then Ui.colors.textDim else Ui.colors.good,
+		})
+	end
+	reveal.title.Text = Lang.t("box.opened." .. tostring(opened.kind))
+	refs.revealHint.Text = Lang.t("box.close")
+	reveal.frame.Visible = true
+	reveal.until_ = os.clock() + 6
+end
+
+local function openBox(kind: string)
+	request(ClientNet.C2S.OpenBox, { box = kind }, function(reply)
+		if reply.result then
+			showReveal(reply.result)
+		end
+	end)
+end
+
+local function forge(id: string)
+	request(ClientNet.C2S.Forge, { itemId = id }, function()
+		message = Lang.t("shop.bought", Looks.name(id))
+	end)
+end
+
+local function boxCard(parent: Instance, profile, kind: string, position: UDim2)
+	local box = Boxes.boxes[kind]
+	local keys = (profile.keys or {})[box.key] or 0
+	local pity = (shopOf(profile).pity or {})[kind] or 0
+	local frame = Ui.make("Frame", {
+		Position = position,
+		Size = UDim2.new(0.5, -6, 0, 186),
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.2,
+		Parent = parent,
+	}, { Ui.corner(10), Ui.padding(8) })
+	text(frame, {
+		Size = UDim2.new(1, 0, 0, 24),
+		Text = (if kind == "royal" then "👑📦 " else "📦 ") .. Lang.t("box.name." .. kind),
+		TextSize = 17,
+		FontFace = Ui.fontBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	text(frame, {
+		Position = UDim2.fromOffset(0, 26),
+		Size = UDim2.new(1, 0, 0, 18),
+		Text = Lang.t("box.keys." .. kind, keys) .. "  ·  " .. Lang.t("box.picks", box.picks),
+		TextSize = 14,
+		TextColor3 = Ui.colors.accent,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	local odds = Ui.label({
+		Position = UDim2.fromOffset(0, 48),
+		Size = UDim2.new(1, 0, 0, 52),
+		Text = oddsText(kind),
+		TextSize = 13,
+		TextWrapped = true,
+		TextColor3 = Ui.colors.text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		Parent = frame,
+	})
+	odds.TextScaled = false
+	text(frame, {
+		Position = UDim2.fromOffset(0, 102),
+		Size = UDim2.new(1, 0, 0, 18),
+		Text = Lang.t("box.pity", Boxes.untilPity(kind, pity)),
+		TextSize = 13,
+		TextColor3 = Looks.rarityColors.legendary,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	local can = keys > 0 and not busy
+	local button = Ui.button({
+		Position = UDim2.new(0, 0, 1, -36),
+		Size = UDim2.new(1, 0, 0, 34),
+		Text = Lang.t("box.open", BOX_ICON[kind]),
+		TextSize = 15,
+		BackgroundColor3 = if can then Ui.colors.accent else Ui.colors.disabled,
+		TextColor3 = if can then Ui.colors.panel else Ui.colors.textDim,
+		AutoButtonColor = can,
+		Parent = frame,
+	})
+	button.Activated:Connect(function()
+		if busy then
+			return
+		end
+		if keys <= 0 then
+			messageGood = false
+			message = Lang.t("shop.err.noKey")
+			dirty = true
+			return
+		end
+		openBox(kind)
+	end)
+end
+
+local function forgeCard(parent: Instance, profile, id: string, order: number)
+	local item = Catalog.get(id) :: any
+	local price = Boxes.forgePrice(id) or 0
+	local frame = Ui.make("Frame", {
+		BackgroundColor3 = Ui.colors.panelLight,
+		BackgroundTransparency = 0.2,
+		LayoutOrder = order,
+		Parent = parent,
+	}, { Ui.corner(10) })
+	local preview = Looks.preview(frame, id, 56)
+	preview.AnchorPoint = Vector2.new(0.5, 0)
+	preview.Position = UDim2.new(0.5, 0, 0, 8)
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 70),
+		Size = UDim2.new(1, -8, 0, 18),
+		Text = Looks.name(id),
+		TextSize = 14,
+		FontFace = Ui.fontBold,
+	})
+	text(frame, {
+		Position = UDim2.new(0, 4, 0, 88),
+		Size = UDim2.new(1, -8, 0, 15),
+		Text = Looks.rarityText(item.rarity),
+		TextSize = 12,
+		TextColor3 = Looks.rarityColors[item.rarity],
+	})
+	local can = (shopOf(profile).shards or 0) >= price
+	local button = smallButton(frame, 150 - 34, "💠 " .. price, Ui.colors.good, can and not busy)
+	button.Activated:Connect(function()
+		if busy then
+			return
+		end
+		if not can then
+			messageGood = false
+			message = Lang.t("shop.err.shards")
+			dirty = true
+			return
+		end
+		forge(id)
+	end)
+end
+
+local function fillBoxes(profile)
+	local scroll = refs.boxes
+	clear(scroll)
+	local y = 0
+	if profile.boxesAllowed then
+		local row = Ui.make("Frame", {
+			Size = UDim2.new(1, -8, 0, 186),
+			BackgroundTransparency = 1,
+			Parent = scroll,
+		})
+		boxCard(row, profile, "field", UDim2.fromOffset(0, 0))
+		boxCard(row, profile, "royal", UDim2.new(0.5, 6, 0, 0))
+		y = 194
+		text(scroll, {
+			Position = UDim2.fromOffset(0, y),
+			Size = UDim2.new(1, -8, 0, 16),
+			Text = Lang.t("box.rules"),
+			TextSize = 12,
+			TextColor3 = Ui.colors.textDim,
+			TextXAlignment = Enum.TextXAlignment.Left,
+		})
+		y += 22
+	else
+		text(scroll, {
+			Size = UDim2.new(1, -8, 0, 36),
+			Text = Lang.t("box.restricted"),
+			TextSize = 13,
+			TextColor3 = Ui.colors.textDim,
+		})
+		y = 42
+	end
+	text(scroll, {
+		Position = UDim2.fromOffset(0, y),
+		Size = UDim2.new(1, -8, 0, 22),
+		Text = Lang.t("forge.title", shopOf(profile).shards or 0),
+		TextSize = 16,
+		FontFace = Ui.fontBold,
+		TextColor3 = Ui.colors.accent,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	y += 26
+	local grid = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, y),
+		Size = UDim2.new(1, -8, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		Parent = scroll,
+	})
+	Ui.make("UIGridLayout", {
+		CellSize = UDim2.fromOffset(122, 150),
+		CellPadding = UDim2.fromOffset(6, 6),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = grid,
+	})
+	local count = 0
+	for i, item in Catalog.items do
+		if Boxes.forgePrices[item.rarity] and not owns(profile, item.id) then
+			count += 1
+			local rarity = table.find(Catalog.rarityOrder, item.rarity) or 0
+			forgeCard(grid, profile, item.id, rarity * 100 + i)
+		end
+	end
+	if count == 0 then
+		local done = text(grid, {
+			Size = UDim2.fromOffset(300, 30),
+			Text = Lang.t("forge.all"),
+			TextSize = 13,
+			TextColor3 = Ui.colors.good,
+		})
+		done.LayoutOrder = 0
+	end
+end
+
 -- Tabs ---------------------------------------------------------------------------------------------
 
 local function buildShowcase(page: Frame)
@@ -495,6 +769,8 @@ local function fill(profile)
 				end
 			end
 		end
+	elseif tab == "boxes" then
+		fillBoxes(profile)
 	elseif tab == "embers" then
 		clear(refs.embers)
 		for i, pack in Catalog.packs do
@@ -618,6 +894,59 @@ function ShopView.start()
 	buildGrid(pages.emblem, "emblem")
 	buildGrid(pages.frame, "frame")
 	buildGrid(pages.embers, "embers")
+	refs.boxes = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(0, CONTENT_Y),
+		Size = UDim2.new(1, 0, 1, -CONTENT_Y),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 6,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		Parent = pages.boxes,
+	})
+	-- what a box gave: shown over the shop, a press (or 6 s) closes it
+	local revealFrame = Ui.make("TextButton", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.55),
+		Size = UDim2.fromOffset(420, 280),
+		BackgroundColor3 = Ui.colors.panel,
+		Text = "",
+		AutoButtonColor = false,
+		Visible = false,
+		ZIndex = 5,
+		Parent = panel,
+	}, { Ui.corner(16) })
+	Ui.make("UIStroke", { Color = Ui.colors.accent, Thickness = 2, Parent = revealFrame })
+	local revealTitle = text(revealFrame, {
+		Position = UDim2.fromOffset(0, 12),
+		Size = UDim2.new(1, 0, 0, 28),
+		TextSize = 20,
+		FontFace = Ui.fontBold,
+		TextColor3 = Ui.colors.accent,
+	})
+	local revealList = Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, 52),
+		Size = UDim2.new(1, 0, 0, 190),
+		BackgroundTransparency = 1,
+		Parent = revealFrame,
+	})
+	Ui.make("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		HorizontalAlignment = Enum.HorizontalAlignment.Center,
+		Padding = UDim.new(0, 14),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = revealList,
+	})
+	refs.revealHint = text(revealFrame, {
+		Position = UDim2.new(0, 0, 1, -30),
+		Size = UDim2.new(1, 0, 0, 18),
+		TextSize = 12,
+		TextColor3 = Ui.colors.textDim,
+	})
+	refs.reveal = { frame = revealFrame, title = revealTitle, list = revealList, until_ = 0 }
+	revealFrame.Activated:Connect(function()
+		revealFrame.Visible = false
+	end)
 	buildTitles(pages.title)
 	MatchStore.profileChanged:connect(function()
 		dirty = true
@@ -678,6 +1007,10 @@ function ShopView.update(menuVisible: boolean)
 		return
 	end
 	local profile = MatchStore.profile
+	local reveal = refs.reveal
+	if reveal and reveal.frame.Visible and os.clock() > reveal.until_ then
+		reveal.frame.Visible = false
+	end
 	if os.clock() - lastTimer >= 1 then
 		lastTimer = os.clock()
 		tickTimer(profile)
