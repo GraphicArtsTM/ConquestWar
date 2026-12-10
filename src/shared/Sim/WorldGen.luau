@@ -986,8 +986,10 @@ local function terrainAt(layout: Layout, seed: number, cx: number, cz: number): 
 	return 0
 end
 
--- Terrain of one cell of the northern half of the isthmus (FORD: shallow, walkable but slow).
+-- Terrain of one cell of the northern half of the isthmus (FORD: shallow, walkable but slow;
+-- SEA: water that never freezes).
 local FORD = 4
+local SEA = 5
 
 local function isthmusTerrainAt(layout: Layout, seed: number, cx: number, cz: number): number
 	local shape = layout.shape :: Shape
@@ -996,7 +998,7 @@ local function isthmusTerrainAt(layout: Layout, seed: number, cx: number, cz: nu
 	local shore, rocky = WorldGen.shore(shape, x, z)
 	if shore < (n - 0.5) * 6 then
 		-- the sea, with a stack of rock here and there off the headlands
-		return if insideAny(layout.rocks, x, z, 0.85 + 0.3 * n) then 2 else 3
+		return if insideAny(layout.rocks, x, z, 0.85 + 0.3 * n) then 2 else SEA
 	end
 	if math.abs(x) > HALF - MapConfig.cellSize or math.abs(z) > HALF - MapConfig.cellSize then
 		return 2 -- the arena wall where land meets the edge
@@ -1052,19 +1054,28 @@ local function isthmusTerrainAt(layout: Layout, seed: number, cx: number, cz: nu
 	return 0
 end
 
+-- On a winter map (MapConfig `winter`, stage 7u) rivers, streams, ponds and the ford are ice:
+-- open ground that slows everyone like the ford; the sea stays open water, bridges still stand.
 function WorldGen.generate(seed: number): World
+	local frozen = MapConfig.current.winter == true
 	local layout = WorldGen.layout(seed)
 	local n = W * W
 	local terrain: { number } = table.create(n, 0)
 	local slow: { [number]: boolean } = {}
+	local ice: { [number]: boolean } = {}
 	if layout.kind == "isthmus" then
 		-- the northern half, turned by 180 degrees for the southern one
 		for cz = 0, W // 2 - 1 do
 			for cx = 0, W - 1 do
 				local value = isthmusTerrainAt(layout, seed, cx, cz)
 				local i, j = MapConfig.index(cx, cz), MapConfig.index(W - 1 - cx, W - 1 - cz)
-				if value == FORD then
+				if value == SEA then
+					value = 3
+				elseif value == FORD or (frozen and value == 3) then
 					slow[i], slow[j] = true, true
+					if frozen then
+						ice[i], ice[j] = true, true
+					end
 					value = 0
 				end
 				terrain[i], terrain[j] = value, value
@@ -1076,9 +1087,15 @@ function WorldGen.generate(seed: number): World
 				local x, z = MapConfig.cellCenter(cx, cz)
 				if inNorth(x, z) then
 					local value = terrainAt(layout, seed, cx, cz)
+					local frost = frozen and value == 3
 					for k = 0, 3 do
 						local rx, rz = MapConfig.rotateCell(cx, cz, k)
-						terrain[MapConfig.index(rx, rz)] = value
+						local i = MapConfig.index(rx, rz)
+						if frost then
+							terrain[i], slow[i], ice[i] = 0, true, true
+						else
+							terrain[i] = value
+						end
 					end
 				end
 			end
@@ -1104,6 +1121,7 @@ function WorldGen.generate(seed: number): World
 				local ci = MapConfig.index(m.cx + dx, m.cz + dz)
 				terrain[ci] = 0
 				occ[ci] = id
+				slow[ci], ice[ci] = nil, nil
 			end
 		end
 	end
@@ -1111,7 +1129,8 @@ function WorldGen.generate(seed: number): World
 	for _, th in MapConfig.townHalls do
 		for dz = 0, MapConfig.townHallSize - 1 do
 			for dx = 0, MapConfig.townHallSize - 1 do
-				terrain[MapConfig.index(th.cx + dx, th.cz + dz)] = 0
+				local ci = MapConfig.index(th.cx + dx, th.cz + dz)
+				terrain[ci], slow[ci], ice[ci] = 0, nil, nil
 			end
 		end
 	end
@@ -1127,6 +1146,7 @@ function WorldGen.generate(seed: number): World
 		seed = seed,
 		map = MapConfig.key,
 		slow = slow,
+		ice = ice,
 		w = W,
 		cell = MapConfig.cellSize,
 		half = HALF,

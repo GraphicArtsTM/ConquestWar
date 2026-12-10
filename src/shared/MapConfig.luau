@@ -108,6 +108,8 @@ export type MapDef = {
 	beaconIds: { string },
 	-- the center opens (and can be captured) after this tick
 	centerOpenTick: number,
+	-- a winter map (stage 7u): its water is ice (WorldGen), the views draw snow
+	winter: boolean?,
 }
 
 local function newMap(key: string, seats: number, hallCx: number, hallCz: number, openTick: number): MapDef
@@ -181,8 +183,19 @@ addBeacon(isthmus, "O_W", MapConfig.isthmusIsland.x, MapConfig.isthmusIsland.z)
 addBeacon(isthmus, "O_E", -MapConfig.isthmusIsland.x, -MapConfig.isthmusIsland.z)
 table.insert(isthmus.beaconIds, "C")
 
-MapConfig.maps = { valley = valley, isthmus = isthmus } :: { [string]: MapDef }
-MapConfig.mapOrder = { "valley", "isthmus" }
+-- Frost Vale (stage 7u): the valley's camps and beacons in deep winter. Its streams and ponds
+-- are ice (walkable, slow like the ford), so the ways between camps are new; the rules are the
+-- valley's.
+local frost = newMap("frost", 4, 62, 11, 1200)
+frost.winter = true
+for k, diag in { "NE", "SE", "SW", "NW" } do
+	local x, z = MapConfig.rotate(120, -120, k - 1)
+	addBeacon(frost, "O_" .. diag, x, z)
+end
+table.insert(frost.beaconIds, "C")
+
+MapConfig.maps = { valley = valley, isthmus = isthmus, frost = frost } :: { [string]: MapDef }
+MapConfig.mapOrder = { "valley", "isthmus", "frost" }
 MapConfig.defaultMap = "valley"
 
 -- The active map (see the header). Fields mirrored from it for the many callers.

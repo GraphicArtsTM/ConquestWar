@@ -2093,14 +2093,14 @@ end)
 
 -- Full matches -------------------------------------------------------------------------------------
 
-local function runBotMatch(seed: number, heroes: boolean?, mode: string?): (Sim, { [string]: number })
+local function runBotMatch(seed: number, heroes: boolean?, mode: string?, map: string?): (Sim, { [string]: number })
 	local list = seats(ModeConfig.resolve(mode or ModeConfig.defaultMode, nil).seats)
 	if heroes then
 		for _, init in list do
 			init.hero = true
 		end
 	end
-	local sim = MatchSim.new({ matchId = "bots-" .. seed, seed = seed, seats = list, mode = mode })
+	local sim = MatchSim.new({ matchId = "bots-" .. seed, seed = seed, seats = list, mode = mode, map = map })
 	local brains = {}
 	for i = 1, #list do
 		brains[i] = BotBrain.new(i, RulesConfig.botStyles[(i + seed) % 3 + 1], seed, 0)
@@ -2136,6 +2136,80 @@ local function runBotMatch(seed: number, heroes: boolean?, mode: string?): (Sim,
 	end
 	return sim, counts
 end
+
+test("7u: the Frost Vale: frozen water, the valley's camps, a full bot match", function()
+	for _, seed in { 3, 17, 40 } do
+		MapConfig.use("valley")
+		local summer = WorldGen.generate(seed)
+		eq(next(summer.ice), nil, "no ice in the valley")
+		eq(next(summer.slow), nil, "no slow ground in the valley")
+		MapConfig.use("frost")
+		local winter = WorldGen.generate(seed)
+		local water, ice = 0, 0
+		for i = 1, winter.w * winter.w do
+			if summer.terrain[i] == 3 then
+				water += 1
+			end
+			if winter.ice[i] then
+				ice += 1
+				eq(winter.terrain[i], 0, "ice is open ground")
+				truthy(winter.slow[i], "ice is slow")
+				eq(winter.occ[i], 0, "no mine on ice")
+			else
+				eq(winter.terrain[i], summer.terrain[i], "the rest is the valley")
+			end
+			truthy(winter.terrain[i] ~= 3, "no open water left")
+		end
+		truthy(water > 0, "the valley has water to freeze")
+		eq(ice, water, "every water cell froze")
+		for _, th in MapConfig.townHalls do
+			eq(winter.ice[MapConfig.index(th.cx, th.cz)], nil)
+		end
+	end
+	MapConfig.use("valley")
+	-- the map list: custom games may pick it, quick matches rotate it in, ranked stays
+	local c = ModeConfig.sanitizeCustom({ map = "frost", format = "teams" })
+	eq(c.map, "frost")
+	eq(c.format, "teams")
+	eq(ModeConfig.sanitizeCustom({ map = "frost", format = "duel" }).format, "ffa")
+	truthy(table.find(ModeConfig.mapsOf(ModeConfig.get("quick_ffa")), "frost"))
+	truthy(table.find(ModeConfig.mapsOf(ModeConfig.get("quick_2v2")), "frost"))
+	eq(#ModeConfig.mapsOf(ModeConfig.get("ranked_ffa")), 1, "ranked keeps one map")
+	eq(MatchSim.new({ matchId = "f1", seed = 2, seats = seats(), mode = "quick_ffa", map = "frost" }).map, "frost")
+	eq(MatchSim.new({ matchId = "f2", seed = 2, seats = seats(), mode = "ranked_ffa", map = "frost" }).map, "valley")
+	eq(MatchSim.new({ matchId = "f3", seed = 2, seats = seats(), mode = "quick_ffa", map = "isthmus" }).map, "valley")
+	local custom = MatchSim.new({
+		matchId = "f4",
+		seed = 2,
+		seats = seats(),
+		mode = "custom",
+		custom = { map = "frost", format = "ffa", minutes = 8 },
+	})
+	eq(custom.map, "frost")
+	truthy(next(custom.world.ice) ~= nil, "the custom game's world is frozen")
+	for _, key in MapConfig.mapOrder do
+		truthy(Locale.has("en", "map." .. key) and Locale.has("ru", "map." .. key), key)
+	end
+	-- bots play a whole match on it
+	local sim, counts = runBotMatch(23, false, "quick_ffa", "frost")
+	eq(sim.map, "frost")
+	eq(sim.phase, "Finished")
+	eq(#(sim.result :: Types.MatchResult).places, 4)
+	truthy((counts.capture or 0) >= 3, "beacons captured: " .. tostring(counts.capture))
+	MapConfig.use("valley")
+end)
+
+test("7u: a shared goal due is found without a write", function()
+	local winter = Events.events[1]
+	local at = winter.from + 86400
+	local data = Profile.new(at - 86400)
+	eq(Profile.communityDue(data, at, 100), false)
+	eq(Profile.communityDue(data, at, 500), true)
+	Profile.claimCommunity(data, at, 500)
+	eq(Profile.communityDue(data, at, 1000), false, "the next goal is 1500")
+	eq(Profile.communityDue(data, at, 1500), true)
+	eq(Profile.communityDue(data, winter.to + 10, 9999), false, "no event")
+end)
 
 test("full match: four bots build, train, fight and finish with a result", function()
 	local sim, counts = runBotMatch(42)

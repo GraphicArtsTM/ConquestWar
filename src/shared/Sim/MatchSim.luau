@@ -596,7 +596,9 @@ MatchSim.townHallOf = townHallOf
 function MatchSim.new(params: Types.SimParams): Sim
 	local mode = ModeConfig.resolve(params.mode, params.custom)
 	local custom = if mode.id == "custom" then ModeConfig.sanitizeCustom(params.custom) else nil
-	local map = MapConfig.use(mode.map)
+	-- the server picks one of the mode's maps (stage 7u); anything else falls back to its own
+	local mapKey = if params.map and table.find(ModeConfig.mapsOf(mode), params.map) then params.map else mode.map
+	local map = MapConfig.use(mapKey)
 	assert(
 		#params.seats == mode.seats and mode.seats == map.seats,
 		string.format("%s on %s takes %d seats, got %d", mode.id, map.key, map.seats, #params.seats)

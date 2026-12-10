@@ -79,10 +79,23 @@ local LOOKS = {
 		water = Color3.fromRGB(36, 108, 126),
 		waves = 0.12,
 	},
+	-- the Frost Vale (stage 7u): white meadows, a frosted forest floor, trodden brown roads
+	-- (they stay readable), dark cold water
+	frost = {
+		grass = Color3.fromRGB(226, 233, 240),
+		leafy = Color3.fromRGB(196, 210, 214),
+		ground = Color3.fromRGB(138, 118, 98),
+		sand = Color3.fromRGB(206, 204, 196),
+		mud = Color3.fromRGB(112, 104, 96),
+		rock = Color3.fromRGB(146, 148, 154),
+		water = Color3.fromRGB(34, 78, 104),
+		waves = 0.04,
+	},
 }
 
 local function setLook(terrain: Terrain)
 	local look = LOOKS[MapConfig.key] or LOOKS.valley
+	local winter = MapConfig.current.winter == true
 	pcall(function()
 		terrain:SetMaterialColor(M.Grass, look.grass)
 		terrain:SetMaterialColor(M.LeafyGrass, look.leafy)
@@ -92,13 +105,15 @@ local function setLook(terrain: Terrain)
 		terrain:SetMaterialColor(M.Mud, look.mud)
 		terrain:SetMaterialColor(M.Rock, look.rock)
 		terrain:SetMaterialColor(M.Slate, Color3.fromRGB(110, 108, 104))
+		terrain:SetMaterialColor(M.Glacier, Color3.fromRGB(170, 212, 232)) -- ice (stage 7u)
+		terrain:SetMaterialColor(M.Snow, Color3.fromRGB(236, 242, 248))
 		terrain.WaterColor = look.water
 		terrain.WaterTransparency = 0.55
 		terrain.WaterReflectance = 0.35
 		terrain.WaterWaveSize = look.waves
 		terrain.WaterWaveSpeed = 6
 		-- short blades: tall decoration grass hid the figures' legs
-		terrain.GrassLength = 0.35
+		terrain.GrassLength = if winter then 0.1 else 0.35
 	end)
 end
 
@@ -226,6 +241,9 @@ local function buildArena(terrain: Terrain, world)
 		end
 	end
 
+	local ice = world.ice or {}
+	local frozen = next(ice) ~= nil -- frozen water (stage 7u): bridges stand over ice too
+
 	local materials, occupancy = {}, {}
 	for x = 1, W do
 		local mx, ox = {}, {}
@@ -248,7 +266,11 @@ local function buildArena(terrain: Terrain, world)
 				local px, pz = MapConfig.cellCenter(cx, cz)
 				shore = WorldGen.shore(shape, px, pz)
 			end
-			if t == 3 or bridges[i] then
+			if ice[i] or (frozen and bridges[i] and t ~= 3) then
+				-- frozen water: clear blue ice with drifts of snow, level with the banks
+				bed = M.Mud
+				top = if noise(cx, cz, 3, 53) > 0.62 then M.Snow else M.Glacier
+			elseif t == 3 or bridges[i] then
 				bed, top = M.Mud, M.Water
 				if shore < 0 then
 					-- the sea: a sandy floor by the shore, dark deep water further out

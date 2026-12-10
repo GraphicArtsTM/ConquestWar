@@ -1166,6 +1166,8 @@ end
 
 -- Toasts and events ----------------------------------------------------------------------------------
 
+local shownMapFor: string? = nil -- the match whose map was announced (stage 7u)
+
 function Hud.toast(text: string, kind: string?)
 	refs.toast.Text = text
 	refs.toast.TextColor3 = if kind == "error"
@@ -1369,6 +1371,13 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 	if countdown > 0 then
 		refs.countdown.Visible = true
 		refs.countdown.Text = tostring(math.ceil(countdown))
+		-- the map of the match while it counts down (stage 7u: the valley or the Frost Vale)
+		local mapKey = MapConfig.key
+		local matchId = MatchStore.matchId()
+		if matchId and shownMapFor ~= matchId and MapConfig.current.winter then
+			shownMapFor = matchId
+			Hud.toast("❄ " .. Lang.t("map." .. mapKey) .. ": " .. Lang.t("map.frostHint"))
+		end
 	elseif countdown > -0.8 then
 		refs.countdown.Visible = true
 		refs.countdown.Text = Lang.t("countdown.go")

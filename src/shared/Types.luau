@@ -61,6 +61,8 @@ export type World = {
 	map: string, -- MapConfig key
 	-- shallow ford cells: open ground (terrain 0) that slows everyone down
 	slow: { [number]: boolean },
+	-- frozen water of a winter map (stage 7u): slow open ground drawn as ice
+	ice: { [number]: boolean },
 	w: number, -- cells per side
 	cell: number, -- studs per cell
 	half: number, -- half arena size in studs
@@ -414,6 +416,7 @@ export type SimParams = {
 	seats: { SeatInit },
 	mode: string?, -- ModeConfig id, default quick_ffa (the mode picks the map)
 	custom: any?, -- custom game settings (ModeConfig.CustomSettings), only with mode "custom"
+	map: string?, -- one of the mode's maps (ModeConfig.mapsOf, stage 7u); nil = the mode's own
 }
 
 -- Network payloads -------------------------------------------------------------
@@ -592,6 +595,7 @@ export type NetResults = {
 	humansAtStart: number,
 	mode: string?,
 	custom: any?, -- custom game settings (rules of the match)
+	map: string?, -- MapConfig key of the match (stage 7u)
 	result: MatchResult,
 }
 

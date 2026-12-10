@@ -134,7 +134,8 @@ update = function(userId: number, transform: (Profile.Data) -> any): (boolean, a
 	return ok, data, result, delta
 end
 
--- Reports an Embers change of a write to analytics (stage 7m).
+local COMMUNITY_SECONDS = 120
+
 -- The event's shared count of matches (stage 7t, "All together"); nil when no event runs or the
 -- count is not read yet.
 local function communityTotal(): number?
@@ -145,6 +146,7 @@ local function communityTotal(): number?
 	return CollectionStats.totals()[Events.communityKey(event.id)] or 0
 end
 
+-- Reports an Embers change of a write to analytics (stage 7m).
 local function logEmbers(userId: number, data: any, delta: number?, txType: string, sku: string?)
 	if delta and delta ~= 0 and type(data) == "table" then
 		Analytics.embers(Players:GetPlayerByUserId(userId), delta, data.embers, txType, sku)
@@ -860,6 +862,37 @@ function ProfileService.start(onChanged: (Player) -> ())
 	ProfileService.watchTop100()
 	if not memory then
 		CollectionStats.start()
+	end
+	-- Shared goals reached while a player sits in the lobby or between matches (stage 7u):
+	-- given without waiting for the next match or visit. Only players with a goal due are
+	-- written, so most rounds of this loop write nothing.
+	task.spawn(function()
+		while true do
+			task.wait(COMMUNITY_SECONDS)
+			local total = communityTotal()
+			if total then
+				for _, player in Players:GetPlayers() do
+					local data = cache[player.UserId]
+					if data and Profile.communityDue(data, now(), total) then
+						ProfileService.claimCommunity(player, total)
+					end
+				end
+			end
+		end
+	end)
+end
+
+function ProfileService.claimCommunity(player: Player, total: number)
+	local ok, data, given, delta = update(player.UserId, function(d)
+		local gains = Profile.claimCommunity(d, now(), total)
+		return if #gains > 0 then gains else false
+	end)
+	if ok and given then
+		logEmbers(player.UserId, data, delta, "Gameplay", "community")
+	end
+	if ok and data and player.Parent then
+		remember(player.UserId, data)
+		changed(player)
 	end
 end
 

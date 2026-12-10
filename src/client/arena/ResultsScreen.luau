@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local RulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RulesConfig"))
 local ModeConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ModeConfig"))
+local MapConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("MapConfig"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -420,6 +421,9 @@ function ResultsScreen.update()
 		subtitle = Lang.t(if mine.place == 1 then "results.teamWon" else "results.teamLost")
 	end
 	subtitle ..= "  ·  " .. Lang.t(mode.nameKey)
+	if MapConfig.isMap(results.map) then
+		subtitle ..= "  ·  " .. Lang.t("map." .. tostring(results.map)) -- the map (stage 7u)
+	end
 	refs.subtitle.Text = subtitle
 	for i, column in COLUMNS do
 		refs.header.cells[i].Text = Lang.t(column.key)

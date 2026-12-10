@@ -208,6 +208,9 @@ function CoastDecor.ford(parent: Instance, world, layout)
 	-- pebbles on the wet sand (one look-up per cell, capped so phones keep their frame rate)
 	local reeds, lilies, rocks, pebbles = 0, 0, 0, 0
 	for i in world.slow do
+		if world.ice and world.ice[i] then
+			continue -- frozen (a winter map, stage 7u): no reeds or lilies in the ice
+		end
 		local cx, cz = MapConfig.cellOfIndex(i)
 		local x, z = MapConfig.cellCenter(cx, cz)
 		local edge = WorldGen.riverEdge(shape, x, z)

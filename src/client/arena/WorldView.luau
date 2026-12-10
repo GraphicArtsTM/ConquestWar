@@ -120,6 +120,8 @@ end
 
 -- The isthmus in late autumn: pines along the sea, many birches, oaks mostly turned.
 local autumnMap = false
+local winterMap = false -- the Frost Vale (stage 7u): crowns under snow
+local SNOW = Color3.fromRGB(240, 244, 250)
 local coastShape = nil -- WorldGen shape of the isthmus (coasts), nil on the valley
 
 local function species(cx: number, cz: number, edge: boolean): string
@@ -162,8 +164,8 @@ local function blob(parent: Instance, size: Vector3, cf: CFrame, color: Color3, 
 		Name = "Crown",
 		Size = size,
 		CFrame = cf,
-		Color = color,
-		Material = Enum.Material.Grass,
+		Color = if winterMap then color:Lerp(SNOW, 0.55) else color,
+		Material = if winterMap then Enum.Material.Snow else Enum.Material.Grass,
 		CanCollide = false,
 		CastShadow = shadow,
 		Parent = parent,
@@ -490,6 +492,7 @@ function WorldView.rebuild(world)
 	local layout = WorldGen.layout(world.seed)
 	coastShape = layout.shape
 	autumnMap = layout.kind == "isthmus"
+	winterMap = MapConfig.current.winter == true
 	TerrainView.build(world)
 	GroundHeight.reset()
 	local root = Instance.new("Folder")

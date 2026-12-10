@@ -32,6 +32,7 @@ local TERRAIN_COLORS = {
 	[2] = Color3.fromRGB(128, 124, 118),
 	[3] = Color3.fromRGB(70, 130, 190),
 	[4] = Color3.fromRGB(128, 184, 204), -- the shallow ford
+	[5] = Color3.fromRGB(206, 232, 246), -- ice (a winter map, stage 7u)
 }
 
 local gui: ScreenGui
@@ -121,18 +122,18 @@ local function rebuildTerrain()
 	local c = MapConfig.cellSize
 	local half = MapConfig.halfSize
 	local function blockType(bx: number, bz: number): number
-		local counts = { 0, 0, 0, 0 }
+		local counts = { 0, 0, 0, 0, 0 }
 		for z = bz * BLOCK, bz * BLOCK + BLOCK - 1 do
 			for x = bx * BLOCK, bx * BLOCK + BLOCK - 1 do
 				local i = z * W + x + 1
-				local t = if world.slow[i] then 4 else world.terrain[i]
+				local t = if world.ice and world.ice[i] then 5 elseif world.slow[i] then 4 else world.terrain[i]
 				if t > 0 then
 					counts[t] += 1
 				end
 			end
 		end
 		local best, bestCount = 0, BLOCK * BLOCK // 2 - 1
-		for t = 1, 4 do
+		for t = 1, 5 do
 			if counts[t] > bestCount then
 				best, bestCount = t, counts[t]
 			end

@@ -23,6 +23,9 @@ export type Mode = {
 	maxBots: number?,
 	-- MapConfig key of the arena
 	map: string,
+	-- the maps a match of this mode is played on, chosen by the server per match (stage 7u);
+	-- nil = only `map`
+	maps: { string }?,
 	-- local queue only: a bot fills the empty seat after this many seconds (nil = never).
 	-- The ranked duel has none online (a duel against a bot would farm rating); Studio
 	-- uses RulesConfig.botFill.studioFirst so the mode can be tried alone.
@@ -60,6 +63,7 @@ ModeConfig.modes = {
 		joinInProgress = true,
 		maxBots = nil,
 		map = "valley",
+		maps = { "valley", "frost" }, -- the Frost Vale comes now and then (stage 7u)
 		botAfter = nil,
 	},
 	quick_2v2 = {
@@ -73,6 +77,7 @@ ModeConfig.modes = {
 		joinInProgress = true,
 		maxBots = nil,
 		map = "valley",
+		maps = { "valley", "frost" }, -- the Frost Vale comes now and then (stage 7u)
 		botAfter = nil,
 	},
 	ranked_ffa = {
@@ -190,6 +195,7 @@ ModeConfig.customMinutes = { 8, 10, 12, 14, 16 }
 ModeConfig.customFormats = {
 	valley = { "ffa", "teams" },
 	isthmus = { "duel" },
+	frost = { "ffa", "teams" },
 } :: { [string]: { string } }
 
 function ModeConfig.defaultCustom(): CustomSettings
@@ -210,7 +216,7 @@ function ModeConfig.sanitizeCustom(raw: any): CustomSettings
 	if type(raw) ~= "table" then
 		return out
 	end
-	if raw.map == "valley" or raw.map == "isthmus" then
+	if ModeConfig.customFormats[raw.map] then
 		out.map = raw.map
 	end
 	local formats = ModeConfig.customFormats[out.map]
@@ -224,6 +230,11 @@ function ModeConfig.sanitizeCustom(raw: any): CustomSettings
 	out.richStart = raw.richStart == true
 	out.fastBuild = raw.fastBuild == true
 	return out
+end
+
+-- The maps of a mode (stage 7u).
+function ModeConfig.mapsOf(mode: Mode): { string }
+	return mode.maps or { mode.map }
 end
 
 -- The rules of a match: the mode itself, or for a custom game the mode built from its settings.

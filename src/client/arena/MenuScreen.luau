@@ -49,7 +49,17 @@ function MenuScreen.eventLine(): string?
 	local event = Events.eventAt(now)
 	if event then
 		local trail = profile and profile.event and profile.event.trail
-		return Lang.t("event.menu." .. event.id, days(event.to - now), if trail then trail.points or 0 else 0)
+		local line = Lang.t("event.menu." .. event.id, days(event.to - now), if trail then trail.points or 0 else 0)
+		-- the shared goal (stage 7u): how far everyone is to the next one
+		local shared = profile and profile.event and profile.event.community
+		local total = profile and profile.event and profile.event.communityTotal
+		if shared and total then
+			local nextStep = (shared.steps or {})[(shared.claimed or 0) + 1]
+			if nextStep then
+				line ..= "  ·  " .. Lang.t("community.menu", math.min(total, nextStep.goal), nextStep.goal)
+			end
+		end
+		return line
 	end
 	local soon = Events.nextEvent(now, Events.teaserDays)
 	if soon then
@@ -210,7 +220,7 @@ local function buildRoom()
 		Parent = panel,
 	})
 	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 9, Parent = room.people })
-	room.map = makeRow(panel, 80, 2)
+	room.map = makeRow(panel, 80, #MapConfig.mapOrder)
 	room.format = makeRow(panel, 120, 2)
 	room.minutes = makeRow(panel, 160, #ModeConfig.customMinutes)
 	room.bots = makeRow(panel, 200, #RulesConfig.botLevelOrder)
@@ -402,6 +412,9 @@ function MenuScreen.start(options)
 		Visible = false,
 		Parent = body,
 	})
+	-- the line grew with the shared goal (stage 7u): it shrinks to fit rather than cut off
+	refs.event.TextScaled = true
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 9, Parent = refs.event })
 	refs.event.Activated:Connect(function()
 		ShopView.open("boxes")
 	end)

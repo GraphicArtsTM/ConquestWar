@@ -1148,6 +1148,19 @@ end
 
 -- "All together" (stage 7t): gives the shared goals of the running event that `total` reached and
 -- this profile did not get yet. Returns the steps given.
+-- Whether a shared goal is reached that this player was not given yet (stage 7u: the server
+-- checks the players in the lobby without a write).
+function Profile.communityDue(data: Data, now: number, total: number): boolean
+	local event = Events.eventAt(now)
+	local steps = event and Events.community[event.id]
+	if not event or not steps then
+		return false
+	end
+	local claimed = if data.community.id == event.id then data.community.claimed else 0
+	local step = steps[claimed + 1]
+	return step ~= nil and total >= step.goal
+end
+
 function Profile.claimCommunity(data: Data, now: number, total: number): { CommunityGain }
 	local event = Events.eventAt(now)
 	local steps = event and Events.community[event.id]

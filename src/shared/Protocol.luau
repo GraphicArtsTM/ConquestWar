@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 27
+Protocol.version = 28
 Protocol.folderName = "Remotes"
 
 -- Client -> server

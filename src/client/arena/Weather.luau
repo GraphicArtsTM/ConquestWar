@@ -1,12 +1,15 @@
 --!strict
--- Event decoration (stage 7l): light snow around the camera while the winter event runs, in
--- the lobby and in matches. Purely visual and soft: it never hides units or markers.
+-- Light snow around the camera: in the lobby while the winter event runs (stage 7l: event
+-- decoration), on the battlefield only on a winter map (stage 7u: the Frost Vale), so the
+-- other maps look the same all year. Purely visual and soft: it never hides units or markers.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Events = require(Shared:WaitForChild("Events"))
+local MapConfig = require(Shared:WaitForChild("MapConfig"))
 
 local MatchStore = require(script.Parent.MatchStore)
 
@@ -55,6 +58,37 @@ local function season(): string?
 	return if event then event.id else nil
 end
 
+-- A colder light on a winter map (stage 7u): a blue tint and a paler haze; the server's light
+-- comes back on the other maps. Only this client's Lighting changes.
+local cold: boolean? = nil
+local warm: { [string]: any } = {}
+local function setCold(on: boolean)
+	if cold == on then
+		return
+	end
+	cold = on
+	local tint = Lighting:FindFirstChildOfClass("ColorCorrectionEffect")
+	local air = Lighting:FindFirstChildOfClass("Atmosphere")
+	if on then
+		if tint then
+			warm.tint, warm.saturation = tint.TintColor, tint.Saturation
+			tint.TintColor = Color3.fromRGB(238, 244, 255)
+			tint.Saturation = -0.04
+		end
+		if air then
+			warm.air = air.Color
+			air.Color = Color3.fromRGB(214, 226, 240)
+		end
+	else
+		if tint and warm.tint then
+			tint.TintColor, tint.Saturation = warm.tint, warm.saturation
+		end
+		if air and warm.air then
+			air.Color = warm.air
+		end
+	end
+end
+
 function Weather.start()
 	local snowing = false
 	local nextCheck = 0
@@ -63,7 +97,11 @@ function Weather.start()
 		if clock >= nextCheck then
 			nextCheck = clock + CHECK_SECONDS
 			local settings = (MatchStore.profile or {}).settings or {}
-			snowing = season() == "winter" and settings.snow ~= false -- the setting (stage 7m)
+			-- a battlefield is shown: its map decides; otherwise (the lobby) the event does
+			local winterMap = MatchStore.world ~= nil and MapConfig.current.winter == true
+			local wanted = if MatchStore.world ~= nil then winterMap else season() == "winter"
+			snowing = wanted and settings.snow ~= false -- the setting (stage 7m)
+			setCold(winterMap)
 			if snowing and not part then
 				part, emitter = build()
 			end

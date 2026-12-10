@@ -669,6 +669,17 @@ local function chooseBotLevel(match: Match): any
 	return best
 end
 
+-- The map of a new match (stage 7u): the Frost Vale one quick match in three, the valley
+-- otherwise; a mode with one map (ranked, custom: its settings) keeps it.
+local FROST_SHARE = 1 / 3
+local function chooseMap(mode: ModeConfig.Mode): string
+	local maps = ModeConfig.mapsOf(mode)
+	if #maps > 1 and table.find(maps, "frost") and Random.new():NextNumber() < FROST_SHARE then
+		return "frost"
+	end
+	return maps[1]
+end
+
 local function startMatch(
 	players: { Player },
 	modeId: ModeConfig.ModeId,
@@ -769,7 +780,14 @@ local function startMatch(
 		mode = mode,
 		custom = custom,
 		seed = seed,
-		sim = MatchSim.new({ matchId = "", seed = seed, seats = inits, mode = mode.id, custom = custom }),
+		sim = MatchSim.new({
+			matchId = "",
+			seed = seed,
+			seats = inits,
+			mode = mode.id,
+			custom = custom,
+			map = chooseMap(mode),
+		}),
 		humansAtStart = #players,
 		countdownEndsAt = now() + RulesConfig.countdownSeconds,
 		started = false,
@@ -1044,6 +1062,7 @@ local function finishMatch(match: Match)
 			humansAtStart = match.humansAtStart,
 			mode = match.mode.id,
 			custom = match.custom,
+			map = match.sim.map, -- the map (stage 7u)
 			result = result,
 			rewardPending = paying,
 		})
@@ -1679,6 +1698,7 @@ local function onClientReady(player: Player, payload)
 				humansAtStart = match.humansAtStart,
 				mode = match.mode.id,
 				custom = match.custom,
+				map = match.sim.map,
 				result = match.results,
 				rewardPending = match.rewardPending[player.UserId] == true,
 			})
