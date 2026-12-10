@@ -6,6 +6,7 @@
 
 local Achievements = require("./Achievements")
 local Catalog = require("./Catalog")
+local Collection = require("./Collection")
 local Boxes = require("./Boxes")
 local Pass = require("./Pass")
 local Elo = require("./Elo")
@@ -119,6 +120,9 @@ export type Data = {
 	starterBought: boolean,
 	starterUntil: number, -- unix seconds: the starter pack's x2 match xp lasts until then
 	mastery: { [string]: number }, -- mastery points of each troop type and the hero (stage 7i)
+	top100: { number }, -- seasons in whose top 100 the player was seen (stage 7j)
+	collections: { string }, -- collection sets completed (Shared/Collection ids)
+	month: { key: number, days: number, rewarded: boolean }, -- the month calendar (stage 7j)
 	rating: Rating,
 	owned: { string }, -- bought or claimed cosmetics (free ones are owned by everyone)
 	equipped: { [string]: string }, -- slot -> item id (or a title for "title")
@@ -189,6 +193,7 @@ export type LoginClaim = {
 	levelFrom: number,
 	levelTo: number,
 	pass: PassGain?,
+	month: boolean?, -- the month calendar's reward came with this claim
 }
 
 function Profile.new(now: number): Data
@@ -222,6 +227,9 @@ function Profile.new(now: number): Data
 		starterBought = false,
 		starterUntil = 0,
 		mastery = { Guard = 0, Ranger = 0, Rider = 0, Ram = 0, Hero = 0 },
+		top100 = {},
+		collections = {},
+		month = { key = 0, days = 0, rewarded = false },
 		rating = {
 			season = (Elo.seasonOf(now)),
 			value = Elo.start,
@@ -471,7 +479,8 @@ function Profile.buy(data: Data, itemId: string, opId: string, now: number, toke
 	while #data.ops > Profile.opsSize do
 		table.remove(data.ops, 1)
 	end
-	return { itemId = itemId, price = price, token = token == true }, nil
+	local sets = Profile.earnCollections(data)
+	return { itemId = itemId, price = price, token = token == true, sets = if #sets > 0 then sets else nil }, nil
 end
 
 -- Battle pass (stage 7d) ---------------------------------------------------------------------------
@@ -574,6 +583,7 @@ export type Grant = {
 	compensated: boolean, -- the item (or this season's premium) was owned already: Embers instead
 	pass: boolean?, -- the premium pass of the season was turned on
 	starter: boolean?, -- the starter pack was given (its item, Embers and x2 xp)
+	sets: { string }?, -- collection sets completed by it
 }
 
 -- Grants a Robux product (ProcessReceipt). `purchaseId` is Roblox's: a receipt processed again
@@ -630,6 +640,8 @@ function Profile.grantProduct(data: Data, key: string, purchaseId: string, now: 
 	while #data.receipts > Profile.receiptsSize do
 		table.remove(data.receipts, 1)
 	end
+	local sets = Profile.earnCollections(data)
+	grant.sets = if #sets > 0 then sets else nil
 	return grant, nil
 end
 
@@ -674,7 +686,15 @@ function Profile.openBox(data: Data, kind: string, opId: string, roll: (number) 
 	end
 	data.shards += shards
 	remember(data, opId)
-	return { kind = kind, picks = picks, shards = shards, untilPity = Boxes.untilPity(kind, pity) }, nil
+	local sets = Profile.earnCollections(data)
+	return {
+		kind = kind,
+		picks = picks,
+		shards = shards,
+		untilPity = Boxes.untilPity(kind, pity),
+		sets = if #sets > 0 then sets else nil,
+	},
+		nil
 end
 
 -- Forges a chosen common, rare or epic item for shards. Returns ({ itemId, price }) or
@@ -694,7 +714,8 @@ function Profile.forge(data: Data, itemId: string, opId: string): ({ itemId: str
 	data.shards -= price
 	table.insert(data.owned, itemId)
 	remember(data, opId)
-	return { itemId = itemId, price = price }, nil
+	local sets = Profile.earnCollections(data)
+	return { itemId = itemId, price = price, sets = if #sets > 0 then sets else nil }, nil
 end
 
 -- Puts on an item (emblem, frame) or a title the profile holds; `id` nil takes the slot's
@@ -888,6 +909,19 @@ function Profile.claimLogin(data: Data, now: number): LoginClaim?
 	if not day or not reward then
 		return nil
 	end
+	-- the month calendar: claims on Events.monthDays days of a month give a reward once
+	local month = Events.monthOf(now)
+	if data.month.key ~= month then
+		data.month.key, data.month.days, data.month.rewarded = month, 0, false
+	end
+	data.month.days += 1
+	local monthReward = false
+	if data.month.days >= Events.monthDays and not data.month.rewarded then
+		data.month.rewarded = true
+		monthReward = true
+		data.embers += Events.monthEmbers
+		data.keys.royal += Events.monthRoyalKeys
+	end
 	data.embers += reward.embers
 	data.quests.passXp += reward.passXp
 	data.keys.field += reward.fieldKeys
@@ -904,6 +938,7 @@ function Profile.claimLogin(data: Data, now: number): LoginClaim?
 		levelFrom = from,
 		levelTo = to,
 		pass = pass,
+		month = if monthReward then true else nil,
 	}
 end
 
@@ -1016,6 +1051,7 @@ function Profile.achievementCounts(data: Data, now: number): Achievements.Counts
 		wins2v2 = wins("quick_2v2"),
 		winsDuel = wins("ranked_duel"),
 		seasonMatches = if data.seasonMatches.season == season then data.seasonMatches.count else 0,
+		top100 = if #data.top100 > 0 then 1 else 0,
 	}
 end
 
@@ -1046,6 +1082,55 @@ local function achievementsView(data: Data, now: number?): { any }
 			done = table.find(data.achievements, def.id) ~= nil,
 			embers = def.embers,
 			royalKeys = def.royalKeys,
+		})
+	end
+	return rows
+end
+
+-- The season leaderboard saw the player in its top 100 (stage 7j): the "Legend" achievement.
+-- Returns the achievements earned (empty when it was known already).
+function Profile.markTop100(data: Data, season: number, now: number): { string }
+	if not table.find(data.top100, season) then
+		table.insert(data.top100, season)
+	end
+	return Profile.earnAchievements(data, now)
+end
+
+-- Collection book (stage 7j) ---------------------------------------------------------------------
+
+-- Gives every collection set completed and not given yet (title and Embers). Returns their ids.
+function Profile.earnCollections(data: Data): { string }
+	local done = {}
+	local function owns(id: string): boolean
+		return Profile.owns(data, id)
+	end
+	for _, set in Collection.sets do
+		if not table.find(data.collections, set.id) and Collection.progress(set, owns) >= #set.items then
+			table.insert(data.collections, set.id)
+			table.insert(done, set.id)
+			data.embers += set.embers
+			local title = Collection.title(set.id)
+			if not table.find(data.titles, title) then
+				table.insert(data.titles, title)
+			end
+		end
+	end
+	return done
+end
+
+local function collectionView(data: Data): { any }
+	local rows = {}
+	local function owns(id: string): boolean
+		return Profile.owns(data, id)
+	end
+	for _, set in Collection.sets do
+		table.insert(rows, {
+			id = set.id,
+			have = Collection.progress(set, owns),
+			total = #set.items,
+			done = table.find(data.collections, set.id) ~= nil,
+			embers = set.embers,
+			items = set.items,
 		})
 	end
 	return rows
@@ -1226,6 +1311,13 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		boostLeft = if now then math.max(0, data.boostUntil - now) else 0,
 		returnLeft = if now then math.max(0, data.returnUntil - now) else 0,
 		achievements = achievementsView(data, now),
+		collections = collectionView(data),
+		month = {
+			days = if now and data.month.key == Events.monthOf(now) then data.month.days else 0,
+			need = Events.monthDays,
+			rewarded = now ~= nil and data.month.key == Events.monthOf(now) and data.month.rewarded,
+			embers = Events.monthEmbers,
+		},
 		mastery = masteryView(data),
 		starter = {
 			left = if now then Profile.starterLeft(data, now) else 0,

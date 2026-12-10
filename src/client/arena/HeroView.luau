@@ -562,7 +562,9 @@ function HeroView.update(dt: number)
 						then ""
 						elseif hero.auto then (TASK_ICON[hero.task or ""] or "🤖") .. " "
 						else "🎮 "
-					bar.label.Text = icon .. seat.name
+					-- the hero's mastery (stage 7i): a badge, never strength
+					local mastery = MatchStore.masteryLevel(seat.seatId, "Hero")
+					bar.label.Text = icon .. seat.name .. (if mastery > 0 then " ◆" .. mastery else "")
 					bar.label.TextColor3 = color
 				else
 					local left = math.max(0, math.ceil((hero.respawnTick - tick) / RulesConfig.ticksPerSecond))

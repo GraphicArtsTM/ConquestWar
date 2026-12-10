@@ -26,6 +26,7 @@ local Products = require("../src/shared/Products")
 local Elo = require("../src/shared/Elo")
 local Achievements = require("../src/shared/Achievements")
 local Mastery = require("../src/shared/Mastery")
+local Collection = require("../src/shared/Collection")
 local Events = require("../src/shared/Events")
 local Profile = require("../src/shared/Profile")
 local Quests = require("../src/shared/Quests")
@@ -3492,6 +3493,68 @@ test("mastery: points from own blows, levels give Embers and titles, never stren
 	eq(a.mastery[1].to, 2)
 	eq(#Profile.view(data, 1, t).mastery, #Mastery.kinds)
 	eq(Profile.migrate({ schemaVersion = 3 }, t).mastery.Guard, 0)
+end)
+
+test("collection, legend and the month calendar: given once, with titles", function()
+	local DAY = 86400
+	local t = 1796601600 -- Monday 2026-12-07
+	-- every part of every set is a catalog item; no exclusive items in sets
+	for _, set in Collection.sets do
+		for _, id in set.items do
+			local item = Catalog.get(id) :: any
+			truthy(item, "catalog item " .. id)
+			truthy(not item.exclusive, "not exclusive: " .. id)
+		end
+		if set.id ~= "legends" then
+			for _, id in set.items do
+				truthy(Catalog.forEmbers(Catalog.get(id) :: any) or Catalog.isFree(id), "playable set " .. id)
+			end
+		end
+	end
+	local data = Profile.new(t)
+	data.embers = 10000
+	Profile.buy(data, "emblem_moon", "c1", t)
+	local r = Profile.buy(data, "emblem_sun", "c2", t) :: any
+	eq(r.sets and r.sets[1], "sky", "the free star + moon + sun")
+	truthy(table.find(data.titles, "col:sky"))
+	local embers = data.embers
+	eq(#Profile.earnCollections(data), 0, "once")
+	eq(data.embers, embers)
+	local view = Profile.view(data, 1, t).collections
+	eq(#view, #Collection.sets)
+	eq(view[1].done, true)
+	-- Robux-only sets give the title only
+	for _, id in { "emblem_dragon", "emblem_trident", "frame_aurora", "frame_ember" } do
+		table.insert(data.owned, id)
+	end
+	embers = data.embers
+	local got = Profile.earnCollections(data)
+	eq(got[1], "legends")
+	eq(data.embers, embers, "no Embers for a Robux set")
+	-- Legend: a season's top 100, once
+	local royal = data.keys.royal
+	local earned = Profile.markTop100(data, 1, t)
+	eq(earned[1], "legend")
+	eq(data.keys.royal, royal + 1)
+	eq(#Profile.markTop100(data, 2, t), 0, "once")
+	truthy(table.find(data.titles, "ach:legend"))
+	-- the month calendar: 20 claims in December, the reward once; January starts again
+	local m = Profile.new(t)
+	local first = 1796083200 -- 2026-12-01
+	local rewarded = 0
+	for d = 0, 24 do
+		local claim = Profile.claimLogin(m, first + d * DAY + 60) :: any
+		if claim.month then
+			rewarded += 1
+			eq(d + 1, Events.monthDays, "on the 20th claim")
+		end
+	end
+	eq(rewarded, 1)
+	eq(Profile.view(m, 1, first + 24 * DAY).month.rewarded, true)
+	local jan = Profile.claimLogin(m, first + 31 * DAY + 60) :: any
+	eq(jan.month, nil)
+	eq(m.month.days, 1, "a new month")
+	eq(Profile.migrate({ schemaVersion = 3 }, t).month.days, 0)
 end)
 
 test("profile: a result applies once; levels give track rewards; migration keeps data", function()

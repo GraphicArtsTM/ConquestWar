@@ -3,7 +3,6 @@
 -- ("ach:<id>") and a reward: Embers for the first steps, a Royal key for the long ones (keys
 -- only by play). Pure: Shared/Profile counts the numbers and gives the rewards. Only what the
 -- player did themself in public matches counts (Profile.applyMatch).
--- "Legend" (top 100 of a season) needs the season leaderboard and comes later.
 
 local Achievements = {}
 
@@ -17,6 +16,7 @@ export type Counts = {
 	wins2v2: number,
 	winsDuel: number,
 	seasonMatches: number, -- public matches in the current season
+	top100: number, -- 1 once the player was in a season's top 100 (the leaderboard)
 }
 
 export type Def = {
@@ -37,6 +37,7 @@ Achievements.list = {
 	{ id = "team_player", stat = "wins2v2", target = 25, embers = 0, royalKeys = 1 },
 	{ id = "duelist", stat = "winsDuel", target = 25, embers = 0, royalKeys = 1 },
 	{ id = "season_veteran", stat = "seasonMatches", target = 100, embers = 0, royalKeys = 1 },
+	{ id = "legend", stat = "top100", target = 1, embers = 0, royalKeys = 1 },
 } :: { Def }
 
 local byId: { [string]: Def } = {}

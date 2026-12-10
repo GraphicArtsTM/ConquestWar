@@ -19,6 +19,7 @@ local Elo = require(Shared:WaitForChild("Elo"))
 local Pass = require(Shared:WaitForChild("Pass"))
 local Achievements = require(Shared:WaitForChild("Achievements"))
 local Mastery = require(Shared:WaitForChild("Mastery"))
+local Collection = require(Shared:WaitForChild("Collection"))
 local Catalog = require(Shared:WaitForChild("Catalog"))
 local Products = require(Shared:WaitForChild("Products"))
 
@@ -132,6 +133,10 @@ function CareerView.titleText(id: string): string
 	local achievement = string.match(id, "^ach:([%w_]+)$")
 	if achievement then
 		return Lang.t("ach." .. achievement)
+	end
+	local set = string.match(id, "^col:([%w_]+)$")
+	if set then
+		return Lang.t("col." .. set)
 	end
 	local kind, level = string.match(id, "^mastery:(%a+):(%d+)$")
 	if kind and level then
@@ -391,6 +396,7 @@ local function request(name: string, payload: { [string]: any })
 		end
 		if reply.ok and reply.kind == "daily" and reply.result then
 			message = Lang.t("daily.claimed", reply.result.day)
+				.. (if reply.result.month then "  ·  " .. Lang.t("month.done") else "")
 		end
 		dirty = true
 	end)
@@ -685,11 +691,13 @@ local function buildDaily(page: Frame)
 	end)
 	refs.dailyNote = Ui.label({
 		Position = UDim2.fromOffset(0, 280),
-		Size = UDim2.new(1, 0, 0, 60),
+		Size = UDim2.new(1, 0, 0, 86),
 		TextSize = 13,
+		TextScaled = true,
 		TextColor3 = Ui.colors.textDim,
 		Parent = page,
 	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 9, Parent = refs.dailyNote })
 end
 
 local function fillDaily(profile)
@@ -718,6 +726,16 @@ local function fillDaily(profile)
 	refs.claim.Visible = login.canClaim == true
 	refs.claim.Text = "🎁 " .. Lang.t("daily.claim")
 	local note = Lang.t("daily.rule")
+	local month = profile.month
+	if month then
+		note = (
+			if month.rewarded
+				then Lang.t("month.rewarded")
+				else Lang.t("month.progress", math.min(month.days, month.need), month.need, month.embers)
+		)
+			.. "\n"
+			.. note
+	end
 	if (login.weeks or 0) > 0 then
 		note = Lang.t("daily.weeks", login.weeks, math.min(login.weeks * Quests.weekBonus, Quests.weekBonusMax))
 			.. "\n"
@@ -761,7 +779,7 @@ local function buildAwards(page: Frame)
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ScrollBarThickness = 6,
-		CanvasSize = UDim2.fromOffset(0, (#Achievements.list + #Mastery.kinds) * 46 + 30),
+		CanvasSize = UDim2.fromOffset(0, (#Achievements.list + #Mastery.kinds + #Collection.sets) * 46 + 60),
 		Parent = page,
 	})
 	refs.aRows = {}
@@ -779,6 +797,47 @@ local function buildAwards(page: Frame)
 		row.frame.Size = UDim2.new(1, -10, 0, 42)
 		refs.mRows[i] = row
 	end
+	-- the collection book (stage 7j)
+	top += 26 + #Mastery.kinds * 46 + 4
+	refs.cTitle = line(scroll :: any, top, Ui.colors.text, true, 15)
+	refs.cRows = {}
+	for i = 1, #Collection.sets do
+		local row = questRow(scroll :: any, top + 26 + (i - 1) * 46, nil)
+		row.frame.Size = UDim2.new(1, -10, 0, 42)
+		refs.cRows[i] = row
+	end
+end
+
+local function fillCollection(profile)
+	local rows = profile.collections or {}
+	local done = 0
+	for i, row in refs.cRows do
+		local c = rows[i]
+		row.frame.Visible = c ~= nil
+		if c then
+			done += if c.done then 1 else 0
+			local glyphs = {}
+			for _, id in c.items or {} do
+				local item = Catalog.get(id)
+				table.insert(glyphs, if item and item.glyph then item.glyph else "◯")
+			end
+			local prize = Lang.t("col.titleOnly")
+			if (c.embers or 0) > 0 then
+				prize = Lang.t("reward.embers", c.embers) .. " + " .. prize
+			end
+			row.text.Text = (if c.done then "✔ " else "")
+				.. Lang.t("col." .. c.id)
+				.. "  "
+				.. table.concat(glyphs, "")
+				.. "   "
+				.. prize
+			row.text.TextColor3 = if c.done then DONE_COLOR else Ui.colors.text
+			row.fill.Size = UDim2.fromScale(math.clamp(c.have / math.max(1, c.total), 0, 1), 1)
+			row.fill.BackgroundColor3 = if c.done then DONE_COLOR else Ui.colors.accent
+			row.count.Text = tostring(c.have) .. " / " .. tostring(c.total)
+		end
+	end
+	refs.cTitle.Text = Lang.t("col.title", done, #rows)
 end
 
 local function masteryKindName(kind: string): string
@@ -835,6 +894,7 @@ local function fillAwards(profile)
 	end
 	refs.aTitle.Text = Lang.t("awards.title", done, #rows)
 	fillMastery(profile)
+	fillCollection(profile)
 end
 
 local function buildRating(page: Frame)

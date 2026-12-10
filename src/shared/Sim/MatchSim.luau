@@ -2383,7 +2383,16 @@ end
 -- Combat --------------------------------------------------------------------------------------
 
 -- seat / node: set for arrows from a beacon (attacker 0 then).
-type Hit = { attacker: number, target: number, damage: number, seat: number?, node: string?, heavy: boolean? }
+-- `kind`: the attacking unit's type, kept with the blow (the unit may fall in the same tick)
+type Hit = {
+	attacker: number,
+	target: number,
+	damage: number,
+	seat: number?,
+	node: string?,
+	heavy: boolean?,
+	kind: string?,
+}
 
 local function hitSeat(sim: Sim, hit: Hit): number?
 	return hit.seat or sim.owner[hit.attacker]
@@ -2589,12 +2598,11 @@ end
 
 -- A squad that finished an enemy: count it, and promote it at the kill thresholds.
 -- Mastery points (stage 7i) to the troop type (or the hero) that landed a blow.
-local function creditMastery(sim: Sim, seat: Seat, attackerId: number, points: number)
+local function creditMastery(sim: Sim, seat: Seat, hit: Hit, points: number)
 	local key = nil
-	local u = sim.unitById[attackerId]
-	if u then
-		key = "mastery" .. u.unitType
-	elseif sim.heroById[attackerId] then
+	if hit.kind then
+		key = "mastery" .. hit.kind
+	elseif sim.heroById[hit.attacker] then
 		key = "masteryHero"
 	end
 	local stats = seat.stats :: any
@@ -2634,7 +2642,7 @@ local function stepCombat(sim: Sim)
 					damageAgainst(sim, sim.seats[u.seat], stats.damage, targetId, stats.vsBuildings, stats.counters)
 				damage *= 1 + u.rank * RulesConfig.veterancy.damagePerRank
 				damage *= 1 + u.tier * RulesConfig.levelEffects.unitBonus
-				table.insert(hits, { attacker = u.id, target = targetId, damage = damage })
+				table.insert(hits, { attacker = u.id, target = targetId, damage = damage, kind = u.unitType :: string })
 				u.cooldown = RulesConfig.attackCooldownTicks
 			end
 		end
@@ -2911,7 +2919,7 @@ local function stepCombat(sim: Sim)
 				local ks = sim.seats[killer]
 				ks.stats.razed += 1
 				if blow then
-					creditMastery(sim, ks, blow.attacker, 3)
+					creditMastery(sim, ks, blow, 3)
 				end
 				if b.btype == "TownHall" then
 					ks.stats.townHalls += 1
@@ -3004,7 +3012,7 @@ local function stepCombat(sim: Sim)
 					local killer = hitSeat(sim, hit)
 					if killer and foe(sim, killer, u.seat) then
 						sim.seats[killer].stats.kills += 1
-						creditMastery(sim, sim.seats[killer], hit.attacker, 1)
+						creditMastery(sim, sim.seats[killer], hit, 1)
 						creditKill(sim, hit.attacker)
 						break
 					end
@@ -3048,7 +3056,7 @@ local function stepCombat(sim: Sim)
 						local ks = sim.seats[killer]
 						ks.stats.kills += 1
 						ks.stats.heroKills += 1
-						creditMastery(sim, ks, hit.attacker, 1)
+						creditMastery(sim, ks, hit, 1)
 						ks.gold = math.min(RulesConfig.maxResource, ks.gold + RulesConfig.hero.bountyGold)
 						local trophy = RulesConfig.trophies.Hero
 						ks.score += trophy

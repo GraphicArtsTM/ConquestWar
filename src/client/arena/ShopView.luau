@@ -134,9 +134,18 @@ local function request(name: string, payload: { [string]: any }, done: ((any) ->
 	end)
 end
 
+-- " · 📖 set completed" for the collection sets a purchase completed (stage 7j).
+local function setsText(sets: any): string
+	local out = ""
+	for _, id in (if type(sets) == "table" then sets else {}) do
+		out ..= "  ·  " .. Lang.t("col.completed", Lang.t("col." .. tostring(id)))
+	end
+	return out
+end
+
 local function buy(id: string, token: boolean)
-	request(ClientNet.C2S.ShopBuy, { itemId = id, token = token }, function()
-		message = Lang.t("shop.bought", Looks.name(id))
+	request(ClientNet.C2S.ShopBuy, { itemId = id, token = token }, function(reply)
+		message = Lang.t("shop.bought", Looks.name(id)) .. setsText(reply.result and reply.result.sets)
 	end)
 end
 
@@ -571,13 +580,16 @@ local function openBox(kind: string)
 	request(ClientNet.C2S.OpenBox, { box = kind }, function(reply)
 		if reply.result then
 			showReveal(reply.result)
+			if reply.result.sets then
+				message = (string.gsub(setsText(reply.result.sets), "^%s*·%s*", "")) -- without the leading " · "
+			end
 		end
 	end)
 end
 
 local function forge(id: string)
-	request(ClientNet.C2S.Forge, { itemId = id }, function()
-		message = Lang.t("shop.bought", Looks.name(id))
+	request(ClientNet.C2S.Forge, { itemId = id }, function(reply)
+		message = Lang.t("shop.bought", Looks.name(id)) .. setsText(reply.result and reply.result.sets)
 	end)
 end
 
@@ -1132,6 +1144,7 @@ function ShopView.onGranted(grant)
 	else
 		message = Lang.t("shop.granted", grant.embers or 0)
 	end
+	message = (message or "") .. setsText(grant.sets)
 	dirty = true
 end
 

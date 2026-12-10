@@ -24,6 +24,10 @@ Events.inviteRoyalKeys = 1
 Events.inviteMax = 10 -- friends rewarded per inviter
 Events.inviteNewDays = 3 -- an invite counts only for a profile this new
 Events.invitePrefix = "inv:" -- the launch data of an invite: "inv:<inviter user id>"
+-- the month calendar (stage 7j): daily rewards claimed on this many days of a calendar month
+Events.monthDays = 20
+Events.monthEmbers = 150
+Events.monthRoyalKeys = 1
 
 local DAY = 86400
 
@@ -61,6 +65,12 @@ function Events.normalizeCode(text: string): string?
 		return nil
 	end
 	return code
+end
+
+-- The calendar month of `now` (UTC) as one number: year * 12 + month - 1.
+function Events.monthOf(now: number): number
+	local t = os.date("!*t", math.floor(now)) :: any
+	return t.year * 12 + t.month - 1
 end
 
 -- The inviter's user id in an invite's launch data, or nil.

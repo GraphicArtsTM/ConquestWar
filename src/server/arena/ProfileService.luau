@@ -197,6 +197,7 @@ local function load(player: Player)
 		Profile.passProgress(d, now()) -- a new season's pass, pass xp not counted yet
 		Profile.touch(d, now()) -- the visit: a return after a long time away
 		Profile.earnAchievements(d, now()) -- earned before achievements existed (stage 7g)
+		Profile.earnCollections(d) -- sets completed before the collection book (stage 7j)
 		if inviterId then
 			Profile.setInviter(d, inviterId, userId, now())
 		end
@@ -636,7 +637,42 @@ function ProfileService.leaderboard(season: number): { any }
 	end
 	fillNames(rows)
 	boards[season] = { at = os.clock(), rows = rows }
+	-- "Legend" (stage 7j): players of this server seen in the top 100 of the current season
+	if season == (Elo.seasonOf(now())) then
+		for _, row in rows do
+			local player = Players:GetPlayerByUserId(row.userId)
+			local data = cache[row.userId]
+			if player and data and not table.find(data.top100, season) then
+				task.spawn(function()
+					local ok, fresh = update(row.userId, function(d)
+						if table.find(d.top100, season) then
+							return false
+						end
+						Profile.markTop100(d, season, now())
+						return true
+					end)
+					if ok and fresh and player.Parent == Players then
+						remember(row.userId, fresh)
+						changed(player)
+					end
+				end)
+			end
+		end
+	end
 	return rows
+end
+
+-- Reads the current season's leaderboard every few minutes while players are here, so the
+-- "Legend" achievement comes without opening the leaderboard.
+function ProfileService.watchTop100()
+	task.spawn(function()
+		while true do
+			task.wait(300)
+			if #Players:GetPlayers() > 0 then
+				pcall(ProfileService.leaderboard, (Elo.seasonOf(now())))
+			end
+		end
+	end)
 end
 
 -- The training was finished or skipped: written once.
@@ -686,6 +722,7 @@ function ProfileService.start(onChanged: (Player) -> ())
 		writes[player.UserId] = nil
 		policies[player.UserId] = nil
 	end)
+	ProfileService.watchTop100()
 end
 
 return ProfileService
