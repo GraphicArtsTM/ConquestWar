@@ -410,13 +410,20 @@ local function nameHash(name: string): number
 	return hash
 end
 
+-- Bots wear what anyone can buy: never a legendary item, nor an exclusive one (the starter
+-- pack's, an event's, a trail's, a gift's, a set's frame: stage 7v fix).
 local botEmblems: { string } = {}
 local botFrames: { string } = {}
+local botCaptures: { string } = {}
 for _, item in Catalog.items do
-	if item.rarity ~= "legendary" and item.slot == "emblem" then
-		table.insert(botEmblems, item.id)
-	elseif item.rarity ~= "legendary" and item.slot == "frame" then
-		table.insert(botFrames, item.id)
+	if item.rarity ~= "legendary" and not item.exclusive then
+		if item.slot == "emblem" then
+			table.insert(botEmblems, item.id)
+		elseif item.slot == "frame" then
+			table.insert(botFrames, item.id)
+		elseif item.slot == "capture" then
+			table.insert(botCaptures, item.id)
+		end
 	end
 end
 
@@ -441,6 +448,10 @@ local function seatInfo(
 				emblem = botEmblems[hash % #botEmblems + 1],
 				-- most bots, like most players, keep the plain frame
 				frame = if hash % 3 == 0 then botFrames[(hash // 3) % #botFrames + 1] else Catalog.defaults.frame,
+				-- a capture effect now and then (stage 7v)
+				capture = if hash % 4 == 1
+					then botCaptures[(hash // 4) % #botCaptures + 1]
+					else Catalog.defaults.capture,
 			}
 		end
 	end
@@ -1117,6 +1128,7 @@ local function finishMatch(match: Match)
 				withFriend = if mate then true else nil,
 				mate = mate,
 				met = metIn(match, seatId),
+				map = match.sim.map, -- per-map stats (stage 7v)
 			}
 			local userId = player.UserId
 			paid[userId] = true

@@ -6,9 +6,11 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
+local Catalog = require(Shared:WaitForChild("Catalog"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -29,6 +31,8 @@ local holder: Part
 local emitter: ParticleEmitter
 local sparkEmitter: ParticleEmitter -- blade on blade, blade on shield
 local dustEmitter: ParticleEmitter -- falls, hooves, arrows landing
+local captureHolder: Part -- capture effects (stage 7v): their own emitter, styles change it
+local captureEmitter: ParticleEmitter
 local folder: Folder
 local arrows: { { part: BasePart, from: Vector3, to: Vector3, t: number, speed: number } } = {}
 local arrowPool: { BasePart } = {}
@@ -88,6 +92,20 @@ function Fx.start()
 	dustEmitter.Transparency =
 		NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.45), NumberSequenceKeypoint.new(1, 1) })
 	dustEmitter.Parent = attachment
+	captureHolder = holder:Clone()
+	captureHolder.Name = "FB_CaptureFx"
+	captureHolder:ClearAllChildren()
+	captureHolder.Parent = Workspace
+	local captureAttachment = Instance.new("Attachment")
+	captureAttachment.Parent = captureHolder
+	captureEmitter = Instance.new("ParticleEmitter")
+	captureEmitter.Enabled = false
+	captureEmitter.Rate = 0
+	captureEmitter.LightEmission = 0.7
+	captureEmitter.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) })
+	captureEmitter.Transparency =
+		NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) })
+	captureEmitter.Parent = captureAttachment
 end
 
 -- Particles come from three shared emitters (a pool: no instance per effect). A budget per
@@ -113,6 +131,77 @@ function Fx.burst(position: Vector3, color: Color3, count: number?)
 end
 
 -- Sparks of a blow (a handful, at the point of contact).
+local function colorsOf(colors: { { number } }?, fallback: Color3): ColorSequence
+	if not colors or #colors == 0 then
+		return ColorSequence.new(fallback)
+	end
+	if #colors == 1 then
+		return ColorSequence.new(Color3.fromRGB(colors[1][1], colors[1][2], colors[1][3]))
+	end
+	local keys = {}
+	for i, c in colors do
+		table.insert(keys, ColorSequenceKeypoint.new((i - 1) / (#colors - 1), Color3.fromRGB(c[1], c[2], c[3])))
+	end
+	return ColorSequence.new(keys)
+end
+
+-- The capture effect a side wears (stage 7v, Catalog `fx`): sparks flying out ("burst"),
+-- floating up ("rise"), or a ring spreading over the zone with sparks ("ring"). The plain one
+-- is the old burst in the side's colour.
+function Fx.capture(position: Vector3, sideColor: Color3, itemId: string?, radius: number?)
+	local item = Catalog.get(itemId) or Catalog.get(Catalog.defaults.capture)
+	local fx = (item and item.fx) or { style = "burst" }
+	local colors = colorsOf(fx.colors, sideColor)
+	captureHolder.CFrame = CFrame.new(position)
+	local e = captureEmitter
+	e.Color = colors
+	if fx.style == "rise" then
+		e.EmissionDirection = Enum.NormalId.Top
+		e.SpreadAngle = Vector2.new(55, 55)
+		e.Speed = NumberRange.new(4, 9)
+		e.Lifetime = NumberRange.new(1, 1.6)
+		e.Acceleration = Vector3.new(0, 6, 0)
+		e.Drag = 1
+	else
+		e.EmissionDirection = Enum.NormalId.Top
+		e.SpreadAngle = Vector2.new(180, 180)
+		e.Speed = NumberRange.new(10, 18)
+		e.Lifetime = NumberRange.new(0.5, 0.9)
+		e.Acceleration = Vector3.new(0, -25, 0)
+		e.Drag = 0
+	end
+	local n = take(if fx.style == "rise" then 50 else 40)
+	if n > 0 then
+		e:Emit(n)
+	end
+	if fx.style == "ring" then
+		-- a flat glowing disc low over the ground of the zone, fading as it spreads
+		local first = colors.Keypoints[1].Value
+		local ring = Instance.new("Part")
+		ring.Name = "CaptureRing"
+		ring.Anchored = true
+		ring.CanCollide = false
+		ring.CanQuery = false
+		ring.CanTouch = false
+		ring.CastShadow = false
+		ring.Material = Enum.Material.Neon
+		ring.Color = first
+		ring.Shape = Enum.PartType.Cylinder
+		ring.Transparency = 0.55 -- see-through: units on the zone stay visible
+		ring.Size = Vector3.new(0.3, 2, 2)
+		ring.CFrame = CFrame.new(position.X, 0.6, position.Z) * CFrame.Angles(0, 0, math.pi / 2)
+		ring.Parent = folder
+		local span = (radius or 18) * 2
+		TweenService:Create(ring, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(0.3, span, span),
+			Transparency = 1,
+		}):Play()
+		task.delay(0.9, function()
+			ring:Destroy()
+		end)
+	end
+end
+
 function Fx.spark(position: Vector3)
 	local n = take(7)
 	if n <= 0 then
@@ -257,7 +346,9 @@ function Fx.onEvents(events)
 			end
 		elseif kind == "capture" and event.node then
 			local node = MapConfig.node(event.node)
-			Fx.burst(Vector3.new(node.x, 4, node.z), seatColor(event.seat), 40)
+			-- the capturer's effect (stage 7v); "classic looks" shows the plain one
+			local look = MatchStore.seatLook(event.seat)
+			Fx.capture(Vector3.new(node.x, 4, node.z), seatColor(event.seat), look.capture, node.radius)
 			if event.seat == MatchStore.mySeat() then
 				Fx.sound("capture")
 			end

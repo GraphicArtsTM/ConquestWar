@@ -17,7 +17,7 @@ local Rng = require("./Sim/Rng")
 local Catalog = {}
 
 export type Rarity = "free" | "common" | "rare" | "epic" | "legendary"
-export type Slot = "emblem" | "frame" | "title"
+export type Slot = "emblem" | "frame" | "title" | "capture"
 
 export type Item = {
 	id: string,
@@ -32,6 +32,10 @@ export type Item = {
 	source: string?, -- "gift" | "community" (stage 7t): given, never in the event box
 	month: number?, -- an item of the month (1..12, stage 7k): the month calendar's reward
 	event: string?, -- an event item (Events.events id, stage 7l): only from that event's box
+	-- a capture effect (stage 7v): the burst over a beacon its wearer captures. `style`:
+	-- "burst" (sparks fly out), "rise" (they float up), "ring" (a ring spreads over the zone
+	-- and sparks fly out). No `colors`: the side's own colour.
+	fx: { style: string, colors: { { number } }? }?,
 }
 
 -- Prices in Embers. Legendary items are never sold for Embers (GDD section 9): only for Robux
@@ -40,7 +44,7 @@ Catalog.prices = { free = 0, common = 60, rare = 160, epic = 600 } :: { [Rarity]
 Catalog.robuxPrices = { legendary = 149 } :: { [Rarity]: number }
 Catalog.rarityOrder = { "free", "common", "rare", "epic", "legendary" } :: { Rarity }
 Catalog.tokenRarities = { free = true, common = true, rare = true } :: { [Rarity]: boolean }
-Catalog.slots = { "emblem", "frame", "title" } :: { Slot }
+Catalog.slots = { "emblem", "frame", "title", "capture" } :: { Slot }
 
 local function rgb(r: number, g: number, b: number): { number }
 	return { r, g, b }
@@ -232,6 +236,72 @@ Catalog.items = {
 		exclusive = true,
 		colors = { rgb(255, 120, 40), rgb(120, 120, 255), rgb(90, 220, 200), rgb(255, 220, 90) },
 	},
+	-- capture effects (stage 7v): seen by everyone for a moment when a beacon is taken. Short
+	-- and above the zone: they never hide units. No legendary ones (no Robux products).
+	{ id = "capture_plain", slot = "capture", rarity = "free", glyph = "✦", fx = { style = "burst" } },
+	{
+		id = "capture_gold",
+		slot = "capture",
+		rarity = "common",
+		glyph = "✨",
+		fx = { style = "burst", colors = { rgb(255, 230, 120), rgb(240, 170, 50) } },
+	},
+	{
+		id = "capture_leaves",
+		slot = "capture",
+		rarity = "common",
+		glyph = "🍃",
+		fx = { style = "burst", colors = { rgb(150, 210, 90), rgb(230, 200, 80) } },
+	},
+	{
+		id = "capture_embers",
+		slot = "capture",
+		rarity = "rare",
+		glyph = "🔆",
+		fx = { style = "rise", colors = { rgb(255, 200, 90), rgb(240, 90, 40) } },
+	},
+	{
+		id = "capture_petals",
+		slot = "capture",
+		rarity = "rare",
+		glyph = "🌸",
+		fx = { style = "rise", colors = { rgb(255, 190, 220), rgb(240, 120, 170) } },
+	},
+	{
+		id = "capture_azure",
+		slot = "capture",
+		rarity = "rare",
+		glyph = "💠",
+		fx = { style = "ring", colors = { rgb(150, 220, 255), rgb(70, 140, 240) } },
+	},
+	{
+		id = "capture_thunder",
+		slot = "capture",
+		rarity = "epic",
+		glyph = "⚡",
+		fx = { style = "ring", colors = { rgb(255, 255, 255), rgb(140, 170, 255) } },
+	},
+	{
+		id = "capture_royal",
+		slot = "capture",
+		rarity = "epic",
+		glyph = "👑",
+		fx = { style = "ring", colors = { rgb(190, 110, 240), rgb(255, 215, 90) } },
+	},
+	{
+		id = "capture_phoenix",
+		slot = "capture",
+		rarity = "epic",
+		glyph = "🔥",
+		fx = { style = "rise", colors = { rgb(255, 235, 120), rgb(255, 110, 30), rgb(200, 30, 30) } },
+	},
+	{
+		id = "frame_set_signs",
+		slot = "frame",
+		rarity = "epic",
+		exclusive = true,
+		colors = { rgb(255, 215, 90), rgb(150, 210, 90), rgb(255, 150, 190) },
+	},
 } :: { Item }
 
 local byId: { [string]: Item } = {}
@@ -239,7 +309,8 @@ for _, item in Catalog.items do
 	byId[item.id] = item
 end
 
-Catalog.defaults = { emblem = "emblem_swords", frame = "frame_plain" } :: { [string]: string }
+Catalog.defaults =
+	{ emblem = "emblem_swords", frame = "frame_plain", capture = "capture_plain" } :: { [string]: string }
 
 function Catalog.get(id: string?): Item?
 	return if id then byId[id] else nil

@@ -18,6 +18,7 @@ export type Counts = {
 	seasonMatches: number, -- public matches in the current season
 	top100: number, -- 1 once the player was in a season's top 100 (the leaderboard)
 	friendWins: number, -- public wins together with the lobby party mate (stage 7q)
+	frostWins: number, -- public wins on the Frost Vale (stage 7v)
 }
 
 export type Def = {
@@ -40,6 +41,7 @@ Achievements.list = {
 	{ id = "season_veteran", stat = "seasonMatches", target = 100, embers = 0, royalKeys = 1 },
 	{ id = "legend", stat = "top100", target = 1, embers = 0, royalKeys = 1 },
 	{ id = "brothers", stat = "friendWins", target = 10, embers = 0, royalKeys = 1 },
+	{ id = "ice_conqueror", stat = "frostWins", target = 10, embers = 0, royalKeys = 1 },
 } :: { Def }
 
 local byId: { [string]: Def } = {}

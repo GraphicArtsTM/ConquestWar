@@ -2199,6 +2199,81 @@ test("7u: the Frost Vale: frozen water, the valley's camps, a full bot match", f
 	MapConfig.use("valley")
 end)
 
+test("7v: capture effects: a slot to buy, wear and show; a set; per-map wins and Ice Conqueror", function()
+	local now = 600 * 86400
+	local data = Profile.new(now - 86400)
+	-- the slot: the plain one is free and worn by default
+	eq(Catalog.defaults.capture, "capture_plain")
+	truthy(table.find(Catalog.slots, "capture"))
+	eq(Profile.looks(data).capture, "capture_plain")
+	local captures = 0
+	for _, item in Catalog.items do
+		if item.slot == "capture" then
+			captures += 1
+			truthy(item.fx and item.glyph, item.id)
+			truthy(item.rarity ~= "legendary", "no Robux-only capture effects: " .. item.id)
+			truthy(Locale.has("en", "item." .. item.id) and Locale.has("ru", "item." .. item.id), item.id)
+			if item.rarity ~= "free" then
+				truthy(table.find(Boxes.itemsOf(item.rarity), item.id), "in the boxes: " .. item.id)
+			end
+		end
+	end
+	truthy(captures >= 8)
+	-- buy, wear, take off; a wrong slot or an item not owned is refused
+	data.embers = 5000
+	truthy(Profile.buy(data, "capture_gold", "c1", now, false))
+	truthy(Profile.equip(data, "capture", "capture_gold"))
+	eq(Profile.looks(data).capture, "capture_gold")
+	eq(Profile.equip(data, "capture", "capture_phoenix"), nil, "not owned")
+	eq(Profile.equip(data, "capture", "emblem_swords"), nil, "an emblem is not a capture effect")
+	eq(Profile.equip(data, "emblem", "capture_gold"), nil)
+	truthy(Profile.equip(data, "capture", nil))
+	eq(Profile.looks(data).capture, "capture_plain")
+	-- the set of signs gives its title and frame
+	for _, id in { "capture_leaves", "capture_embers", "capture_petals" } do
+		truthy(Profile.buy(data, id, "c_" .. id, now, false), id)
+	end
+	truthy(table.find(data.titles, Collection.title("signs")), "the set's title")
+	truthy(Profile.owns(data, Collection.frame("signs")), "the set's frame")
+	-- per-map wins: the history keeps the map; ten Frost Vale wins earn Ice Conqueror
+	local n = 0
+	local function match(map: string, place: number, mode: string?)
+		n += 1
+		return Profile.applyMatch(data, {
+			matchId = "m" .. n,
+			mode = mode or "quick_ffa",
+			place = place,
+			seats = 4,
+			qualified = true,
+			at = now + n * 600,
+			captures = 0,
+			kills = 0,
+			razed = 0,
+			deliveries = 0,
+			gathered = 0,
+			map = map,
+		}, 7) :: any
+	end
+	match("valley", 1)
+	eq(data.history[1].map, "valley")
+	match("frost", 3)
+	eq(data.mapStats.frost.matches, 1)
+	eq(data.mapStats.frost.wins, 0)
+	match("frost", 1, "custom")
+	eq(data.mapStats.frost.matches, 1, "custom games do not count")
+	local earned = false
+	for _ = 1, 10 do
+		local a = match("frost", 1)
+		if a.achievements and table.find(a.achievements, "ice_conqueror") then
+			earned = true
+		end
+	end
+	truthy(earned, "Ice Conqueror after ten wins")
+	eq(data.mapStats.frost.wins, 10)
+	eq(data.mapStats.valley.wins, 1)
+	eq((Profile.view(data, 7, now + 100000) :: any).mapStats.frost.wins, 10)
+end)
+
 test("7u: a shared goal due is found without a write", function()
 	local winter = Events.events[1]
 	local at = winter.from + 86400
@@ -3158,7 +3233,11 @@ test("catalog: a showcase of 4 a day, one deal, the same for everyone", function
 	-- every item has a slot, a known rarity and what it shows
 	for _, item in Catalog.items do
 		truthy((Catalog.prices[item.rarity] or Catalog.robuxPrices[item.rarity]) ~= nil, item.id)
-		truthy(if item.slot == "emblem" then item.glyph ~= nil else (item.color or item.colors) ~= nil, item.id)
+		local shows = if item.slot == "emblem"
+			then item.glyph ~= nil
+			elseif item.slot == "capture" then item.glyph ~= nil and item.fx ~= nil
+			else (item.color or item.colors) ~= nil
+		truthy(shows, item.id)
 	end
 end)
 

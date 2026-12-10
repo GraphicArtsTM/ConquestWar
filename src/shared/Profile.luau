@@ -46,6 +46,7 @@ export type HistoryRow = {
 	quests: number?, -- quests this match completed
 	rating: number?, -- the rating change of a ranked match
 	left: boolean?, -- left a ranked match (counted as the last place)
+	map: string?, -- the map of the match (stage 7v)
 }
 
 -- The banner rating (Shared/Elo) and the hidden skill of quick modes.
@@ -130,6 +131,7 @@ export type Data = {
 	-- weekly event tasks (stage 7t): progress by task id in that UTC week, and the done ones
 	eventTasks: { id: string, week: number, progress: { [string]: number }, done: { string } },
 	community: { id: string, claimed: number }, -- "All together" goals given (stage 7t)
+	mapStats: { [string]: { matches: number, wins: number } }, -- public matches per map (7v)
 	-- player settings kept with the profile (stages 7l, 7m): Profile.settingRules
 	settings: { classicLooks: boolean, snow: boolean, volume: number },
 	recent: { RecentRow }, -- people met in public matches, newest first (stage 7p)
@@ -194,6 +196,7 @@ export type MatchEntry = {
 	withFriend: boolean?, -- the lobby party mate played this match too (stage 7p): +10% xp
 	mate: { userId: number, name: string }?, -- that party mate (stage 7q: numbers together)
 	met: { { userId: number, name: string, ally: boolean } }?, -- the other people (stage 7p)
+	map: string?, -- MapConfig key of the match (stage 7v)
 }
 
 export type Applied = {
@@ -272,6 +275,7 @@ function Profile.new(now: number): Data
 		eventTrail = { id = "", points = 0, steps = 0 },
 		eventTasks = { id = "", week = -1, progress = {}, done = {} },
 		community = { id = "", claimed = 0 },
+		mapStats = {},
 		settings = { classicLooks = false, snow = true, volume = 75 },
 		recent = {},
 		gifts = {},
@@ -788,7 +792,7 @@ function Profile.equip(data: Data, slot: string, id: string?): (boolean?, string
 		if id ~= nil and not table.find(data.titles, id) then
 			return nil, "badRequest"
 		end
-	elseif slot == "emblem" or slot == "frame" then
+	elseif slot == "emblem" or slot == "frame" or slot == "capture" then
 		local item = Catalog.get(id)
 		if id ~= nil and (not item or item.slot ~= slot or not Profile.owns(data, id)) then
 			return nil, "badRequest"
@@ -804,7 +808,7 @@ end
 -- item no longer owned falls back to the default).
 function Profile.looks(data: Data): { [string]: string? }
 	local looks = {}
-	for _, slot in { "emblem", "frame" } do
+	for _, slot in { "emblem", "frame", "capture" } do
 		local id = data.equipped[slot]
 		looks[slot] = if id and Profile.owns(data, id) then id else Catalog.defaults[slot]
 	end
@@ -1024,6 +1028,18 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 			data.totals.friendWins += 1
 		end
 	end
+	if public and not entry.left and type(entry.map) == "string" then
+		-- matches and wins per map (stage 7v): the career line and "Ice Conqueror"
+		local m = data.mapStats[entry.map]
+		if not m then
+			m = { matches = 0, wins = 0 }
+			data.mapStats[entry.map] = m
+		end
+		m.matches += 1
+		if entry.place == 1 then
+			m.wins += 1
+		end
+	end
 	if #shared > 0 then
 		applied.community = shared
 	end
@@ -1041,6 +1057,7 @@ function Profile.applyMatch(data: Data, entry: MatchEntry, userId: number?): App
 		quests = if #applied.quests > 0 then #applied.quests else nil,
 		rating = if applied.rating then applied.rating.change else nil,
 		left = if entry.left then true else nil,
+		map = entry.map,
 	})
 	while #data.history > Profile.historySize do
 		table.remove(data.history)
@@ -1440,6 +1457,7 @@ function Profile.achievementCounts(data: Data, now: number): Achievements.Counts
 		seasonMatches = if data.seasonMatches.season == season then data.seasonMatches.count else 0,
 		top100 = if #data.top100 > 0 then 1 else 0,
 		friendWins = data.totals.friendWins,
+		frostWins = if data.mapStats.frost then data.mapStats.frost.wins else 0,
 	}
 end
 
@@ -1825,6 +1843,7 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		unclaimedItems = data.unclaimedItems,
 		titles = data.titles,
 		stats = data.stats,
+		mapStats = data.mapStats, -- per map (stage 7v)
 		history = data.history,
 		recent = data.recent,
 		pals = data.pals,

@@ -14,6 +14,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local ModeConfig = require(Shared:WaitForChild("ModeConfig"))
+local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local Quests = require(Shared:WaitForChild("Quests"))
 local Elo = require(Shared:WaitForChild("Elo"))
 local Pass = require(Shared:WaitForChild("Pass"))
@@ -514,7 +515,15 @@ local function fillCareer(profile)
 			r.cells[6].Text = if s then tostring(s.captures) else "0"
 		end
 	end
-	refs.historyTitle.Text = Lang.t("career.history")
+	-- the title, then wins per map (stage 7v): "Frost Vale: 3 wins of 10"
+	local title = Lang.t("career.history")
+	for _, key in MapConfig.mapOrder do
+		local m = (profile.mapStats or {})[key]
+		if m and m.matches > 0 and key ~= MapConfig.defaultMap then
+			title ..= "  ·  " .. Lang.t("career.mapLine", Lang.t("map." .. key), m.wins, m.matches)
+		end
+	end
+	refs.historyTitle.Text = title
 	for _, child in refs.history:GetChildren() do
 		if child:IsA("Frame") then
 			child:Destroy()
@@ -532,6 +541,9 @@ local function fillCareer(profile)
 			Parent = refs.history,
 		}, { Ui.corner(6) })
 		local mode = if ModeConfig.isMode(h.mode) then Lang.t(ModeConfig.get(h.mode).nameKey) else tostring(h.mode)
+		if h.map and MapConfig.get(h.map).winter then
+			mode ..= " ❄" -- played on the Frost Vale (stage 7v)
+		end
 		local gain = if (h.xp or 0) > 0 then Lang.t("career.xpGain", h.xp) else Lang.t("career.noXp")
 		if (h.quests or 0) > 0 then
 			gain ..= "  📜" .. h.quests

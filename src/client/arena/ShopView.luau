@@ -34,8 +34,8 @@ local ShopView = {}
 
 local PANEL_W, PANEL_H = 560, 450
 local TOP = 44
-local TABS = { "showcase", "emblem", "frame", "title", "boxes", "embers" }
-local TAB_W, TAB_STEP = 78, 82
+local TABS = { "showcase", "emblem", "frame", "capture", "title", "boxes", "embers" }
+local TAB_W, TAB_STEP = 70, 74 -- seven tabs and the close button (stage 7v)
 local CONTENT_Y = 52 -- below the wallet and message lines
 
 local gui: ScreenGui
@@ -1250,7 +1250,7 @@ local function fill(profile)
 			then Lang.t("starter.hint")
 			else Lang.t("shop.note")
 		fillBundle(profile)
-	elseif tab == "emblem" or tab == "frame" then
+	elseif tab == "emblem" or tab == "frame" or tab == "capture" then
 		local scroll = refs[tab]
 		clear(scroll)
 		local monthItem = (profile.month or {}).item
@@ -1404,6 +1404,7 @@ function ShopView.start()
 	buildShowcase(pages.showcase)
 	buildGrid(pages.emblem, "emblem")
 	buildGrid(pages.frame, "frame")
+	buildGrid(pages.capture, "capture")
 	buildGrid(pages.embers, "embers")
 	refs.boxes = Ui.make("ScrollingFrame", {
 		Position = UDim2.fromOffset(0, CONTENT_Y),

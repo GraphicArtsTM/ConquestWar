@@ -15,6 +15,8 @@ Collection.sets = {
 	{ id = "realm", items = { "emblem_tree", "emblem_anchor", "emblem_fleur", "emblem_crown" }, embers = 150 },
 	{ id = "metals", items = { "frame_bronze", "frame_iron", "frame_silver", "frame_gold" }, embers = 150 },
 	{ id = "gems", items = { "frame_jade", "frame_ruby" }, embers = 100 },
+	-- capture effects (stage 7v)
+	{ id = "signs", items = { "capture_gold", "capture_leaves", "capture_embers", "capture_petals" }, embers = 150 },
 	{
 		id = "winter",
 		items = {

@@ -6,6 +6,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Catalog = require(Shared:WaitForChild("Catalog"))
@@ -109,7 +110,42 @@ function Looks.preview(parent: Instance, id: string, size: number): Frame
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(0.5, 0)
 	corner.Parent = holder
-	if item and item.slot == "emblem" then
+	if item and item.slot == "capture" then
+		-- a capture effect (stage 7v): its sign on a disc of its colours, pulsing like a burst
+		local fx = item.fx or {}
+		local colors = fx.colors or { { 150, 160, 180 } }
+		holder.BackgroundColor3 = Color3.new(1, 1, 1)
+		local keys = {}
+		for i, c in colors do
+			table.insert(keys, ColorSequenceKeypoint.new((i - 1) / math.max(1, #colors - 1), color3(c)))
+		end
+		if #keys == 1 then
+			table.insert(keys, ColorSequenceKeypoint.new(1, keys[1].Value))
+		end
+		local gradient = Instance.new("UIGradient")
+		gradient.Color = ColorSequence.new(keys)
+		gradient.Rotation = 90
+		gradient.Parent = holder
+		local label = Instance.new("TextLabel")
+		label.BackgroundTransparency = 1
+		label.AnchorPoint = Vector2.new(0.5, 0.5)
+		label.Size = UDim2.fromScale(0.7, 0.7)
+		label.Position = UDim2.fromScale(0.5, 0.5)
+		label.TextScaled = true
+		label.Font = Enum.Font.GothamBold
+		label.TextColor3 = Color3.fromRGB(255, 255, 255)
+		label.Text = item.glyph or ""
+		label.Parent = holder
+		local pulse = TweenService:Create(
+			label,
+			TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+			{ Size = UDim2.fromScale(0.85, 0.85) }
+		)
+		pulse:Play()
+		label.Destroying:Connect(function()
+			pulse:Cancel()
+		end)
+	elseif item and item.slot == "emblem" then
 		local label = Instance.new("TextLabel")
 		label.BackgroundTransparency = 1
 		label.Size = UDim2.fromScale(0.8, 0.8)
