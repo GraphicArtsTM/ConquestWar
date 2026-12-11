@@ -164,24 +164,45 @@ function Art.skin(frame: GuiObject, key: string, corner: number?, options: { [st
 			end
 		end)
 	end
+	image:SetAttribute("SkinKey", key)
 	if frame:IsA("GuiButton") then
-		-- Hover and press feedback the hidden background used to give; the resting tint lives
-		-- in an attribute so a reskin (Art.reskin) keeps it.
+		-- Hover and press feedback the hidden background used to give: the piece's own hover
+		-- and pressed pictures when it has them (stage 8g), a lighter or darker tint otherwise.
+		-- The resting tint lives in an attribute so a reskin (Art.reskin) keeps it.
 		image:SetAttribute("SkinTint", image.ImageColor3)
 		local function tint(): Color3
 			return image:GetAttribute("SkinTint") or Color3.new(1, 1, 1)
 		end
+		local function show(suffix: string?, fallback: Color3?)
+			local base = image:GetAttribute("SkinKey") or key
+			local variant = if suffix then base .. suffix else base
+			local piece = Art.piece(variant)
+			if suffix and piece then
+				Art.apply(image, variant)
+				Art.sliceScale(image, piece, image:GetAttribute("SkinCorner") :: number?)
+				image.ImageColor3 = tint()
+				return
+			end
+			local basePiece = Art.piece(base)
+			if basePiece then
+				Art.apply(image, base)
+				Art.sliceScale(image, basePiece, image:GetAttribute("SkinCorner") :: number?)
+			end
+			image.ImageColor3 = if fallback
+				then tint():Lerp(fallback, if suffix == "_hover" then 0.25 else 0.2)
+				else tint()
+		end
 		frame.MouseEnter:Connect(function()
-			image.ImageColor3 = tint():Lerp(Color3.new(1, 1, 1), 0.25)
+			show("_hover", Color3.new(1, 1, 1))
 		end)
 		frame.MouseLeave:Connect(function()
-			image.ImageColor3 = tint()
+			show(nil)
 		end)
 		frame.MouseButton1Down:Connect(function()
-			image.ImageColor3 = tint():Lerp(Color3.new(0, 0, 0), 0.2)
+			show("_pressed", Color3.new(0, 0, 0))
 		end)
 		frame.MouseButton1Up:Connect(function()
-			image.ImageColor3 = tint()
+			show(nil)
 		end)
 	end
 	return image
@@ -202,6 +223,7 @@ function Art.reskin(image: ImageLabel, key: string, tint: Color3?)
 	end
 	Art.apply(image, key)
 	Art.sliceScale(image, piece, image:GetAttribute("SkinCorner") :: number?)
+	image:SetAttribute("SkinKey", key)
 	local color = tint or Color3.new(1, 1, 1)
 	image:SetAttribute("SkinTint", color)
 	image.ImageColor3 = color

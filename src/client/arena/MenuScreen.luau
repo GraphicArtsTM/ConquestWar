@@ -429,11 +429,20 @@ local function bar(parent: Instance, position: UDim2, size: UDim2)
 		ClipsDescendants = false,
 		Parent = parent,
 	}, 10)
+	-- the fill lies inside the track's gold border
+	local inner = Ui.make("Frame", {
+		Position = UDim2.new(0, 4, 0.2, 0),
+		Size = UDim2.new(1, -8, 0.6, 0),
+		BackgroundTransparency = 1,
+		ZIndex = 2,
+		Parent = track,
+	})
 	local fill = Ui.panel("kit_bar_fill", {
 		Size = UDim2.fromScale(0, 1),
 		BackgroundColor3 = Color3.fromRGB(90, 160, 230),
-		Parent = track,
-	}, 10)
+		ZIndex = 2,
+		Parent = inner,
+	}, 8)
 	local caption = Ui.label({
 		Size = UDim2.fromScale(1, 1),
 		FontFace = Ui.fontBold,
@@ -499,12 +508,12 @@ end
 
 -- Left column: the wood buttons of the concept, then training.
 local LEFT_BUTTONS = {
-	{ id = "rating", icon = "level_10", glyph = "🏆" },
-	{ id = "custom", icon = "mode_custom", glyph = "⚔" },
-	{ id = "quests", icon = "ach_courier", glyph = "📜" },
-	{ id = "career", icon = "general_1", glyph = "🏰" },
-	{ id = "collection", icon = "emblem_lion", glyph = "🃏" },
-	{ id = "training", icon = "mode_training", glyph = "🎓" },
+	{ id = "rating", icon = "icon_trophy", glyph = "🏆" },
+	{ id = "custom", icon = "icon_swords", glyph = "⚔" },
+	{ id = "quests", icon = "icon_scroll", glyph = "📜" },
+	{ id = "career", icon = "icon_castle", glyph = "🏰" },
+	{ id = "collection", icon = "icon_banner", glyph = "🃏" },
+	{ id = "training", icon = "icon_shield", glyph = "🎓" },
 }
 
 -- The picture of a level reward on the commander's path.
@@ -514,9 +523,9 @@ local function rewardIcon(r): (string, string)
 	elseif (r.fieldKeys or 0) > 0 then
 		return "key_field", "🗝"
 	elseif r.title then
-		return "ach_legend", "🎖"
+		return "icon_crown", "🎖"
 	elseif (r.items or 0) > 0 then
-		return "shop_present", "🎁"
+		return "icon_chest", "🎁"
 	end
 	return "res_embers", "✦"
 end
@@ -575,7 +584,7 @@ local function buildTop(canvas: Instance)
 		Size = UDim2.new(1, -60, 1, -20),
 	}, 40, 2.5)
 	-- the daily login line under the title (opens the daily rewards)
-	refs.daily = card(canvas, "kit_parch", {
+	refs.daily = card(canvas, "kit_caption", {
 		Name = "Daily",
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 84),
@@ -586,6 +595,15 @@ local function buildTop(canvas: Instance)
 		TextWrapped = false,
 	}, 12)
 	fitText(refs.daily, 17, 9)
+	-- the red dot while today's reward waits
+	refs.dailyDot = Art.image("icon_dot", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(1, -6, 0, 6),
+		Size = UDim2.fromOffset(22, 22),
+		ZIndex = 3,
+		Visible = false,
+		Parent = refs.daily,
+	})
 	refs.daily.Activated:Connect(function()
 		CareerView.open("daily")
 	end)
@@ -644,7 +662,7 @@ local function buildTop(canvas: Instance)
 		Position = UDim2.new(1, -252, 0, 0),
 		Size = UDim2.fromOffset(110, 58),
 	}, 16)
-	Art.image("key_field", { Position = UDim2.fromOffset(10, 11), Size = UDim2.fromOffset(36, 36), Parent = refs.keys })
+	Art.image("icon_key", { Position = UDim2.fromOffset(10, 11), Size = UDim2.fromOffset(36, 36), Parent = refs.keys })
 	refs.keysText = heading(refs.keys, {
 		Position = UDim2.fromOffset(50, 8),
 		Size = UDim2.fromOffset(52, 42),
@@ -770,13 +788,13 @@ local function buildRight(canvas: Instance)
 			ShopView.open("showcase")
 		end
 	end)
-	Art.image("shop_present", { Position = UDim2.fromOffset(12, 12), Size = UDim2.fromOffset(76, 76), Parent = shop })
+	Art.image("icon_shop", { Position = UDim2.fromOffset(12, 12), Size = UDim2.fromOffset(76, 76), Parent = shop })
 	refs.shopTitle = heading(shop, {
 		Position = UDim2.fromOffset(98, 12),
 		Size = UDim2.fromOffset(190, 36),
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, 28, 2)
-	local ribbon = Ui.panel("kit_ribbon", {
+	local ribbon = Ui.panel("kit_ribbon_red", {
 		Position = UDim2.fromOffset(98, 54),
 		Size = UDim2.fromOffset(180, 32),
 		BackgroundColor3 = Color3.fromRGB(170, 50, 40),
@@ -1177,13 +1195,16 @@ local function updateProfile(profile)
 	refs.daily.Visible = login ~= nil
 	if login then
 		local claim = login.canClaim == true
+		if refs.dailyDot then
+			refs.dailyDot.Visible = claim
+		end
 		refs.daily.Text = if claim
 			then Lang.t("menu.dailyClaim", login.day or 1)
 			else Lang.t("menu.dailyDay", login.day or 1)
 		local skin = refs.daily:FindFirstChild("ArtSkin")
 		if skin and skin:GetAttribute("Claim") ~= claim then
 			skin:SetAttribute("Claim", claim)
-			Art.reskin(skin :: ImageLabel, "kit_parch", if claim then Color3.fromRGB(255, 226, 150) else nil)
+			Art.reskin(skin :: ImageLabel, "kit_caption", if claim then Color3.fromRGB(255, 226, 150) else nil)
 		end
 	end
 	-- battle pass

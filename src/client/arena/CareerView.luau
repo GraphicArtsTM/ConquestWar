@@ -1435,6 +1435,7 @@ end
 
 local function rebuild()
 	local profile = MatchStore.profile
+	refs.windowTitle.Text = Lang.t(WINDOW_TITLES[tab] or "menu.career")
 	for _, id in TABS do
 		pages[id].Visible = id == tab
 		tabButtons[id].Text = Lang.t("tab." .. id)
@@ -1450,7 +1451,6 @@ local function rebuild()
 		end
 		return
 	end
-	refs.windowTitle.Text = Lang.t(WINDOW_TITLES[tab] or "menu.career")
 	if tab == "career" then
 		fillCareer(profile)
 	elseif tab == "quests" then

@@ -593,4 +593,14 @@ python3 scripts/art/kit.py --pack art/kit             # art/atlas/atlas_kit.png 
 
 Где брать каждый кусок — словарь `PIECES` в `kit.py` (экран, рамка, поля, зеркало).
 
+Готовый набор ассетов (8g: 5 листов и `atlas_manifest.json` с прямоугольниками спрайтов)
+собирается в атласы `assets1`/`assets2` и перекрывает те же ключи кита:
+
+```bash
+python3 -I scripts/art/assets.py ПАПКА_С_АССЕТАМИ   # art/atlas/atlas_assets*.png + manifest.json
+```
+
+Какой спрайт под каким ключом, масштаб и поля 9-slice — словарь `SPEC` в `assets.py`;
+`ALIASES` — ключи, которые показывают ту же картинку.
+
 Новый лист добавляется строкой в `SHEETS` в `cut.py`; если листа нет, его куски остаются эмодзи.

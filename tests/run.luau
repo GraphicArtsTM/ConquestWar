@@ -4982,7 +4982,16 @@ test("8f: the UI kit: every kit piece the screens name exists, stretchable ones 
 	local ArtConfig = require("../src/shared/ArtConfig")
 	local fs = require("@lune/fs")
 	truthy((ArtConfig.atlases.kit or 0) > 0, "kit atlas uploaded")
-	local whole = { kit_back = true, kit_gear = true, kit_plus = true, kit_ring = true }
+	local whole = {
+		kit_back = true,
+		kit_gear = true,
+		kit_plus = true,
+		kit_ring = true,
+		kit_close = true,
+		kit_toggle_on = true,
+		kit_toggle_off = true,
+		kit_knob = true,
+	}
 	local used = 0
 	local function scan(dir: string)
 		for _, name in fs.readDir(dir) do
@@ -4991,6 +5000,13 @@ test("8f: the UI kit: every kit piece the screens name exists, stretchable ones 
 				scan(path)
 			elseif string.match(name, "%.luau$") then
 				for key in string.gmatch(fs.readFile(path), '"(kit_[%a_]+)"') do
+					if string.sub(key, -1) == "_" then
+						-- a prefix ("kit_rar_" .. rarity): every paid rarity has its frame
+						for _, rarity in { "common", "rare", "epic", "legendary" } do
+							truthy(ArtConfig.pieces[key .. rarity], key .. rarity)
+						end
+						continue
+					end
 					local piece = ArtConfig.pieces[key]
 					truthy(piece, path .. ": " .. key)
 					if piece and not whole[key] then
@@ -5009,6 +5025,29 @@ test("8f: the UI kit: every kit piece the screens name exists, stretchable ones 
 		truthy(Locale.has("en", key) and Locale.has("ru", key), key)
 	end
 	eq(Locale.get("ru", "menu.path"), "Путь командира")
+	-- stage 8g: the ready-made assets, with hover and pressed buttons
+	for _, key in { "kit_btn_wood", "kit_btn_gold", "kit_tab_on" } do
+		local base, hover, pressed =
+			ArtConfig.pieces[key], ArtConfig.pieces[key .. "_hover"], ArtConfig.pieces[key .. "_pressed"]
+		truthy(base and hover and pressed, key .. " states")
+		eq(hover.w, base.w)
+		eq(pressed.h, base.h)
+	end
+	for _, key in
+		{ "icon_trophy", "icon_swords", "icon_scroll", "icon_castle", "icon_banner", "icon_shield", "kit_close" }
+	do
+		truthy(ArtConfig.pieces[key], key)
+	end
+	truthy((ArtConfig.atlases.assets1 or 0) > 0 and (ArtConfig.atlases.assets2 or 0) > 0, "asset atlases uploaded")
+end)
+
+test("8g: phone taps: own tap detection on the touch object, not TouchTapInWorld", function()
+	local fs = require("@lune/fs")
+	local source = fs.readFile("src/client/arena/InputController.luau")
+	-- TouchTapInWorld reports the tap counting the top bar: an order landed off the finger
+	truthy(not string.find(source, "TouchTapInWorld:Connect", 1, true), "no TouchTapInWorld handler")
+	truthy(string.find(source, "ScreenPointToRay", 1, true), "taps cast in screen space")
+	truthy(string.find(source, "function InputController.isTap", 1, true), "tap rule")
 end)
 
 test("8b: pictures: every piece inside its atlas, nothing overlaps, nothing in the game without one", function()
@@ -5034,7 +5073,9 @@ test("8b: pictures: every piece inside its atlas, nothing overlaps, nothing in t
 			for j = i + 1, #list do
 				local a, b = list[i].p, list[j].p
 				local apart = a.x + a.w <= b.x or b.x + b.w <= a.x or a.y + a.h <= b.y or b.y + b.h <= a.y
-				truthy(apart, list[i].key .. " / " .. list[j].key)
+				-- two keys for one picture (stage 8g aliases) share the very same rectangle
+				local alias = a.x == b.x and a.y == b.y and a.w == b.w and a.h == b.h
+				truthy(apart or alias, list[i].key .. " / " .. list[j].key)
 			end
 		end
 	end

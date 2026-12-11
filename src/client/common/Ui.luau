@@ -128,7 +128,7 @@ function Ui.kitFor(color: Color3): (string, Color3)
 		return "kit_tab_on", white
 	end
 	if h >= 0.72 and h < 0.9 then
-		return "kit_rar_epic", white
+		return "kit_tab_on", Color3.fromRGB(200, 130, 255) -- the blue button turned purple
 	end
 	return "kit_btn_brown", Color3.fromRGB(255, 205, 195)
 end
@@ -179,6 +179,35 @@ function Ui.dress(button: TextButton, corner: number?)
 	end
 end
 
+-- A button whose text is "✕" shows the gold close icon instead (stage 8g); the cross stays
+-- until the picture has loaded.
+local function closeIcon(button: TextButton)
+	local icon: ImageLabel? = nil
+	local function check()
+		local isClose = button.Text == "✕"
+		if isClose and not icon then
+			icon = Art.image("kit_close", {
+				Name = "CloseIcon",
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.fromScale(0.64, 0.64),
+				SizeConstraint = Enum.SizeConstraint.RelativeYY,
+				ZIndex = button.ZIndex + 1,
+				Parent = button,
+			})
+			if icon then
+				icon:GetPropertyChangedSignal("IsLoaded"):Connect(check)
+			end
+		end
+		if icon then
+			icon.Visible = isClose
+			button.TextTransparency = if isClose and icon.IsLoaded then 1 else 0
+		end
+	end
+	check()
+	button:GetPropertyChangedSignal("Text"):Connect(check)
+end
+
 function Ui.button(props: { [string]: any }): TextButton
 	local defaults = {
 		BackgroundColor3 = Ui.colors.panelLight,
@@ -198,6 +227,7 @@ function Ui.button(props: { [string]: any }): TextButton
 		Sfx.play("click") -- stage 7m
 	end)
 	Ui.dress(button)
+	closeIcon(button)
 	return button
 end
 
@@ -255,7 +285,7 @@ end
 function Ui.panel(key: string, props: { [string]: any }, corner: number?): Frame
 	local defaults = {
 		BackgroundColor3 = if key == "kit_parch"
-				or key == "kit_card"
+				or key == "kit_caption"
 				or key == "kit_frame"
 			then Color3.fromRGB(236, 214, 170)
 			else Ui.colors.panel,

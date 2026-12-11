@@ -26,7 +26,7 @@ local W, H = 380, 370
 local FW, FH = 420, 320 -- the "report a problem" window (stage 8d)
 
 local gui: ScreenGui
-local rows: { [string]: { label: TextLabel, button: TextButton } } = {}
+local rows: { [string]: { label: TextLabel, button: TextButton, switch: ImageButton? } } = {}
 local title: TextLabel
 local local_: { [string]: any } = {} -- values changed here, until the profile has them
 local busy = false
@@ -92,6 +92,9 @@ local function refresh()
 		row.button.BackgroundColor3 = if value == true or (type(value) == "number" and value > 0)
 			then Ui.colors.good
 			else Ui.colors.panelLight
+		if row.switch then
+			Art.apply(row.switch, if value then "kit_toggle_on" else "kit_toggle_off")
+		end
 	end
 	if fb then
 		fb.open.Text = "✉ " .. Lang.t("feedback.open")
@@ -320,7 +323,35 @@ function SettingsView.start()
 		button.Activated:Connect(function()
 			change(key)
 		end)
-		rows[key] = { label = label, button = button }
+		-- on/off settings get the switch picture (stage 8g); the text button stays under it
+		-- until the picture has loaded
+		local switch: ImageButton? = nil
+		if key ~= "volume" and key ~= "music" and Art.has("kit_toggle_on") then
+			local s = Ui.make("ImageButton", {
+				Name = "Switch",
+				AnchorPoint = Vector2.new(1, 0),
+				Position = UDim2.new(1, -8, 0, y + 4),
+				Size = UDim2.fromOffset(90, 40),
+				BackgroundTransparency = 1,
+				ScaleType = Enum.ScaleType.Fit,
+				ZIndex = 3,
+				Parent = panel,
+			}) :: ImageButton
+			Art.apply(s, "kit_toggle_off")
+			local function loaded()
+				if s.IsLoaded then
+					button.Visible = false
+				end
+			end
+			s:GetPropertyChangedSignal("IsLoaded"):Connect(loaded)
+			loaded()
+			s.Activated:Connect(function()
+				Sfx.play("click")
+				change(key)
+			end)
+			switch = s
+		end
+		rows[key] = { label = label, button = button, switch = switch }
 	end
 	buildFeedback(panel)
 	MatchStore.profileChanged:connect(function()

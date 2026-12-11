@@ -427,6 +427,22 @@ local function smallButton(parent: Instance, y: number, label: string, color: Co
 	return button
 end
 
+-- The rarity frame around a preview (stage 8g): grey, blue, purple, gold.
+local function rarityFrame(parent: Instance, rarity: string, size: number, position: UDim2)
+	local image = Art.image("kit_rar_" .. rarity, {
+		Name = "Rarity",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = position,
+		Size = UDim2.fromOffset(size, size),
+		ZIndex = 2,
+		Parent = parent,
+	})
+	if image then
+		image.SliceScale = 0.7
+	end
+	return image
+end
+
 -- One item card: preview, name, rarity, price (deal), and the buttons that apply to it.
 local function card(parent: Instance, profile, id: string, height: number, offer): Frame?
 	local item = Catalog.get(id)
@@ -450,9 +466,11 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 			TextColor3 = Ui.colors.accent,
 		})
 	end
+	Art.skin(frame, "kit_slot", 14, { textStroke = true })
 	local preview = Looks.preview(frame, id, 56)
 	preview.AnchorPoint = Vector2.new(0.5, 0)
 	preview.Position = UDim2.new(0.5, 0, 0, 20)
+	rarityFrame(frame, item.rarity, 72, UDim2.new(0.5, 0, 0, 12))
 	text(frame, {
 		Position = UDim2.new(0, 4, 0, 82),
 		Size = UDim2.new(1, -8, 0, 18),
@@ -1040,9 +1058,11 @@ local function showReveal(opened)
 			Parent = reveal.list,
 		}, { Ui.corner(12) })
 		Ui.make("UIStroke", { Color = Looks.rarityColors[pick.rarity] or Ui.colors.text, Thickness = 3, Parent = cell })
+		Art.skin(cell, "kit_slot", 16, { textStroke = true })
 		local preview = Looks.preview(cell, pick.id, 72)
 		preview.AnchorPoint = Vector2.new(0.5, 0)
 		preview.Position = UDim2.new(0.5, 0, 0, 14)
+		rarityFrame(cell, pick.rarity, 90, UDim2.new(0.5, 0, 0, 5))
 		text(cell, {
 			Position = UDim2.new(0, 6, 0, 94),
 			Size = UDim2.new(1, -12, 0, 22),

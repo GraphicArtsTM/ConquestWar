@@ -187,6 +187,22 @@ function InputController.tapPoint(point: Vector3)
 	end
 end
 
+-- Touches on the screen now (stage 8g), by their InputObject.
+type Touch = { start: Vector2, at: number, ui: boolean, moved: boolean, multi: boolean }
+local TAP_MOVE = 14 -- pixels a finger may slide and still tap
+local TAP_TIME = 0.45 -- seconds a tap may last
+local touches: { [InputObject]: Touch } = {}
+local touchCount = 0
+
+-- Whether a finger that went up at `pos` at time `now` was a tap on the world.
+function InputController.isTap(touch: Touch, pos: Vector2, now: number): boolean
+	return not touch.ui
+		and not touch.multi
+		and not touch.moved
+		and (pos - touch.start).Magnitude <= TAP_MOVE
+		and now - touch.at <= TAP_TIME
+end
+
 local function tapAt(screenPos: Vector2)
 	local point = groundPoint(screenPos)
 	if point then
@@ -437,13 +453,48 @@ function InputController.start()
 		end
 	end)
 
-	-- Fires only for short taps that were not consumed by UI: drags, the thumbstick and
-	-- pinch gestures do not produce it.
-	UserInputService.TouchTapInWorld:Connect(function(position: Vector2, processedByUI: boolean)
-		if processedByUI or not inMatch() or MapPanel.isOpen() then
+	-- Taps on a phone (stage 8g): our own detection on the touch InputObject. Its Position
+	-- is in the same space as ScreenPointToRay and the interface; TouchTapInWorld reports the
+	-- tap counting the top bar, so the order landed 36-58 px away from the finger. A tap is
+	-- short, barely moves, starts outside the interface and has no second finger with it
+	-- (that is a pinch); drags move the camera instead.
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if input.UserInputType ~= Enum.UserInputType.Touch then
 			return
 		end
-		tapAt(position)
+		touchCount += 1
+		if touchCount > 1 then
+			for _, other in touches do
+				other.multi = true
+			end
+		end
+		touches[input] = {
+			start = Vector2.new(input.Position.X, input.Position.Y),
+			at = os.clock(),
+			ui = processed,
+			moved = false,
+			multi = touchCount > 1,
+		}
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		local touch = touches[input]
+		if touch and not touch.moved then
+			local pos = Vector2.new(input.Position.X, input.Position.Y)
+			touch.moved = (pos - touch.start).Magnitude > TAP_MOVE
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		local touch = touches[input]
+		touches[input] = nil
+		touchCount = math.max(0, touchCount - 1)
+		if touch and InputController.isTap(touch, Vector2.new(input.Position.X, input.Position.Y), os.clock()) then
+			if inMatch() and not MapPanel.isOpen() then
+				tapAt(Vector2.new(input.Position.X, input.Position.Y))
+			end
+		end
 	end)
 
 	Players.LocalPlayer.CharacterAdded:Connect(function()
