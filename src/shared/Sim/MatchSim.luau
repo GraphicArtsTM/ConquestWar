@@ -1475,10 +1475,10 @@ end
 function MatchSim.setHeroAuto(sim: Sim, seatId: number, on: any): (boolean, string?)
 	local seat = sim.seats[seatId]
 	if not seat then
-		return false, "seat"
+		return false, "badRequest"
 	end
 	if type(on) ~= "boolean" then
-		return false, "bad"
+		return false, "badRequest"
 	end
 	seat.heroAuto = on
 	local h = seat.hero

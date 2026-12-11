@@ -97,8 +97,20 @@ local function flush()
 	flushFeedback()
 end
 
+local recording = false -- an error inside the recording itself must not loop back into it
+
 -- Records one error seen on this server or sent by a client.
 function ErrorReports.record(side: string, message: any, stack: any, names: { string }?): boolean
+	if recording then
+		return false
+	end
+	recording = true
+	local ok, result = pcall(ErrorReports._record, side, message, stack, names)
+	recording = false
+	return ok and result == true
+end
+
+function ErrorReports._record(side: string, message: any, stack: any, names: { string }?): boolean
 	local t = now()
 	local key = Reports.errorKey(t)
 	if key ~= errorDay then

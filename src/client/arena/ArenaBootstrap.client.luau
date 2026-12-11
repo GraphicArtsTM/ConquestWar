@@ -27,17 +27,26 @@ local ClientNet = require(Arena:WaitForChild("ClientNet"))
 do
 	local ScriptContext = game:GetService("ScriptContext")
 	local sent, seen = 0, {}
+	local reporting = false -- an error while reporting must not report itself again
 	local function report(message: string, stack: string)
-		local key = string.gsub(message, "%d+", "#")
-		if sent >= 30 or seen[key] then
+		local key = string.gsub(tostring(message), "%d+", "#")
+		if reporting or sent >= 30 or seen[key] then
 			return
 		end
 		seen[key] = true
 		sent += 1
-		ClientNet.send(Protocol.C2S.ReportError, {
-			message = string.sub(message, 1, 600),
-			stack = string.sub(stack or "", 1, 1000),
-		})
+		reporting = true
+		pcall(function()
+			-- the remote may not exist on an older server: never wait for it here
+			local remote = ReplicatedStorage:FindFirstChild(Protocol.folderName)
+			if remote and remote:FindFirstChild(Protocol.C2S.ReportError) then
+				ClientNet.send(Protocol.C2S.ReportError, {
+					message = string.sub(tostring(message), 1, 600),
+					stack = string.sub(stack or "", 1, 1000),
+				})
+			end
+		end)
+		reporting = false
 	end
 	ScriptContext.Error:Connect(report)
 	ClientNet.onHandlerError = function(name: string, err: any)
