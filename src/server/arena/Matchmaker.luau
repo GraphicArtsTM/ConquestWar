@@ -185,31 +185,30 @@ end
 
 -- Names of the group the player is in: people in order of search, then the bots that have
 -- "arrived" so far (quick modes).
+-- The lobby's preview of a search (stage 8e): ranked shows the people who fit right now, quick
+-- its group of the queue with the bots that "arrived".
+local function previewOf(player: Player): Matchmaking.Preview?
+	local entry = queued[player]
+	if not entry then
+		return nil
+	end
+	return Matchmaking.preview(entry.mode, cache[entry.mode] or {}, player.UserId, OnlineStore.now())
+end
+
 function Matchmaker.namesFor(player: Player): { string }
 	local entry = queued[player]
 	if not entry then
 		return {}
 	end
 	local mode = ModeConfig.get(entry.mode)
-	local list = cache[entry.mode] or {}
-	local pos = nil
-	for i, t in list do
-		if t.userId == player.UserId then
-			pos = i
-			break
-		end
-	end
-	if not pos then
+	local preview = previewOf(player)
+	if not preview then
 		return { player.DisplayName }
 	end
-	local first = math.floor((pos - 1) / mode.seats) * mode.seats + 1
-	local group = {}
-	for i = first, math.min(first + mode.seats - 1, #list) do
-		table.insert(group, list[i])
-	end
+	local group = preview.group
 	local names = {}
 	for _, t in group do
-		table.insert(names, t.name or "?")
+		table.insert(names, (t :: any).name or "?")
 	end
 	if not mode.ranked and #group < mode.seats then
 		local need = mode.seats - #group
@@ -219,6 +218,27 @@ function Matchmaker.namesFor(player: Player): { string }
 		end
 	end
 	return names
+end
+
+-- How the search goes, for the lobby screen: searches in the mode, seconds waited, the rating
+-- window (ranked; -1 = any) and seconds until bots join (ranked FFA). Nil when not searching.
+function Matchmaker.searchInfo(player: Player): { [string]: number }?
+	local entry = queued[player]
+	if not entry then
+		return nil
+	end
+	local preview = previewOf(player)
+	local waited = math.max(0, OnlineStore.now() - entry.joinedAt)
+	if not preview then
+		return { searching = 1, waited = math.floor(waited), window = 0 }
+	end
+	-- whole seconds: the lobby state is sent only when it changes
+	return {
+		searching = preview.searching,
+		waited = math.floor(preview.waited),
+		window = preview.window,
+		botsIn = if preview.botsIn then math.ceil(preview.botsIn) else nil,
+	}
 end
 
 -- Rejoin ------------------------------------------------------------------------------------------

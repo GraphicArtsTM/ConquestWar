@@ -318,12 +318,14 @@ local function lobbyStateFor(player: Player)
 		queueMode = myMode,
 		matchMode = if match then match.mode.id else nil,
 		teleporting = false,
+		search = nil :: { [string]: number }?,
 	}
 	if ROLE == "lobby" then
 		state.inQueue = Matchmaker.isQueued(player)
 		state.phase = if state.inQueue then "Queue" else "Idle"
 		state.queuedNames = Matchmaker.namesFor(player)
 		state.queueMode = Matchmaker.modeOf(player)
+		state.search = Matchmaker.searchInfo(player) -- stage 8e
 		state.teleporting = Matchmaker.isTeleporting(player)
 		state.canRejoin = Matchmaker.canRejoin(player)
 		state.party = Party.stateFor(player) -- stage 7o

@@ -8,8 +8,11 @@
 --     a seat no bot has taken yet). A party (stage 7o) stays whole: one match in FFA, one team
 --     in 2 v 2; a party whose other ticket has not arrived waits for it up to `partyWait`.
 --   * Ranked FFA: four people in each other's rating window start at once; three wait up to 40 s
---     for a fourth, then one bot joins; two start only after both waited 4 minutes (two bots);
---     one never starts. Friends are kept apart when another lineup is possible.
+--     for a fourth, then one bot joins; two start after both waited 2 minutes (two bots); one
+--     never starts. When the group is the whole queue (nobody else searches) three wait 25 s and
+--     two wait 60 s. Friends are kept apart when another lineup is possible.
+--   * Rating windows widen with the wait, twice as fast in a thin queue (everyone in it fits one
+--     match). The numbers come from the queue lab (stage 8e: tests/queue.luau, scripts/queuelab.py).
 --   * Ranked duel: two people, never a bot.
 --   * Join in progress (quick modes): the route to a bot's seat is given until 0:45 of the match,
 --     the arrival is accepted until 1:00.
@@ -50,7 +53,14 @@ Matchmaking.rules = {
 	ratingWindowAnyAfter = 360, -- after 6 minutes any rating fits
 	rankedThreeWait = 40, -- three people wait this long for a fourth, then one bot
 	partyWait = 15, -- a party's part waits this long for the other's ticket (stage 7o)
-	rankedTwoWait = 240, -- two people both waited this long: two bots
+	rankedTwoWait = 120, -- two people both waited this long: two bots (240 before stage 8e)
+	-- the same waits when the group is the whole queue (nobody else searches: there is nobody
+	-- to wait for but newcomers); stage 8e
+	rankedThreeWaitAlone = 25,
+	rankedTwoWaitAlone = 60,
+	-- a thin queue (everyone in it fits one match) widens the windows this many times faster:
+	-- there is nobody closer to wait for; stage 8e
+	ratingWindowThinSpeed = 2,
 	declinePauses = { 60, 300, 900 }, -- a declined ready check: 1, 5, 15 minutes within a day
 	defaultRating = 1000,
 }
@@ -257,10 +267,12 @@ local function ratingOf(t: Ticket): number
 	return t.rating or Matchmaking.rules.defaultRating
 end
 
--- Two searches fit when each lies in the other's window.
-local function fits(a: Ticket, b: Ticket, now: number): boolean
+-- Two searches fit when each lies in the other's window. `speed` > 1 widens the windows faster
+-- (a thin queue).
+local function fits(a: Ticket, b: Ticket, now: number, speed: number): boolean
 	local d = math.abs(ratingOf(a) - ratingOf(b))
-	return d <= Matchmaking.ratingWindow(now - a.joinedAt) and d <= Matchmaking.ratingWindow(now - b.joinedAt)
+	return d <= Matchmaking.ratingWindow((now - a.joinedAt) * speed)
+		and d <= Matchmaking.ratingWindow((now - b.joinedAt) * speed)
 end
 
 local function friends(a: Ticket, b: Ticket): boolean
@@ -270,6 +282,7 @@ end
 
 -- People who fit the anchor and each other, oldest first, up to `size`.
 local function rankedGroup(anchor: Ticket, list: { Ticket }, now: number, size: number, apart: boolean): { Ticket }
+	local speed = if #list <= size then Matchmaking.rules.ratingWindowThinSpeed else 1
 	local group = { anchor }
 	for _, t in list do
 		if #group >= size then
@@ -278,7 +291,7 @@ local function rankedGroup(anchor: Ticket, list: { Ticket }, now: number, size: 
 		if t ~= anchor then
 			local ok = true
 			for _, g in group do
-				if not fits(g, t, now) or (apart and friends(g, t)) then
+				if not fits(g, t, now, speed) or (apart and friends(g, t)) then
 					ok = false
 					break
 				end
@@ -292,7 +305,7 @@ local function rankedGroup(anchor: Ticket, list: { Ticket }, now: number, size: 
 end
 
 -- How many bots a ranked group of this size may start with now (nil = it waits).
-local function rankedBots(mode: ModeConfig.Mode, group: { Ticket }, now: number): number?
+local function rankedBots(mode: ModeConfig.Mode, group: { Ticket }, now: number, alone: boolean): number?
 	local seats = mode.seats
 	local n = #group
 	if n >= seats then
@@ -307,10 +320,12 @@ local function rankedBots(mode: ModeConfig.Mode, group: { Ticket }, now: number)
 		youngest = math.max(youngest, t.joinedAt)
 	end
 	local need = seats - n
-	if need == 1 and now - youngest >= Matchmaking.rules.rankedThreeWait then
+	local r = Matchmaking.rules
+	local together = now - youngest
+	if need == 1 and together >= (if alone then r.rankedThreeWaitAlone else r.rankedThreeWait) then
 		return 1
 	end
-	if need == 2 and now - youngest >= Matchmaking.rules.rankedTwoWait then
+	if need == 2 and together >= (if alone then r.rankedTwoWaitAlone else r.rankedTwoWait) then
 		return 2
 	end
 	return nil
@@ -324,10 +339,10 @@ local function assembleRanked(mode: ModeConfig.Mode, list: { Ticket }, now: numb
 		local anchor = rest[i]
 		-- friends apart first; together only when apart nothing can start
 		local group = rankedGroup(anchor, rest, now, mode.seats, true)
-		local bots = rankedBots(mode, group, now)
+		local bots = rankedBots(mode, group, now, #group == #rest)
 		if bots == nil then
 			group = rankedGroup(anchor, rest, now, mode.seats, false)
-			bots = rankedBots(mode, group, now)
+			bots = rankedBots(mode, group, now, #group == #rest)
 		end
 		if bots ~= nil then
 			local taken: { [number]: boolean } = {}
@@ -344,6 +359,72 @@ local function assembleRanked(mode: ModeConfig.Mode, list: { Ticket }, now: numb
 		end
 	end
 	return lineups, rest
+end
+
+-- Search preview (stage 8e) --------------------------------------------------------------------------
+
+export type Preview = {
+	group: { Ticket }, -- ranked: the people who fit this search right now (it first); quick: its group
+	searching: number, -- searches in the mode's queue
+	waited: number, -- seconds this search has waited
+	window: number, -- ranked: the rating window now (+/- points; -1 = any rating), quick: 0
+	botsIn: number?, -- ranked FFA: seconds until bots fill the group if nobody comes; nil = not yet
+}
+
+-- What the lobby shows a searching player: who would play with them if the lineup started now,
+-- how wide their window is, and when bots would step in. Nil when the ticket is not in the queue.
+function Matchmaking.preview(modeId: ModeConfig.ModeId, tickets: { Ticket }, userId: number, now: number): Preview?
+	local mode = ModeConfig.get(modeId)
+	local list = sorted(tickets)
+	local me = nil
+	for _, t in list do
+		if t.userId == userId then
+			me = t
+			break
+		end
+	end
+	if not me then
+		return nil
+	end
+	local waited = math.max(0, now - me.joinedAt)
+	if not mode.ranked then
+		local first = 0
+		for i, t in list do
+			if t == me then
+				first = math.floor((i - 1) / mode.seats) * mode.seats + 1
+				break
+			end
+		end
+		local group = {}
+		for i = first, math.min(first + mode.seats - 1, #list) do
+			table.insert(group, list[i])
+		end
+		return { group = group, searching = #list, waited = waited, window = 0, botsIn = nil }
+	end
+	local speed = if #list <= mode.seats then Matchmaking.rules.ratingWindowThinSpeed else 1
+	local window = Matchmaking.ratingWindow(waited * speed)
+	local group = rankedGroup(me, list, now, mode.seats, false)
+	local botsIn = nil
+	local need = mode.seats - #group
+	if (mode.maxBots or 0) > 0 and need >= 1 and need <= 2 then
+		local youngest = -math.huge
+		for _, t in group do
+			youngest = math.max(youngest, t.joinedAt)
+		end
+		local r = Matchmaking.rules
+		local alone = #group == #list
+		local wait = if need == 1
+			then (if alone then r.rankedThreeWaitAlone else r.rankedThreeWait)
+			else (if alone then r.rankedTwoWaitAlone else r.rankedTwoWait)
+		botsIn = math.max(0, wait - (now - youngest))
+	end
+	return {
+		group = group,
+		searching = #list,
+		waited = waited,
+		window = if window == math.huge then -1 else window,
+		botsIn = botsIn,
+	}
 end
 
 -- Entry point --------------------------------------------------------------------------------------

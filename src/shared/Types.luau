@@ -584,6 +584,8 @@ export type NetLobbyState = {
 	matchId: string?,
 	canRejoin: boolean,
 	queueMode: string?, -- the mode this player is searching for
+	-- lobby (stage 8e): searching (in the mode), waited (s), window (ranked +/-, -1 any), botsIn (s)
+	search: { [string]: number }?,
 	matchMode: string?, -- the mode of the running match
 	-- the server's custom game room: { host, isHost, member, members = { names }, settings }
 	custom: any?,

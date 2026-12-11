@@ -89,6 +89,8 @@ local callbacks = {
 -- A short good news line on top of the status for a few seconds (a present, stage 7x).
 local noticeText: string? = nil
 local noticeUntil = 0
+local searchStart = 0 -- os.clock() when the current search began (stage 8e)
+local searchStartMode: string? = nil
 
 function MenuScreen.notice(text: string)
 	noticeText = text
@@ -527,10 +529,14 @@ function MenuScreen.start(options)
 	end
 	refs.status = Ui.label({
 		Position = UDim2.fromOffset(0, 288),
-		Size = UDim2.new(1, 0, 0, 40),
+		-- down to the bottom row of buttons: a search can show four lines (stage 8e)
+		Size = UDim2.new(1, 0, 0, 66),
 		TextSize = 15,
+		TextScaled = true,
+		TextYAlignment = Enum.TextYAlignment.Top,
 		Parent = body,
 	})
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = refs.status })
 	-- Takes the place of "Training" while a return to the match is possible.
 	refs.rejoin = Ui.button({
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -686,6 +692,9 @@ function MenuScreen.update()
 		chip.AutoButtonColor = not lobby.inQueue
 	end
 	local status = ""
+	if not lobby.inQueue then
+		searchStartMode = nil
+	end
 	refs.play.Visible = not lobby.teleporting
 	if lobby.teleporting then
 		-- the lineup is complete: on the way to (or gathering on) the arena
@@ -700,6 +709,24 @@ function MenuScreen.update()
 		status = Lang.t("menu.found", #lobby.queuedNames, seats, names)
 		if selected == "ranked_duel" and #lobby.queuedNames < seats then
 			status = Lang.t("menu.waitOpponent")
+		end
+		local search = lobby.search
+		if search then
+			-- stage 8e: the clock runs here between two lobby states
+			if searchStartMode ~= selected then
+				searchStartMode = selected
+				searchStart = os.clock() - (search.waited or 0)
+			end
+			status ..= "\n⏱ " .. Lang.formatTime(os.clock() - searchStart)
+			if ModeConfig.get(selected).ranked then
+				local count = math.max(1, search.searching or 1)
+				status ..= " · " .. if (search.window or 0) < 0
+					then Lang.t("menu.searchAny", count)
+					else Lang.t("menu.searchWindow", count, search.window or 0)
+				if search.botsIn then
+					status ..= "\n" .. Lang.t("menu.botsIn", Lang.formatTime(search.botsIn))
+				end
+			end
 		end
 		if matchRunning then
 			status ..= "\n" .. Lang.t("menu.matchRunning")
