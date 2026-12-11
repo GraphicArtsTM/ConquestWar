@@ -70,6 +70,10 @@ export type BotLevelConfig = {
 	repairs: boolean,
 	camps: boolean,
 	upgrades: boolean,
+	research: boolean,
+	retreat: boolean,
+	group: number,
+	edge: number,
 	rating: number,
 }
 
@@ -262,17 +266,25 @@ RulesConfig.botThinkTicks = 10
 -- counters. No level ever gets extra resources, speed or sight.
 --   think: ticks between decisions; workers / wave: multipliers of the style's numbers;
 --   waveShift: ticks added to the first wave; counter: chance to train the counter unit;
---   repairs / camps / upgrades: uses that part of the game; rating: nominal rating.
+--   repairs / camps / upgrades / research: uses that part of the game;
+--   retreat: badly wounded squads go home to heal; group: fewest idle squads it sends out
+--   to a beacon together; edge: how much stronger than the victim it must be to send a wave
+--   (0 = whenever the wave is gathered; the style may ask more); rating: nominal rating.
+-- The levels were measured with `python3 scripts/balance.py levels` (stage 8c).
 RulesConfig.botLevels = {
 	Recruit = {
-		think = 25,
-		workers = 0.7,
+		think = 30,
+		workers = 0.65,
 		wave = 0.75,
 		waveShift = 1200,
-		counter = 0.3,
+		counter = 0.2,
 		repairs = false,
 		camps = false,
 		upgrades = false,
+		research = false,
+		retreat = false,
+		group = 1,
+		edge = 0,
 		rating = 800,
 	},
 	Soldier = {
@@ -284,39 +296,55 @@ RulesConfig.botLevels = {
 		repairs = true,
 		camps = true,
 		upgrades = true,
+		research = true,
+		retreat = true,
+		group = 2,
+		edge = 0,
 		rating = 1050,
 	},
 	Veteran = {
-		think = 8,
-		workers = 1.05,
-		wave = 1,
-		waveShift = -200,
-		counter = 0.8,
-		repairs = true,
-		camps = true,
-		upgrades = true,
-		rating = 1350,
-	},
-	Master = {
 		think = 6,
-		workers = 1.1,
-		wave = 1.1,
-		waveShift = -400,
+		workers = 1.15,
+		wave = 1.05,
+		waveShift = -300,
 		counter = 0.9,
 		repairs = true,
 		camps = true,
 		upgrades = true,
+		research = true,
+		retreat = true,
+		group = 3,
+		edge = 1.15,
+		rating = 1350,
+	},
+	Master = {
+		think = 5,
+		workers = 1.25,
+		wave = 1.15,
+		waveShift = -400,
+		counter = 0.95,
+		repairs = true,
+		camps = true,
+		upgrades = true,
+		research = true,
+		retreat = true,
+		group = 3,
+		edge = 1.2,
 		rating = 1650,
 	},
 	Warlord = {
-		think = 5,
-		workers = 1.15,
+		think = 4,
+		workers = 1.3,
 		wave = 1.2,
 		waveShift = -600,
 		counter = 1,
 		repairs = true,
 		camps = true,
 		upgrades = true,
+		research = true,
+		retreat = true,
+		group = 3,
+		edge = 1.25,
 		rating = 1950,
 	},
 } :: { [Types.BotLevel]: BotLevelConfig }

@@ -1985,6 +1985,47 @@ test("bot levels: a Warlord thinks faster and keeps more workers than a Recruit"
 	for _, level in RulesConfig.botLevelOrder do
 		truthy(RulesConfig.botLevels[level], "config for " .. level)
 	end
+	-- 8c: each level up thinks at least as often, keeps at least as many workers and goes out
+	-- in groups at least as big (measured with scripts/balance.py levels)
+	local order = RulesConfig.botLevelOrder
+	for i = 2, #order do
+		local a, b = RulesConfig.botLevels[order[i - 1]], RulesConfig.botLevels[order[i]]
+		truthy(b.think <= a.think, order[i] .. " thinks as often")
+		truthy(b.workers >= a.workers, order[i] .. " workers")
+		truthy(b.group >= a.group, order[i] .. " group")
+		truthy(b.rating > a.rating, order[i] .. " rating")
+	end
+	local recruit = RulesConfig.botLevels.Recruit
+	eq(recruit.research, false, "a Recruit does not research")
+	eq(recruit.retreat, false, "a Recruit does not pull wounded squads back")
+	eq(recruit.group, 1, "a Recruit sends squads out one by one")
+end)
+
+test("8c: bots spread their waves instead of all falling on one camp", function()
+	local list: { Types.SeatInit } = {}
+	for i = 1, 4 do
+		table.insert(list, { mode = "Bot", userId = nil, name = "B" .. i, side = i })
+	end
+	local sim = MatchSim.new({ matchId = "gang", seed = 5, seats = list })
+	local brains = {}
+	for i = 1, 4 do
+		brains[i] = BotBrain.new(i, "Boom", 5, 0)
+	end
+	-- nobody has an army yet: seat 1 picks a neighbour (2 and 4 are neighbours, 3 is across)
+	local first = BotBrain.chooseVictim(brains[1], sim)
+	truthy(first == 2 or first == 4, "a neighbour first")
+	-- another bot's wave is already on that neighbour: seat 1 goes for the other one
+	local other = if first == 2 then 4 else 2
+	local helper = 3 -- seat 3 sits across from seat 1
+	BotBrain.setWaveTarget(brains[helper], sim, first)
+	eq(BotBrain.chooseVictim(brains[1], sim), other, "the camp under attack is left alone")
+	-- that wave ended: the first choice is back
+	BotBrain.setWaveTarget(brains[helper], sim, nil)
+	eq(BotBrain.chooseVictim(brains[1], sim), first, "back to the first choice")
+	-- a person took the attacking seat: its old wave does not count any more
+	BotBrain.setWaveTarget(brains[helper], sim, first)
+	sim.seats[helper].mode = "Human"
+	eq(BotBrain.chooseVictim(brains[1], sim), first, "a person's seat keeps no bot wave")
 end)
 
 -- Duel and custom game ------------------------------------------------------------------------------
@@ -4864,6 +4905,9 @@ test("8b: pictures: every piece inside its atlas, nothing overlaps, nothing in t
 	end
 	for level = 1, #Elo.levels do
 		has("level_" .. level)
+	end
+	for _, level in RulesConfig.botLevelOrder do
+		has("rank_" .. level) -- bot level emblem in the custom game room (8c)
 	end
 	for _, key in { "res_gold", "res_wood", "res_pop", "key_field", "key_royal", "key_winter", "order_rally" } do
 		has(key)

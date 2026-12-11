@@ -76,20 +76,24 @@ function Art.image(key: string?, props: { [string]: any }?): ImageLabel?
 end
 
 -- Puts an icon at the left edge of a text label and pads the text past it. Use Art.tag
--- when setting the text so the emoji is left out only while the icon shows.
-function Art.lead(label: TextLabel | TextButton, key: string?, size: number?): ImageLabel?
+-- when setting the text so the emoji is left out only while the icon shows. `inset` is the
+-- gap between the label's left edge and the icon.
+function Art.lead(label: TextLabel | TextButton, key: string?, size: number?, inset: number?): ImageLabel?
 	local px = size or 24
+	local gap = inset or 0
+	-- A UIPadding moves the children as well as the text, so the icon sits back over the
+	-- padding it adds (it lands `gap` pixels from the edge).
 	local image = Art.image(key, {
 		Name = "ArtLead",
 		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 0, 0.5, 0),
+		Position = UDim2.new(0, -(px + 4), 0.5, 0),
 		Size = UDim2.fromOffset(px, px),
 		ZIndex = label.ZIndex,
 		Parent = label,
 	})
 	if image then
 		local pad = label:FindFirstChildOfClass("UIPadding") or Instance.new("UIPadding")
-		pad.PaddingLeft = UDim.new(0, px + 4)
+		pad.PaddingLeft = UDim.new(0, gap + px + 4)
 		pad.Parent = label
 		label:SetAttribute("ArtLead", true)
 	end

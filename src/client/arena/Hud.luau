@@ -382,11 +382,7 @@ local function buildMapButtons()
 		Visible = false,
 		Parent = gui,
 	})
-	Art.lead(refs.heroMode, "unit_Hero", 36)
-	local heroLead = refs.heroMode:FindFirstChild("ArtLead")
-	if heroLead then
-		heroLead.Position = UDim2.new(0, 6, 0.5, 0)
-	end
+	Art.lead(refs.heroMode, "unit_Hero", 36, 6)
 	refs.heroMode.Activated:Connect(function()
 		Hud.toggleHero()
 	end)
@@ -533,16 +529,10 @@ local function buildCluster()
 	refs.hold = orderButton(2)
 	refs.returnBase = orderButton(3)
 	refs.buildButton = orderButton(4, Color3.fromRGB(120, 92, 48))
-	Art.lead(refs.follow, "order_rally", 26)
-	Art.lead(refs.hold, "order_stop", 26)
-	Art.lead(refs.returnBase, "bld_TownHall", 26)
-	Art.lead(refs.buildButton, "order_repair", 26)
-	for _, button in { refs.follow, refs.hold, refs.returnBase, refs.buildButton } do
-		local lead = button:FindFirstChild("ArtLead")
-		if lead then
-			lead.Position = UDim2.new(0, 4, 0.5, 0)
-		end
-	end
+	Art.lead(refs.follow, "order_rally", 26, 4)
+	Art.lead(refs.hold, "order_stop", 26, 4)
+	Art.lead(refs.returnBase, "bld_TownHall", 26, 4)
+	Art.lead(refs.buildButton, "order_repair", 26, 4)
 	refs.follow.Activated:Connect(function()
 		Controller.order("Follow")
 	end)

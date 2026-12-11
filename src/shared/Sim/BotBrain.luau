@@ -36,6 +36,8 @@ export type Brain = {
 	waveTarget: number?,
 	waveStartStrength: number,
 	waveSince: number,
+	waves: number, -- waves sent so far: each next one gathers more squads
+	guard: { [number]: boolean }, -- squads that stay home while the wave is out
 	defending: boolean,
 	lastOrderTick: number,
 	lastGoalX: number,
@@ -49,14 +51,33 @@ export type Brain = {
 local BotBrain = {}
 
 local PLANS: { [Types.BotStyle]: { BuildingType } } = {
-	Rush = { "Barracks", "House", "Barracks", "House", "Stable", "House", "Forge", "Tower", "House" },
+	Rush = {
+		"Barracks",
+		"Storehouse",
+		"House",
+		"Tower",
+		"Stable",
+		"House",
+		"Tower",
+		"Barracks",
+		"House",
+		"Forge",
+		"House",
+	},
 	Boom = { "House", "Storehouse", "Barracks", "House", "Tower", "Forge", "House", "Stable", "Tower", "House" },
 	Control = { "Barracks", "Tower", "House", "Tower", "Forge", "House", "Stable", "Storehouse", "Tower", "House" },
 }
 
-local WORKERS: { [Types.BotStyle]: number } = { Rush = 11, Boom = 20, Control = 15 }
-local WAVE_SIZE: { [Types.BotStyle]: number } = { Rush = 4, Boom = 8, Control = 6 }
-local WAVE_TICK: { [Types.BotStyle]: number } = { Rush = 2400, Boom = 4400, Control = 3400 }
+local WORKERS: { [Types.BotStyle]: number } = { Rush = 18, Boom = 20, Control = 16 }
+-- After its first wave a Rush bot grows its economy like the others.
+local RUSH_LATE_WORKERS = 18
+local WAVE_SIZE: { [Types.BotStyle]: number } = { Rush = 8, Boom = 8, Control = 6 }
+local WAVE_TICK: { [Types.BotStyle]: number } = { Rush = 4400, Boom = 4400, Control = 3400 }
+-- Part of the army stays home while a wave is out, so a neighbour does not walk into an
+-- empty camp.
+local HOME_GUARD: { [Types.BotStyle]: number } = { Rush = 0.25, Boom = 0.25, Control = 0.34 }
+-- How much stronger than the victim a bot must be to send a wave (0: whenever it is ready).
+local WAVE_EDGE: { [Types.BotStyle]: number } = { Rush = 1.1, Boom = 0, Control = 1.3 }
 
 function BotBrain.new(seatId: number, style: Types.BotStyle, seed: number, tick: number, level: Types.BotLevel?): Brain
 	local lvl: Types.BotLevel = level or RulesConfig.defaultBotLevel
@@ -75,6 +96,8 @@ function BotBrain.new(seatId: number, style: Types.BotStyle, seed: number, tick:
 		waveTarget = nil,
 		waveStartStrength = 0,
 		waveSince = 0,
+		waves = 0,
+		guard = {},
 		defending = false,
 		lastOrderTick = -1000,
 		lastGoalX = 0,
@@ -292,7 +315,7 @@ end
 -- Levels: Town Hall first (it opens the next level for the rest), then production, towers
 -- and held beacons. Only with money to spare after the cost, so the army does not starve.
 local UPGRADE_ORDER: { [Types.BotStyle]: { string } } = {
-	Rush = { "TownHall", "Barracks", "Stable", "Beacon", "Forge", "Tower", "House" },
+	Rush = { "TownHall", "Beacon", "Barracks", "Stable", "Forge", "Tower", "House" },
 	Boom = { "TownHall", "Beacon", "Barracks", "House", "Stable", "Forge", "Tower" },
 	Control = { "TownHall", "Beacon", "Tower", "Barracks", "Stable", "Forge", "House" },
 }
@@ -303,7 +326,7 @@ local function manageUpgrades(brain: Brain, sim: Sim)
 	if sim.tick < startTick then
 		return
 	end
-	local reserve = if brain.style == "Rush" then 260 else 160
+	local reserve = 160
 	for _, kind in UPGRADE_ORDER[brain.style] do
 		local targets: { any } = {}
 		if kind == "Beacon" then
@@ -369,10 +392,15 @@ local function pickUnit(brain: Brain, sim: Sim, choices: { Types.TrainType }): T
 		end
 	end
 	local taste: { [Types.BotStyle]: { Types.TrainType } } = {
-		Rush = { "Guard", "Rider", "Guard", "Ranger" },
+		Rush = { "Guard", "Rider", "Ranger", "Rider" },
 		Boom = { "Guard", "Ranger", "Rider", "Ranger" },
 		Control = { "Ranger", "Guard", "Ranger", "Rider" },
 	}
+	-- Wood piling up while gold runs short: rangers cost the least gold.
+	local seat = sim.seats[brain.seatId]
+	if table.find(choices, "Ranger") and seat.wood >= 120 and seat.wood > seat.gold * 2 then
+		return "Ranger"
+	end
 	local list = taste[brain.style]
 	for _ = 1, 4 do
 		local kind = list[brain.rng:int(1, #list)]
@@ -460,15 +488,48 @@ local function enemyStrength(sim: Sim, seatId: number): number
 	return s
 end
 
+-- The wave targets of the bots of each match (weak keys: a finished match lets go). Bots
+-- spread their waves instead of all falling on the same weak camp at once.
+local waveTargets: { [Sim]: { [number]: number? } } = setmetatable({}, { __mode = "k" }) :: any
+
+local function setWaveTarget(brain: Brain, sim: Sim, target: number?)
+	brain.waveTarget = target
+	local list = waveTargets[sim]
+	if not list then
+		list = {}
+		waveTargets[sim] = list
+	end
+	list[brain.seatId] = target
+end
+
+-- How many other bots of the match are sending a wave at the seat right now.
+local function attackersOf(brain: Brain, sim: Sim, seatId: number): number
+	local list = waveTargets[sim]
+	if not list then
+		return 0
+	end
+	local n = 0
+	for botSeat, target in list do
+		local other = sim.seats[botSeat]
+		-- a seat a person took over keeps no bot wave
+		if botSeat ~= brain.seatId and target == seatId and other.alive and other.mode ~= "Human" then
+			n += 1
+		end
+	end
+	return n
+end
+
 local function chooseVictim(brain: Brain, sim: Sim): number?
 	local best, bestScore = nil, math.huge
 	for _, seat in sim.seats do
 		if MatchSim.isFoe(sim, seat.seatId, brain.seatId) and seat.alive then
 			local neighbour = math.abs(seat.seatId - brain.seatId) % 2 == 1
-			-- Bots fight each other too: a human camp is a slightly less tempting target.
+			-- Bots fight each other too: a human camp is a slightly less tempting target, and a
+			-- camp another bot is already attacking much less (no ganging up on one seat).
 			local score = enemyStrength(sim, seat.seatId)
 				+ (if neighbour then 0 else 3)
 				+ (if seat.mode == "Human" then 2 else 0)
+				+ 6 * attackersOf(brain, sim, seat.seatId)
 			if score < bestScore then
 				best, bestScore = seat.seatId, score
 			end
@@ -505,7 +566,7 @@ local function readSignals(brain: Brain, sim: Sim, fighters: { Unit })
 			if sim.tick - s.tick <= talk.signalLifeTicks then
 				if #fighters > 0 then
 					brain.assist = { x = s.x, z = s.z, untilTick = s.tick + talk.signalLifeTicks }
-					brain.waveTarget = nil
+					setWaveTarget(brain, sim, nil)
 					brain.lastOrderTick = -1000
 					say(brain, sim, "ok")
 				else
@@ -588,15 +649,19 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 		local victim = sim.seats[brain.waveTarget]
 		local victimHall = MatchSim.townHallOf(sim, brain.waveTarget)
 		if not victim.alive or not victimHall then
-			brain.waveTarget = nil
+			setWaveTarget(brain, sim, nil)
 		elseif strength < brain.waveStartStrength * 0.4 then
-			brain.waveTarget = nil
+			setWaveTarget(brain, sim, nil)
 			order(brain, sim, fighters, "ReturnBase", nil)
 			return
 		elseif sim.tick - brain.lastOrderTick >= 60 then
 			local rams, others = {}, {}
 			for _, u in fighters do
-				table.insert(if u.unitType == "Ram" then rams else others, u)
+				if u.unitType == "Ram" then
+					table.insert(rams, u)
+				elseif not brain.guard[u.id] then
+					table.insert(others, u)
+				end
 			end
 			-- Rams go for the nearest tower, then the Town Hall.
 			local ramTarget: Building? = nil
@@ -620,13 +685,34 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 	end
 
 	-- 4. Start a wave?
-	local waveSize = math.max(2, math.floor(WAVE_SIZE[brain.style] * brain.cfg.wave + 0.5))
+	-- every wave after the first gathers half a first wave more, up to twice the first
+	local grow = 1 + math.min(1, 0.5 * brain.waves)
+	local waveSize = math.max(2, math.floor(WAVE_SIZE[brain.style] * brain.cfg.wave * grow + 0.5))
 	if (#fighters >= waveSize and sim.tick >= WAVE_TICK[brain.style] + brain.cfg.waveShift) or #fighters >= 12 then
 		local victim = chooseVictim(brain, sim)
-		if victim and (brain.style ~= "Control" or strength > enemyStrength(sim, victim) * 1.3) then
-			brain.waveTarget = victim
+		-- Control waits to be clearly stronger, Rush to be a little stronger; Boom just goes
+		local need = math.max(WAVE_EDGE[brain.style], brain.cfg.edge)
+		if victim and (need == 0 or strength > enemyStrength(sim, victim) * need) then
+			setWaveTarget(brain, sim, victim)
+			-- the squads nearest the Town Hall stay as its guard
+			brain.guard = {}
+			local keep = math.floor(#fighters * HOME_GUARD[brain.style])
+			if keep > 0 then
+				local byHome = table.clone(fighters)
+				table.sort(byHome, function(a, b)
+					return dist(a.x, a.z, hall.x, hall.z) < dist(b.x, b.z, hall.x, hall.z)
+				end)
+				for i = 1, keep do
+					brain.guard[byHome[i].id] = true
+				end
+			end
 			brain.waveStartStrength = strength
 			brain.waveSince = sim.tick
+			brain.waves += 1
+			if brain.style == "Rush" then
+				brain.workerTarget =
+					math.max(brain.workerTarget, math.floor(RUSH_LATE_WORKERS * brain.cfg.workers + 0.5))
+			end
 			brain.lastOrderTick = -1000
 			return
 		end
@@ -666,7 +752,7 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 	for _, u in fighters do
 		local atHome = dist(u.x, u.z, hall.x, hall.z) <= RulesConfig.heal.hallRadius
 		if u.arrived and u.unitType ~= "Ram" then
-			if u.hp < u.maxHp * 0.4 and not atHome then
+			if brain.cfg.retreat and u.hp < u.maxHp * 0.4 and not atHome then
 				table.insert(wounded, u)
 			elseif not atHome or u.hp >= u.maxHp * 0.75 then
 				table.insert(idle, u)
@@ -710,14 +796,19 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 			return
 		end
 	end
-	-- Control keeps one squad at home.
-	if brain.style == "Control" and #idle > 1 then
+	-- Control and Rush keep one squad at home.
+	if brain.style ~= "Boom" and #idle > 1 then
 		table.remove(idle, 1)
 	end
-	if best and #idle >= (if brain.style == "Rush" then 1 else 2) then
+	-- Squads go out in groups: alone they die one by one at the beacons.
+	if best and #idle >= brain.cfg.group then
 		order(brain, sim, idle, "MoveTo", { id = best })
 	end
 end
+
+-- For tests: the victim a wave would go for now, and marking a bot's wave target.
+BotBrain.chooseVictim = chooseVictim
+BotBrain.setWaveTarget = setWaveTarget
 
 function BotBrain.think(brain: Brain, sim: Sim)
 	if sim.phase ~= "Running" or sim.tick < brain.nextThink then
@@ -733,9 +824,16 @@ function BotBrain.think(brain: Brain, sim: Sim)
 	if not hall then
 		return
 	end
+	-- a fresh brain on a seat (a takeover bot) starts without the old brain's wave
+	local targets = waveTargets[sim]
+	if targets and targets[brain.seatId] ~= brain.waveTarget then
+		targets[brain.seatId] = brain.waveTarget
+	end
 	manageWorkers(brain, sim, hall)
 	manageBuildings(brain, sim, hall)
-	manageResearch(brain, sim, hall)
+	if brain.cfg.research then
+		manageResearch(brain, sim, hall)
+	end
 	if brain.cfg.upgrades then
 		manageUpgrades(brain, sim)
 	end

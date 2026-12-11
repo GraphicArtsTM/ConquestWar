@@ -236,6 +236,12 @@ local function buildRoom()
 	room.format = makeRow(panel, 120, 2)
 	room.minutes = makeRow(panel, 160, #ModeConfig.customMinutes)
 	room.bots = makeRow(panel, 200, #RulesConfig.botLevelOrder)
+	-- the emblem of the chosen bot level beside the caption (the chips are too narrow for it)
+	room.botsArt = Art.image(Art.rank(RulesConfig.defaultBotLevel), {
+		Position = UDim2.fromOffset(LABEL_W - 40, 201),
+		Size = UDim2.fromOffset(34, 34),
+		Parent = panel,
+	})
 	room.options = makeRow(panel, 240, 2)
 	room.note = Ui.label({
 		Position = UDim2.fromOffset(0, 280),
@@ -318,6 +324,9 @@ local function updateRoom(lobby, custom)
 		})
 	end
 	showRow(room.bots, "botLevel", "custom.bots", bots, isHost)
+	if room.botsArt then
+		Art.apply(room.botsArt, Art.rank(settings.botLevel))
+	end
 	showRow(room.options, "toggle", "custom.options", {
 		{ value = "richStart", text = Lang.t("custom.richStart"), on = settings.richStart },
 		{ value = "fastBuild", text = Lang.t("custom.fastBuild"), on = settings.fastBuild },
@@ -475,13 +484,9 @@ function MenuScreen.start(options)
 			TextSize = 15,
 			Parent = body,
 		})
-		if Art.lead(chip, Art.mode(modeId), 24) then
+		if Art.lead(chip, Art.mode(modeId), 24, 4) then
 			chip.TextScaled = true
 			Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = chip })
-			local lead = chip:FindFirstChild("ArtLead")
-			if lead then
-				lead.Position = UDim2.new(0, 4, 0.5, 0)
-			end
 		end
 		chip.Activated:Connect(function()
 			local lobby = MatchStore.lobby
@@ -518,10 +523,7 @@ function MenuScreen.start(options)
 		Parent = body,
 	})
 	for button, key in { [refs.training] = "mode_training", [refs.custom] = "mode_custom" } do
-		local lead = Art.lead(button, key, 30)
-		if lead then
-			lead.Position = UDim2.new(0, 8, 0.5, 0)
-		end
+		Art.lead(button, key, 30, 8)
 	end
 	refs.status = Ui.label({
 		Position = UDim2.fromOffset(0, 288),
