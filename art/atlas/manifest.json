@@ -638,6 +638,450 @@
    128
   ]
  },
+ "kit_back": {
+  "atlas": "kit",
+  "rect": [
+   4,
+   360,
+   105,
+   96
+  ]
+ },
+ "kit_bar_fill": {
+  "atlas": "kit",
+  "rect": [
+   683,
+   548,
+   60,
+   56
+  ],
+  "slice": [
+   24,
+   20,
+   24,
+   20
+  ]
+ },
+ "kit_bar_track": {
+  "atlas": "kit",
+  "rect": [
+   747,
+   548,
+   60,
+   56
+  ],
+  "slice": [
+   24,
+   20,
+   24,
+   20
+  ]
+ },
+ "kit_btn_brown": {
+  "atlas": "kit",
+  "rect": [
+   515,
+   360,
+   104,
+   84
+  ],
+  "slice": [
+   44,
+   34,
+   44,
+   34
+  ]
+ },
+ "kit_btn_gold": {
+  "atlas": "kit",
+  "rect": [
+   113,
+   360,
+   138,
+   96
+  ],
+  "slice": [
+   62,
+   40,
+   62,
+   40
+  ]
+ },
+ "kit_btn_light": {
+  "atlas": "kit",
+  "rect": [
+   4,
+   464,
+   96,
+   76
+  ],
+  "slice": [
+   44,
+   30,
+   44,
+   30
+  ]
+ },
+ "kit_btn_orange": {
+  "atlas": "kit",
+  "rect": [
+   395,
+   360,
+   116,
+   88
+  ],
+  "slice": [
+   50,
+   36,
+   50,
+   36
+  ]
+ },
+ "kit_btn_wood": {
+  "atlas": "kit",
+  "rect": [
+   104,
+   464,
+   76,
+   76
+  ],
+  "slice": [
+   30,
+   30,
+   30,
+   30
+  ]
+ },
+ "kit_card": {
+  "atlas": "kit",
+  "rect": [
+   499,
+   464,
+   62,
+   68
+  ],
+  "slice": [
+   26,
+   26,
+   26,
+   26
+  ]
+ },
+ "kit_frame": {
+  "atlas": "kit",
+  "rect": [
+   4,
+   4,
+   352,
+   348
+  ],
+  "slice": [
+   172,
+   200,
+   172,
+   132
+  ]
+ },
+ "kit_gear": {
+  "atlas": "kit",
+  "rect": [
+   368,
+   464,
+   73,
+   74
+  ]
+ },
+ "kit_header": {
+  "atlas": "kit",
+  "rect": [
+   232,
+   548,
+   110,
+   64
+  ],
+  "slice": [
+   52,
+   24,
+   52,
+   24
+  ]
+ },
+ "kit_parch": {
+  "atlas": "kit",
+  "rect": [
+   592,
+   4,
+   140,
+   148
+  ],
+  "slice": [
+   62,
+   66,
+   62,
+   66
+  ]
+ },
+ "kit_plaque": {
+  "atlas": "kit",
+  "rect": [
+   255,
+   360,
+   136,
+   96
+  ],
+  "slice": [
+   60,
+   40,
+   60,
+   40
+  ]
+ },
+ "kit_plus": {
+  "atlas": "kit",
+  "rect": [
+   811,
+   548,
+   47,
+   39
+  ]
+ },
+ "kit_rar_common": {
+  "atlas": "kit",
+  "rect": [
+   565,
+   464,
+   72,
+   68
+  ],
+  "slice": [
+   30,
+   26,
+   30,
+   26
+  ]
+ },
+ "kit_rar_epic": {
+  "atlas": "kit",
+  "rect": [
+   641,
+   464,
+   72,
+   68
+  ],
+  "slice": [
+   30,
+   26,
+   30,
+   26
+  ]
+ },
+ "kit_rar_legendary": {
+  "atlas": "kit",
+  "rect": [
+   717,
+   464,
+   72,
+   68
+  ],
+  "slice": [
+   30,
+   26,
+   30,
+   26
+  ]
+ },
+ "kit_rar_mythic": {
+  "atlas": "kit",
+  "rect": [
+   793,
+   464,
+   72,
+   68
+  ],
+  "slice": [
+   30,
+   26,
+   30,
+   26
+  ]
+ },
+ "kit_rar_rare": {
+  "atlas": "kit",
+  "rect": [
+   869,
+   464,
+   72,
+   68
+  ],
+  "slice": [
+   30,
+   26,
+   30,
+   26
+  ]
+ },
+ "kit_ribbon": {
+  "atlas": "kit",
+  "rect": [
+   736,
+   4,
+   276,
+   124
+  ],
+  "slice": [
+   136,
+   58,
+   136,
+   50
+  ]
+ },
+ "kit_ring": {
+  "atlas": "kit",
+  "rect": [
+   360,
+   4,
+   228,
+   230
+  ]
+ },
+ "kit_row": {
+  "atlas": "kit",
+  "rect": [
+   184,
+   464,
+   76,
+   76
+  ],
+  "slice": [
+   30,
+   30,
+   30,
+   30
+  ]
+ },
+ "kit_score_blue": {
+  "atlas": "kit",
+  "rect": [
+   264,
+   464,
+   100,
+   76
+  ],
+  "slice": [
+   44,
+   30,
+   44,
+   30
+  ]
+ },
+ "kit_score_orange": {
+  "atlas": "kit",
+  "rect": [
+   743,
+   360,
+   112,
+   80
+  ],
+  "slice": [
+   48,
+   32,
+   48,
+   32
+  ]
+ },
+ "kit_select": {
+  "atlas": "kit",
+  "rect": [
+   4,
+   548,
+   156,
+   68
+  ],
+  "slice": [
+   72,
+   26,
+   72,
+   26
+  ]
+ },
+ "kit_slot": {
+  "atlas": "kit",
+  "rect": [
+   445,
+   464,
+   50,
+   70
+  ],
+  "slice": [
+   20,
+   30,
+   20,
+   30
+  ]
+ },
+ "kit_tab_off": {
+  "atlas": "kit",
+  "rect": [
+   859,
+   360,
+   116,
+   80
+  ],
+  "slice": [
+   50,
+   32,
+   50,
+   32
+  ]
+ },
+ "kit_tab_on": {
+  "atlas": "kit",
+  "rect": [
+   623,
+   360,
+   116,
+   84
+  ],
+  "slice": [
+   50,
+   34,
+   50,
+   34
+  ]
+ },
+ "kit_toggle_off": {
+  "atlas": "kit",
+  "rect": [
+   346,
+   548,
+   168,
+   60
+  ]
+ },
+ "kit_toggle_on": {
+  "atlas": "kit",
+  "rect": [
+   518,
+   548,
+   161,
+   59
+  ]
+ },
+ "kit_wood": {
+  "atlas": "kit",
+  "rect": [
+   164,
+   548,
+   64,
+   68
+  ],
+  "slice": [
+   24,
+   26,
+   24,
+   26
+  ]
+ },
  "level_1": {
   "atlas": "icons2",
   "rect": [

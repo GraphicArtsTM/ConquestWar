@@ -584,4 +584,13 @@ python3 -I scripts/art/pack.py /tmp/art_cut ПАПКА_С_PNG /tmp/art_out
 python3 -I scripts/art/luau.py /tmp/art_out/manifest.json scripts/art/ids.json src/shared/ArtConfig.luau
 ```
 
+Кит интерфейса (8f) режется из готовых экранов концепта, а не из листа:
+
+```bash
+python3 scripts/art/kit.py ПАПКА_С_ЭКРАНАМИ art/kit   # куски + art/kit/kit.json (поля 9-slice)
+python3 scripts/art/kit.py --pack art/kit             # art/atlas/atlas_kit.png + manifest.json
+```
+
+Где брать каждый кусок — словарь `PIECES` в `kit.py` (экран, рамка, поля, зеркало).
+
 Новый лист добавляется строкой в `SHEETS` в `cut.py`; если листа нет, его куски остаются эмодзи.

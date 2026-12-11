@@ -49,6 +49,15 @@ local STAT_COLUMNS = {
 	{ key = "career.captures", width = 0.13 },
 }
 local TABS = { "career", "quests", "daily", "rating", "pass", "awards" }
+-- The plaque over the window names the open tab (stage 8f).
+local WINDOW_TITLES = {
+	career = "menu.career",
+	quests = "menu.quests",
+	daily = "menu.dailyTitle",
+	rating = "menu.rating",
+	pass = "menu.passCard",
+	awards = "menu.collection",
+}
 local DONE_COLOR = Color3.fromRGB(110, 200, 120)
 
 local gui: ScreenGui
@@ -1429,8 +1438,8 @@ local function rebuild()
 	for _, id in TABS do
 		pages[id].Visible = id == tab
 		tabButtons[id].Text = Lang.t("tab." .. id)
-		tabButtons[id].BackgroundColor3 = if id == tab then Ui.colors.accent else Ui.colors.panelLight
-		tabButtons[id].TextColor3 = if id == tab then Ui.colors.panel else Ui.colors.text
+		tabButtons[id].BackgroundColor3 = if id == tab then Ui.tabOn else Ui.colors.panelLight
+		tabButtons[id].TextColor3 = Ui.colors.text
 	end
 	local loaded = profile ~= nil and profile.loaded
 	refs.loading.Visible = not loaded
@@ -1441,6 +1450,7 @@ local function rebuild()
 		end
 		return
 	end
+	refs.windowTitle.Text = Lang.t(WINDOW_TITLES[tab] or "menu.career")
 	if tab == "career" then
 		fillCareer(profile)
 	elseif tab == "quests" then
@@ -1638,18 +1648,20 @@ function CareerView.start()
 	end)
 	local panel = Ui.make("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, Ui.PLAQUE_OUT // 2),
 		Size = UDim2.fromOffset(PANEL_W, PANEL_H),
 		BackgroundColor3 = Ui.colors.panel,
 		Active = true,
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(16) })
-	Art.skin(panel, "ui_window", 24)
+	Art.skin(panel, "kit_wood", 24)
+	refs.windowTitle = Ui.windowPlaque(panel, 16)
 	local scale = Ui.make("UIScale", { Parent = panel }) :: UIScale
 	local function fit()
 		local size = gui.AbsoluteSize
 		if size.X > 0 and size.Y > 0 then
-			scale.Scale = math.clamp(math.min((size.X - 16) / PANEL_W, (size.Y - 16) / PANEL_H), 0.5, 1)
+			scale.Scale =
+				math.clamp(math.min((size.X - 16) / PANEL_W, (size.Y - 16) / (PANEL_H + Ui.PLAQUE_OUT)), 0.5, 1)
 		end
 	end
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)

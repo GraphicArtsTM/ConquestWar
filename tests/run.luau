@@ -4978,6 +4978,39 @@ test("locale: every key exists in EN and RU", function()
 	end
 end)
 
+test("8f: the UI kit: every kit piece the screens name exists, stretchable ones have slices", function()
+	local ArtConfig = require("../src/shared/ArtConfig")
+	local fs = require("@lune/fs")
+	truthy((ArtConfig.atlases.kit or 0) > 0, "kit atlas uploaded")
+	local whole = { kit_back = true, kit_gear = true, kit_plus = true, kit_ring = true }
+	local used = 0
+	local function scan(dir: string)
+		for _, name in fs.readDir(dir) do
+			local path = dir .. "/" .. name
+			if fs.isDir(path) then
+				scan(path)
+			elseif string.match(name, "%.luau$") then
+				for key in string.gmatch(fs.readFile(path), '"(kit_[%a_]+)"') do
+					local piece = ArtConfig.pieces[key]
+					truthy(piece, path .. ": " .. key)
+					if piece and not whole[key] then
+						truthy(piece.slice, key .. " slice")
+					end
+					used += 1
+				end
+			end
+		end
+	end
+	scan("src/client")
+	truthy(used >= 20, "screens use the kit")
+	-- the main menu's own texts exist in both languages
+	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
+	for key in string.gmatch(menu, 'Lang%.t%("(menu%.[%a]+)"') do
+		truthy(Locale.has("en", key) and Locale.has("ru", key), key)
+	end
+	eq(Locale.get("ru", "menu.path"), "Путь командира")
+end)
+
 test("8b: pictures: every piece inside its atlas, nothing overlaps, nothing in the game without one", function()
 	local ArtConfig = require("../src/shared/ArtConfig")
 	local fs = require("@lune/fs")

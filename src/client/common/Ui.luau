@@ -7,24 +7,31 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RulesConfig"))
 
 local Sfx = require(script.Parent:WaitForChild("Sfx"))
+local Art = require(script.Parent:WaitForChild("Art"))
 
 local Ui = {}
 
 Ui.font = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Medium)
 Ui.fontBold = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold)
+-- Headings in the stage 8f look: a book serif like the window titles of the concept screens.
+Ui.fontTitle = Font.new("rbxasset://fonts/families/Merriweather.json", Enum.FontWeight.Bold)
 
+-- Stage 8f: warm wood and gold (the concept screens) instead of the old slate grey; every
+-- frame that used these colours follows.
 Ui.colors = {
-	panel = Color3.fromRGB(28, 30, 36),
-	panelLight = Color3.fromRGB(44, 47, 56),
-	stroke = Color3.fromRGB(255, 255, 255),
-	text = Color3.fromRGB(245, 242, 235),
-	textDim = Color3.fromRGB(180, 178, 170),
-	accent = Color3.fromRGB(240, 196, 80),
+	panel = Color3.fromRGB(43, 28, 20),
+	panelLight = Color3.fromRGB(78, 52, 34),
+	stroke = Color3.fromRGB(240, 200, 120),
+	text = Color3.fromRGB(250, 238, 214),
+	textDim = Color3.fromRGB(205, 186, 158),
+	accent = Color3.fromRGB(244, 190, 72),
+	ink = Color3.fromRGB(58, 36, 20), -- text on parchment
+	outline = Color3.fromRGB(46, 26, 12), -- outline of light text on wood and gold
 	good = Color3.fromRGB(110, 200, 120),
 	bad = Color3.fromRGB(230, 90, 80),
 	neutral = Color3.fromRGB(200, 200, 200),
 	contested = Color3.fromRGB(240, 80, 70),
-	disabled = Color3.fromRGB(90, 90, 96),
+	disabled = Color3.fromRGB(96, 84, 74),
 }
 
 -- Ally signal icons (RulesConfig.talk.signals).
@@ -99,6 +106,79 @@ function Ui.label(props: { [string]: any }): TextLabel
 	return Ui.make("TextLabel", defaults) :: TextLabel
 end
 
+-- The kit piece a button wears for its background colour (stage 8f): dark colours are wood,
+-- gold, orange and green are the gold primary button, blue is the blue tab, purple and red
+-- their frames. Code that shows a state by recolouring a button keeps working.
+function Ui.kitFor(color: Color3): (string, Color3)
+	local white = Color3.new(1, 1, 1)
+	if color == Ui.colors.disabled then
+		return "kit_btn_wood", Color3.fromRGB(150, 140, 130)
+	end
+	local h, sat, v = color:ToHSV()
+	if v < 0.36 then
+		return "kit_btn_wood", white
+	end
+	if sat < 0.22 then
+		return "kit_btn_light", white
+	end
+	if h >= 0.07 and h < 0.45 then
+		return "kit_btn_gold", white
+	end
+	if h >= 0.45 and h < 0.72 then
+		return "kit_tab_on", white
+	end
+	if h >= 0.72 and h < 0.9 then
+		return "kit_rar_epic", white
+	end
+	return "kit_btn_brown", Color3.fromRGB(255, 205, 195)
+end
+
+-- Light text gets a dark outline, dark text (on gold) a faint light one.
+local function outlineText(button: TextButton, stroke: UIStroke)
+	local _, _, v = button.TextColor3:ToHSV()
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+	stroke.LineJoinMode = Enum.LineJoinMode.Round
+	if v < 0.45 then
+		stroke.Color = Color3.fromRGB(255, 236, 190)
+		stroke.Thickness = 1
+		stroke.Transparency = 0.55
+	else
+		stroke.Color = Ui.colors.outline
+		stroke.Thickness = 1.5
+		stroke.Transparency = 0.1
+	end
+end
+
+-- Dresses a button in the kit: the piece follows its background colour.
+function Ui.dress(button: TextButton, corner: number?)
+	if button:FindFirstChild("ArtSkin") then
+		return
+	end
+	local height = button.Size.Y.Offset
+	local size = corner or (if height > 0 then math.clamp(math.floor(height * 0.34), 8, 24) else 12)
+	local key, tint = Ui.kitFor(button.BackgroundColor3)
+	local skin = Art.skin(button, key, size, { textStroke = true })
+	if not skin then
+		return
+	end
+	Art.reskin(skin, key, tint)
+	local stroke = button:FindFirstChildOfClass("UIStroke")
+	button:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
+		local k, t = Ui.kitFor(button.BackgroundColor3)
+		Art.reskin(skin, k, t)
+	end)
+	if stroke then
+		local loaded = function()
+			if skin.IsLoaded then
+				outlineText(button, stroke)
+			end
+		end
+		skin:GetPropertyChangedSignal("IsLoaded"):Connect(loaded)
+		button:GetPropertyChangedSignal("TextColor3"):Connect(loaded)
+		loaded()
+	end
+end
+
 function Ui.button(props: { [string]: any }): TextButton
 	local defaults = {
 		BackgroundColor3 = Ui.colors.panelLight,
@@ -117,8 +197,180 @@ function Ui.button(props: { [string]: any }): TextButton
 	button.Activated:Connect(function()
 		Sfx.play("click") -- stage 7m
 	end)
+	Ui.dress(button)
 	return button
 end
+
+-- A kit button of a fixed kind ("gold", "wood", "blue", "orange", "brown", "light"), for the
+-- stage 8f screens.
+local KINDS = {
+	gold = "kit_btn_gold",
+	wood = "kit_btn_wood",
+	blue = "kit_tab_on",
+	tab = "kit_tab_off",
+	orange = "kit_btn_orange",
+	brown = "kit_btn_brown",
+	light = "kit_btn_light",
+}
+function Ui.kitButton(kind: string, props: { [string]: any }, corner: number?): TextButton
+	local defaults = {
+		BackgroundColor3 = if kind == "gold" or kind == "orange"
+			then Ui.colors.accent
+			elseif kind == "blue" then Color3.fromRGB(60, 100, 190)
+			else Ui.colors.panelLight,
+		TextColor3 = if kind == "gold" then Ui.colors.ink else Ui.colors.text,
+		FontFace = Ui.fontBold,
+		TextSize = 18,
+		AutoButtonColor = false,
+		Text = "",
+	}
+	for key, value in props do
+		defaults[key] = value
+	end
+	local button = Ui.make("TextButton", defaults) :: TextButton
+	Ui.corner(10).Parent = button
+	local stroke = Ui.stroke(nil, 1, 0.75)
+	stroke.Parent = button
+	button.Activated:Connect(function()
+		Sfx.play("click")
+	end)
+	local height = button.Size.Y.Offset
+	local skin = Art.skin(button, KINDS[kind] or KINDS.wood, corner or math.clamp(math.floor(height * 0.34), 8, 28), {
+		textStroke = true,
+	})
+	if skin then
+		local function loaded()
+			if skin.IsLoaded then
+				outlineText(button, stroke)
+			end
+		end
+		skin:GetPropertyChangedSignal("IsLoaded"):Connect(loaded)
+		button:GetPropertyChangedSignal("TextColor3"):Connect(loaded)
+		loaded()
+	end
+	return button
+end
+
+-- A frame with a kit piece behind it ("kit_wood", "kit_parch", "kit_frame", ...).
+function Ui.panel(key: string, props: { [string]: any }, corner: number?): Frame
+	local defaults = {
+		BackgroundColor3 = if key == "kit_parch"
+				or key == "kit_card"
+				or key == "kit_frame"
+			then Color3.fromRGB(236, 214, 170)
+			else Ui.colors.panel,
+		BorderSizePixel = 0,
+	}
+	for k, v in props do
+		defaults[k] = v
+	end
+	local frame = Ui.make("Frame", defaults) :: Frame
+	Ui.corner(10).Parent = frame
+	Art.skin(frame, key, corner or 24)
+	return frame
+end
+
+-- Outlined text for headings over pictures and wood (the concept's cream letters).
+function Ui.outline(label: TextLabel | TextButton, color: Color3?, thickness: number?): UIStroke
+	local stroke = Ui.make("UIStroke", {
+		Color = color or Ui.colors.outline,
+		Thickness = thickness or 2,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
+		LineJoinMode = Enum.LineJoinMode.Round,
+		Parent = label,
+	}) :: UIStroke
+	return stroke
+end
+
+-- A window header: the back arrow and the title on a wood plaque (concept screens 02-10).
+function Ui.header(parent: Instance, onBack: () -> ()): (TextLabel, ImageButton)
+	local back = Ui.make("ImageButton", {
+		Name = "Back",
+		Size = UDim2.fromOffset(52, 48),
+		BackgroundTransparency = 1,
+		Parent = parent,
+	}) :: ImageButton
+	if not Art.apply(back, "kit_back") then
+		back.BackgroundTransparency = 0
+		back.BackgroundColor3 = Ui.colors.panelLight
+		Ui.make("TextLabel", {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			Text = "←",
+			TextColor3 = Ui.colors.text,
+			FontFace = Ui.fontBold,
+			TextSize = 26,
+			Parent = back,
+		})
+		Ui.corner(10).Parent = back
+	end
+	back.Activated:Connect(function()
+		Sfx.play("click")
+		onBack()
+	end)
+	local plaque = Ui.panel("kit_plaque", {
+		Name = "Plaque",
+		Position = UDim2.fromOffset(58, 0),
+		Size = UDim2.fromOffset(300, 48),
+		Parent = parent,
+	}, 18)
+	local title = Ui.make("TextLabel", {
+		Size = UDim2.new(1, -24, 1, 0),
+		Position = UDim2.fromOffset(12, 0),
+		BackgroundTransparency = 1,
+		FontFace = Ui.fontTitle,
+		TextColor3 = Ui.colors.text,
+		TextSize = 26,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextScaled = true,
+		Text = "",
+		Parent = plaque,
+	}) :: TextLabel
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 26, MinTextSize = 12, Parent = title })
+	Ui.outline(title, nil, 1.5)
+	return title, back
+end
+
+-- A title plaque hanging over the top edge of a window (concept screens 02-12). `pad` is the
+-- window's UIPadding; the plaque sticks out PLAQUE_OUT px above the window. `key` is the
+-- piece ("kit_header" plaque, "kit_ribbon" blue ribbon of the results).
+Ui.PLAQUE_OUT = 42
+function Ui.windowPlaque(panel: GuiObject, pad: number, key: string?, width: number?): (TextLabel, Frame)
+	local plaque = Ui.panel(key or "kit_header", {
+		Name = "TitlePlaque",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, -pad - Ui.PLAQUE_OUT),
+		Size = UDim2.fromOffset(width or 320, 56),
+		BackgroundColor3 = if key == "kit_ribbon" then Color3.fromRGB(50, 90, 180) else Ui.colors.panel,
+		ZIndex = 3,
+		Parent = panel,
+	}, 22)
+	local label = Ui.make("TextLabel", {
+		Position = UDim2.fromOffset(30, 8),
+		Size = UDim2.new(1, -60, 1, -16),
+		BackgroundTransparency = 1,
+		FontFace = Ui.fontTitle,
+		TextColor3 = Ui.colors.text,
+		TextScaled = true,
+		Text = "",
+		ZIndex = 4,
+		Parent = plaque,
+	}) :: TextLabel
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 28, MinTextSize = 10, Parent = label })
+	Ui.outline(label, nil, 2)
+	return label, plaque
+end
+
+-- Window titles in the book serif with an outline.
+function Ui.titleStyle(label: TextLabel)
+	label.FontFace = Ui.fontTitle
+	if not label:FindFirstChildOfClass("UIStroke") then
+		Ui.outline(label, nil, 1.5)
+	end
+end
+
+-- The tab colours of the stage 8f windows: the open tab blue, the others wood.
+Ui.tabOn = Color3.fromRGB(60, 100, 190)
 
 function Ui.screen(name: string, order: number, parent: Instance): ScreenGui
 	return Ui.make("ScreenGui", {

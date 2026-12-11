@@ -110,6 +110,7 @@ local function buildTop()
 				BackgroundTransparency = 0.15,
 				Parent = top,
 			}, { Ui.corner(10) })
+			Art.skin(timer, "kit_plaque", 12)
 			refs.timer = Ui.label({
 				Size = UDim2.fromScale(1, 1),
 				FontFace = Ui.fontBold,
@@ -117,6 +118,7 @@ local function buildTop()
 				Text = "12:00",
 				Parent = timer,
 			})
+			Ui.outline(refs.timer, nil, 1.5)
 		end
 		local badge = Ui.make("Frame", {
 			Name = "Seat" .. seatId,
@@ -128,6 +130,8 @@ local function buildTop()
 		}, { Ui.corner(10) })
 		local stroke = Ui.stroke(Color3.new(1, 1, 1), 2, 1)
 		stroke.Parent = badge
+		-- wood under the badge (stage 8f); the stroke stays as the side colour ring
+		Art.skin(badge, "kit_wood", 12, { textStroke = true })
 		local symbol = Ui.label({
 			Position = UDim2.fromOffset(4, 5),
 			Size = UDim2.fromOffset(32, 32),
@@ -168,7 +172,7 @@ local function buildTop()
 		BackgroundTransparency = 0.15,
 		Parent = gui,
 	}, { Ui.corner(10) })
-	Art.skin(eco, "ui_tooltip", 12)
+	Art.skin(eco, "kit_wood", 14)
 	local function value(x: number, w: number)
 		return Ui.label({
 			Position = UDim2.fromOffset(x, 0),
@@ -479,6 +483,7 @@ local function buildCluster()
 		BackgroundTransparency = 0.15,
 		Parent = cluster,
 	}, { Ui.corner(8) })
+	Art.skin(strip, "kit_wood", 10)
 	refs.selText = Ui.label({
 		Position = UDim2.fromOffset(10, 0),
 		Size = UDim2.new(1, -120, 1, 0),
@@ -1114,6 +1119,7 @@ local function buildPlaceBar()
 		Visible = false,
 		Parent = gui,
 	}, { Ui.corner(12), Ui.padding(8) })
+	Art.skin(bar, "kit_wood", 18)
 	local text = Ui.label({
 		Size = UDim2.new(1, 0, 0, 30),
 		TextSize = 14,
@@ -1153,6 +1159,7 @@ local function buildEliminated()
 		ZIndex = 15,
 		Parent = gui,
 	}, { Ui.corner(14), Ui.padding(12) })
+	Art.skin(frame, "kit_wood", 22)
 	local title = Ui.label({
 		Size = UDim2.new(1, 0, 0, 30),
 		FontFace = Ui.fontBold,

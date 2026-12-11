@@ -342,14 +342,15 @@ function PartyView.start()
 		Visible = false,
 		Parent = gui,
 	}, { Ui.corner(14) :: Instance, Ui.padding(14) :: Instance }) :: Frame
-	Art.skin(window, "ui_window", 24)
+	Art.skin(window, "kit_wood", 24)
 	refs.title = Ui.label({
 		Size = UDim2.new(1, -40, 0, 28),
-		TextSize = 19,
+		TextSize = 20,
 		FontFace = Ui.fontBold,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = window,
 	})
+	Ui.titleStyle(refs.title)
 	refs.close = Ui.button({
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 0),

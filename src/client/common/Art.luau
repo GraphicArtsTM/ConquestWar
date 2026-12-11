@@ -106,54 +106,105 @@ function Art.tag(label: Instance, glyph: string): string
 end
 
 -- Stretchable interface piece as the background of a frame or button whose content is in
--- child objects: the frame's own background and stroke are hidden. `corner` is the size
--- in pixels the piece's corners take on screen.
-function Art.skin(frame: GuiObject, key: string, corner: number?): ImageLabel?
+-- child objects. `corner` is the size in pixels the piece's corners take on screen. The
+-- frame's own background and border stay until the picture has loaded (stage 8f: a picture
+-- still in moderation never leaves an invisible button). options.textStroke keeps the frame's
+-- UIStroke as an outline of its text instead of hiding it.
+function Art.skin(frame: GuiObject, key: string, corner: number?, options: { [string]: any }?): ImageLabel?
 	local piece = Art.piece(key)
 	if not piece then
 		return nil
 	end
-	-- A UIPadding would shrink the skin too: reach back out over it.
-	local pad = frame:FindFirstChildOfClass("UIPadding")
-	local l = if pad then pad.PaddingLeft.Offset else 0
-	local t = if pad then pad.PaddingTop.Offset else 0
-	local r = if pad then pad.PaddingRight.Offset else 0
-	local b = if pad then pad.PaddingBottom.Offset else 0
 	local image = Art.image(key, {
 		Name = "ArtSkin",
-		Position = UDim2.fromOffset(-l, -t),
-		Size = UDim2.new(1, l + r, 1, t + b),
 		ZIndex = 0,
 		Parent = frame,
 	})
 	if not image then
 		return nil
 	end
-	if piece.slice and corner then
-		image.SliceScale = corner / math.max(piece.slice[1], piece.slice[2], 1)
+	-- A UIPadding would shrink the skin too: reach back out over it, also over one added later
+	-- (Art.lead pads a button for its icon after the skin is on).
+	local watched: { [Instance]: boolean } = {}
+	local function fit()
+		local pad = frame:FindFirstChildOfClass("UIPadding")
+		local l = if pad then pad.PaddingLeft.Offset else 0
+		local t = if pad then pad.PaddingTop.Offset else 0
+		local r = if pad then pad.PaddingRight.Offset else 0
+		local b = if pad then pad.PaddingBottom.Offset else 0
+		image.Position = UDim2.fromOffset(-l, -t)
+		image.Size = UDim2.new(1, l + r, 1, t + b)
+		if pad and not watched[pad] then
+			watched[pad] = true
+			pad.Changed:Connect(fit)
+		end
 	end
-	frame.BackgroundTransparency = 1
-	local stroke = frame:FindFirstChildOfClass("UIStroke")
-	if stroke then
-		stroke.Enabled = false
+	fit()
+	frame.ChildAdded:Connect(function(child)
+		if child:IsA("UIPadding") then
+			fit()
+		end
+	end)
+	image:SetAttribute("SkinCorner", corner or 0)
+	Art.sliceScale(image, piece, corner)
+	local textStroke = options and options.textStroke
+	local function hide()
+		frame.BackgroundTransparency = 1
+		local stroke = frame:FindFirstChildOfClass("UIStroke")
+		if stroke and not textStroke then
+			stroke.Enabled = false
+		end
+	end
+	if image.IsLoaded then
+		hide()
+	else
+		image:GetPropertyChangedSignal("IsLoaded"):Connect(function()
+			if image.IsLoaded then
+				hide()
+			end
+		end)
 	end
 	if frame:IsA("GuiButton") then
-		-- Hover and press feedback the hidden background used to give.
-		local base = image.ImageColor3
+		-- Hover and press feedback the hidden background used to give; the resting tint lives
+		-- in an attribute so a reskin (Art.reskin) keeps it.
+		image:SetAttribute("SkinTint", image.ImageColor3)
+		local function tint(): Color3
+			return image:GetAttribute("SkinTint") or Color3.new(1, 1, 1)
+		end
 		frame.MouseEnter:Connect(function()
-			image.ImageColor3 = base:Lerp(Color3.new(1, 1, 1), 0.25)
+			image.ImageColor3 = tint():Lerp(Color3.new(1, 1, 1), 0.25)
 		end)
 		frame.MouseLeave:Connect(function()
-			image.ImageColor3 = base
+			image.ImageColor3 = tint()
 		end)
 		frame.MouseButton1Down:Connect(function()
-			image.ImageColor3 = base:Lerp(Color3.new(0, 0, 0), 0.2)
+			image.ImageColor3 = tint():Lerp(Color3.new(0, 0, 0), 0.2)
 		end)
 		frame.MouseButton1Up:Connect(function()
-			image.ImageColor3 = base
+			image.ImageColor3 = tint()
 		end)
 	end
 	return image
+end
+
+-- Corner size on screen for a sliced piece.
+function Art.sliceScale(image: ImageLabel, piece: ArtConfig.Piece, corner: number?)
+	if piece.slice and corner and corner > 0 then
+		image.SliceScale = corner / math.max(piece.slice[1], piece.slice[2], 1)
+	end
+end
+
+-- Swaps the piece of a skin made by Art.skin (a selected tab turning blue, ...) and its tint.
+function Art.reskin(image: ImageLabel, key: string, tint: Color3?)
+	local piece = Art.piece(key)
+	if not piece then
+		return
+	end
+	Art.apply(image, key)
+	Art.sliceScale(image, piece, image:GetAttribute("SkinCorner") :: number?)
+	local color = tint or Color3.new(1, 1, 1)
+	image:SetAttribute("SkinTint", color)
+	image.ImageColor3 = color
 end
 
 -- Key helpers -------------------------------------------------------------------------------

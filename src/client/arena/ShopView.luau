@@ -1502,10 +1502,11 @@ end
 -- Filling ------------------------------------------------------------------------------------------
 
 local function fill(profile)
+	refs.windowTitle.Text = Lang.t("menu.shopCard")
 	for id, button in tabButtons do
 		button.Text = Lang.t("shop.tab." .. id)
-		button.BackgroundColor3 = if id == tab then Ui.colors.accent else Ui.colors.panelLight
-		button.TextColor3 = if id == tab then Ui.colors.panel else Ui.colors.text
+		button.BackgroundColor3 = if id == tab then Ui.tabOn else Ui.colors.panelLight
+		button.TextColor3 = Ui.colors.text
 		pages[id].Visible = id == tab and profile ~= nil and profile.loaded == true
 	end
 	if not profile or not profile.loaded then
@@ -1624,18 +1625,20 @@ function ShopView.start()
 	end)
 	local panel = Ui.make("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, Ui.PLAQUE_OUT // 2),
 		Size = UDim2.fromOffset(PANEL_W, PANEL_H),
 		BackgroundColor3 = Ui.colors.panel,
 		Active = true,
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(16) })
-	Art.skin(panel, "ui_window", 24)
+	Art.skin(panel, "kit_wood", 24)
+	refs.windowTitle = Ui.windowPlaque(panel, 16)
 	local scale = Ui.make("UIScale", { Parent = panel }) :: UIScale
 	local function fit()
 		local size = gui.AbsoluteSize
 		if size.X > 0 and size.Y > 0 then
-			scale.Scale = math.clamp(math.min((size.X - 16) / PANEL_W, (size.Y - 16) / PANEL_H), 0.5, 1)
+			scale.Scale =
+				math.clamp(math.min((size.X - 16) / PANEL_W, (size.Y - 16) / (PANEL_H + Ui.PLAQUE_OUT)), 0.5, 1)
 		end
 	end
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)

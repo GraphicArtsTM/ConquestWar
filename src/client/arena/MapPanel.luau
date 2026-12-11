@@ -17,6 +17,7 @@ local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
+local Art = require(Common:WaitForChild("Art"))
 local Lang = require(Common:WaitForChild("Lang"))
 
 local MatchStore = require(script.Parent.MatchStore)
@@ -262,6 +263,7 @@ function MapPanel.start()
 		BackgroundTransparency = 0.05,
 		Parent = gui,
 	}, { Ui.corner(16), Ui.padding(10) })
+	Art.skin(panel, "kit_wood", 22)
 	refs.panel = panel
 	refs.title = Ui.label({
 		Size = UDim2.fromOffset(90, 44),

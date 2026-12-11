@@ -163,14 +163,15 @@ local function buildFeedback(panel: Frame)
 		ZIndex = 5,
 		Parent = gui,
 	}, { Ui.corner(14) :: Instance, Ui.padding(14) :: Instance }) :: Frame
-	Art.skin(frame, "ui_window", 24)
+	Art.skin(frame, "kit_wood", 24)
 	local title = Ui.label({
 		Size = UDim2.new(1, 0, 0, 28),
-		TextSize = 19,
+		TextSize = 20,
 		FontFace = Ui.fontBold,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = frame,
 	})
+	Ui.titleStyle(title)
 	local function chip(x: number): TextButton
 		return Ui.button({
 			Position = UDim2.new(x, if x > 0 then 3 else 0, 0, 36),
@@ -279,14 +280,15 @@ function SettingsView.start()
 		BackgroundColor3 = Ui.colors.panel,
 		Parent = gui,
 	}, { Ui.corner(14) :: Instance, Ui.padding(14) :: Instance }) :: Frame
-	Art.skin(panel, "ui_window", 24)
+	Art.skin(panel, "kit_wood", 24)
 	title = Ui.label({
 		Size = UDim2.new(1, -40, 0, 30),
-		TextSize = 20,
+		TextSize = 22,
 		FontFace = Ui.fontBold,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = panel,
 	})
+	Ui.titleStyle(title)
 	local close = Ui.button({
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 0),

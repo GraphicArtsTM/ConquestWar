@@ -293,19 +293,15 @@ function ResultsScreen.start()
 	})
 	local panel = Ui.make("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, Ui.PLAQUE_OUT // 2),
 		Size = UDim2.fromOffset(600, 410),
 		BackgroundColor3 = Ui.colors.panel,
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(16) })
 	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(600, 410), Parent = panel })
-	Art.skin(panel, "ui_window", 26)
-	refs.title = Ui.label({
-		Size = UDim2.new(1, 0, 0, 34),
-		FontFace = Ui.fontBold,
-		TextSize = 28,
-		Parent = panel,
-	})
+	Art.skin(panel, "kit_wood", 26)
+	-- the place on a blue ribbon over the window (concept screen 12)
+	refs.title, refs.ribbon = Ui.windowPlaque(panel, 16, "kit_ribbon", 380)
 	-- your general by the title (stage 8b)
 	refs.general = Art.image("general_1", {
 		Position = UDim2.fromOffset(-4, -8),
@@ -379,15 +375,17 @@ function ResultsScreen.start()
 		Position = UDim2.new(0, 0, 1, -58),
 		Size = UDim2.new(0.62, -6, 0, 58),
 		BackgroundColor3 = Color3.fromRGB(70, 150, 80),
+		FontFace = Ui.fontTitle,
 		TextSize = 24,
 		Parent = panel,
 	})
-	refs.menu = Ui.button({
+	refs.menu = Ui.kitButton("brown", {
 		Position = UDim2.new(0.62, 6, 1, -58),
 		Size = UDim2.new(0.38, -6, 0, 58),
+		FontFace = Ui.fontTitle,
 		TextSize = 20,
 		Parent = panel,
-	})
+	}, 20)
 	refs.again.Activated:Connect(function()
 		if busy then
 			return
@@ -436,6 +434,14 @@ function ResultsScreen.update()
 		end
 	end
 	refs.title.Text = if mine then Lang.t("results.youPlace", mine.place) else Lang.t("results.title")
+	-- a win under the blue ribbon, any other place under the wood plaque
+	local won = mine ~= nil and mine.place == 1
+	local skin = refs.ribbon:FindFirstChild("ArtSkin")
+	if skin and skin:GetAttribute("Won") ~= won then
+		skin:SetAttribute("Won", won)
+		Art.reskin(skin, if won then "kit_ribbon" else "kit_header")
+		refs.ribbon.BackgroundColor3 = if won then Color3.fromRGB(50, 90, 180) else Ui.colors.panel
+	end
 	if refs.general then
 		refs.general.Visible = mine ~= nil and Art.apply(refs.general, Art.general(mine.side))
 	end

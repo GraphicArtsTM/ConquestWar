@@ -21,7 +21,9 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
-local ArtConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ArtConfig"))
+local Sfx = require(Common:WaitForChild("Sfx"))
+local ArtConfig = require(Shared:WaitForChild("ArtConfig"))
+local Progress = require(Shared:WaitForChild("Progress"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -69,9 +71,6 @@ function MenuScreen.eventLine(): string?
 	end
 	return nil
 end
-
-local STRIP_H = 58 -- the profile strip above the menu
-local PANEL_H = 396 + STRIP_H
 
 local gui: ScreenGui
 local refs = {}
@@ -215,7 +214,7 @@ local function buildRoom()
 		Visible = false,
 		Parent = gui,
 	}, { Ui.corner(18), Ui.padding(14) })
-	Art.skin(panel, "ui_window", 24)
+	Art.skin(panel, "kit_wood", 24)
 	fitScale(panel, ROOM_W, ROOM_H)
 	room.panel = panel
 	room.title = Ui.label({
@@ -355,6 +354,693 @@ local function updateRoom(lobby, custom)
 	room.status.Text = status
 end
 
+-- Main menu layout (stage 8f, concept screen 01) ---------------------------------------------
+-- A design canvas of CANVAS_W x CANVAS_H scaled to the screen: the profile card top left, the
+-- title plaque with the daily login line in the middle, Embers / keys / settings top right,
+-- wood buttons down the left, the pass / shop / event cards down the right, the modes and the
+-- big gold "Find match" at the bottom, and the commander's path (the next level rewards)
+-- along the bottom edge. While searching, a framed window in the middle shows the timer and
+-- the seats (concept screen 09).
+
+local CANVAS_W, CANVAS_H = 1160, 640
+local LEFT_W, RIGHT_W = 250, 300
+local PATH_H = 64
+local PATH_NODES = 5
+
+local function fitText(label: TextLabel | TextButton, maxSize: number, minSize: number?)
+	(label :: any).TextScaled = true
+	Ui.make("UITextSizeConstraint", { MaxTextSize = maxSize, MinTextSize = minSize or 8, Parent = label })
+end
+
+-- Cream text with a dark outline (headings over wood and pictures).
+local function heading(parent: Instance, props: { [string]: any }, maxSize: number, outline: number?): TextLabel
+	local defaults = {
+		FontFace = Ui.fontTitle,
+		TextColor3 = Ui.colors.text,
+		TextWrapped = false,
+		Parent = parent,
+	}
+	for key, value in props do
+		defaults[key] = value
+	end
+	local label = Ui.label(defaults)
+	fitText(label, maxSize, 9)
+	Ui.outline(label, nil, outline or 1.5)
+	return label
+end
+
+-- Dark text with a faint light edge, for parchment (the search window).
+local function ink(label: TextLabel)
+	label.TextColor3 = Ui.colors.ink
+	local stroke = label:FindFirstChildOfClass("UIStroke")
+	if stroke then
+		stroke.Color = Color3.fromRGB(255, 240, 205)
+		stroke.Thickness = 1
+		stroke.Transparency = 0.3
+	end
+end
+
+-- A clickable card: a transparent button with a kit piece behind it.
+local function card(parent: Instance, key: string, props: { [string]: any }, corner: number?): TextButton
+	local defaults = {
+		BackgroundColor3 = Ui.colors.panel,
+		AutoButtonColor = false,
+		Text = "",
+		Parent = parent,
+	}
+	for k, v in props do
+		defaults[k] = v
+	end
+	local button = Ui.make("TextButton", defaults) :: TextButton
+	Ui.corner(14).Parent = button
+	Art.skin(button, key, corner or 22)
+	button.Activated:Connect(function()
+		Sfx.play("click")
+	end)
+	return button
+end
+
+-- A bar: a track and a fill (kit pieces) with a caption over them.
+local function bar(parent: Instance, position: UDim2, size: UDim2)
+	local track = Ui.panel("kit_bar_track", {
+		Position = position,
+		Size = size,
+		BackgroundColor3 = Color3.fromRGB(30, 20, 14),
+		ClipsDescendants = false,
+		Parent = parent,
+	}, 10)
+	local fill = Ui.panel("kit_bar_fill", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = Color3.fromRGB(90, 160, 230),
+		Parent = track,
+	}, 10)
+	local caption = Ui.label({
+		Size = UDim2.fromScale(1, 1),
+		FontFace = Ui.fontBold,
+		TextWrapped = false,
+		ZIndex = 3,
+		Parent = track,
+	})
+	fitText(caption, 14, 8)
+	Ui.outline(caption, nil, 1.2)
+	return {
+		track = track,
+		caption = caption,
+		set = function(share: number)
+			share = math.clamp(share, 0, 1)
+			fill.Visible = share > 0.01
+			fill.Size = UDim2.fromScale(math.max(share, 0.08), 1)
+		end,
+	}
+end
+
+-- The local player's head shot (empty until it arrives).
+local function headshot(image: ImageLabel, userId: number)
+	task.spawn(function()
+		local ok, url = pcall(function()
+			return Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+		end)
+		if ok and type(url) == "string" then
+			image.Image = url
+		end
+	end)
+end
+
+-- A round portrait: a head shot (or a letter) inside the gold ring.
+local function portrait(parent: Instance, props: { [string]: any })
+	local holder = Ui.make("Frame", props)
+	holder.BackgroundTransparency = 1
+	holder.Parent = parent
+	local face = Ui.make("ImageLabel", {
+		Name = "Face",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(0.84, 0.84),
+		BackgroundColor3 = Color3.fromRGB(64, 92, 150),
+		Image = "",
+		ZIndex = 1,
+		Parent = holder,
+	}, { Ui.corner(200) }) :: ImageLabel
+	local letter = Ui.label({
+		Size = UDim2.fromScale(1, 1),
+		FontFace = Ui.fontTitle,
+		TextWrapped = false,
+		ZIndex = 2,
+		Parent = face,
+	})
+	fitText(letter, 40, 10)
+	Ui.outline(letter, nil, 1.5)
+	local ring = Art.image("kit_ring", { Size = UDim2.fromScale(1, 1), ZIndex = 3, Parent = holder })
+	if not ring then
+		Ui.stroke(Ui.colors.accent, 3, 0).Parent = face
+	end
+	return { holder = holder, face = face, letter = letter }
+end
+
+-- Left column: the wood buttons of the concept, then training.
+local LEFT_BUTTONS = {
+	{ id = "rating", icon = "level_10", glyph = "🏆" },
+	{ id = "custom", icon = "mode_custom", glyph = "⚔" },
+	{ id = "quests", icon = "ach_courier", glyph = "📜" },
+	{ id = "career", icon = "general_1", glyph = "🏰" },
+	{ id = "collection", icon = "emblem_lion", glyph = "🃏" },
+	{ id = "training", icon = "mode_training", glyph = "🎓" },
+}
+
+-- The picture of a level reward on the commander's path.
+local function rewardIcon(r): (string, string)
+	if (r.royalKeys or 0) > 0 then
+		return "key_royal", "👑"
+	elseif (r.fieldKeys or 0) > 0 then
+		return "key_field", "🗝"
+	elseif r.title then
+		return "ach_legend", "🎖"
+	elseif (r.items or 0) > 0 then
+		return "shop_present", "🎁"
+	end
+	return "res_embers", "✦"
+end
+
+local function buildProfile(canvas: Instance)
+	local box = card(canvas, "kit_wood", {
+		Name = "Profile",
+		Size = UDim2.fromOffset(372, 116),
+	})
+	box.Activated:Connect(function()
+		CareerView.open("career")
+	end)
+	local face = portrait(box, { Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(100, 100) })
+	local player = Players.LocalPlayer
+	face.letter.Text = string.upper(string.sub(player.DisplayName, 1, 1))
+	headshot(face.face, player.UserId)
+	face.face:GetPropertyChangedSignal("Image"):Connect(function()
+		face.letter.Visible = face.face.Image == ""
+	end)
+	refs.pName = heading(box, {
+		Position = UDim2.fromOffset(118, 10),
+		Size = UDim2.fromOffset(160, 30),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = player.DisplayName,
+	}, 24)
+	local plaque = Ui.panel("kit_plaque", {
+		Position = UDim2.fromOffset(282, 10),
+		Size = UDim2.fromOffset(80, 30),
+		Parent = box,
+	}, 12)
+	refs.pLevel = heading(plaque, { Size = UDim2.fromScale(1, 1), FontFace = Ui.fontBold }, 16)
+	refs.pStep = Ui.label({
+		Position = UDim2.fromOffset(118, 44),
+		Size = UDim2.fromOffset(244, 24),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = Ui.colors.accent,
+		FontFace = Ui.fontBold,
+		TextWrapped = false,
+		Parent = box,
+	})
+	fitText(refs.pStep, 17, 9)
+	Ui.outline(refs.pStep, nil, 1.2)
+	refs.pXp = bar(box, UDim2.fromOffset(118, 76), UDim2.fromOffset(244, 26))
+end
+
+local function buildTop(canvas: Instance)
+	local plaque = Ui.panel("kit_header", {
+		Name = "Title",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 0),
+		Size = UDim2.fromOffset(400, 78),
+		Parent = canvas,
+	}, 30)
+	refs.title = heading(plaque, {
+		Position = UDim2.fromOffset(30, 10),
+		Size = UDim2.new(1, -60, 1, -20),
+	}, 40, 2.5)
+	-- the daily login line under the title (opens the daily rewards)
+	refs.daily = card(canvas, "kit_parch", {
+		Name = "Daily",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 84),
+		Size = UDim2.fromOffset(400, 36),
+		BackgroundColor3 = Color3.fromRGB(236, 214, 170),
+		TextColor3 = Ui.colors.ink,
+		FontFace = Ui.fontBold,
+		TextWrapped = false,
+	}, 12)
+	fitText(refs.daily, 17, 9)
+	refs.daily.Activated:Connect(function()
+		CareerView.open("daily")
+	end)
+
+	-- top right: Embers (+ opens the Embers shop), keys, settings
+	local gear = Ui.make("ImageButton", {
+		Name = "Settings",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 0),
+		Size = UDim2.fromOffset(58, 58),
+		BackgroundTransparency = 1,
+		Parent = canvas,
+	}) :: ImageButton
+	if not Art.apply(gear, "kit_gear") then
+		gear.BackgroundTransparency = 0
+		gear.BackgroundColor3 = Ui.colors.panelLight
+		Ui.corner(12).Parent = gear
+		heading(gear, { Size = UDim2.fromScale(1, 1), Text = "⚙", FontFace = Ui.fontBold }, 28)
+	end
+	gear.Activated:Connect(function()
+		Sfx.play("click")
+		SettingsView.open()
+	end)
+	refs.embers = card(canvas, "kit_wood", {
+		Name = "Embers",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -64, 0, 0),
+		Size = UDim2.fromOffset(180, 58),
+	}, 16)
+	Art.image(
+		"res_embers",
+		{ Position = UDim2.fromOffset(10, 11), Size = UDim2.fromOffset(36, 36), Parent = refs.embers }
+	)
+	refs.embersText = heading(refs.embers, {
+		Position = UDim2.fromOffset(50, 8),
+		Size = UDim2.fromOffset(80, 42),
+		FontFace = Ui.fontBold,
+	}, 22)
+	local plus = Ui.make("ImageLabel", {
+		Position = UDim2.fromOffset(132, 9),
+		Size = UDim2.fromOffset(40, 40),
+		BackgroundTransparency = 1,
+		Parent = refs.embers,
+	}) :: ImageLabel
+	if not Art.apply(plus, "kit_plus") then
+		heading(plus, { Size = UDim2.fromScale(1, 1), Text = "+", FontFace = Ui.fontBold }, 28)
+	end
+	refs.embers.Activated:Connect(function()
+		if MatchStore.profile and MatchStore.profile.loaded then
+			ShopView.open("embers")
+		end
+	end)
+	refs.keys = card(canvas, "kit_wood", {
+		Name = "Keys",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -252, 0, 0),
+		Size = UDim2.fromOffset(110, 58),
+	}, 16)
+	Art.image("key_field", { Position = UDim2.fromOffset(10, 11), Size = UDim2.fromOffset(36, 36), Parent = refs.keys })
+	refs.keysText = heading(refs.keys, {
+		Position = UDim2.fromOffset(50, 8),
+		Size = UDim2.fromOffset(52, 42),
+		FontFace = Ui.fontBold,
+	}, 22)
+	refs.keys.Activated:Connect(function()
+		if MatchStore.profile and MatchStore.profile.loaded then
+			ShopView.open("boxes")
+		end
+	end)
+
+	-- second row: party, invite a friend, language
+	refs.language = Ui.kitButton("wood", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 66),
+		Size = UDim2.fromOffset(110, 44),
+		TextSize = 15,
+		Parent = canvas,
+	}, 14)
+	refs.invite = Ui.kitButton("blue", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -118, 0, 66),
+		Size = UDim2.fromOffset(176, 44),
+		TextSize = 15,
+		Parent = canvas,
+	}, 14)
+	fitText(refs.invite, 15, 9)
+	refs.party = Ui.kitButton("wood", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -302, 0, 66),
+		Size = UDim2.fromOffset(60, 44),
+		Text = "🤝",
+		TextSize = 18,
+		Parent = canvas,
+	}, 14)
+end
+
+local function buildLeft(canvas: Instance)
+	refs.left = {}
+	for i, spec in LEFT_BUTTONS do
+		local button = Ui.kitButton("wood", {
+			Name = spec.id,
+			Position = UDim2.fromOffset(0, 128 + (i - 1) * 68),
+			Size = UDim2.fromOffset(LEFT_W, 60),
+			FontFace = Ui.fontTitle,
+			TextSize = 22,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextWrapped = false,
+			Parent = canvas,
+		}, 18)
+		fitText(button, 22, 10)
+		Art.lead(button, spec.icon, 40, 12)
+		refs.left[spec.id] = button
+	end
+	refs.left.rating.Activated:Connect(function()
+		CareerView.open("rating")
+	end)
+	refs.left.quests.Activated:Connect(function()
+		CareerView.open("quests")
+	end)
+	refs.left.career.Activated:Connect(function()
+		CareerView.open("career")
+	end)
+	refs.left.collection.Activated:Connect(function()
+		CareerView.open("awards")
+	end)
+	refs.left.custom.Activated:Connect(function()
+		request(ClientNet.C2S.CustomOpen)
+	end)
+	refs.left.training.Activated:Connect(function()
+		local lobby = MatchStore.lobby
+		if lobby and lobby.inQueue then
+			request(ClientNet.C2S.CancelQueue)
+		end
+		callbacks.training()
+	end)
+end
+
+local function buildRight(canvas: Instance)
+	local x = CANVAS_W - RIGHT_W
+	-- battle pass
+	local pass = card(canvas, "kit_wood", {
+		Name = "Pass",
+		Position = UDim2.fromOffset(x, 128),
+		Size = UDim2.fromOffset(RIGHT_W, 128),
+	})
+	pass.Activated:Connect(function()
+		CareerView.open("pass")
+	end)
+	heading(pass, {
+		Position = UDim2.fromOffset(16, 10),
+		Size = UDim2.fromOffset(186, 28),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Name = "Caption",
+	}, 21)
+	refs.passSeason = heading(pass, {
+		Position = UDim2.fromOffset(16, 38),
+		Size = UDim2.fromOffset(186, 26),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, 19)
+	refs.passLevel = Ui.label({
+		Position = UDim2.fromOffset(16, 66),
+		Size = UDim2.fromOffset(186, 20),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = Ui.colors.textDim,
+		FontFace = Ui.fontBold,
+		TextWrapped = false,
+		Parent = pass,
+	})
+	fitText(refs.passLevel, 15, 8)
+	refs.passBar = bar(pass, UDim2.fromOffset(16, 92), UDim2.fromOffset(180, 20))
+	Art.image("shop_pass", { Position = UDim2.fromOffset(196, 14), Size = UDim2.fromOffset(96, 96), Parent = pass })
+	refs.passCard = pass
+
+	-- shop
+	local shop = card(canvas, "kit_wood", {
+		Name = "Shop",
+		Position = UDim2.fromOffset(x, 266),
+		Size = UDim2.fromOffset(RIGHT_W, 100),
+	})
+	shop.Activated:Connect(function()
+		if MatchStore.profile and MatchStore.profile.loaded then
+			ShopView.open("showcase")
+		end
+	end)
+	Art.image("shop_present", { Position = UDim2.fromOffset(12, 12), Size = UDim2.fromOffset(76, 76), Parent = shop })
+	refs.shopTitle = heading(shop, {
+		Position = UDim2.fromOffset(98, 12),
+		Size = UDim2.fromOffset(190, 36),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, 28, 2)
+	local ribbon = Ui.panel("kit_ribbon", {
+		Position = UDim2.fromOffset(98, 54),
+		Size = UDim2.fromOffset(180, 32),
+		BackgroundColor3 = Color3.fromRGB(170, 50, 40),
+		Parent = shop,
+	}, 12)
+	refs.shopSub = heading(ribbon, {
+		Position = UDim2.fromOffset(12, 3),
+		Size = UDim2.new(1, -24, 1, -6),
+		FontFace = Ui.fontBold,
+	}, 15, 1.2)
+
+	-- the event (or a gift that just came)
+	refs.eventCard = Ui.kitButton("blue", {
+		Name = "Event",
+		Position = UDim2.fromOffset(x, 376),
+		Size = UDim2.fromOffset(RIGHT_W, 100),
+		Visible = false,
+		Parent = canvas,
+	}, 20)
+	Art.image(
+		"winter_tower",
+		{ Position = UDim2.fromOffset(10, 12), Size = UDim2.fromOffset(76, 76), Parent = refs.eventCard }
+	)
+	refs.eventText = heading(refs.eventCard, {
+		Position = UDim2.fromOffset(92, 10),
+		Size = UDim2.new(1, -102, 1, -20),
+		TextWrapped = true,
+		FontFace = Ui.fontBold,
+	}, 17, 1.5)
+	refs.eventCard.Activated:Connect(function()
+		if MatchStore.profile and MatchStore.profile.loaded then
+			ShopView.open("boxes")
+		end
+	end)
+end
+
+local function buildCenter(canvas: Instance)
+	-- messages: errors, a present, the party, a match running on the arena
+	refs.status = Ui.label({
+		Name = "Status",
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 0, 416),
+		Size = UDim2.fromOffset(500, 84),
+		BackgroundColor3 = Color3.fromRGB(24, 16, 10),
+		BackgroundTransparency = 0.35,
+		FontFace = Ui.fontBold,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		Parent = canvas,
+	})
+	Ui.corner(12).Parent = refs.status
+	Ui.make("UIPadding", {
+		PaddingLeft = UDim.new(0, 10),
+		PaddingRight = UDim.new(0, 10),
+		PaddingTop = UDim.new(0, 6),
+		PaddingBottom = UDim.new(0, 6),
+		Parent = refs.status,
+	})
+	fitText(refs.status, 17, 9)
+	Ui.outline(refs.status, nil, 1.2)
+	-- back to a match after a disconnect
+	refs.rejoin = Ui.kitButton("blue", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 362),
+		Size = UDim2.fromOffset(320, 54),
+		FontFace = Ui.fontTitle,
+		TextSize = 22,
+		Visible = false,
+		Parent = canvas,
+	}, 18)
+	-- modes: blue for the chosen one, wood for the others
+	refs.modes = {}
+	local queueModes = ModeConfig.queueOrder
+	local chipW, gap = 180, 10
+	for i, modeId in queueModes do
+		local chip = Ui.kitButton("tab", {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, (i - (#queueModes + 1) / 2) * (chipW + gap), 0, 424),
+			Size = UDim2.fromOffset(chipW, 46),
+			TextSize = 17,
+			TextWrapped = false,
+			Parent = canvas,
+		}, 16)
+		Art.lead(chip, Art.mode(modeId), 28, 10)
+		fitText(chip, 17, 9)
+		chip.Activated:Connect(function()
+			local lobby = MatchStore.lobby
+			if lobby and lobby.inQueue then
+				return -- cancel the search first
+			end
+			MatchStore.selectedMode = modeId
+			MenuScreen.update()
+		end)
+		refs.modes[modeId] = chip
+	end
+	refs.play = Ui.kitButton("gold", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 480),
+		Size = UDim2.fromOffset(400, 86),
+		FontFace = Ui.fontTitle,
+		TextSize = 36,
+		TextWrapped = false,
+		Parent = canvas,
+	}, 34)
+	fitText(refs.play, 36, 14)
+end
+
+local function buildPath(canvas: Instance)
+	local strip = card(canvas, "kit_wood", {
+		Name = "Path",
+		Position = UDim2.fromOffset(0, CANVAS_H - PATH_H),
+		Size = UDim2.fromOffset(CANVAS_W, PATH_H),
+	}, 18)
+	strip.Activated:Connect(function()
+		CareerView.open("career")
+	end)
+	refs.pathTitle = heading(strip, {
+		Position = UDim2.fromOffset(22, 10),
+		Size = UDim2.fromOffset(240, PATH_H - 20),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, 26, 2)
+	local x0, x1 = 300, CANVAS_W - 50
+	refs.pathBar = bar(strip, UDim2.fromOffset(x0, 26), UDim2.fromOffset(x1 - x0, 12))
+	refs.pathBar.caption.Visible = false
+	refs.pathNodes = {}
+	for i = 1, PATH_NODES do
+		local cx = x0 + (x1 - x0) * i / PATH_NODES
+		local node = Ui.make("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.fromOffset(cx, 0),
+			Size = UDim2.fromOffset(64, PATH_H),
+			BackgroundTransparency = 1,
+			ZIndex = 4,
+			Parent = strip,
+		})
+		local icon = Ui.make("ImageLabel", {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 2),
+			Size = UDim2.fromOffset(42, 42),
+			BackgroundTransparency = 1,
+			ZIndex = 4,
+			Parent = node,
+		}) :: ImageLabel
+		local glyph = Ui.label({
+			Size = UDim2.fromScale(1, 1),
+			TextSize = 26,
+			ZIndex = 5,
+			Parent = icon,
+		})
+		local level = Ui.label({
+			Position = UDim2.fromOffset(0, 44),
+			Size = UDim2.new(1, 0, 0, 18),
+			FontFace = Ui.fontBold,
+			TextWrapped = false,
+			ZIndex = 5,
+			Parent = node,
+		})
+		fitText(level, 14, 8)
+		Ui.outline(level, nil, 1.2)
+		refs.pathNodes[i] = { icon = icon, glyph = glyph, level = level }
+	end
+end
+
+-- The search window (concept screen 09): mode plaque, timer, seats, cancel.
+local function buildSearch(canvas: Instance)
+	local frame = Ui.panel("kit_frame", {
+		Name = "Search",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 140),
+		Size = UDim2.fromOffset(560, 420),
+		Visible = false,
+		Parent = canvas,
+	}, 40)
+	local plaque = Ui.panel("kit_header", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, -18),
+		Size = UDim2.fromOffset(360, 58),
+		ZIndex = 2,
+		Parent = frame,
+	}, 22)
+	refs.sMode = heading(plaque, {
+		Position = UDim2.fromOffset(30, 8),
+		Size = UDim2.new(1, -60, 1, -16),
+		ZIndex = 3,
+	}, 24, 2)
+	refs.sTitle = heading(frame, {
+		Position = UDim2.fromOffset(30, 48),
+		Size = UDim2.new(1, -60, 0, 34),
+	}, 30, 2)
+	refs.sTimer = heading(frame, {
+		Position = UDim2.fromOffset(30, 84),
+		Size = UDim2.new(1, -60, 0, 46),
+		FontFace = Ui.fontBold,
+		TextColor3 = Ui.colors.accent,
+	}, 44, 2.5)
+	refs.sPlayers = heading(frame, {
+		Position = UDim2.fromOffset(30, 132),
+		Size = UDim2.new(1, -60, 0, 24),
+		FontFace = Ui.fontBold,
+	}, 19)
+	refs.sSlots = {}
+	for i = 1, 4 do
+		local slot = Ui.panel("kit_slot", {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 164),
+			Size = UDim2.fromOffset(112, 128),
+			BackgroundColor3 = Ui.colors.panelLight,
+			Parent = frame,
+		}, 14)
+		local face = portrait(slot, {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 8),
+			Size = UDim2.fromOffset(82, 82),
+		})
+		local name = Ui.label({
+			Position = UDim2.fromOffset(6, 94),
+			Size = UDim2.new(1, -12, 0, 28),
+			FontFace = Ui.fontBold,
+			TextWrapped = false,
+			Parent = slot,
+		})
+		fitText(name, 15, 8)
+		Ui.outline(name, nil, 1.2)
+		refs.sSlots[i] = { frame = slot, face = face, name = name }
+	end
+	refs.sInfo = Ui.label({
+		Position = UDim2.fromOffset(30, 296),
+		Size = UDim2.new(1, -60, 0, 50),
+		TextColor3 = Ui.colors.textDim,
+		FontFace = Ui.fontBold,
+		Parent = frame,
+	})
+	fitText(refs.sInfo, 15, 8)
+	Ui.outline(refs.sInfo, nil, 1.2)
+	for _, label in { refs.sTitle, refs.sPlayers, refs.sInfo } do
+		ink(label)
+	end
+	refs.sCancel = Ui.kitButton("brown", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 352),
+		Size = UDim2.fromOffset(280, 52),
+		FontFace = Ui.fontTitle,
+		TextSize = 21,
+		Parent = frame,
+	}, 18)
+	refs.sCancel.Activated:Connect(function()
+		request(ClientNet.C2S.CancelQueue)
+	end)
+	refs.search = frame
+	-- the local player's face for the slot that shows them
+	refs.myFace = ""
+	task.spawn(function()
+		local ok, url = pcall(function()
+			return Players:GetUserThumbnailAsync(
+				Players.LocalPlayer.UserId,
+				Enum.ThumbnailType.HeadShot,
+				Enum.ThumbnailSize.Size150x150
+			)
+		end)
+		if ok and type(url) == "string" then
+			refs.myFace = url
+		end
+	end)
+end
+
 -- options: { training: () -> (), needsTraining: () -> boolean }
 function MenuScreen.start(options)
 	callbacks = options or callbacks
@@ -368,7 +1054,7 @@ function MenuScreen.start(options)
 		Parent = gui,
 	})
 	-- The menu picture (stage 8b): a general looks over the valley. It covers the screen
-	-- and keeps its proportions; the panel stands over the calm right part.
+	-- and keeps its proportions.
 	if Art.enabled and ArtConfig.backgrounds.menu then
 		backdrop.BackgroundTransparency = 1
 		Ui.make("ImageLabel", {
@@ -380,206 +1066,34 @@ function MenuScreen.start(options)
 			Parent = backdrop,
 		})
 	end
-	local panel = Ui.make("Frame", {
-		Name = "Panel",
+	local canvas = Ui.make("Frame", {
+		Name = "Canvas",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(440, PANEL_H),
-		BackgroundColor3 = Ui.colors.panel,
-		BackgroundTransparency = 0.05,
-		Parent = gui,
-	}, { Ui.corner(18), Ui.padding(18) })
-	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(440, PANEL_H), Parent = panel })
-	Art.skin(panel, "ui_window", 26)
-	fitScale(panel, 440, PANEL_H)
-	-- Level, experience and Embers on top; the menu itself below.
-	refs.profile = CareerView.strip(panel, function()
-		CareerView.open("career")
-	end, function()
-		ShopView.open("showcase")
-	end)
-	local body = Ui.make("Frame", {
-		Name = "Body",
-		Position = UDim2.fromOffset(0, STRIP_H),
-		Size = UDim2.new(1, 0, 1, -STRIP_H),
+		Size = UDim2.fromOffset(CANVAS_W, CANVAS_H),
 		BackgroundTransparency = 1,
-		Parent = panel,
+		Parent = gui,
 	})
-	refs.title = Ui.label({
-		Size = UDim2.new(1, 0, 0, 40),
-		FontFace = Ui.fontBold,
-		TextSize = 32,
-		Parent = body,
-	})
-	refs.banners = Ui.label({
-		Position = UDim2.fromOffset(0, 40),
-		Size = UDim2.new(1, 0, 0, 24),
-		TextSize = 20,
-		RichText = true,
-		Text = string.format(
-			'<font color="#%s">%s</font>  <font color="#%s">%s</font>  <font color="#%s">%s</font>  <font color="#%s">%s</font>',
-			Ui.sideColor(1):ToHex(),
-			Ui.sideSymbol(1),
-			Ui.sideColor(2):ToHex(),
-			Ui.sideSymbol(2),
-			Ui.sideColor(3):ToHex(),
-			Ui.sideSymbol(3),
-			Ui.sideColor(4):ToHex(),
-			Ui.sideSymbol(4)
-		),
-		Parent = body,
-	})
-	-- the four side emblems as pictures in place of the coloured signs
-	if Art.has("side_1") then
-		refs.banners.Text = ""
-		local row = Ui.make("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, 0, 0, 38),
-			Size = UDim2.fromOffset(4 * 28 + 3 * 8, 28),
-			BackgroundTransparency = 1,
-			Parent = body,
-		}, {
-			Ui.make("UIListLayout", {
-				FillDirection = Enum.FillDirection.Horizontal,
-				Padding = UDim.new(0, 8),
-				SortOrder = Enum.SortOrder.LayoutOrder,
-			}),
-		})
-		for side = 1, 4 do
-			Art.image(Art.side(side), { Size = UDim2.fromOffset(28, 28), LayoutOrder = side, Parent = row })
+	-- the canvas fills the screen at any size; phones get a smaller copy of the same layout
+	local scale = Ui.make("UIScale", { Parent = canvas }) :: UIScale
+	local function fit()
+		local size = gui.AbsoluteSize
+		if size.X <= 0 or size.Y <= 0 then
+			return
 		end
+		scale.Scale = math.clamp(math.min((size.X - 12) / CANVAS_W, (size.Y - 12) / CANVAS_H), 0.3, 1.6)
 	end
-	refs.subtitle = Ui.label({
-		Position = UDim2.fromOffset(0, 66),
-		Size = UDim2.new(1, 0, 0, 42),
-		TextSize = 15,
-		TextScaled = true, -- the rules line is long: shrink it to fit (at most 15 px)
-		TextWrapped = true,
-		TextColor3 = Ui.colors.textDim,
-		Parent = body,
-	})
-	Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = refs.subtitle })
-	-- The event line (stage 7r): a teaser before it starts, then the time left and the trail
-	-- points; opens the shop's boxes (the event box and the trail).
-	refs.event = Ui.button({
-		Position = UDim2.fromOffset(0, 66),
-		Size = UDim2.new(1, 0, 0, 20),
-		TextSize = 14,
-		BackgroundColor3 = Color3.fromRGB(60, 90, 140),
-		Visible = false,
-		Parent = body,
-	})
-	-- the line grew with the shared goal (stage 7u): it shrinks to fit rather than cut off
-	refs.event.TextScaled = true
-	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 9, Parent = refs.event })
-	refs.event.Activated:Connect(function()
-		ShopView.open("boxes")
-	end)
-	-- Mode switch: one chip per queueable mode.
-	refs.modes = {}
-	local queueModes = ModeConfig.queueOrder
-	for i, modeId in queueModes do
-		local chip = Ui.button({
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, (i - (#queueModes + 1) / 2) * 134, 0, 112),
-			Size = UDim2.fromOffset(128, 34),
-			TextSize = 15,
-			Parent = body,
-		})
-		if Art.lead(chip, Art.mode(modeId), 24, 4) then
-			chip.TextScaled = true
-			Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = chip })
-		end
-		chip.Activated:Connect(function()
-			local lobby = MatchStore.lobby
-			if lobby and lobby.inQueue then
-				return -- cancel the search first
-			end
-			MatchStore.selectedMode = modeId
-			MenuScreen.update()
-		end)
-		refs.modes[modeId] = chip
-	end
-	refs.play = Ui.button({
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 156),
-		Size = UDim2.fromOffset(260, 72),
-		BackgroundColor3 = Color3.fromRGB(70, 150, 80),
-		TextSize = 28,
-		Parent = body,
-	})
-	refs.training = Ui.button({
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(0.5, -4, 0, 236),
-		Size = UDim2.fromOffset(176, 48),
-		BackgroundColor3 = Ui.colors.panelLight,
-		TextSize = 17,
-		Parent = body,
-	})
-	refs.custom = Ui.button({
-		AnchorPoint = Vector2.new(0, 0),
-		Position = UDim2.new(0.5, 4, 0, 236),
-		Size = UDim2.fromOffset(176, 48),
-		BackgroundColor3 = Ui.colors.panelLight,
-		TextSize = 17,
-		Parent = body,
-	})
-	for button, key in { [refs.training] = "mode_training", [refs.custom] = "mode_custom" } do
-		Art.lead(button, key, 30, 8)
-	end
-	refs.status = Ui.label({
-		Position = UDim2.fromOffset(0, 288),
-		-- down to the bottom row of buttons: a search can show four lines (stage 8e)
-		Size = UDim2.new(1, 0, 0, 66),
-		TextSize = 15,
-		TextScaled = true,
-		TextYAlignment = Enum.TextYAlignment.Top,
-		Parent = body,
-	})
-	Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = refs.status })
-	-- Takes the place of "Training" while a return to the match is possible.
-	refs.rejoin = Ui.button({
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 236),
-		Size = UDim2.fromOffset(260, 48),
-		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
-		Visible = false,
-		Parent = body,
-	})
-	refs.language = Ui.button({
-		Position = UDim2.new(0, 0, 1, -36),
-		Size = UDim2.fromOffset(110, 36),
-		TextSize = 14,
-		Parent = body,
-	})
-	-- Invite a friend (stage 7f): Roblox's own invite window; the invite carries the inviter's
-	-- id, and both get a Royal key when the friend reaches level 5.
-	refs.invite = Ui.button({
-		Position = UDim2.new(0, 116, 1, -36),
-		Size = UDim2.fromOffset(170, 36),
-		TextSize = 14,
-		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
-		Parent = body,
-	})
-	-- Settings (stage 7m): sound, snow, classic looks
-	refs.settings = Ui.button({
-		Position = UDim2.new(0, 292, 1, -36),
-		Size = UDim2.fromOffset(44, 36),
-		Text = "⚙",
-		TextSize = 18,
-		Parent = body,
-	})
-	-- Party (stage 7o): play together with a friend on this server
-	refs.party = Ui.button({
-		Position = UDim2.new(0, 342, 1, -36),
-		Size = UDim2.fromOffset(56, 36),
-		Text = "🤝",
-		TextSize = 18,
-		BackgroundColor3 = Color3.fromRGB(120, 90, 160),
-		Parent = body,
-	})
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
+	buildProfile(canvas)
+	buildTop(canvas)
+	buildLeft(canvas)
+	buildRight(canvas)
+	buildCenter(canvas)
+	buildPath(canvas)
+	buildSearch(canvas)
 	refs.backdrop = backdrop
-	refs.panel = panel
+	refs.panel = canvas
 
 	refs.play.Activated:Connect(function()
 		local lobby = MatchStore.lobby
@@ -591,24 +1105,11 @@ function MenuScreen.start(options)
 			request(ClientNet.C2S.RequestQueue, { mode = MatchStore.selectedMode })
 		end
 	end)
-	refs.training.Activated:Connect(function()
-		local lobby = MatchStore.lobby
-		if lobby and lobby.inQueue then
-			request(ClientNet.C2S.CancelQueue)
-		end
-		callbacks.training()
-	end)
-	refs.custom.Activated:Connect(function()
-		request(ClientNet.C2S.CustomOpen)
-	end)
 	refs.rejoin.Activated:Connect(function()
 		request(ClientNet.C2S.RequestRejoin)
 	end)
 	refs.language.Activated:Connect(function()
 		Lang.toggle()
-	end)
-	refs.settings.Activated:Connect(function()
-		SettingsView.open()
 	end)
 	refs.party.Activated:Connect(function()
 		PartyView.open()
@@ -641,6 +1142,146 @@ function MenuScreen.start(options)
 	buildRoom()
 end
 
+-- Profile card, resources, cards and the commander's path from the profile.
+local function updateProfile(profile)
+	local loaded = profile ~= nil and profile.loaded
+	if not loaded then
+		refs.pLevel.Text = "…"
+		refs.pStep.Text = Lang.t(if profile and profile.failed then "profile.failed" else "profile.loading")
+		refs.pXp.set(0)
+		refs.pXp.caption.Text = ""
+		refs.embersText.Text = "—"
+		refs.keysText.Text = "—"
+		refs.daily.Visible = false
+		refs.passSeason.Text = ""
+		refs.passLevel.Text = ""
+		refs.passBar.set(0)
+		for _, node in refs.pathNodes do
+			node.icon.Visible = false
+			node.level.Text = ""
+		end
+		refs.pathBar.set(0)
+		return
+	end
+	refs.pLevel.Text = Lang.t("pass.levelShort", profile.level)
+	refs.pStep.Text = Lang.t("progress.step." .. tostring(profile.step or "recruit"))
+	local need = math.max(1, profile.xpNeed or 1)
+	local share = (profile.xpInto or 0) / need
+	refs.pXp.set(share)
+	refs.pXp.caption.Text = Lang.t("profile.xp", profile.xpInto or 0, need)
+	refs.embersText.Text = tostring(profile.embers or 0)
+	local keys = profile.keys or {}
+	refs.keysText.Text = tostring((keys.field or 0) + (keys.royal or 0) + (keys.event or 0))
+	-- daily login
+	local login = profile.login
+	refs.daily.Visible = login ~= nil
+	if login then
+		local claim = login.canClaim == true
+		refs.daily.Text = if claim
+			then Lang.t("menu.dailyClaim", login.day or 1)
+			else Lang.t("menu.dailyDay", login.day or 1)
+		local skin = refs.daily:FindFirstChild("ArtSkin")
+		if skin and skin:GetAttribute("Claim") ~= claim then
+			skin:SetAttribute("Claim", claim)
+			Art.reskin(skin :: ImageLabel, "kit_parch", if claim then Color3.fromRGB(255, 226, 150) else nil)
+		end
+	end
+	-- battle pass
+	local pass = profile.pass
+	if pass then
+		refs.passSeason.Text = Lang.t("menu.passSeason", pass.season)
+		refs.passLevel.Text = Lang.t("menu.passLevel", pass.level, pass.levels)
+		refs.passBar.set(if pass.level >= pass.levels then 1 else (pass.into or 0) / math.max(1, pass.need or 1))
+	else
+		refs.passSeason.Text = ""
+		refs.passLevel.Text = ""
+		refs.passBar.set(0)
+	end
+	refs.passBar.caption.Text = ""
+	-- commander's path: the next level rewards, the first one filling with experience
+	for i, node in refs.pathNodes do
+		local level = profile.level + i
+		local key, glyph = rewardIcon(Progress.levelReward(level))
+		node.icon.Visible = true
+		if Art.apply(node.icon, key) then
+			node.glyph.Text = ""
+		else
+			node.glyph.Text = glyph
+		end
+		node.level.Text = Lang.t("pass.levelShort", level)
+	end
+	refs.pathBar.set(math.clamp(share, 0, 1) / PATH_NODES)
+end
+
+-- The search window while queued or on the way to the arena.
+local function updateSearch(lobby, selected: string, matchRunning: boolean, extra: string)
+	local mode = ModeConfig.get(selected)
+	local seats = mode.seats
+	local names = lobby.queuedNames or {}
+	refs.sMode.Text = Lang.t(mode.nameKey)
+	refs.sTitle.Text = Lang.t(if lobby.teleporting then "menu.foundTitle" else "menu.searchTitle")
+	refs.sPlayers.Text = Lang.t("menu.players", math.min(#names, seats), seats)
+	local info = {}
+	if extra ~= "" then
+		table.insert(info, extra)
+	end
+	local search = lobby.search
+	if lobby.teleporting then
+		refs.sTimer.Text = "✓"
+		table.insert(info, Lang.t("menu.teleporting"))
+	else
+		if search then
+			-- stage 8e: the clock runs here between two lobby states
+			if searchStartMode ~= selected then
+				searchStartMode = selected
+				searchStart = os.clock() - (search.waited or 0)
+			end
+			refs.sTimer.Text = "⏱ " .. Lang.formatTime(os.clock() - searchStart)
+			if mode.ranked then
+				local count = math.max(1, search.searching or 1)
+				table.insert(
+					info,
+					if (search.window or 0) < 0
+						then Lang.t("menu.searchAny", count)
+						else Lang.t("menu.searchWindow", count, search.window or 0)
+				)
+				if search.botsIn then
+					table.insert(info, Lang.t("menu.botsIn", Lang.formatTime(search.botsIn)))
+				end
+			end
+		else
+			refs.sTimer.Text = "⏱"
+		end
+		if selected == "ranked_duel" and #names < seats then
+			table.insert(info, Lang.t("menu.waitOpponent"))
+		end
+	end
+	if matchRunning then
+		table.insert(info, Lang.t("menu.matchRunning"))
+	end
+	refs.sInfo.Text = table.concat(info, "\n")
+	-- the seats: everyone found so far, the rest waiting
+	local shown = math.min(seats, #refs.sSlots)
+	local width, gap = 112, 10
+	local player = Players.LocalPlayer
+	for i, slot in refs.sSlots do
+		slot.frame.Visible = i <= shown
+		if i <= shown then
+			slot.frame.Position = UDim2.new(0.5, (i - (shown + 1) / 2) * (width + gap), 0, 164)
+			local name = names[i]
+			slot.name.Text = name or Lang.t("menu.waiting")
+			slot.name.TextColor3 = if name then Ui.colors.text else Ui.colors.textDim
+			local isMe = name ~= nil and (name == player.DisplayName or name == player.Name)
+			slot.face.face.Image = if isMe then refs.myFace or "" else ""
+			slot.face.letter.Text = if name then string.upper(string.sub(name, 1, 1)) else "?"
+			slot.face.letter.Visible = slot.face.face.Image == ""
+			slot.face.face.BackgroundColor3 = if name then Color3.fromRGB(64, 92, 150) else Color3.fromRGB(60, 46, 34)
+		end
+	end
+	refs.sCancel.Visible = not lobby.teleporting
+	refs.sCancel.Text = Lang.t("menu.cancelSearch")
+end
+
 function MenuScreen.update()
 	local lobby = MatchStore.lobby
 	local playing = MatchStore.mySeat() ~= nil and MatchStore.state ~= nil and MatchStore.state.phase == "Running"
@@ -666,75 +1307,62 @@ function MenuScreen.update()
 		updateRoom(lobby, custom)
 		return
 	end
-	refs.profile.update(MatchStore.profile)
+	local profile = MatchStore.profile
+	updateProfile(profile)
 	refs.title.Text = Lang.t("game.title")
-	refs.subtitle.Text = Lang.t("menu.hint")
+	refs.passCard.Caption.Text = Lang.t("menu.passCard")
+	refs.shopTitle.Text = Lang.t("menu.shopCard")
+	refs.shopSub.Text = Lang.t("menu.shopSub")
+	refs.pathTitle.Text = Lang.t("menu.path")
 	local eventLine = MenuScreen.eventLine()
-	refs.event.Visible = eventLine ~= nil
-	refs.event.Text = eventLine or ""
-	-- the rules line moves below the event line while it shows
-	refs.subtitle.Position = UDim2.fromOffset(0, if eventLine then 88 else 66)
-	refs.subtitle.Size = UDim2.new(1, 0, 0, if eventLine then 22 else 42)
+	refs.eventCard.Visible = eventLine ~= nil
+	refs.eventText.Text = eventLine or ""
 	refs.language.Text = Lang.t("menu.language")
 	if not inviting then
-		local invite = (MatchStore.profile or {}).invite
+		local invite = (profile or {}).invite
 		refs.invite.Text = "👥 "
 			.. Lang.t("menu.invite")
 			.. (if invite and (invite.friends or 0) > 0 then " " .. invite.friends .. "/" .. invite.max else "")
 	end
-	refs.play.Text = if lobby.inQueue then Lang.t("menu.cancel") else Lang.t("menu.play")
-	refs.play.BackgroundColor3 = if lobby.inQueue then Color3.fromRGB(150, 70, 60) else Color3.fromRGB(70, 150, 80)
-	local selected = if lobby.inQueue and lobby.queueMode then lobby.queueMode else MatchStore.selectedMode
-	for modeId, chip in refs.modes do
-		local on = modeId == selected
-		chip.Text = Lang.t(ModeConfig.get(modeId).nameKey)
-		chip.BackgroundColor3 = if on then Color3.fromRGB(200, 150, 60) else Ui.colors.panelLight
-		chip.AutoButtonColor = not lobby.inQueue
+	-- left column
+	for _, spec in LEFT_BUTTONS do
+		local button = refs.left[spec.id]
+		local text = if spec.id == "custom"
+			then (if custom then Lang.t("custom.join", #custom.members) else Lang.t("mode.custom"))
+			elseif spec.id == "training" then Lang.t("menu.training")
+			else Lang.t("menu." .. spec.id)
+		button.Text = Art.tag(button, spec.glyph) .. text
 	end
-	local status = ""
+
+	local searching = lobby.inQueue or lobby.teleporting
+	local selected = if lobby.inQueue and lobby.queueMode then lobby.queueMode else MatchStore.selectedMode
 	if not lobby.inQueue then
 		searchStartMode = nil
 	end
-	refs.play.Visible = not lobby.teleporting
-	if lobby.teleporting then
-		-- the lineup is complete: on the way to (or gathering on) the arena
-		status = Lang.t("menu.teleporting")
-		if #lobby.queuedNames > 0 then
-			status ..= "\n" .. table.concat(lobby.queuedNames, ", ")
+	for modeId, chip in refs.modes do
+		local on = modeId == selected
+		chip.Visible = not searching
+		chip.Text = Lang.t(ModeConfig.get(modeId).nameKey)
+		local skin = chip:FindFirstChild("ArtSkin")
+		if skin and skin:GetAttribute("Mode") ~= on then
+			skin:SetAttribute("Mode", on)
+			Art.reskin(skin :: ImageLabel, if on then "kit_tab_on" else "kit_tab_off")
 		end
-	elseif lobby.inQueue then
-		-- Everyone found so far, people and bots alike, as they arrive.
-		local names = table.concat(lobby.queuedNames, ", ")
-		local seats = ModeConfig.get(selected).seats
-		status = Lang.t("menu.found", #lobby.queuedNames, seats, names)
-		if selected == "ranked_duel" and #lobby.queuedNames < seats then
-			status = Lang.t("menu.waitOpponent")
-		end
-		local search = lobby.search
-		if search then
-			-- stage 8e: the clock runs here between two lobby states
-			if searchStartMode ~= selected then
-				searchStartMode = selected
-				searchStart = os.clock() - (search.waited or 0)
-			end
-			status ..= "\n⏱ " .. Lang.formatTime(os.clock() - searchStart)
-			if ModeConfig.get(selected).ranked then
-				local count = math.max(1, search.searching or 1)
-				status ..= " · " .. if (search.window or 0) < 0
-					then Lang.t("menu.searchAny", count)
-					else Lang.t("menu.searchWindow", count, search.window or 0)
-				if search.botsIn then
-					status ..= "\n" .. Lang.t("menu.botsIn", Lang.formatTime(search.botsIn))
-				end
-			end
-		end
-		if matchRunning then
-			status ..= "\n" .. Lang.t("menu.matchRunning")
-		end
-	elseif matchRunning then
-		status = Lang.t("menu.matchRunning")
+		chip.BackgroundColor3 = if on then Color3.fromRGB(60, 100, 190) else Ui.colors.panelLight
 	end
-	-- the party (stage 7o): who plays together, and who starts the search
+	refs.play.Visible = not searching
+	refs.play.Text = Lang.t("menu.play")
+
+	-- messages: an error, a present, the party, a match on the arena
+	local lines = {}
+	if noticeText and os.clock() < noticeUntil then
+		table.insert(lines, noticeText)
+	else
+		noticeText = nil
+	end
+	if lastError then
+		table.insert(lines, lastError)
+	end
 	local party = lobby.party
 	if party and party.members and #party.members > 1 then
 		local mates = {}
@@ -745,27 +1373,28 @@ function MenuScreen.update()
 		if not party.leader and not lobby.inQueue then
 			line ..= " · " .. Lang.t("party.memberHint")
 		end
-		status = line .. (if status ~= "" then "\n" .. status else "")
+		table.insert(lines, line)
 	end
 	refs.party.Visible = party ~= nil -- lobby servers only
 	refs.party.Text = if party and party.members and #party.members > 1 then "🤝2" else "🤝"
-	if lastError then
-		status = lastError .. (if status ~= "" then "\n" .. status else "")
+
+	refs.search.Visible = searching
+	if searching then
+		refs.status.Visible = false
+		refs.rejoin.Visible = false
+		updateSearch(lobby, selected, matchRunning, table.concat(lines, "\n"))
+		return
 	end
-	if noticeText and os.clock() < noticeUntil then
-		status = noticeText .. (if status ~= "" then "\n" .. status else "")
-	else
-		noticeText = nil
+	if matchRunning then
+		table.insert(lines, Lang.t("menu.matchRunning"))
 	end
-	refs.status.Text = status
 	refs.rejoin.Visible = lobby.canRejoin == true
 	refs.rejoin.Text = Lang.t("menu.rejoin")
-	refs.training.Visible = not refs.rejoin.Visible
-	refs.training.Text = Art.tag(refs.training, "🎓") .. Lang.t("menu.training")
-	refs.custom.Visible = not refs.rejoin.Visible
-	-- Someone is gathering a custom game: the button joins it.
-	refs.custom.Text = Art.tag(refs.custom, "⚙")
-		.. (if custom then Lang.t("custom.join", #custom.members) else Lang.t("mode.custom"))
+	local status = table.concat(lines, "\n")
+	refs.status.Text = status
+	refs.status.Visible = status ~= ""
+	-- the messages sit above the rejoin button while it shows
+	refs.status.Position = UDim2.new(0.5, 0, 0, if refs.rejoin.Visible then 354 else 416)
 end
 
 return MenuScreen
