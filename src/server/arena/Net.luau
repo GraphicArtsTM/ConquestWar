@@ -39,6 +39,9 @@ function Net.init()
 	end)
 end
 
+-- Called with (remote name, error) when a handler fails (set by ErrorReports, stage 8d).
+Net.onHandlerError = nil :: ((string, any) -> ())?
+
 -- handler(player, payload: table). Non-table payloads are dropped silently.
 function Net.on(name: string, handler: (Player, { [any]: any }) -> ())
 	local remote = remotes[name]
@@ -50,6 +53,10 @@ function Net.on(name: string, handler: (Player, { [any]: any }) -> ())
 		local ok, err = pcall(handler, player, payload)
 		if not ok then
 			warn(string.format("[GeneralsConquest] %s from %s failed: %s", name, player.Name, tostring(err)))
+			local report = Net.onHandlerError
+			if report then
+				pcall(report, name, err) -- the error report (stage 8d) has no player name in it
+			end
 		end
 	end)
 end

@@ -45,11 +45,18 @@ function ClientNet.request(name: string, payload: { [string]: any }, callback: (
 	return requestId
 end
 
+-- Called with (remote name, error) when a handler fails (the error report, stage 8d).
+ClientNet.onHandlerError = nil :: ((string, any) -> ())?
+
 function ClientNet.on(name: string, handler: (any) -> ())
 	remote(name).OnClientEvent:Connect(function(payload)
 		local ok, err = pcall(handler, payload)
 		if not ok then
 			warn("[GeneralsConquest] " .. name .. " handler failed: " .. tostring(err))
+			local report = ClientNet.onHandlerError
+			if report then
+				pcall(report, name, err)
+			end
 		end
 	end)
 end

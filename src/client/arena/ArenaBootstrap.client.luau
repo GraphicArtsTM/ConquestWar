@@ -21,6 +21,29 @@ local Lang = require(Common:WaitForChild("Lang"))
 
 local Arena = script.Parent
 local ClientNet = require(Arena:WaitForChild("ClientNet"))
+
+-- Script errors of this client go to the developer for the closed test (stage 8d): each
+-- different error once, at most 30 a session. The server cuts player names out.
+do
+	local ScriptContext = game:GetService("ScriptContext")
+	local sent, seen = 0, {}
+	local function report(message: string, stack: string)
+		local key = string.gsub(message, "%d+", "#")
+		if sent >= 30 or seen[key] then
+			return
+		end
+		seen[key] = true
+		sent += 1
+		ClientNet.send(Protocol.C2S.ReportError, {
+			message = string.sub(message, 1, 600),
+			stack = string.sub(stack or "", 1, 1000),
+		})
+	end
+	ScriptContext.Error:Connect(report)
+	ClientNet.onHandlerError = function(name: string, err: any)
+		report("handler " .. name .. ": " .. tostring(err), "")
+	end
+end
 local MatchStore = require(Arena:WaitForChild("MatchStore"))
 local CameraController = require(Arena:WaitForChild("CameraController"))
 local SquadView = require(Arena:WaitForChild("SquadView"))

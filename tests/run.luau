@@ -31,6 +31,8 @@ local Events = require("../src/shared/Events")
 local Profile = require("../src/shared/Profile")
 local Tips = require("../src/shared/Tips")
 local Quests = require("../src/shared/Quests")
+local Reports = require("../src/shared/Reports")
+local Protocol = require("../src/shared/Protocol")
 local Rng = require("../src/shared/Sim/Rng")
 
 type Sim = MatchSim.Sim
@@ -1999,6 +2001,86 @@ test("bot levels: a Warlord thinks faster and keeps more workers than a Recruit"
 	eq(recruit.research, false, "a Recruit does not research")
 	eq(recruit.retreat, false, "a Recruit does not pull wounded squads back")
 	eq(recruit.group, 1, "a Recruit sends squads out one by one")
+end)
+
+test("8d: error reports group by message, keep no names and stay small", function()
+	-- names come out of instance paths and of the sender's own name
+	local text = "Players.CoolKid42.PlayerGui.FB_Hud.Script:12: attempt to index nil (CoolKid42)"
+	local clean = Reports.scrub(text, { "CoolKid42" })
+	truthy(not string.find(clean, "CoolKid42", 1, true), "no name left: " .. clean)
+	truthy(string.find(clean, "Players.<player>.PlayerGui", 1, true) ~= nil, "path kept")
+	-- a name with pattern characters is cut as plain text
+	eq(Reports.scrub("hi a.b-c%d", { "a.b-c%d" }), "hi <player>")
+	-- the same error on another line or with another number is one entry
+	local t0 = 1_800_000_000
+	local a = Reports.seen("client", "arena", "Hud:120: bad 5", "stack", t0, 40, nil)
+	local b = Reports.seen("client", "arena", "Hud:131: bad 7", "", t0 + 30, 41, nil)
+	truthy(a and b, "both seen")
+	eq((a :: any).key, (b :: any).key, "numbers do not split an error")
+	eq(Reports.seen("server", "arena", "", "", t0, 1, nil), nil, "an empty message is nothing")
+	eq(Reports.seen("server", "arena", 5, "", t0, 1, nil), nil, "a non-string is nothing")
+	local batch = {}
+	Reports.addToBatch(batch, a :: any)
+	Reports.addToBatch(batch, b :: any)
+	local entry = batch[(a :: any).key]
+	eq(entry.n, 2)
+	eq(entry.ver, 41, "the newest version")
+	-- merging into the stored day adds counts and keeps the first time
+	local day = Reports.mergeErrors(nil, batch)
+	day = Reports.mergeErrors(day, { [(a :: any).key] = table.clone(entry) })
+	eq(day.entries[(a :: any).key].n, 4)
+	eq(day.entries[(a :: any).key].first, t0)
+	-- the cap drops the rarest errors
+	local many = {}
+	for i = 1, Reports.maxEntries + 10 do
+		-- letters, not digits: digits do not split errors
+		local word = string.char(97 + i % 26) .. string.char(97 + (i // 26) % 26)
+		local e = Reports.seen("server", "lobby", "error kind " .. word, "", t0 + i, 1, nil) :: any
+		e.entry.n = if i <= 10 then 1 else 5
+		many[e.key] = e.entry
+	end
+	local capped = Reports.mergeErrors(nil, many)
+	local count, rare = 0, 0
+	for _, e in capped.entries do
+		count += 1
+		if e.n == 1 then
+			rare += 1
+		end
+	end
+	eq(count, Reports.maxEntries)
+	eq(rare, 0, "the rarest went first")
+	-- long text is cut on a character boundary
+	local long = string.rep("я", 400)
+	local cut = Reports.cut(long, 301)
+	truthy(utf8.len(cut) ~= nil and #cut <= 301, "valid UTF-8 after the cut")
+	-- the day keys
+	eq(Reports.day(0), "1970-01-01")
+	eq(Reports.errorKey(86400 * 365), "errors:1971-01-01")
+	eq(string.sub(Reports.feedbackKey(t0), 1, 9), "feedback:")
+end)
+
+test("8d: feedback text is tidied, short or broken text refused, old messages go first", function()
+	eq(Reports.cleanFeedback("  hi  "), nil, "too short")
+	eq(Reports.cleanFeedback(42), nil)
+	eq(Reports.cleanFeedback("ok \0\7 fine\n\n\nnext   line  "), "ok fine\nnext line")
+	eq(Reports.cleanFeedback("\255\254 bad bytes"), nil, "broken UTF-8")
+	local long = Reports.cleanFeedback(string.rep("слово ", 200)) :: string
+	truthy(#long <= Reports.maxFeedbackText and utf8.len(long) ~= nil, "cut and valid")
+	local items = {}
+	for i = 1, Reports.maxFeedback + 5 do
+		table.insert(items, { u = i, t = "text " .. i, kind = "bug", at = i, place = "lobby", ver = 1 })
+	end
+	local day = Reports.mergeFeedback(nil, items)
+	eq(#day.items, Reports.maxFeedback)
+	eq(day.items[1].u, 6, "the oldest went")
+	-- the remotes and the texts exist
+	truthy(Protocol.C2S.ReportError and Protocol.C2S.Feedback, "remotes")
+	for _, key in { "feedback.open", "feedback.title", "feedback.hint", "feedback.sent", "err.feedbackLimit" } do
+		truthy(Locale.has("en", key) and Locale.has("ru", key), key)
+	end
+	for _, key in { "err.feedbackWait", "err.feedbackShort", "feedback.bug", "feedback.idea" } do
+		truthy(Locale.has("en", key) and Locale.has("ru", key), key)
+	end
 end)
 
 test("8c: bots spread their waves instead of all falling on one camp", function()

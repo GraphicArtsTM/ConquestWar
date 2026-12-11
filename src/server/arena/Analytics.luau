@@ -55,4 +55,20 @@ function Analytics.match(player: Player?, mode: string, place: number, seats: nu
 	end)
 end
 
+-- A person's place in a match with bots (stage 8d): the value is the place, the fields the
+-- bots' level, the mode and how many bots played. Read in the Roblox analytics as "BotMatch"
+-- by level: the average should stay near 2.5 (bots fitted to the player's rating).
+function Analytics.botMatch(player: Player?, place: number, botLevel: string, mode: string, bots: number)
+	if not player then
+		return
+	end
+	pcall(function()
+		AnalyticsService:LogCustomEvent(player, "BotMatch", place, {
+			[Enum.AnalyticsCustomFieldKeys.CustomField01.Name] = botLevel,
+			[Enum.AnalyticsCustomFieldKeys.CustomField02.Name] = mode,
+			[Enum.AnalyticsCustomFieldKeys.CustomField03.Name] = tostring(bots),
+		})
+	end)
+end
+
 return Analytics

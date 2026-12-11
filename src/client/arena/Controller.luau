@@ -211,7 +211,7 @@ function Controller.selectSquad(id: number, additive: boolean?)
 		end
 		return
 	end
-	if selection.mode == "ids" and selection.ids[id] and next(selection.ids, next(selection.ids)) == nil then
+	if selection.mode == "ids" and selection.ids[id] and next(selection.ids, (next(selection.ids))) == nil then
 		Controller.selectType(squad.unitType)
 		return
 	end

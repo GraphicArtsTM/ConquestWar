@@ -38,6 +38,7 @@ local OnlineStore = require(script.Parent.OnlineStore)
 local Matchmaker = require(script.Parent.Matchmaker)
 local Party = require(script.Parent.Party)
 local ProfileService = require(script.Parent.ProfileService)
+local Analytics = require(script.Parent.Analytics)
 local Elo = require(Shared.Elo)
 local Catalog = require(Shared.Catalog)
 local Progress = require(Shared.Progress)
@@ -1092,6 +1093,19 @@ local function finishMatch(match: Match)
 			-- places are counted among sides: two teams in 2 v 2, every seat otherwise
 			local sides = if match.mode.teams then 2 else match.mode.seats
 			local mate = partyMateOf(match, seatId)
+			-- 8d: a person's place among bots of the match's level (GDD section 13: a bot of the
+			-- player's level should take place 2.5 on average); FFA only, public matches only
+			if row and not match.mode.teams and not match.custom then
+				local bots = 0
+				for _, other in match.sim.seats do
+					if other.userId == nil then
+						bots += 1
+					end
+				end
+				if bots > 0 then
+					Analytics.botMatch(player, row.place, tostring(match.botLevel), match.mode.id, bots)
+				end
+			end
 			local entry = {
 				matchId = match.id,
 				mode = match.mode.id,

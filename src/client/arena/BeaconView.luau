@@ -150,7 +150,7 @@ local function makeMarker(id: string, clickable: boolean)
 		FontFace = Ui.fontBold,
 		TextSize = 12,
 		Parent = button,
-	}, nil)
+	})
 	Ui.corner(9).Parent = points
 	return {
 		billboard = billboard,
