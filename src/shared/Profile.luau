@@ -524,7 +524,7 @@ function Profile.buy(data: Data, itemId: string, opId: string, now: number, toke
 	end
 	local price = 0
 	if token then
-		if not Catalog.tokenRarities[item.rarity] then
+		if not Catalog.tokenTakes(item) then
 			return nil, "badRequest"
 		elseif data.unclaimedItems <= 0 then
 			return nil, "noTokens"
@@ -895,7 +895,7 @@ function Profile.equip(data: Data, slot: string, id: string?): (boolean?, string
 		if id ~= nil and not table.find(data.titles, id) then
 			return nil, "badRequest"
 		end
-	elseif slot == "emblem" or slot == "frame" or slot == "capture" then
+	elseif slot == "emblem" or slot == "frame" or slot == "capture" or slot == "army" then
 		local item = Catalog.get(id)
 		if id ~= nil and (not item or item.slot ~= slot or not Profile.owns(data, id)) then
 			return nil, "badRequest"
@@ -911,7 +911,7 @@ end
 -- item no longer owned falls back to the default).
 function Profile.looks(data: Data): { [string]: string? }
 	local looks = {}
-	for _, slot in { "emblem", "frame", "capture" } do
+	for _, slot in { "emblem", "frame", "capture", "army" } do
 		local id = data.equipped[slot]
 		looks[slot] = if id and Profile.owns(data, id) then id else Catalog.defaults[slot]
 	end
@@ -1724,7 +1724,7 @@ local function bundlePrice(data: Data, set: Collection.Set): number
 		return Profile.owns(data, id)
 	end, function(id: string): number?
 		local item = Catalog.get(id)
-		return if item then Catalog.prices[item.rarity] else nil
+		return if item then Catalog.priceOf(item) else nil
 	end)
 end
 
@@ -1734,7 +1734,7 @@ local function bundleView(data: Data, now: number): any
 	local missing = 0
 	for _, id in set.items do
 		local item = Catalog.get(id)
-		full += if item then Catalog.prices[item.rarity] or 0 else 0
+		full += if item then Catalog.priceOf(item) or 0 else 0
 		if not Profile.owns(data, id) then
 			missing += 1
 		end

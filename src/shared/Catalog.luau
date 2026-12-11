@@ -7,7 +7,9 @@
 --   * emblem — the sign on the banners of the Town Hall, next to the name in the scoreboard and
 --     the player card;
 --   * frame — the ring around the rating level badge (profile strip, scoreboard, leaderboard);
---   * title — chosen from the titles the profile holds (levels, seasons); not sold.
+--   * title — chosen from the titles the profile holds (levels, seasons); not sold;
+--   * army — a faction set (stage 8i): the whole army's look, troops and buildings
+--     (Shared/Armies). Dearer than the small items, never taken with an item token.
 -- Free items are owned by everyone. Level and season rewards give item tokens: a token takes any
 -- common or rare item for free. Legendary items are for Robux only (stage 7b).
 -- Pure; Shared/Profile runs the purchases, the shop window shows the same numbers.
@@ -17,7 +19,7 @@ local Rng = require("./Sim/Rng")
 local Catalog = {}
 
 export type Rarity = "free" | "common" | "rare" | "epic" | "legendary"
-export type Slot = "emblem" | "frame" | "title" | "capture"
+export type Slot = "emblem" | "frame" | "title" | "capture" | "army"
 
 export type Item = {
 	id: string,
@@ -36,6 +38,7 @@ export type Item = {
 	-- "burst" (sparks fly out), "rise" (they float up), "ring" (a ring spreads over the zone
 	-- and sparks fly out). No `colors`: the side's own colour.
 	fx: { style: string, colors: { { number } }? }?,
+	price: number?, -- a price in Embers of its own (faction sets, stage 8i)
 }
 
 -- Prices in Embers. Legendary items are never sold for Embers (GDD section 9): only for Robux
@@ -44,7 +47,9 @@ Catalog.prices = { free = 0, common = 60, rare = 160, epic = 600 } :: { [Rarity]
 Catalog.robuxPrices = { legendary = 149 } :: { [Rarity]: number }
 Catalog.rarityOrder = { "free", "common", "rare", "epic", "legendary" } :: { Rarity }
 Catalog.tokenRarities = { free = true, common = true, rare = true } :: { [Rarity]: boolean }
-Catalog.slots = { "emblem", "frame", "title", "capture" } :: { Slot }
+Catalog.slots = { "emblem", "frame", "title", "capture", "army" } :: { Slot }
+-- Faction sets cost more than the small items (a whole army and every building).
+Catalog.armyPrices = { common = 450, rare = 900, epic = 1500 } :: { [Rarity]: number }
 
 local function rgb(r: number, g: number, b: number): { number }
 	return { r, g, b }
@@ -295,6 +300,50 @@ Catalog.items = {
 		glyph = "🔥",
 		fx = { style = "rise", colors = { rgb(255, 235, 120), rgb(255, 110, 30), rgb(200, 30, 30) } },
 	},
+	-- stage 8i: more emblems (the four banners of the logo among them), frames and captures
+	{ id = "emblem_diamond", slot = "emblem", rarity = "common", glyph = "♦" },
+	{ id = "emblem_mountain", slot = "emblem", rarity = "common", glyph = "⛰" },
+	{ id = "emblem_hammer", slot = "emblem", rarity = "rare", glyph = "⚒" },
+	{ id = "emblem_castle", slot = "emblem", rarity = "rare", glyph = "🏰" },
+	{ id = "emblem_horse", slot = "emblem", rarity = "rare", glyph = "🐎" },
+	{ id = "emblem_unicorn", slot = "emblem", rarity = "epic", glyph = "🦄" },
+	{ id = "emblem_kraken", slot = "emblem", rarity = "epic", glyph = "🐙" },
+	{ id = "frame_emerald", slot = "frame", rarity = "rare", color = rgb(60, 190, 110) },
+	{ id = "frame_frost", slot = "frame", rarity = "rare", color = rgb(170, 225, 255) },
+	{ id = "frame_obsidian", slot = "frame", rarity = "epic", color = rgb(120, 70, 190) },
+	{ id = "frame_sunfire", slot = "frame", rarity = "epic", color = rgb(255, 150, 40) },
+	{
+		id = "capture_stars",
+		slot = "capture",
+		rarity = "rare",
+		glyph = "🌟",
+		fx = { style = "burst", colors = { rgb(255, 255, 255), rgb(255, 225, 130) } },
+	},
+	{
+		id = "capture_frost",
+		slot = "capture",
+		rarity = "rare",
+		glyph = "❄",
+		fx = { style = "ring", colors = { rgb(235, 250, 255), rgb(130, 210, 255) } },
+	},
+	{
+		id = "capture_arcane",
+		slot = "capture",
+		rarity = "epic",
+		glyph = "🔮",
+		fx = { style = "rise", colors = { rgb(220, 180, 255), rgb(130, 70, 230) } },
+	},
+	-- faction sets (stage 8i): the look of a whole army (Shared/Armies has each style)
+	{ id = "army_classic", slot = "army", rarity = "free", glyph = "🏰" },
+	{ id = "army_iron", slot = "army", rarity = "common", glyph = "⚙" },
+	{ id = "army_forest", slot = "army", rarity = "common", glyph = "🌲" },
+	{ id = "army_dune", slot = "army", rarity = "rare", glyph = "🏜" },
+	{ id = "army_north", slot = "army", rarity = "rare", glyph = "🪓" },
+	{ id = "army_royal", slot = "army", rarity = "epic", glyph = "👑" },
+	{ id = "army_ash", slot = "army", rarity = "epic", glyph = "🌋" },
+	{ id = "army_frost", slot = "army", rarity = "epic", glyph = "❄" },
+	{ id = "army_moon", slot = "army", rarity = "epic", glyph = "🌙" },
+	{ id = "army_sun", slot = "army", rarity = "epic", glyph = "☀" },
 	{
 		id = "frame_set_signs",
 		slot = "frame",
@@ -306,11 +355,26 @@ Catalog.items = {
 
 local byId: { [string]: Item } = {}
 for _, item in Catalog.items do
+	if item.slot == "army" and item.price == nil then
+		item.price = Catalog.armyPrices[item.rarity]
+	end
 	byId[item.id] = item
 end
 
 Catalog.defaults =
-	{ emblem = "emblem_swords", frame = "frame_plain", capture = "capture_plain" } :: { [string]: string }
+	{ emblem = "emblem_swords", frame = "frame_plain", capture = "capture_plain", army = "army_classic" } :: {
+		[string]: string,
+	}
+
+-- The list price of an item in Embers (its own price, else its rarity's); nil if not sold.
+function Catalog.priceOf(item: Item): number?
+	return item.price or Catalog.prices[item.rarity]
+end
+
+-- An item token takes a common or rare small item; never a faction set.
+function Catalog.tokenTakes(item: Item): boolean
+	return Catalog.tokenRarities[item.rarity] == true and item.slot ~= "army"
+end
 
 function Catalog.get(id: string?): Item?
 	return if id then byId[id] else nil
@@ -457,7 +521,7 @@ function Catalog.showcase(day: number): { Offer }
 		local item = pool[i]
 		table.remove(pool, i)
 		local deal = #offers == 0
-		local price = Catalog.prices[item.rarity]
+		local price = Catalog.priceOf(item) :: number
 		if deal then
 			price = math.floor(price * (100 - Catalog.dealPercent) / 100 + 0.5)
 		end
@@ -478,7 +542,7 @@ function Catalog.priceOn(id: string, day: number): number?
 			return offer.price
 		end
 	end
-	return Catalog.prices[item.rarity]
+	return Catalog.priceOf(item)
 end
 
 return Catalog

@@ -11,6 +11,7 @@ local Workspace = game:GetService("Workspace")
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RulesConfig"))
+local Armies = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Armies"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -324,13 +325,59 @@ type Npc = {
 	faceZ: number?,
 	faceUntil: number,
 	ghost: boolean,
+	army: string, -- the faction set the knight wears (stage 8i)
 }
 
 local function shade(color: Color3, k: number): Color3
 	return Color3.new(math.min(1, color.R * k), math.min(1, color.G * k), math.min(1, color.B * k))
 end
 
-local function newNpc(hero, color: Color3): Npc
+-- A faction set's light around a hero (stage 8i), on the part given.
+local AURA_COLORS = {
+	embers = { Color3.fromRGB(255, 210, 110), Color3.fromRGB(255, 80, 20) },
+	snow = { Color3.fromRGB(255, 255, 255), Color3.fromRGB(190, 230, 255) },
+	leaves = { Color3.fromRGB(150, 200, 80), Color3.fromRGB(230, 170, 60) },
+	arcane = { Color3.fromRGB(220, 190, 255), Color3.fromRGB(140, 80, 255) },
+	gold = { Color3.fromRGB(255, 240, 170), Color3.fromRGB(255, 200, 80) },
+}
+local function heroAura(part: BasePart, army: string?): ParticleEmitter?
+	local old = part:FindFirstChild("SetAura")
+	if old then
+		old:Destroy()
+	end
+	local kind = Armies.style(army).buildings.aura
+	local colors = if kind then AURA_COLORS[kind] else nil
+	if not colors then
+		return nil
+	end
+	local e = Instance.new("ParticleEmitter")
+	e.Name = "SetAura"
+	e.Color = ColorSequence.new(colors[1], colors[2])
+	e.LightEmission = if kind == "leaves" then 0 else 1
+	e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(1, 0) })
+	e.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
+	e.Lifetime = NumberRange.new(0.8, 1.4)
+	e.Rate = 6
+	e.Speed = NumberRange.new(0.6, 1.6)
+	e.SpreadAngle = Vector2.new(180, 180)
+	e.Acceleration = Vector3.new(0, if kind == "snow" or kind == "leaves" then -1 else 1.5, 0)
+	e.Parent = part
+	return e
+end
+
+local function newNpc(hero, color: Color3, army: string?): Npc
+	local style = Armies.style(army)
+	local t = style.troops
+	local classic = style.id == "army_classic"
+	local function c3(c: { number }): Color3
+		return Color3.fromRGB(c[1], c[2], c[3])
+	end
+	-- the knight wears the set: its gold turns to the set's accent, steel and cloth follow
+	local swap = {
+		[GOLD:ToHex()] = c3(t.accent),
+		[STEEL:ToHex()] = c3(t.steel),
+		[DARK:ToHex()] = c3(t.dark),
+	}
 	local parts = {}
 	local head
 	for i, spec in NPC_DESIGN do
@@ -342,6 +389,12 @@ local function newNpc(hero, color: Color3): Npc
 		p.Size = spec.size
 		p.Material = spec.material or Enum.Material.SmoothPlastic
 		p.Color = if spec.tint then shade(color, spec.tint) else spec.color
+		if not classic and spec.color and swap[spec.color:ToHex()] then
+			p.Color = swap[spec.color:ToHex()]
+			if spec.color == GOLD and t.glow then
+				p.Material = Enum.Material.Neon
+			end
+		end
 		if spec.ball then
 			p.Shape = Enum.PartType.Ball
 		end
@@ -360,6 +413,7 @@ local function newNpc(hero, color: Color3): Npc
 	root.Transparency = 1
 	root.Size = Vector3.new(0.2, 0.2, 0.2)
 	root.Parent = folder
+	heroAura(root, army)
 	return {
 		parts = parts,
 		head = head,
@@ -373,6 +427,7 @@ local function newNpc(hero, color: Color3): Npc
 		faceZ = nil,
 		faceUntil = 0,
 		ghost = false,
+		army = style.id,
 	}
 end
 
@@ -538,9 +593,14 @@ function HeroView.update(dt: number)
 						hideCharacter(character, true)
 					end
 				end
+				local army = Armies.style(MatchStore.seatLook(seat.seatId).army).id
 				if needsNpc(seat) then
+					if npc and npc.army ~= army then
+						destroyNpc(npc) -- the looks came: the knight changes into the set
+						npc = nil
+					end
 					if not npc then
-						npc = newNpc(hero, Ui.sideColor(seat.side))
+						npc = newNpc(hero, Ui.sideColor(seat.side), army)
 						npcs[hero.id] = npc
 					end
 					character = nil
@@ -548,6 +608,14 @@ function HeroView.update(dt: number)
 				elseif npc then
 					destroyNpc(npc)
 					npcs[hero.id] = nil
+				end
+				-- my own avatar wears the set's light too (stage 8i)
+				if character and seat.seatId == MatchStore.mySeat() then
+					local rootPart = character:FindFirstChild("HumanoidRootPart")
+					if rootPart and rootPart:GetAttribute("SetAura") ~= army then
+						rootPart:SetAttribute("SetAura", army)
+						heroAura(rootPart :: BasePart, army)
+					end
 				end
 				bar.billboard.Adornee = head
 				bar.billboard.Enabled = head ~= nil

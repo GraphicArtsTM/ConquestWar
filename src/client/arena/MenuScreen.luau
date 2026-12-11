@@ -32,6 +32,7 @@ local CareerView = require(script.Parent.CareerView)
 local ShopView = require(script.Parent.ShopView)
 local SettingsView = require(script.Parent.SettingsView)
 local PartyView = require(script.Parent.PartyView)
+local SquadView = require(script.Parent.SquadView)
 
 local MenuScreen = {}
 
@@ -614,12 +615,35 @@ local function buildTop(canvas: Instance)
 		Size = UDim2.new(1, -60, 1, -20),
 	}, 40, 2.5)
 	slide(plaque, 0, -100)
+	-- stage 8i: the game's logo over the plaque; the plaque shows only until it loads
+	if Art.enabled and ArtConfig.backgrounds.logo then
+		local logo = Ui.make("ImageLabel", {
+			Name = "Logo",
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, -10),
+			Size = UDim2.fromOffset(340, 131),
+			BackgroundTransparency = 1,
+			ScaleType = Enum.ScaleType.Fit,
+			Image = Art.url(ArtConfig.backgrounds.logo),
+			ZIndex = 3,
+			Parent = canvas,
+		}) :: ImageLabel
+		local function loaded()
+			if logo.IsLoaded then
+				plaque.Visible = false
+			end
+		end
+		logo:GetPropertyChangedSignal("IsLoaded"):Connect(loaded)
+		loaded()
+		slide(logo, 0, -120)
+		Anim.pulse(logo, 0.018, 3.2)
+	end
 	-- the daily login line under the title (opens the daily rewards)
 	refs.daily = card(canvas, "kit_caption", {
 		Name = "Daily",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 84),
-		Size = UDim2.fromOffset(400, 36),
+		Position = UDim2.new(0.5, 0, 0, 122),
+		Size = UDim2.fromOffset(380, 34),
 		BackgroundColor3 = Color3.fromRGB(236, 214, 170),
 		TextColor3 = Ui.colors.ink,
 		FontFace = Ui.fontBold,
@@ -882,6 +906,75 @@ local function buildRight(canvas: Instance)
 		end
 	end)
 	slide(refs.eventCard, 340, 0, 0.24)
+
+	-- faction sets (stage 8i): a soldier in the set the player wears, turning slowly
+	local army = card(canvas, "kit_wood", {
+		Name = "Army",
+		Position = UDim2.fromOffset(x, 376),
+		Size = UDim2.fromOffset(RIGHT_W, 88),
+	})
+	army.Activated:Connect(function()
+		if MatchStore.profile and MatchStore.profile.loaded then
+			ShopView.open("army")
+		end
+	end)
+	local view = Ui.make("ViewportFrame", {
+		Position = UDim2.fromOffset(10, 6),
+		Size = UDim2.fromOffset(76, 76),
+		BackgroundTransparency = 1,
+		Ambient = Color3.fromRGB(160, 160, 170),
+		LightColor = Color3.fromRGB(255, 244, 225),
+		LightDirection = Vector3.new(-0.5, -1, 0.4),
+		ZIndex = 2,
+		Parent = army,
+	}) :: ViewportFrame
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = 30
+	camera.Parent = view
+	view.CurrentCamera = camera
+	refs.armyTitle = heading(army, {
+		Position = UDim2.fromOffset(94, 10),
+		Size = UDim2.fromOffset(196, 34),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, 26, 2)
+	refs.armySub = heading(army, {
+		Position = UDim2.fromOffset(94, 46),
+		Size = UDim2.fromOffset(196, 28),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		FontFace = Ui.fontBold,
+		TextColor3 = Color3.fromRGB(255, 220, 140),
+	}, 16, 1.4)
+	refs.armyCard = army
+	refs.armyView = view
+	refs.armyCamera = camera
+	pop(army, 0.3) -- not slid: its place moves with the event card
+end
+
+-- The soldier on the faction card: rebuilt when the set worn changes, turning slowly.
+local armyFigure: Model? = nil
+local armyFigureId: string? = nil
+local function updateArmyCard(profile)
+	local looks = profile and profile.looks or {}
+	local id = looks.army or "army_classic"
+	refs.armyTitle.Text = Lang.t("shop.tab.army")
+	refs.armySub.Text = Lang.t("item." .. id)
+	if armyFigureId ~= id then
+		armyFigureId = id
+		if armyFigure then
+			armyFigure:Destroy()
+		end
+		local figure = SquadView.preview("Guard", id, Ui.sideColor(1))
+		figure.Parent = refs.armyView
+		armyFigure = figure
+	end
+	local yaw = os.clock() * 0.8
+	local focus = Vector3.new(0, 3.6, 0)
+	refs.armyCamera.CFrame = CFrame.lookAt(focus + Vector3.new(math.sin(yaw) * 15, 3, -math.cos(yaw) * 15), focus)
+	-- under the event card when one shows
+	local at = UDim2.fromOffset(CANVAS_W - RIGHT_W, if refs.eventCard.Visible then 486 else 376)
+	if refs.armyCard.Position ~= at then
+		refs.armyCard.Position = at
+	end
 end
 
 local function buildCenter(canvas: Instance)
@@ -1454,6 +1547,7 @@ function MenuScreen.update()
 	local eventLine = MenuScreen.eventLine()
 	refs.eventCard.Visible = eventLine ~= nil
 	refs.eventText.Text = eventLine or ""
+	updateArmyCard(profile)
 	refs.language.Text = Lang.t("menu.language")
 	if not inviting then
 		local invite = (profile or {}).invite

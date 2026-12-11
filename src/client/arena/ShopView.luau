@@ -20,6 +20,7 @@ local Catalog = require(Shared:WaitForChild("Catalog"))
 local Products = require(Shared:WaitForChild("Products"))
 local Boxes = require(Shared:WaitForChild("Boxes"))
 local Collection = require(Shared:WaitForChild("Collection"))
+local Armies = require(Shared:WaitForChild("Armies"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -32,13 +33,15 @@ local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
 local CareerView = require(script.Parent.CareerView)
 local Looks = require(script.Parent.Looks)
+local SquadView = require(script.Parent.SquadView)
+local BuildingView = require(script.Parent.BuildingView)
 
 local ShopView = {}
 
-local PANEL_W, PANEL_H = 560, 450
+local PANEL_W, PANEL_H = 640, 450
 local TOP = 44
-local TABS = { "showcase", "emblem", "frame", "capture", "title", "boxes", "embers" }
-local TAB_W, TAB_STEP = 70, 74 -- seven tabs and the close button (stage 7v)
+local TABS = { "showcase", "army", "emblem", "frame", "capture", "title", "boxes", "embers" }
+local TAB_W, TAB_STEP = 66, 70 -- eight tabs and the close button (stage 8i)
 local CONTENT_Y = 52 -- below the wallet and message lines
 
 local gui: ScreenGui
@@ -288,7 +291,7 @@ local function priceOf(profile, id: string): number
 		return offer.price
 	end
 	local item = Catalog.get(id)
-	return if item then Catalog.prices[item.rarity] or 0 else 0
+	return if item then Catalog.priceOf(item) or 0 else 0
 end
 
 local function wearing(profile, slot: string): string?
@@ -533,7 +536,7 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 		return frame
 	end
 	local price = priceOf(profile, id)
-	local list = Catalog.prices[item.rarity]
+	local list = Catalog.priceOf(item) or price
 	local priceLabel = "✦ " .. price
 	if price < list then
 		priceLabel = "✦ " .. price .. "  (" .. list .. ")"
@@ -1520,6 +1523,256 @@ local function titleRow(parent: Instance, order: number, label: string, on: bool
 	end)
 end
 
+-- Faction sets (stage 8i) ---------------------------------------------------------------------------
+-- A list of the sets on the left; on the right a little scene in the chosen set — the Town
+-- Hall with a swordsman, an archer and a lancer before it — slowly turning, with the name,
+-- what the set dresses and the button to buy or wear it.
+
+local armyPick: string? = nil
+local armyShown: string? = nil
+local armyAngle = 0
+
+local function buildArmy(page: Frame)
+	local list = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(0, CONTENT_Y),
+		Size = UDim2.new(0, 226, 1, -CONTENT_Y),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 5,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		Parent = page,
+	})
+	Ui.make("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
+	refs.armyList = list
+	local stage = Ui.make("Frame", {
+		Position = UDim2.fromOffset(236, CONTENT_Y),
+		Size = UDim2.new(1, -236, 0, 196),
+		BackgroundColor3 = Color3.fromRGB(28, 34, 48),
+		Parent = page,
+	}, { Ui.corner(12) })
+	Art.skin(stage, "kit_card", 14)
+	local viewport = Ui.make("ViewportFrame", {
+		Position = UDim2.fromOffset(6, 6),
+		Size = UDim2.new(1, -12, 1, -12),
+		BackgroundColor3 = Color3.fromRGB(150, 190, 225),
+		BackgroundTransparency = 0,
+		Ambient = Color3.fromRGB(150, 150, 160),
+		LightColor = Color3.fromRGB(255, 244, 225),
+		LightDirection = Vector3.new(-0.5, -1, 0.35),
+		ZIndex = 2,
+		Parent = stage,
+	}, { Ui.corner(10) }) :: ViewportFrame
+	-- a sky over the scene: pale at the horizon, deeper above
+	Ui.make("UIGradient", {
+		Color = ColorSequence.new(Color3.fromRGB(120, 160, 210), Color3.fromRGB(235, 225, 205)),
+		Rotation = 90,
+		Parent = viewport,
+	})
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = 38
+	camera.Parent = viewport
+	viewport.CurrentCamera = camera
+	refs.armyViewport = viewport
+	refs.armyCamera = camera
+	refs.armyName = text(page, {
+		Position = UDim2.fromOffset(236, CONTENT_Y + 202),
+		Size = UDim2.new(1, -236, 0, 26),
+		TextSize = 21,
+		FontFace = Ui.fontTitle,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	Ui.outline(refs.armyName, nil, 1.6)
+	refs.armyRarity = text(page, {
+		Position = UDim2.fromOffset(236, CONTENT_Y + 228),
+		Size = UDim2.new(1, -236, 0, 16),
+		TextSize = 13,
+		FontFace = Ui.fontBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	refs.armyDesc = text(page, {
+		Position = UDim2.fromOffset(236, CONTENT_Y + 246),
+		Size = UDim2.new(1, -236, 0, 34),
+		TextSize = 13,
+		TextWrapped = true,
+		TextColor3 = Ui.colors.textDim,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
+	})
+	refs.armyAction = Ui.make("Frame", {
+		Position = UDim2.fromOffset(236, CONTENT_Y + 282),
+		Size = UDim2.new(1, -236, 0, 40),
+		BackgroundTransparency = 1,
+		Parent = page,
+	})
+end
+
+-- The scene of a set: rebuilt when another set is picked.
+local function stageArmy(id: string)
+	local viewport = refs.armyViewport :: ViewportFrame
+	for _, child in viewport:GetChildren() do
+		if child:IsA("Model") or child:IsA("BasePart") then
+			child:Destroy()
+		end
+	end
+	local color = Ui.sideColor(1)
+	local ground = Instance.new("Part")
+	ground.Anchored = true
+	ground.Size = Vector3.new(80, 1, 80)
+	ground.CFrame = CFrame.new(0, -1.7, 0)
+	ground.Color = Color3.fromRGB(96, 140, 70)
+	ground.Material = Enum.Material.Grass
+	ground.Parent = viewport
+	local hall = BuildingView.preview("TownHall", id, color, 2)
+	hall:PivotTo(CFrame.new(0, 0, 8))
+	hall.Parent = viewport
+	local troops = {
+		{ "Guard", -7, -5 },
+		{ "Guard", -4.5, -6.5 },
+		{ "Rider", 0, -6 },
+		{ "Ranger", 4.5, -6.5 },
+		{ "Ranger", 7, -5 },
+	}
+	for _, t in troops do
+		local figure = SquadView.preview(t[1], id, color)
+		figure:PivotTo(CFrame.new(t[2], -1.2, t[3])) -- facing -Z: towards the camera
+		figure.Parent = viewport
+	end
+	armyShown = id
+end
+
+local function fillArmy(profile)
+	local list = refs.armyList
+	clear(list)
+	local wearingId = wearing(profile, "army") or Catalog.defaults.army
+	armyPick = armyPick or wearingId
+	for i, id in Armies.order do
+		local item = Catalog.get(id)
+		if not item then
+			continue
+		end
+		local picked = id == armyPick
+		local row = Ui.make("TextButton", {
+			Size = UDim2.new(1, -8, 0, 52),
+			BackgroundColor3 = if picked then Ui.tabOn else Ui.colors.panelLight,
+			AutoButtonColor = false,
+			Text = "",
+			LayoutOrder = i,
+			Parent = list,
+		}, { Ui.corner(10) })
+		Art.skin(row, if picked then "kit_tab_on" else "kit_slot", 12, { textStroke = true })
+		Anim.hover(row, 0.02)
+		local disc = Ui.make("Frame", {
+			Position = UDim2.fromOffset(6, 6),
+			Size = UDim2.fromOffset(40, 40),
+			BackgroundColor3 = Looks.rarityColors[item.rarity],
+			ZIndex = 2,
+			Parent = row,
+		}, { Ui.corner(20) })
+		text(disc, {
+			Size = UDim2.fromScale(1, 1),
+			Text = item.glyph or "",
+			TextSize = 22,
+			ZIndex = 3,
+		})
+		text(row, {
+			Position = UDim2.fromOffset(52, 5),
+			Size = UDim2.new(1, -58, 0, 22),
+			Text = Looks.name(id),
+			TextSize = 15,
+			FontFace = Ui.fontBold,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 2,
+		})
+		local state = if id == wearingId
+			then "✓ " .. Lang.t("shop.wearing")
+			elseif owns(profile, id) then Lang.t("shop.owned")
+			else "✦ " .. priceOf(profile, id)
+		local line = text(row, {
+			Position = UDim2.fromOffset(52, 27),
+			Size = UDim2.new(1, -58, 0, 18),
+			Text = Looks.rarityText(item.rarity) .. "  ·  " .. state,
+			TextSize = 12,
+			TextColor3 = Looks.rarityColors[item.rarity],
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 2,
+		})
+		Ui.outline(line, nil, 1)
+		row.Activated:Connect(function()
+			Sfx.play("click")
+			armyPick = id
+			dirty = true
+		end)
+	end
+	local id = armyPick :: string
+	local item = Catalog.get(id)
+	if not item then
+		return
+	end
+	if armyShown ~= id then
+		stageArmy(id)
+	end
+	refs.armyName.Text = Looks.name(id)
+	refs.armyRarity.Text = Looks.rarityText(item.rarity) .. "  ·  " .. Lang.t("shop.armyParts")
+	refs.armyRarity.TextColor3 = Looks.rarityColors[item.rarity]
+	refs.armyDesc.Text = Lang.t("army.desc." .. id) .. "\n" .. Lang.t("shop.armyNote")
+	local action = refs.armyAction
+	clear(action)
+	local label, color, enabled, act
+	if id == wearingId then
+		label, color, enabled = "✓ " .. Lang.t("shop.wearing"), nil, false
+	elseif owns(profile, id) then
+		label, color, enabled = Lang.t("shop.equip"), Ui.colors.good, not busy
+		act = function()
+			equip("army", id)
+		end
+	else
+		local price = priceOf(profile, id)
+		local list = Catalog.priceOf(item) or price
+		local canPay = (profile.embers or 0) >= price
+		label = "✦ " .. price .. (if price < list then "  (" .. list .. ")" else "")
+		color, enabled = Ui.colors.accent, not busy
+		act = function()
+			if not canPay then
+				messageGood = false
+				message = errorText("embers")
+				dirty = true
+				return
+			end
+			buy(id, false)
+		end
+	end
+	local button = Ui.kitButton(if color == Ui.colors.accent then "gold" elseif color then "blue" else "wood", {
+		Size = UDim2.new(0, 220, 1, 0),
+		Text = label,
+		TextSize = 18,
+		FontFace = Ui.fontTitle,
+		AutoButtonColor = enabled,
+		Parent = action,
+	}, 14)
+	if not enabled then
+		button.TextTransparency = 0.25
+	end
+	button.Activated:Connect(function()
+		if enabled and act and not busy then
+			act()
+		end
+	end)
+end
+
+-- The scene turns slowly while the tab is open.
+local function turnArmy(dt: number)
+	local camera = refs.armyCamera :: Camera?
+	if not camera then
+		return
+	end
+	armyAngle += dt * 0.35
+	local yaw = math.sin(armyAngle) * 0.55
+	local focus = Vector3.new(0, 4, 2)
+	local eye = focus + Vector3.new(math.sin(yaw) * 46, 20, -math.cos(yaw) * 46)
+	camera.CFrame = CFrame.lookAt(eye, focus)
+end
+
 -- Filling ------------------------------------------------------------------------------------------
 
 local function fill(profile)
@@ -1573,6 +1826,8 @@ local function fill(profile)
 				end
 			end
 		end
+	elseif tab == "army" then
+		fillArmy(profile)
 	elseif tab == "boxes" then
 		fillBoxes(profile)
 	elseif tab == "embers" then
@@ -1716,6 +1971,7 @@ function ShopView.start()
 		TextXAlignment = Enum.TextXAlignment.Left,
 	})
 	buildShowcase(pages.showcase)
+	buildArmy(pages.army)
 	buildGrid(pages.emblem, "emblem")
 	buildGrid(pages.frame, "frame")
 	buildGrid(pages.capture, "capture")
@@ -1853,6 +2109,11 @@ function ShopView.update(menuVisible: boolean)
 		return
 	end
 	local profile = MatchStore.profile
+	local clock = os.clock()
+	if tab == "army" then
+		turnArmy(math.min(0.1, clock - (refs.armyClock or clock)))
+	end
+	refs.armyClock = clock
 	local reveal = refs.reveal
 	if reveal and reveal.frame.Visible and os.clock() > reveal.until_ then
 		reveal.frame.Visible = false

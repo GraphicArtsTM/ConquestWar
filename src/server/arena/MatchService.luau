@@ -418,6 +418,7 @@ end
 local botEmblems: { string } = {}
 local botFrames: { string } = {}
 local botCaptures: { string } = {}
+local botArmies: { string } = {} -- faction sets (stage 8i)
 for _, item in Catalog.items do
 	if item.rarity ~= "legendary" and not item.exclusive then
 		if item.slot == "emblem" then
@@ -426,6 +427,8 @@ for _, item in Catalog.items do
 			table.insert(botFrames, item.id)
 		elseif item.slot == "capture" then
 			table.insert(botCaptures, item.id)
+		elseif item.slot == "army" and item.rarity ~= "free" then
+			table.insert(botArmies, item.id)
 		end
 	end
 end
@@ -455,6 +458,8 @@ local function seatInfo(
 				capture = if hash % 4 == 1
 					then botCaptures[(hash // 4) % #botCaptures + 1]
 					else Catalog.defaults.capture,
+				-- some bots march under a faction set (stage 8i), most in the classic look
+				army = if hash % 5 < 2 then botArmies[(hash // 5) % #botArmies + 1] else Catalog.defaults.army,
 			}
 		end
 	end

@@ -1,8 +1,8 @@
 --!strict
 -- Loading screen (stage 8b): the generals' war table while the game loads, with a bar that
 -- fills as the picture atlases arrive. Runs from ReplicatedFirst, before anything else, so it
--- cannot use the shared modules yet: the picture id is written here and a test checks that it
--- matches ArtConfig.backgrounds.loading.
+-- cannot use the shared modules yet: the picture ids are written here and a test checks that
+-- they match ArtConfig.backgrounds.loading and .logo. The logo (stage 8i) sits over the picture.
 
 local ContentProvider = game:GetService("ContentProvider")
 local Players = game:GetService("Players")
@@ -11,6 +11,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local LOADING_IMAGE = 139435177685972
+local LOGO_IMAGE = 75219734024981
 local GOLD = Color3.fromRGB(240, 196, 80)
 local MAX_WAIT = 20 -- seconds: the game shows even if something never reports ready
 
@@ -58,6 +59,38 @@ title.TextColor3 = GOLD
 title.TextStrokeTransparency = 0.4
 title.Text = "GENERALS CONQUEST"
 title.Parent = picture
+
+-- the logo over the picture; the plain title shows only until it loads
+local logo = Instance.new("ImageLabel")
+logo.AnchorPoint = Vector2.new(0.5, 0.5)
+logo.Position = UDim2.fromScale(0.5, 0.36)
+logo.Size = UDim2.fromScale(0.62, 0.62)
+logo.BackgroundTransparency = 1
+logo.ScaleType = Enum.ScaleType.Fit
+logo.Image = "rbxassetid://" .. LOGO_IMAGE
+logo.ImageTransparency = 1
+logo.Parent = picture
+local logoSize = Instance.new("UISizeConstraint")
+logoSize.MaxSize = Vector2.new(720, 280)
+logoSize.Parent = logo
+local logoRatio = Instance.new("UIAspectRatioConstraint")
+logoRatio.AspectRatio = 1024 / 396
+logoRatio.Parent = logo
+task.spawn(function()
+	pcall(function()
+		ContentProvider:PreloadAsync({ logo })
+	end)
+	if logo.IsLoaded then
+		title.Visible = false
+		TweenService:Create(logo, TweenInfo.new(0.6, Enum.EasingStyle.Quad), { ImageTransparency = 0 }):Play()
+		-- the logo breathes a little while the game loads
+		TweenService:Create(
+			logo,
+			TweenInfo.new(2.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+			{ Position = UDim2.fromScale(0.5, 0.345) }
+		):Play()
+	end
+end)
 
 local bar = Instance.new("Frame")
 bar.AnchorPoint = Vector2.new(0.5, 1)

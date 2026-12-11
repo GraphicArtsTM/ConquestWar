@@ -168,7 +168,15 @@ function Boxes.forgePrice(id: string, now: number?): number?
 		end
 		return nil
 	end
-	return Boxes.forgePrices[item.rarity]
+	local price = Boxes.forgePrices[item.rarity]
+	-- a faction set (stage 8i) is a whole army: it costs as much more as its Embers price
+	if price and item.slot == "army" then
+		local small = Catalog.prices[item.rarity]
+		if small and small > 0 and item.price then
+			price = math.floor(price * item.price / small + 0.5)
+		end
+	end
+	return price
 end
 
 return Boxes

@@ -18,6 +18,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
+local Armies = require(Shared:WaitForChild("Armies"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -97,6 +98,8 @@ type PartSpec = {
 	material: Enum.Material?,
 	role: string?, -- animated limb: legL/legR, h1..h4 (horse legs), weapon, shield, bow, draw, nock, lance, log
 	joint: Vector3?, -- pivot of the limb in figure space
+	acc: string?, -- stage 8i: a part of a faction set's look (helm, shield, cape): only when worn
+	accent: boolean?, -- stage 8i: in the set's accent colour (crests, plumes, horns, crowns)
 }
 
 local LEATHER = Color3.fromRGB(92, 64, 40)
@@ -135,7 +138,7 @@ local DESIGNS: { [string]: { PartSpec } } = {
 		spec(Vector3.new(1.36, 0.22, 0.86), CFrame.new(0, 1.12, 0), { color = LEATHER }),
 		spec(Vector3.new(0.9, 0.9, 0.9), CFrame.new(0, 2.95, 0), { color = SKIN, shape = Enum.PartType.Ball }),
 		spec(Vector3.new(1.0, 0.5, 1.0), CFrame.new(0, 3.3, 0), { color = METAL, material = Enum.Material.Metal }),
-		spec(Vector3.new(0.16, 0.38, 0.85), CFrame.new(0, 3.68, 0.05), { tint = 1.25 }), -- crest
+		spec(Vector3.new(0.16, 0.38, 0.85), CFrame.new(0, 3.68, 0.05), { tint = 1.25, acc = "crest" }), -- crest
 		spec(Vector3.new(1.7, 0.36, 0.95), CFrame.new(0, 2.42, 0), { tint = 1.1 }), -- pauldrons: the side seen from above
 		spec(
 			Vector3.new(0.38, 1.2, 0.4),
@@ -150,7 +153,7 @@ local DESIGNS: { [string]: { PartSpec } } = {
 		spec(
 			Vector3.new(1.45, 2.0, 0.25),
 			CFrame.new(-0.78, 1.85, -0.6),
-			{ tint = 1.05, role = "shield", joint = Vector3.new(-0.78, 2.6, 0) }
+			{ tint = 1.05, role = "shield", joint = Vector3.new(-0.78, 2.6, 0), acc = "kite" }
 		),
 		spec(
 			Vector3.new(0.45, 0.45, 0.2),
@@ -302,6 +305,172 @@ local DESIGNS: { [string]: { PartSpec } } = {
 	},
 }
 
+-- Faction sets (stage 8i): headgear on top of a helmet whose top is at height `top`, centred
+-- on depth `z`, `w` wide. Only the parts of the worn set's helm are used (see `acc`).
+local SHIELD_JOINT = Vector3.new(-0.78, 2.6, 0)
+local function headgear(list: { PartSpec }, top: number, z: number, w: number, kinds: { [string]: boolean })
+	local function add(size: Vector3, offset: CFrame, extra: { [string]: any })
+		table.insert(list, spec(size, offset, extra))
+	end
+	if kinds.plume then
+		add(Vector3.new(0.24, 1.0, 0.5), CFrame.new(0, top + 0.42, z + 0.24) * CFrame.Angles(-0.45, 0, 0), {
+			accent = true,
+			acc = "plume",
+			material = Enum.Material.Fabric,
+		})
+		add(Vector3.new(0.3, 0.2, 0.3), CFrame.new(0, top + 0.04, z), { accent = true, acc = "plume" })
+	end
+	if kinds.horns then
+		for _, sx in { -1, 1 } do
+			add(
+				Vector3.new(0.2, 0.62, 0.2),
+				CFrame.new(sx * (w / 2 + 0.06), top - 0.02, z) * CFrame.Angles(0, 0, -sx * 0.8),
+				{ accent = true, acc = "horns" }
+			)
+			add(
+				Vector3.new(0.13, 0.34, 0.13),
+				CFrame.new(sx * (w / 2 + 0.34), top + 0.3, z) * CFrame.Angles(0, 0, -sx * 0.2),
+				{ accent = true, acc = "horns" }
+			)
+		end
+	end
+	if kinds.crown then
+		add(Vector3.new(w + 0.08, 0.2, w + 0.08), CFrame.new(0, top - 0.04, z), { accent = true, acc = "crown" })
+		for _, c in { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 }, { 0, -1.2 } } do
+			add(
+				Vector3.new(0.15, if c[1] == 0 then 0.42 else 0.32, 0.15),
+				CFrame.new(c[1] * w * 0.42, top + 0.2, z + c[2] * w * 0.42),
+				{ accent = true, acc = "crown" }
+			)
+		end
+	end
+	if kinds.spike then
+		add(Vector3.new(0.17, 0.66, 0.17), CFrame.new(0, top + 0.3, z), { accent = true, acc = "spike" })
+		for _, sx in { -1, 1 } do
+			add(
+				Vector3.new(0.11, 0.38, 0.11),
+				CFrame.new(sx * w * 0.36, top + 0.12, z) * CFrame.Angles(0, 0, -sx * 0.45),
+				{ accent = true, acc = "spike" }
+			)
+		end
+	end
+	if kinds.wings then
+		for _, sx in { -1, 1 } do
+			add(
+				Vector3.new(0.08, 0.6, 0.72),
+				CFrame.new(sx * (w / 2 + 0.06), top + 0.14, z + 0.1) * CFrame.Angles(0.2, 0, -sx * 0.5),
+				{ accent = true, acc = "wings" }
+			)
+		end
+	end
+	if kinds.bucket then
+		add(
+			Vector3.new(w + 0.14, 0.92, w + 0.14),
+			CFrame.new(0, top - 0.4, z),
+			{ color = METAL, material = Enum.Material.Metal, acc = "bucket" }
+		)
+		add(
+			Vector3.new(w * 0.72, 0.09, 0.05),
+			CFrame.new(0, top - 0.4, z - (w + 0.14) / 2 - 0.02),
+			{ color = Color3.fromRGB(16, 16, 18), acc = "bucket" }
+		)
+		add(Vector3.new(0.13, 0.13, w + 0.16), CFrame.new(0, top + 0.08, z), { accent = true, acc = "bucket" })
+	end
+	if kinds.turban then
+		add(Vector3.new(w + 0.18, 0.44, w + 0.18), CFrame.new(0, top - 0.06, z), {
+			accent = true,
+			acc = "turban",
+			material = Enum.Material.Fabric,
+		})
+		add(Vector3.new(0.32, 0.26, 0.32), CFrame.new(0, top + 0.22, z), {
+			accent = true,
+			acc = "turban",
+			material = Enum.Material.Fabric,
+		})
+	end
+	if kinds.hood then
+		add(Vector3.new(w + 0.1, 0.72, w + 0.1), CFrame.new(0, top - 0.16, z + 0.06), {
+			tint = 0.6,
+			acc = "hood",
+			material = Enum.Material.Fabric,
+		})
+		add(Vector3.new(0.1, 0.34, 0.55), CFrame.new(0, top + 0.24, z + 0.1), { accent = true, acc = "hood" })
+	end
+end
+
+local ALL_HELMS =
+	{ plume = true, horns = true, crown = true, spike = true, wings = true, bucket = true, turban = true, hood = true }
+local RANGER_HELMS = { plume = true, horns = true, crown = true, spike = true, wings = true, turban = true }
+headgear(DESIGNS.Guard, 3.55, 0, 1.0, ALL_HELMS)
+headgear(DESIGNS.Ranger, 3.54, 0.08, 0.98, RANGER_HELMS)
+headgear(DESIGNS.Rider, 5.19, 0.25, 0.86, ALL_HELMS)
+-- capes down the back, in the side colour
+table.insert(
+	DESIGNS.Guard,
+	spec(Vector3.new(1.25, 1.9, 0.12), CFrame.new(0, 1.85, 0.47) * CFrame.Angles(0.08, 0, 0), {
+		tint = 0.72,
+		material = Enum.Material.Fabric,
+		acc = "cape",
+	})
+)
+table.insert(
+	DESIGNS.Ranger,
+	spec(Vector3.new(1.0, 1.6, 0.1), CFrame.new(0, 1.9, 0.41) * CFrame.Angles(0.08, 0, 0), {
+		tint = 0.72,
+		material = Enum.Material.Fabric,
+		acc = "cape",
+	})
+)
+table.insert(
+	DESIGNS.Rider,
+	spec(Vector3.new(1.0, 1.5, 0.12), CFrame.new(0, 3.35, 0.7) * CFrame.Angles(0.3, 0, 0), {
+		tint = 0.72,
+		material = Enum.Material.Fabric,
+		acc = "cape",
+	})
+)
+-- round and tower shields (the kite one is in the design above)
+table.insert(
+	DESIGNS.Guard,
+	spec(Vector3.new(0.25, 1.8, 1.8), CFrame.new(-0.78, 1.95, -0.6) * CFrame.Angles(0, math.rad(90), 0), {
+		tint = 1.05,
+		shape = Enum.PartType.Cylinder,
+		role = "shield",
+		joint = SHIELD_JOINT,
+		acc = "round",
+	})
+)
+table.insert(
+	DESIGNS.Guard,
+	spec(Vector3.new(0.2, 2.0, 2.0), CFrame.new(-0.78, 1.95, -0.55) * CFrame.Angles(0, math.rad(90), 0), {
+		color = METAL,
+		material = Enum.Material.Metal,
+		shape = Enum.PartType.Cylinder,
+		role = "shield",
+		joint = SHIELD_JOINT,
+		acc = "round",
+	})
+)
+table.insert(
+	DESIGNS.Guard,
+	spec(Vector3.new(1.55, 2.6, 0.28), CFrame.new(-0.78, 1.7, -0.6), {
+		tint = 1.05,
+		role = "shield",
+		joint = SHIELD_JOINT,
+		acc = "tower",
+	})
+)
+table.insert(
+	DESIGNS.Guard,
+	spec(Vector3.new(1.62, 0.2, 0.32), CFrame.new(-0.78, 2.62, -0.62), {
+		color = METAL,
+		material = Enum.Material.Metal,
+		role = "shield",
+		joint = SHIELD_JOINT,
+		acc = "tower",
+	})
+)
+
 -- Foot soldiers get longer legs (everything above the hips moves up), then every
 -- figure but the ram is scaled up: sizes, offsets and limb joints together, so the
 -- animations still pivot where they should.
@@ -337,6 +506,7 @@ end
 
 type Figure = {
 	unitType: string,
+	key: string, -- the pool: unit type and faction set
 	parts: { BasePart },
 	offsets: { CFrame },
 	tints: { [number]: number },
@@ -346,7 +516,7 @@ type Figure = {
 
 local folder: Folder
 local tagFolder: Instance
-local pools: { [string]: { Figure } } = { Guard = {}, Ranger = {}, Rider = {}, Ram = {} }
+local pools: { [string]: { Figure } } = {} -- by unit type and faction set (stage 8i)
 local visuals: { [number]: any } = {}
 local selected: { [number]: boolean } = {}
 
@@ -371,34 +541,121 @@ local function newPart(): Part
 	return part
 end
 
-local function acquireFigure(unitType: string, color: Color3): Figure
-	local pool = pools[unitType]
+-- Faction sets (stage 8i): the fixed colours of the designs and what a set puts in their place.
+local function c3(c: { number }): Color3
+	return Color3.fromRGB(c[1], c[2], c[3])
+end
+local LOG = Color3.fromRGB(140, 104, 66)
+local FIXED = {
+	[METAL:ToHex()] = "metal",
+	[STEEL:ToHex()] = "steel",
+	[LEATHER:ToHex()] = "leather",
+	[DARK:ToHex()] = "dark",
+	[WOOD:ToHex()] = "wood",
+	[MOUNT:ToHex()] = "mount",
+	[HORSE_DARK:ToHex()] = "horseDark",
+	[LOG:ToHex()] = "log",
+}
+
+local function material(name: string, fallback: Enum.Material): Enum.Material
+	local ok, value = pcall(function()
+		return (Enum.Material :: any)[name]
+	end)
+	return if ok and value then value else fallback
+end
+
+-- The parts of a design a set wears: every common part, plus its helm, shield and cape.
+local function wears(style, spec: PartSpec, classic: boolean): boolean
+	local acc = spec.acc
+	if not acc then
+		return true
+	end
+	local t = style.troops
+	if acc == "cape" then
+		return t.cape
+	end
+	if acc == "kite" or acc == "round" or acc == "tower" then
+		return acc == t.shield
+	end
+	if acc == "crest" then
+		return classic or t.helm == "crest"
+	end
+	return acc == t.helm
+end
+
+local function buildFigure(unitType: string, army: string, parent: Instance?): Figure
+	local style = Armies.style(army)
+	local t = style.troops
+	local classic = style.id == "army_classic"
+	local figure: Figure = {
+		unitType = unitType,
+		key = unitType .. "|" .. style.id,
+		parts = {},
+		offsets = {},
+		tints = {},
+		roles = {},
+		joints = {},
+	}
+	local accent = c3(t.accent)
+	local i = 0
+	for _, spec in DESIGNS[unitType] do
+		if not wears(style, spec, classic) then
+			continue
+		end
+		i += 1
+		if spec.role then
+			figure.roles[i] = spec.role
+			figure.joints[i] = spec.joint or Vector3.zero
+		end
+		local part = newPart()
+		part.Size = spec.size
+		if spec.shape then
+			part.Shape = spec.shape
+		end
+		if spec.material then
+			part.Material = spec.material
+		end
+		if spec.color then
+			local field = FIXED[spec.color:ToHex()]
+			part.Color = if field and not classic then c3((t :: any)[field]) else spec.color
+			if field == "metal" and spec.material == Enum.Material.Metal then
+				part.Material = material(t.metalMat, Enum.Material.Metal)
+			end
+		end
+		if spec.tint then
+			figure.tints[i] = spec.tint
+			if spec.material == Enum.Material.Metal then
+				part.Material = material(t.armorMat, Enum.Material.Metal)
+			end
+		end
+		if spec.accent then
+			part.Color = accent
+			if t.glow then
+				part.Material = Enum.Material.Neon
+			elseif not spec.material then
+				part.Material = Enum.Material.Metal
+			end
+		end
+		if part.Size.Magnitude < 0.6 then
+			part.CastShadow = false
+		end
+		part.Parent = parent or folder
+		figure.parts[i] = part
+		figure.offsets[i] = spec.offset
+	end
+	return figure
+end
+
+local function acquireFigure(unitType: string, color: Color3, army: string?): Figure
+	local key = unitType .. "|" .. Armies.style(army).id
+	local pool = pools[key]
+	if not pool then
+		pool = {}
+		pools[key] = pool
+	end
 	local figure = table.remove(pool)
 	if not figure then
-		figure = { unitType = unitType, parts = {}, offsets = {}, tints = {}, roles = {}, joints = {} }
-		for i, spec in DESIGNS[unitType] do
-			if spec.role then
-				figure.roles[i] = spec.role
-				figure.joints[i] = spec.joint or Vector3.zero
-			end
-			local part = newPart()
-			part.Size = spec.size
-			if spec.shape then
-				part.Shape = spec.shape
-			end
-			if spec.material then
-				part.Material = spec.material
-			end
-			if spec.color then
-				part.Color = spec.color
-			end
-			if spec.tint then
-				figure.tints[i] = spec.tint
-			end
-			part.Parent = folder
-			figure.parts[i] = part
-			figure.offsets[i] = spec.offset
-		end
+		figure = buildFigure(unitType, army or "army_classic")
 	end
 	for i, factor in figure.tints do
 		figure.parts[i].Color = scaleColor(color, factor)
@@ -416,7 +673,12 @@ local function releaseFigure(figure: Figure)
 		table.insert(cframes, HIDDEN)
 	end
 	Workspace:BulkMoveTo(parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
-	table.insert(pools[figure.unitType], figure)
+	local pool = pools[figure.key]
+	if not pool then
+		pool = {}
+		pools[figure.key] = pool
+	end
+	table.insert(pool, figure)
 end
 
 local function makeTag(visual)
@@ -475,10 +737,13 @@ local function createVisual(squad)
 	local side = if seat then seat.side else nil
 	local color = Ui.sideColor(side)
 	local stats = RulesConfig.units[squad.unitType]
+	local army = MatchStore.seatLook(squad.seat).army or "army_classic"
 	local visual = {
 		id = squad.id,
 		seat = squad.seat,
 		side = side,
+		army = army, -- the faction set its figures wear (stage 8i)
+		color = color,
 		unitType = squad.unitType,
 		figures = {},
 		yaw = math.atan2(-squad.fx, -squad.fz),
@@ -490,7 +755,7 @@ local function createVisual(squad)
 		z = squad.z,
 	}
 	for i = 1, stats.figures do
-		visual.figures[i] = acquireFigure(squad.unitType, color)
+		visual.figures[i] = acquireFigure(squad.unitType, color, army)
 	end
 	local anchor = newPart()
 	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
@@ -839,6 +1104,15 @@ function SquadView.update(dt: number)
 	for _, squad in state.squads do
 		seen[squad.id] = true
 		local visual = visuals[squad.id] or createVisual(squad)
+		-- the seat's looks came (or changed): the figures put on the new faction set
+		local army = MatchStore.seatLook(squad.seat).army or "army_classic"
+		if army ~= visual.army then
+			visual.army = army
+			for i, figure in visual.figures do
+				releaseFigure(figure)
+				visual.figures[i] = acquireFigure(squad.unitType, visual.color, army)
+			end
+		end
 		if visual.dyingSince then
 			-- Back in the state after a gap: not dead after all.
 			visual.dyingSince = nil
@@ -1298,6 +1572,25 @@ end
 
 function SquadView.visual(id: number)
 	return visuals[id]
+end
+
+-- A figure for a picture (the shop's preview of a faction set, stage 8i): a Model of the
+-- figure's parts at rest, in `color`, facing -Z with its feet at the origin.
+function SquadView.preview(unitType: string, army: string, color: Color3): Model
+	local model = Instance.new("Model")
+	model.Name = unitType
+	local figure = buildFigure(unitType, army, model)
+	for i, factor in figure.tints do
+		figure.parts[i].Color = scaleColor(color, factor)
+	end
+	for i, part in figure.parts do
+		part.CFrame = figure.offsets[i]
+		if figure.roles[i] == "nock" then
+			part.Transparency = 1 -- the arrow shows only while drawing
+		end
+	end
+	model.WorldPivot = CFrame.identity -- PivotTo then places the feet
+	return model
 end
 
 return SquadView

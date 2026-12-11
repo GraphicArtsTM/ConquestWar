@@ -16,6 +16,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local Catalog = require(Shared:WaitForChild("Catalog"))
+local Armies = require(Shared:WaitForChild("Armies"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -61,7 +62,6 @@ local SOOT = Color3.fromRGB(80, 74, 70)
 local IRON = Color3.fromRGB(70, 70, 76)
 local EMBER = Color3.fromRGB(255, 140, 40)
 local BLADE = Color3.fromRGB(196, 200, 208)
-local ROOF_SLATE = Color3.fromRGB(78, 70, 66)
 local ROOF_TILES = Enum.Material.ClayRoofTiles -- reads as a tiled roof, not as planks
 local WATER = Color3.fromRGB(70, 130, 180)
 
@@ -931,6 +931,292 @@ local function showEmblem(visual)
 	end
 end
 
+-- Faction sets (stage 8i) ----------------------------------------------------------------------
+-- A set re-dresses a building: its fixed colours and materials swap for the set's, roofs lean
+-- towards the set's roof colour, a finial crowns the highest ridge and a slow light (embers,
+-- snow, leaves, arcane motes, gold sparks) hangs in the air around it.
+
+local function c3(c: { number }): Color3
+	return Color3.fromRGB(c[1], c[2], c[3])
+end
+
+local function enumMaterial(name: string, fallback: Enum.Material): Enum.Material
+	local ok, value = pcall(function()
+		return (Enum.Material :: any)[name]
+	end)
+	return if ok and value then value else fallback
+end
+
+local FIXED = {
+	[STONE:ToHex()] = "stone",
+	[DARKSTONE:ToHex()] = "darkstone",
+	[WOOD:ToHex()] = "wood",
+	[DARKWOOD:ToHex()] = "darkwood",
+	[PLASTER:ToHex()] = "plaster",
+	[BRICK:ToHex()] = "brick",
+	[STRAW:ToHex()] = "straw",
+	[GOLD:ToHex()] = "trim",
+	[EMBER:ToHex()] = "glow",
+	[IRON:ToHex()] = "iron",
+}
+
+type Dress = {
+	classic: boolean,
+	colors: { [string]: Color3 }, -- fixed colour (hex) -> the set's colour
+	stoneMat: Enum.Material,
+	darkstoneMat: Enum.Material,
+	plasterMat: Enum.Material,
+	woodMat: Enum.Material,
+	roofMat: Enum.Material,
+	trimMat: Enum.Material,
+	plateMat: Enum.Material,
+	roof: Color3,
+	roofMix: number,
+	style: any,
+}
+
+local dresses: { [string]: Dress } = {}
+local function dressOf(army: string?): Dress
+	local style = Armies.style(army)
+	local cached = dresses[style.id]
+	if cached then
+		return cached
+	end
+	local b = style.buildings
+	local colors = {}
+	for hex, field in FIXED do
+		colors[hex] = c3((b :: any)[field])
+	end
+	local dress: Dress = {
+		classic = style.id == "army_classic",
+		colors = colors,
+		stoneMat = enumMaterial(b.stoneMat, COBBLE),
+		darkstoneMat = enumMaterial(b.darkstoneMat, COBBLE),
+		plasterMat = enumMaterial(b.plasterMat, Enum.Material.Plaster),
+		woodMat = enumMaterial(b.woodMat, PLANKS),
+		roofMat = enumMaterial(b.roofMat, ROOF_TILES),
+		trimMat = enumMaterial(b.trimMat, METAL),
+		plateMat = enumMaterial(b.plateMat, Enum.Material.Slate),
+		roof = c3(b.roof),
+		roofMix = b.roofMix,
+		style = style,
+	}
+	dresses[style.id] = dress
+	return dress
+end
+
+-- The colour and material a spec takes under a set.
+local function dressed(dress: Dress, spec: Spec): (Color3?, Enum.Material?)
+	local color, material = spec.color, spec.material
+	if dress.classic then
+		return color, material
+	end
+	local hex = if color then color:ToHex() else nil
+	local field = if hex then FIXED[hex] else nil
+	if hex and field then
+		color = dress.colors[hex]
+	end
+	if material == COBBLE then
+		material = if field == "darkstone" then dress.darkstoneMat else dress.stoneMat
+	elseif material == Enum.Material.Plaster then
+		material = dress.plasterMat
+	elseif material == PLANKS then
+		material = if spec.roof then dress.roofMat else dress.woodMat
+	elseif material == ROOF_TILES then
+		material = dress.roofMat
+	elseif material == METAL and field == "trim" then
+		material = dress.trimMat
+	end
+	return color, material
+end
+
+-- Where the finial goes: the top of the highest roof (the middle of its ridge).
+local function ridgeOf(specs: { Spec }): (Vector3?, number)
+	local best = -math.huge
+	for _, spec in specs do
+		if spec.roof then
+			best = math.max(best, spec.pos.Y + spec.size.Y / 2)
+		end
+	end
+	if best == -math.huge then
+		return nil, 0
+	end
+	local sum, n, width = Vector3.zero, 0, 0
+	for _, spec in specs do
+		if spec.roof and spec.pos.Y + spec.size.Y / 2 > best - 0.05 then
+			sum += spec.pos
+			n += 1
+			width = math.max(width, spec.size.X)
+		end
+	end
+	local at = sum / n
+	return Vector3.new(at.X, best, at.Z), width
+end
+
+local function finialSpecs(dress: Dress, specs: { Spec }, span: number): { Spec }
+	local kind = dress.style.buildings.finial
+	local out: { Spec } = {}
+	if kind == "none" then
+		return out
+	end
+	local at, width = ridgeOf(specs)
+	if not at then
+		return out
+	end
+	local k = math.clamp(span / 18, 0.55, 1.15)
+	local trim = dress.colors[GOLD:ToHex()]
+	local glow = dress.colors[EMBER:ToHex()]
+	local function add(
+		size: Vector3,
+		offset: Vector3,
+		color: Color3,
+		material: Enum.Material,
+		extra: { [string]: any }?
+	)
+		table.insert(out, box(size * k, at + offset * k, color, material, extra))
+	end
+	if kind == "spire" then
+		add(v(0.9, 0.5, 0.9), v(0, 0.25, 0), trim, dress.trimMat)
+		add(v(0.45, 2.6, 0.45), v(0, 1.8, 0), trim, dress.trimMat)
+		add(v(0.6, 0.6, 0.6), v(0, 3.2, 0), trim, dress.trimMat, { shape = BALL })
+	elseif kind == "dome" then
+		add(v(2.6, 2.6, 2.6), v(0, 0.7, 0), trim, dress.trimMat, { shape = BALL })
+		add(v(0.25, 1.4, 0.25), v(0, 2.4, 0), trim, dress.trimMat)
+		add(v(0.45, 0.45, 0.45), v(0, 3.2, 0), trim, dress.trimMat, { shape = BALL })
+	elseif kind == "crown" then
+		add(v(1.9, 0.5, 1.9), v(0, 0.3, 0), trim, dress.trimMat)
+		for _, c in { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } do
+			add(v(0.4, 1.0, 0.4), v(c[1] * 0.75, 1.0, c[2] * 0.75), trim, dress.trimMat)
+			add(v(0.34, 0.34, 0.34), v(c[1] * 0.75, 1.6, c[2] * 0.75), trim, dress.trimMat, { shape = BALL })
+		end
+		add(v(0.7, 0.7, 0.7), v(0, 0.95, 0), glow, GLOW, { shape = BALL })
+	elseif kind == "flame" then
+		add(v(1.4, 0.7, 1.4), v(0, 0.35, 0), dress.colors[IRON:ToHex()], METAL)
+		add(v(1.1, 1.3, 1.1), v(0, 1.25, 0), glow, GLOW, { shape = BALL })
+		add(v(0.6, 1.1, 0.6), v(0, 2.1, 0), Color3.fromRGB(255, 220, 120), GLOW, { shape = BALL })
+	elseif kind == "crystal" then
+		add(v(0.7, 2.6, 0.7), v(0, 1.3, 0), glow, GLOW)
+		add(v(0.5, 1.8, 0.5), v(0.55, 0.8, 0.2), glow, Enum.Material.Glass, { rot = CFrame.Angles(0, 0, -0.45) })
+		add(v(0.5, 1.6, 0.5), v(-0.5, 0.7, -0.2), glow, Enum.Material.Glass, { rot = CFrame.Angles(0.2, 0, 0.5) })
+	elseif kind == "moon" then
+		add(v(0.3, 1.6, 0.3), v(0, 0.8, 0), trim, dress.trimMat)
+		add(v(1.3, 1.3, 1.3), v(0, 2.1, 0), glow, GLOW, { shape = BALL })
+		add(v(0.12, 2.1, 2.1), v(0, 2.1, 0), trim, dress.trimMat, { shape = CYL, rot = FACING })
+	elseif kind == "sun" then
+		add(v(0.3, 1.2, 0.3), v(0, 0.6, 0), trim, dress.trimMat)
+		add(v(0.25, 1.7, 1.7), v(0, 2.1, 0), glow, GLOW, { shape = CYL, rot = FACING })
+		for r = 0, 7 do
+			local a = r * math.pi / 4
+			table.insert(
+				out,
+				box(
+					v(0.22, 0.9, 0.14) * k,
+					at + v(math.cos(a) * 1.2, 2.1 + math.sin(a) * 1.2, 0) * k,
+					trim,
+					dress.trimMat,
+					{
+						rot = CFrame.Angles(0, 0, a - math.pi / 2),
+					}
+				)
+			)
+		end
+	elseif kind == "tree" then
+		add(v(0.4, 0.8, 0.4), v(0, 0.4, 0), dress.colors[DARKWOOD:ToHex()], Enum.Material.Wood)
+		add(v(2.0, 1.0, 2.0), v(0, 1.2, 0), Color3.fromRGB(70, 120, 50), Enum.Material.Grass)
+		add(v(1.4, 0.9, 1.4), v(0, 2.0, 0), Color3.fromRGB(84, 140, 58), Enum.Material.Grass)
+		add(v(0.8, 0.8, 0.8), v(0, 2.7, 0), Color3.fromRGB(100, 160, 66), Enum.Material.Grass)
+	elseif kind == "horns" then
+		local bone = Color3.fromRGB(238, 228, 204)
+		for _, sx in { -1, 1 } do
+			local x = sx * (width / 2) / k
+			add(v(0.4, 1.6, 0.4), v(x, 0.6, 0), bone, Enum.Material.SmoothPlastic, {
+				rot = CFrame.Angles(0, 0, -sx * 0.5),
+			})
+			add(v(0.28, 0.9, 0.28), v(x + sx * 0.55, 1.5, 0), bone, Enum.Material.SmoothPlastic, {
+				rot = CFrame.Angles(0, 0, -sx * 0.1),
+			})
+		end
+	end
+	return out
+end
+
+local AURAS = {
+	embers = {
+		color = ColorSequence.new(Color3.fromRGB(255, 210, 110), Color3.fromRGB(255, 80, 20)),
+		size = 0.35,
+		speed = NumberRange.new(2, 4),
+		accel = Vector3.new(0, 2, 0),
+		dir = Enum.NormalId.Top,
+		light = 1,
+	},
+	snow = {
+		color = ColorSequence.new(Color3.fromRGB(255, 255, 255)),
+		size = 0.4,
+		speed = NumberRange.new(1, 2),
+		accel = Vector3.new(0.3, -1.2, 0),
+		dir = Enum.NormalId.Bottom,
+		light = 0.3,
+	},
+	leaves = {
+		color = ColorSequence.new(Color3.fromRGB(150, 200, 80), Color3.fromRGB(230, 170, 60)),
+		size = 0.45,
+		speed = NumberRange.new(0.8, 1.6),
+		accel = Vector3.new(0.6, -1.0, 0.2),
+		dir = Enum.NormalId.Bottom,
+		light = 0,
+	},
+	arcane = {
+		color = ColorSequence.new(Color3.fromRGB(220, 190, 255), Color3.fromRGB(140, 80, 255)),
+		size = 0.35,
+		speed = NumberRange.new(0.5, 1.4),
+		accel = Vector3.new(0, 1, 0),
+		dir = Enum.NormalId.Top,
+		light = 1,
+	},
+	gold = {
+		color = ColorSequence.new(Color3.fromRGB(255, 240, 170), Color3.fromRGB(255, 200, 80)),
+		size = 0.3,
+		speed = NumberRange.new(0.4, 1.0),
+		accel = Vector3.new(0, 0.8, 0),
+		dir = Enum.NormalId.Top,
+		light = 1,
+	},
+}
+
+local function auraOn(part: BasePart, kind: string?): ParticleEmitter?
+	local def = if kind then AURAS[kind] else nil
+	if not def then
+		return nil
+	end
+	local e = Instance.new("ParticleEmitter")
+	e.Name = "Aura"
+	e.Color = def.color
+	e.LightEmission = def.light
+	e.LightInfluence = 1 - def.light
+	e.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.2, def.size),
+		NumberSequenceKeypoint.new(0.8, def.size),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	e.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.2, 0.15),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	e.Lifetime = NumberRange.new(2.5, 4)
+	e.Rate = 2
+	e.Speed = def.speed
+	e.SpreadAngle = Vector2.new(30, 30)
+	e.Acceleration = def.accel
+	e.EmissionDirection = def.dir
+	e.RotSpeed = NumberRange.new(-60, 60)
+	e.Rotation = NumberRange.new(0, 360)
+	e.Shape = Enum.ParticleEmitterShape.Box
+	e.Parent = part
+	return e
+end
+
 local function createVisual(b)
 	local stats = RulesConfig.buildings[b.btype]
 	local x, z = MapConfig.rectCenter(b.cx, b.cz, stats.size)
@@ -940,6 +1226,13 @@ local function createVisual(b)
 		table.insert(specs, spec)
 	end
 	local color = sideColorOf(b.seat)
+	local army = MatchStore.seatLook(b.seat).army or "army_classic"
+	local dress = dressOf(army)
+	if b.btype ~= "Palisade" then
+		for _, spec in finialSpecs(dress, specs, stats.size * MapConfig.cellSize) do
+			table.insert(specs, spec)
+		end
+	end
 	local model = Instance.new("Model")
 	model.Name = b.btype .. b.id
 	model.Parent = folder
@@ -971,10 +1264,11 @@ local function createVisual(b)
 		if spec.material == Enum.Material.Neon or spec.size.Magnitude < 1.2 then
 			p.CastShadow = false
 		end
-		p.Material = spec.material or Enum.Material.SmoothPlastic
-		p.Color = if spec.tint then scaleColor(color, spec.tint) else spec.color or STONE
+		local fixedColor, material = dressed(dress, spec)
+		p.Material = material or Enum.Material.SmoothPlastic
+		p.Color = if spec.tint then scaleColor(color, spec.tint) else fixedColor or STONE
 		if spec.roof then
-			p.Color = p.Color:Lerp(ROOF_SLATE, 0.22)
+			p.Color = p.Color:Lerp(dress.roof, dress.roofMix)
 		end
 		local cf = origin * CFrame.new(spec.pos) * (spec.rot or CFrame.identity)
 		p.CFrame = cf
@@ -996,13 +1290,13 @@ local function createVisual(b)
 	plate.Size = Vector3.new(span - 0.8, 0.12, span - 0.8)
 	plate.CFrame = origin * CFrame.new(0, 0.04, 0)
 	plate.Color = scaleColor(color, 0.75)
-	plate.Material = Enum.Material.Slate
+	plate.Material = dress.plateMat
 	if b.btype ~= "Palisade" then
 		local slab = newPart(model)
 		slab.Size = Vector3.new(span - 0.1, lift + 0.6, span - 0.1)
 		slab.CFrame = origin * CFrame.new(0, -(lift + 0.6) / 2, 0)
-		slab.Color = DARKSTONE
-		slab.Material = Enum.Material.Cobblestone
+		slab.Color = dress.colors[DARKSTONE:ToHex()]
+		slab.Material = dress.darkstoneMat
 		slab.CastShadow = false
 	end
 	-- Scaffold (only while building): four posts.
@@ -1026,6 +1320,18 @@ local function createVisual(b)
 	burn.Size = Vector3.new(span * 0.5, 0.2, span * 0.5)
 	burn.Transparency = 1
 	burn.CFrame = CFrame.new(x, base + top * 0.55, z)
+	-- the set's light in the air (stage 8i): around the upper half, off when the camera is far
+	if b.btype ~= "Palisade" then
+		local airy = newPart(model)
+		airy.Name = "Aura"
+		airy.Transparency = 1
+		airy.Size = Vector3.new(span * 0.8, top * 0.6, span * 0.8)
+		airy.CFrame = CFrame.new(x, base + top * 0.7, z)
+		local aura = auraOn(airy, dress.style.buildings.aura)
+		if aura then
+			table.insert(emitters, aura)
+		end
+	end
 	-- How each piece flies when the building collapses: outwards, spinning, top pieces first.
 	local debris = {}
 	for i, base in bases do
@@ -1043,6 +1349,7 @@ local function createVisual(b)
 		id = b.id,
 		seat = b.seat,
 		btype = b.btype,
+		army = army, -- the faction set it is dressed in (stage 8i)
 		x = x,
 		z = z,
 		top = top,
@@ -1240,8 +1547,11 @@ function BuildingView.update(dt: number)
 	for _, b in state.buildings do
 		seen[b.id] = true
 		local visual = visuals[b.id]
-		if visual and visual.level ~= (b.level or 1) then
-			-- A new level: rebuild the model with its extra pieces.
+		if
+			visual
+			and (visual.level ~= (b.level or 1) or visual.army ~= (MatchStore.seatLook(b.seat).army or "army_classic"))
+		then
+			-- A new level (or a new faction set): rebuild the model with its extra pieces.
 			destroyVisual(visual)
 			visual = nil
 		end
@@ -1354,6 +1664,49 @@ function BuildingView.start()
 	folder = Instance.new("Folder")
 	folder.Name = "FB_Buildings"
 	folder.Parent = Workspace
+end
+
+-- A building for a picture (the shop's preview of a faction set, stage 8i): a Model of the
+-- design dressed in the set, in `color`, its footprint centred on the origin, front to -Z.
+function BuildingView.preview(btype: string, army: string, color: Color3, level: number?): Model
+	local stats = RulesConfig.buildings[btype :: any]
+	local span = stats.size * MapConfig.cellSize
+	local specs = table.clone(DESIGNS[btype])
+	for _, spec in levelExtras(btype :: any, level or 1, span, topOf(specs)) do
+		table.insert(specs, spec)
+	end
+	local dress = dressOf(army)
+	for _, spec in finialSpecs(dress, specs, span) do
+		table.insert(specs, spec)
+	end
+	local model = Instance.new("Model")
+	model.Name = btype
+	for _, spec in specs do
+		local p = newPart(model, if spec.wedge then "WedgePart" else "Part")
+		p.Size = spec.size
+		if spec.shape then
+			(p :: Part).Shape = spec.shape
+		end
+		local fixedColor, material = dressed(dress, spec)
+		p.Material = material or Enum.Material.SmoothPlastic
+		p.Color = if spec.tint then scaleColor(color, spec.tint) else fixedColor or STONE
+		if spec.roof then
+			p.Color = p.Color:Lerp(dress.roof, dress.roofMix)
+		end
+		p.CFrame = CFrame.new(spec.pos) * (spec.rot or CFrame.identity)
+	end
+	local plate = newPart(model)
+	plate.Size = Vector3.new(span - 0.8, 0.3, span - 0.8)
+	plate.CFrame = CFrame.new(0, -0.1, 0)
+	plate.Color = scaleColor(color, 0.75)
+	plate.Material = dress.plateMat
+	local slab = newPart(model)
+	slab.Size = Vector3.new(span - 0.1, 1, span - 0.1)
+	slab.CFrame = CFrame.new(0, -0.7, 0)
+	slab.Color = dress.colors[DARKSTONE:ToHex()]
+	slab.Material = dress.darkstoneMat
+	model.WorldPivot = CFrame.identity -- PivotTo then places the footprint's centre
+	return model
 end
 
 return BuildingView

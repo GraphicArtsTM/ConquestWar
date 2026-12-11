@@ -22,6 +22,7 @@ local Progress = require("../src/shared/Progress")
 local Boxes = require("../src/shared/Boxes")
 local Pass = require("../src/shared/Pass")
 local Catalog = require("../src/shared/Catalog")
+local Armies = require("../src/shared/Armies")
 local Products = require("../src/shared/Products")
 local Elo = require("../src/shared/Elo")
 local Achievements = require("../src/shared/Achievements")
@@ -3708,7 +3709,7 @@ test("catalog: a showcase of 4 a day, one deal, the same for everyone", function
 		legendary += if item.rarity == "legendary" then 1 else 0 -- Robux only: never for Embers
 		eq(offer.deal, i == 1)
 		if offer.deal then
-			truthy(offer.price < Catalog.prices[item.rarity], "the deal is cheaper")
+			truthy(offer.price < (Catalog.priceOf(item) :: number), "the deal is cheaper")
 			eq(Catalog.priceOn(offer.id, 400), offer.price)
 		end
 	end
@@ -3726,6 +3727,7 @@ test("catalog: a showcase of 4 a day, one deal, the same for everyone", function
 		local shows = if item.slot == "emblem"
 			then item.glyph ~= nil
 			elseif item.slot == "capture" then item.glyph ~= nil and item.fx ~= nil
+			elseif item.slot == "army" then item.glyph ~= nil and Armies.styles[item.id] ~= nil
 			else (item.color or item.colors) ~= nil
 		truthy(shows, item.id)
 	end
@@ -5164,7 +5166,43 @@ test("8b: pictures: every piece inside its atlas, nothing overlaps, nothing in t
 	-- the loading screen runs before the shared modules: its picture id is written there too
 	local loading = fs.readFile("src/first/Loading.client.luau")
 	eq(tonumber(string.match(loading, "local LOADING_IMAGE = (%d+)")), ArtConfig.backgrounds.loading)
+	eq(tonumber(string.match(loading, "local LOGO_IMAGE = (%d+)")), ArtConfig.backgrounds.logo) -- stage 8i
 	truthy(ArtConfig.backgrounds.menu > 0)
+end)
+
+test("8i: faction sets dress troops, heroes and buildings, cost Embers only and show in the shop", function()
+	local fs = require("@lune/fs")
+	local function within(list: { string }, value: string?): boolean
+		return value ~= nil and table.find(list, value) ~= nil
+	end
+	local seen = 0
+	for _, item in Catalog.items do
+		if item.slot == "army" then
+			seen += 1
+			local style = Armies.style(item.id)
+			eq(style.id, item.id)
+			truthy(within(Armies.helms, style.troops.helm), item.id .. " helm")
+			truthy(within(Armies.shields, style.troops.shield), item.id .. " shield")
+			truthy(within(Armies.finials, style.buildings.finial), item.id .. " finial")
+			truthy(style.buildings.aura == nil or within(Armies.auras, style.buildings.aura), item.id .. " aura")
+			eq(Catalog.tokenTakes(item), false) -- never handed out by a Robux token
+			if item.rarity ~= "free" then
+				eq(Catalog.priceOf(item), Catalog.armyPrices[item.rarity])
+			end
+			truthy(Locale.has("en", "item." .. item.id), item.id .. " name")
+			truthy(Locale.has("ru", "army.desc." .. item.id), item.id .. " text")
+		end
+	end
+	eq(seen, #Armies.order)
+	eq(Catalog.defaults.army, "army_classic")
+	eq(Armies.style("nope").id, "army_classic") -- unknown ids fall back to the classic look
+	for _, view in { "SquadView", "BuildingView" } do
+		local source = fs.readFile("src/client/arena/" .. view .. ".luau")
+		truthy(string.find(source, "function " .. view .. ".preview(", 1, true), view)
+	end
+	truthy(string.find(fs.readFile("src/client/arena/HeroView.luau"), "Armies.style(", 1, true), "heroes wear the set")
+	truthy(string.find(fs.readFile("src/client/arena/ShopView.luau"), '"army"', 1, true), "shop has a factions tab")
+	truthy(string.find(fs.readFile("src/client/arena/MenuScreen.luau"), 'ShopView.open("army")', 1, true), "menu card")
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))
