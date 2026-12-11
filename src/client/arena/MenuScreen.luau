@@ -22,6 +22,7 @@ local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
 local Sfx = require(Common:WaitForChild("Sfx"))
+local Anim = require(Common:WaitForChild("Anim"))
 local ArtConfig = require(Shared:WaitForChild("ArtConfig"))
 local Progress = require(Shared:WaitForChild("Progress"))
 
@@ -90,6 +91,33 @@ local noticeText: string? = nil
 local noticeUntil = 0
 local searchStart = 0 -- os.clock() when the current search began (stage 8e)
 local searchStartMode: string? = nil
+-- stage 8h: what slides in when the menu appears, and the edges that start it
+local intro: { { gui: GuiObject, kind: string, offset: Vector2?, delay: number } } = {}
+local shownBefore = false
+local searchShown = false
+local embersTarget: number? = nil
+local sGlass: ImageLabel? = nil
+local slotNames: { [number]: string } = {}
+local embersCount = Anim.counter()
+local keysCount = Anim.counter()
+local xpGlide, passGlide, pathGlide = Anim.glide(), Anim.glide(), Anim.glide()
+
+local function slide(gui: GuiObject, x: number, y: number, delay: number?)
+	table.insert(intro, { gui = gui, kind = "slide", offset = Vector2.new(x, y), delay = delay or 0 })
+end
+local function pop(gui: GuiObject, delay: number?)
+	table.insert(intro, { gui = gui, kind = "pop", delay = delay or 0 })
+end
+
+local function playIntro()
+	for _, item in intro do
+		if item.kind == "slide" then
+			Anim.slideIn(item.gui, item.offset :: Vector2, item.delay, 0.5)
+		else
+			Anim.popIn(item.gui, item.delay, 0.55)
+		end
+	end
+end
 
 function MenuScreen.notice(text: string)
 	noticeText = text
@@ -417,6 +445,7 @@ local function card(parent: Instance, key: string, props: { [string]: any }, cor
 	button.Activated:Connect(function()
 		Sfx.play("click")
 	end)
+	Anim.hover(button, 0.025)
 	return button
 end
 
@@ -538,6 +567,7 @@ local function buildProfile(canvas: Instance)
 	box.Activated:Connect(function()
 		CareerView.open("career")
 	end)
+	slide(box, -60, -40)
 	local face = portrait(box, { Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(100, 100) })
 	local player = Players.LocalPlayer
 	face.letter.Text = string.upper(string.sub(player.DisplayName, 1, 1))
@@ -583,6 +613,7 @@ local function buildTop(canvas: Instance)
 		Position = UDim2.fromOffset(30, 10),
 		Size = UDim2.new(1, -60, 1, -20),
 	}, 40, 2.5)
+	slide(plaque, 0, -100)
 	-- the daily login line under the title (opens the daily rewards)
 	refs.daily = card(canvas, "kit_caption", {
 		Name = "Daily",
@@ -604,6 +635,10 @@ local function buildTop(canvas: Instance)
 		Visible = false,
 		Parent = refs.daily,
 	})
+	if refs.dailyDot then
+		Anim.pulse(refs.dailyDot, 0.18, 1.1)
+	end
+	pop(refs.daily, 0.15)
 	refs.daily.Activated:Connect(function()
 		CareerView.open("daily")
 	end)
@@ -627,6 +662,14 @@ local function buildTop(canvas: Instance)
 		Sfx.play("click")
 		SettingsView.open()
 	end)
+	Anim.hover(gear, 0.08)
+	gear.MouseEnter:Connect(function()
+		Anim.tween(gear, 0.4, { Rotation = 60 }, Enum.EasingStyle.Back)
+	end)
+	gear.MouseLeave:Connect(function()
+		Anim.tween(gear, 0.4, { Rotation = 0 }, Enum.EasingStyle.Back)
+	end)
+	slide(gear, 0, -70, 0.05)
 	refs.embers = card(canvas, "kit_wood", {
 		Name = "Embers",
 		AnchorPoint = Vector2.new(1, 0),
@@ -698,6 +741,11 @@ local function buildTop(canvas: Instance)
 		TextSize = 18,
 		Parent = canvas,
 	}, 14)
+	slide(refs.embers, 0, -70, 0.08)
+	slide(refs.keys, 0, -70, 0.11)
+	for i, button in { refs.language, refs.invite, refs.party } do
+		slide(button, 0, -80, 0.12 + i * 0.03)
+	end
 end
 
 local function buildLeft(canvas: Instance)
@@ -716,6 +764,7 @@ local function buildLeft(canvas: Instance)
 		fitText(button, 22, 10)
 		Art.lead(button, spec.icon, 40, 12)
 		refs.left[spec.id] = button
+		slide(button, -300, 0, 0.1 + i * 0.05)
 	end
 	refs.left.rating.Activated:Connect(function()
 		CareerView.open("rating")
@@ -776,6 +825,7 @@ local function buildRight(canvas: Instance)
 	refs.passBar = bar(pass, UDim2.fromOffset(16, 92), UDim2.fromOffset(180, 20))
 	Art.image("shop_pass", { Position = UDim2.fromOffset(196, 14), Size = UDim2.fromOffset(96, 96), Parent = pass })
 	refs.passCard = pass
+	slide(pass, 340, 0, 0.12)
 
 	-- shop
 	local shop = card(canvas, "kit_wood", {
@@ -805,6 +855,8 @@ local function buildRight(canvas: Instance)
 		Size = UDim2.new(1, -24, 1, -6),
 		FontFace = Ui.fontBold,
 	}, 15, 1.2)
+	slide(shop, 340, 0, 0.18)
+	Anim.shine(shop, 4.5, 18)
 
 	-- the event (or a gift that just came)
 	refs.eventCard = Ui.kitButton("blue", {
@@ -829,6 +881,7 @@ local function buildRight(canvas: Instance)
 			ShopView.open("boxes")
 		end
 	end)
+	slide(refs.eventCard, 340, 0, 0.24)
 end
 
 local function buildCenter(canvas: Instance)
@@ -888,6 +941,7 @@ local function buildCenter(canvas: Instance)
 			MenuScreen.update()
 		end)
 		refs.modes[modeId] = chip
+		pop(chip, 0.25 + i * 0.06)
 	end
 	refs.play = Ui.kitButton("gold", {
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -899,6 +953,9 @@ local function buildCenter(canvas: Instance)
 		Parent = canvas,
 	}, 34)
 	fitText(refs.play, 36, 14)
+	pop(refs.play, 0.45)
+	Anim.pulse(refs.play, 0.035, 1.8)
+	Anim.shine(refs.play, 2.6, 30)
 end
 
 local function buildPath(canvas: Instance)
@@ -910,6 +967,7 @@ local function buildPath(canvas: Instance)
 	strip.Activated:Connect(function()
 		CareerView.open("career")
 	end)
+	slide(strip, 0, 110, 0.2)
 	refs.pathTitle = heading(strip, {
 		Position = UDim2.fromOffset(22, 10),
 		Size = UDim2.fromOffset(240, PATH_H - 20),
@@ -989,6 +1047,16 @@ local function buildSearch(canvas: Instance)
 		FontFace = Ui.fontBold,
 		TextColor3 = Ui.colors.accent,
 	}, 44, 2.5)
+	sGlass = Art.image("icon_hourglass", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, -96, 0, 107),
+		Size = UDim2.fromOffset(44, 44),
+		ZIndex = 3,
+		Parent = frame,
+	})
+	if sGlass then
+		Anim.spin(sGlass, 1.6)
+	end
 	refs.sPlayers = heading(frame, {
 		Position = UDim2.fromOffset(30, 132),
 		Size = UDim2.new(1, -60, 0, 24),
@@ -1075,15 +1143,36 @@ function MenuScreen.start(options)
 	-- and keeps its proportions.
 	if Art.enabled and ArtConfig.backgrounds.menu then
 		backdrop.BackgroundTransparency = 1
-		Ui.make("ImageLabel", {
+		local picture = Ui.make("ImageLabel", {
 			Name = "Picture",
-			Size = UDim2.fromScale(1, 1),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromScale(1.08, 1.08),
 			BackgroundColor3 = Color3.new(0, 0, 0),
 			Image = Art.url(ArtConfig.backgrounds.menu),
 			ScaleType = Enum.ScaleType.Crop,
 			Parent = backdrop,
 		})
+		-- stage 8h: the picture drifts slowly, as if the camera breathed over the valley
+		game:GetService("TweenService")
+			:Create(
+				picture,
+				TweenInfo.new(18, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+				{ Position = UDim2.fromScale(0.47, 0.52), Size = UDim2.fromScale(1.16, 1.16) }
+			)
+			:Play()
 	end
+	-- embers rising over the picture, behind the menu
+	local sky = Ui.make("Frame", {
+		Name = "Embers",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		Parent = gui,
+	})
+	Anim.embers(sky, function()
+		return gui.Enabled and not MatchStore.localMode
+	end, 34)
 	local canvas = Ui.make("Frame", {
 		Name = "Canvas",
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -1185,11 +1274,18 @@ local function updateProfile(profile)
 	refs.pStep.Text = Lang.t("progress.step." .. tostring(profile.step or "recruit"))
 	local need = math.max(1, profile.xpNeed or 1)
 	local share = (profile.xpInto or 0) / need
-	refs.pXp.set(share)
+	refs.pXp.set(xpGlide(math.clamp(share, 0, 1)))
 	refs.pXp.caption.Text = Lang.t("profile.xp", profile.xpInto or 0, need)
-	refs.embersText.Text = tostring(profile.embers or 0)
+	-- stage 8h: the numbers run up to their new values
+	local embersNow = profile.embers or 0
+	if embersTarget and embersNow > embersTarget then
+		Anim.bump(refs.embers, 0.1)
+		Sfx.play("reward")
+	end
+	embersTarget = embersNow
+	refs.embersText.Text = embersCount.set(embersNow)
 	local keys = profile.keys or {}
-	refs.keysText.Text = tostring((keys.field or 0) + (keys.royal or 0) + (keys.event or 0))
+	refs.keysText.Text = keysCount.set((keys.field or 0) + (keys.royal or 0) + (keys.event or 0))
 	-- daily login
 	local login = profile.login
 	refs.daily.Visible = login ~= nil
@@ -1212,7 +1308,9 @@ local function updateProfile(profile)
 	if pass then
 		refs.passSeason.Text = Lang.t("menu.passSeason", pass.season)
 		refs.passLevel.Text = Lang.t("menu.passLevel", pass.level, pass.levels)
-		refs.passBar.set(if pass.level >= pass.levels then 1 else (pass.into or 0) / math.max(1, pass.need or 1))
+		refs.passBar.set(
+			passGlide(if pass.level >= pass.levels then 1 else (pass.into or 0) / math.max(1, pass.need or 1))
+		)
 	else
 		refs.passSeason.Text = ""
 		refs.passLevel.Text = ""
@@ -1231,7 +1329,7 @@ local function updateProfile(profile)
 		end
 		node.level.Text = Lang.t("pass.levelShort", level)
 	end
-	refs.pathBar.set(math.clamp(share, 0, 1) / PATH_NODES)
+	refs.pathBar.set(pathGlide(math.clamp(share, 0, 1) / PATH_NODES))
 end
 
 -- The search window while queued or on the way to the arena.
@@ -1241,6 +1339,11 @@ local function updateSearch(lobby, selected: string, matchRunning: boolean, extr
 	local names = lobby.queuedNames or {}
 	refs.sMode.Text = Lang.t(mode.nameKey)
 	refs.sTitle.Text = Lang.t(if lobby.teleporting then "menu.foundTitle" else "menu.searchTitle")
+		.. (if lobby.teleporting then "" else string.rep(".", math.floor(os.clock() * 2.5) % 4))
+	if sGlass then
+		sGlass.Visible = not lobby.teleporting
+	end
+	local clock = if sGlass then "" else "⏱ "
 	refs.sPlayers.Text = Lang.t("menu.players", math.min(#names, seats), seats)
 	local info = {}
 	if extra ~= "" then
@@ -1257,7 +1360,7 @@ local function updateSearch(lobby, selected: string, matchRunning: boolean, extr
 				searchStartMode = selected
 				searchStart = os.clock() - (search.waited or 0)
 			end
-			refs.sTimer.Text = "⏱ " .. Lang.formatTime(os.clock() - searchStart)
+			refs.sTimer.Text = clock .. Lang.formatTime(os.clock() - searchStart)
 			if mode.ranked then
 				local count = math.max(1, search.searching or 1)
 				table.insert(
@@ -1271,7 +1374,7 @@ local function updateSearch(lobby, selected: string, matchRunning: boolean, extr
 				end
 			end
 		else
-			refs.sTimer.Text = "⏱"
+			refs.sTimer.Text = if sGlass then "…" else "⏱"
 		end
 		if selected == "ranked_duel" and #names < seats then
 			table.insert(info, Lang.t("menu.waitOpponent"))
@@ -1290,6 +1393,11 @@ local function updateSearch(lobby, selected: string, matchRunning: boolean, extr
 		if i <= shown then
 			slot.frame.Position = UDim2.new(0.5, (i - (shown + 1) / 2) * (width + gap), 0, 164)
 			local name = names[i]
+			if name and slotNames[i] ~= name then
+				Anim.bump(slot.frame, 0.12)
+				Sfx.play("click")
+			end
+			slotNames[i] = name
 			slot.name.Text = name or Lang.t("menu.waiting")
 			slot.name.TextColor3 = if name then Ui.colors.text else Ui.colors.textDim
 			local isMe = name ~= nil and (name == player.DisplayName or name == player.Name)
@@ -1313,6 +1421,9 @@ function MenuScreen.update()
 		and lobby ~= nil
 		and not lobby.inMatch
 	gui.Enabled = visible
+	if not visible then
+		shownBefore = false
+	end
 	CareerView.update(visible and not (lobby.custom and lobby.custom.member))
 	ShopView.update(visible and not (lobby.custom and lobby.custom.member))
 	if not visible then
@@ -1325,8 +1436,13 @@ function MenuScreen.update()
 	room.panel.Visible = inRoom
 	refs.panel.Visible = not inRoom
 	if inRoom then
+		shownBefore = false
 		updateRoom(lobby, custom)
 		return
+	end
+	if not shownBefore then
+		shownBefore = true
+		playIntro()
 	end
 	local profile = MatchStore.profile
 	updateProfile(profile)
@@ -1400,6 +1516,11 @@ function MenuScreen.update()
 	refs.party.Text = if party and party.members and #party.members > 1 then "🤝2" else "🤝"
 
 	refs.search.Visible = searching
+	if searching and not searchShown then
+		Anim.popIn(refs.search, 0, 0.7)
+		table.clear(slotNames)
+	end
+	searchShown = searching
 	if searching then
 		refs.status.Visible = false
 		refs.rejoin.Visible = false

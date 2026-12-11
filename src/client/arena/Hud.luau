@@ -22,6 +22,7 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
+local Anim = require(Common:WaitForChild("Anim"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
@@ -35,6 +36,7 @@ local Hud = {}
 
 local gui: ScreenGui
 local refs = {}
+local lastGold: number?, lastWood: number? = nil, nil -- stage 8h: resource bumps
 local toastUntil = 0
 local ALERT_SECONDS = 20
 
@@ -1465,6 +1467,14 @@ end
 
 local function updateEconomy(seat)
 	updateHero(seat)
+	-- stage 8h: a resource swells a little when a delivery raises it
+	if lastGold and seat.gold > lastGold + 1 then
+		Anim.bump(refs.gold, 0.12)
+	end
+	if lastWood and seat.wood > lastWood + 1 then
+		Anim.bump(refs.wood, 0.12)
+	end
+	lastGold, lastWood = seat.gold, seat.wood
 	refs.gold.Text = Art.tag(refs.gold, "💰") .. seat.gold
 	refs.wood.Text = Art.tag(refs.wood, "🌲") .. seat.wood
 	refs.pop.Text = Art.tag(refs.pop, "👥") .. string.format("%d/%d", seat.pop, seat.popCap)

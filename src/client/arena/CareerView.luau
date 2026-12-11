@@ -30,6 +30,7 @@ local Ui = require(Common:WaitForChild("Ui"))
 local Sfx = require(Common:WaitForChild("Sfx"))
 local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
+local Anim = require(Common:WaitForChild("Anim"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -1635,6 +1636,7 @@ function CareerView.start()
 	gui = Ui.screen("FB_Career", 14, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	gui.Enabled = false
 	local shade = Ui.make("TextButton", {
+		Name = "Shade",
 		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = Color3.new(0, 0, 0),
 		BackgroundTransparency = 0.5,
@@ -1647,6 +1649,7 @@ function CareerView.start()
 		CareerView.close()
 	end)
 	local panel = Ui.make("Frame", {
+		Name = "Window",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0.5, 0, 0.5, Ui.PLAQUE_OUT // 2),
 		Size = UDim2.fromOffset(PANEL_W, PANEL_H),
@@ -1722,6 +1725,12 @@ end
 
 -- Opens the panel on a tab ("career" | "quests" | "daily" | "rating").
 function CareerView.open(which: string?)
+	if not gui.Enabled then
+		local window, shade = gui:FindFirstChild("Window"), gui:FindFirstChild("Shade")
+		if window and shade then
+			Anim.windowIn(window :: GuiObject, shade :: GuiObject, 0.5) -- stage 8h
+		end
+	end
 	gui.Enabled = true
 	tab = if which and table.find(TABS, which) then which else tab
 	message = nil

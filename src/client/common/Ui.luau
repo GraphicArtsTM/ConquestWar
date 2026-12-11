@@ -8,6 +8,7 @@ local RulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChil
 
 local Sfx = require(script.Parent:WaitForChild("Sfx"))
 local Art = require(script.Parent:WaitForChild("Art"))
+local Anim = require(script.Parent:WaitForChild("Anim"))
 
 local Ui = {}
 
@@ -228,6 +229,7 @@ function Ui.button(props: { [string]: any }): TextButton
 	end)
 	Ui.dress(button)
 	closeIcon(button)
+	Anim.hover(button) -- stage 8h
 	return button
 end
 
@@ -278,6 +280,7 @@ function Ui.kitButton(kind: string, props: { [string]: any }, corner: number?): 
 		button:GetPropertyChangedSignal("TextColor3"):Connect(loaded)
 		loaded()
 	end
+	Anim.hover(button) -- stage 8h
 	return button
 end
 

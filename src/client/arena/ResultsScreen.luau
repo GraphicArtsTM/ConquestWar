@@ -15,6 +15,7 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
+local Anim = require(Common:WaitForChild("Anim"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -284,7 +285,7 @@ end
 function ResultsScreen.start()
 	gui = Ui.screen("FB_Results", 12, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	gui.Enabled = false
-	Ui.make("Frame", {
+	refs.shade = Ui.make("Frame", {
 		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = Color3.new(0, 0, 0),
 		BackgroundTransparency = 0.4,
@@ -300,6 +301,7 @@ function ResultsScreen.start()
 	}, { Ui.corner(18), Ui.padding(16) })
 	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(600, 410), Parent = panel })
 	Art.skin(panel, "kit_wood", 26)
+	refs.panel = panel
 	-- the place on a blue ribbon over the window (concept screen 12)
 	refs.title, refs.ribbon = Ui.windowPlaque(panel, 16, "kit_ribbon", 380)
 	-- your general by the title (stage 8b)
@@ -406,7 +408,18 @@ function ResultsScreen.start()
 		ClientNet.send(ClientNet.C2S.ReturnToMenu, {})
 		ResultsScreen.dismiss()
 	end)
+	-- stage 8h: confetti falls over everything after a win
+	refs.confetti = Ui.make("Frame", {
+		Name = "Confetti",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		ZIndex = 20,
+		Parent = gui,
+	})
 end
+
+local shownFor: any = nil -- the match whose results last arrived (stage 8h)
 
 function ResultsScreen.dismiss()
 	local results = MatchStore.results
@@ -436,6 +449,16 @@ function ResultsScreen.update()
 	refs.title.Text = if mine then Lang.t("results.youPlace", mine.place) else Lang.t("results.title")
 	-- a win under the blue ribbon, any other place under the wood plaque
 	local won = mine ~= nil and mine.place == 1
+	-- stage 8h: the window arrives, the ribbon drops onto it, a win rains confetti
+	if shownFor ~= results.matchId then
+		shownFor = results.matchId
+		Anim.windowIn(refs.panel, refs.shade, 0.4)
+		Anim.slideIn(refs.ribbon, Vector2.new(0, -70), 0.15, 0.5)
+		Anim.popIn(refs.ribbon, 0.15, 0.7)
+		if won then
+			Anim.confetti(refs.confetti, 2.6, 90)
+		end
+	end
 	local skin = refs.ribbon:FindFirstChild("ArtSkin")
 	if skin and skin:GetAttribute("Won") ~= won then
 		skin:SetAttribute("Won", won)

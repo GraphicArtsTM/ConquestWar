@@ -11,6 +11,7 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
+local Anim = require(Common:WaitForChild("Anim"))
 
 local PlaceConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PlaceConfig"))
 
@@ -327,6 +328,9 @@ end
 
 function PartyView.open()
 	note = nil
+	if not window.Visible then
+		Anim.windowIn(window) -- stage 8h
+	end
 	window.Visible = true
 	refreshFriends()
 	PartyView.update()

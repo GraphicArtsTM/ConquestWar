@@ -15,6 +15,7 @@ local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
 local Sfx = require(Common:WaitForChild("Sfx"))
+local Anim = require(Common:WaitForChild("Anim"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local Music = require(script.Parent.Music)
@@ -257,6 +258,12 @@ end
 
 function SettingsView.open()
 	if gui then
+		if not gui.Enabled then
+			local window, shade = gui:FindFirstChild("Window"), gui:FindFirstChild("Shade")
+			if window and shade then
+				Anim.windowIn(window :: GuiObject, shade :: GuiObject, 0.5) -- stage 8h
+			end
+		end
 		gui.Enabled = true
 		refresh()
 	end
@@ -266,6 +273,7 @@ function SettingsView.start()
 	gui = Ui.screen("FB_Settings", 60, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	gui.Enabled = false
 	local backdrop = Ui.make("TextButton", {
+		Name = "Shade",
 		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = Color3.new(0, 0, 0),
 		BackgroundTransparency = 0.5,
@@ -277,6 +285,7 @@ function SettingsView.start()
 		gui.Enabled = false
 	end)
 	local panel = Ui.make("Frame", {
+		Name = "Window",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromOffset(W, H),

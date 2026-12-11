@@ -5050,6 +5050,39 @@ test("8g: phone taps: own tap detection on the touch object, not TouchTapInWorld
 	truthy(string.find(source, "function InputController.isTap", 1, true), "tap rule")
 end)
 
+test("8h: motion: buttons, menu, windows and battle effects use the shared Anim and Fx pieces", function()
+	local fs = require("@lune/fs")
+	local anim = fs.readFile("src/client/common/Anim.luau")
+	for _, name in { "hover", "slideIn", "popIn", "bump", "pulse", "shine", "spin", "embers", "confetti", "windowIn" } do
+		truthy(string.find(anim, "function Anim." .. name .. "(", 1, true), "Anim." .. name)
+	end
+	-- every themed button reacts to the pointer and to a tap
+	local ui = fs.readFile("src/client/common/Ui.luau")
+	local _, hovers = string.gsub(ui, "Anim%.hover%(button%)", "")
+	truthy(hovers >= 2, "Ui.button and Ui.kitButton swell")
+	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
+	for _, piece in { "playIntro()", "Anim.pulse(refs.play", "Anim.shine(refs.play", "Anim.embers(", "Anim.spin(" } do
+		truthy(string.find(menu, piece, 1, true), "menu: " .. piece)
+	end
+	-- the status line moves every frame: it must not be in the intro (its slide would fight it)
+	truthy(not string.find(menu, "slide(refs.status", 1, true), "status not slid")
+	for _, view in { "CareerView", "ShopView", "SettingsView", "PartyView", "ResultsScreen" } do
+		truthy(string.find(fs.readFile("src/client/arena/" .. view .. ".luau"), "Anim.windowIn(", 1, true), view)
+	end
+	truthy(string.find(fs.readFile("src/client/arena/ResultsScreen.luau"), "Anim.confetti(", 1, true), "win confetti")
+	local fx = fs.readFile("src/client/arena/Fx.luau")
+	for _, name in { "ring", "flash", "smoke", "float" } do
+		truthy(string.find(fx, "function Fx." .. name .. "(", 1, true), "Fx." .. name)
+	end
+	truthy(string.find(fx, "CameraController.shake(", 1, true), "shake on heavy events")
+	truthy(
+		string.find(fs.readFile("src/client/arena/CameraController.luau"), "function CameraController.shake(", 1, true),
+		"camera shake"
+	)
+	-- the new particles still go through the phone budget
+	truthy(string.find(fx, "local n = take(count or 12)", 1, true), "smoke within the budget")
+end)
+
 test("8b: pictures: every piece inside its atlas, nothing overlaps, nothing in the game without one", function()
 	local ArtConfig = require("../src/shared/ArtConfig")
 	local fs = require("@lune/fs")

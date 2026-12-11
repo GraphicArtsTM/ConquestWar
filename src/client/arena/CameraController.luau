@@ -40,6 +40,22 @@ local PAN_KEYS = {
 
 local player = Players.LocalPlayer
 
+-- stage 8h: a short shake when something heavy happens near the view
+local shakeStrength = 0
+local shakeUntil = 0
+local shakeSpan = 1
+
+function CameraController.shake(strength: number, duration: number)
+	local now = os.clock()
+	local left = math.max(0, shakeUntil - now) / shakeSpan * shakeStrength
+	if strength < left then
+		return -- a stronger shake is already running
+	end
+	shakeStrength = math.min(strength, 1.5)
+	shakeSpan = math.max(0.05, duration)
+	shakeUntil = now + shakeSpan
+end
+
 function CameraController.setSeat(seatId: number?)
 	if seatId then
 		local fx, fz = MapConfig.forwardOfSeat(seatId)
@@ -246,6 +262,13 @@ function CameraController.start()
 		local look = Vector3.new(-math.sin(yaw) * math.cos(PITCH), -math.sin(PITCH), -math.cos(yaw) * math.cos(PITCH))
 		local lookAt = focus + Vector3.new(0, 2, 0)
 		camera.CFrame = CFrame.lookAt(lookAt - look * distance, lookAt)
+		local now = os.clock()
+		if now < shakeUntil then
+			local k = (shakeUntil - now) / shakeSpan
+			local amount = shakeStrength * k * k * (distance / 105)
+			local t = now * 38
+			camera.CFrame *= CFrame.new(math.noise(t, 0.3) * amount, math.noise(0.7, t) * amount, 0)
+		end
 		camera.Focus = CFrame.new(lookAt)
 	end)
 end
