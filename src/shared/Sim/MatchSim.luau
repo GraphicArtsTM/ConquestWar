@@ -2162,11 +2162,28 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 	if not stats.buildingsOnly then
 		local best: number? = nil
 		local bestD = radius
+		-- stage 8q: not simply the nearest squad: one it counters, a wounded one (finish it
+		-- before it gets away) and the one it already fights count as closer; archers prefer
+		-- foes they can already shoot over walking into the enemy line
+		local bias = RulesConfig.targetBias
+		local bestScore = INF
 		for _, o in near(sim.space.units, u.x, u.z, radius, nearUnits) do
 			if foe(sim, o.seat, u.seat) and o.hp > 0 then
 				local d = dist(u.x, u.z, o.x, o.z)
-				if d <= bestD and leashOk(o.x, o.z) then
-					best, bestD = o.id, d
+				if d <= radius and leashOk(o.x, o.z) then
+					local score = d - (1 - o.hp / o.maxHp) * bias.wounded
+					if stats.counters == o.unitType then
+						score -= bias.counter
+					end
+					if o.id == u.engage then
+						score -= bias.keep
+					end
+					if d > stats.range and stats.range > 12 then
+						score += d - stats.range
+					end
+					if score < bestScore then
+						best, bestScore = o.id, score
+					end
 				end
 			end
 		end
@@ -2215,6 +2232,38 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 			and leashOk(tx, tz)
 		then
 			return id
+		end
+	end
+	-- stage 8q: a squad standing by joins a comrade's fight close by (own or allied) instead of
+	-- watching it lose: it goes for whoever hurts that comrade, squads and heroes only (a tower
+	-- does not pull the whole army under its arrows)
+	if not stats.buildingsOnly and (holding or u.mode == "Follow") then
+		local best: number? = nil
+		local bestD = RulesConfig.assistReach
+		for _, o in near(sim.space.units, u.x, u.z, RulesConfig.assistRadius, nearUnits) do
+			local by = o.lastHitBy
+			if
+				by
+				and o ~= u
+				and o.hp > 0
+				and not foe(sim, o.seat, u.seat)
+				and sim.tick - o.lastHitTick <= RulesConfig.retaliateTicks
+				and dist(u.x, u.z, o.x, o.z) <= RulesConfig.assistRadius
+				and (sim.unitById[by] or sim.heroById[by])
+			then
+				local d = targetDistance(sim, u, by)
+				local tx, tz = targetPosition(sim, by)
+				if d and tx and tz and d < bestD and leashOk(tx, tz) then
+					local attacker = sim.unitById[by]
+					local owner = if attacker then attacker.seat else sim.heroById[by].seat
+					if foe(sim, owner, u.seat) then
+						best, bestD = by, d
+					end
+				end
+			end
+		end
+		if best then
+			return best
 		end
 	end
 	-- Buildings: rams always, others when idle (this is how walls get broken through).
@@ -2309,7 +2358,9 @@ local function stepUnit(sim: Sim, u: Unit, index: number)
 	if targetId then
 		local d = targetDistance(sim, u, targetId) or INF
 		if d <= stats.range then
-			-- In range: stand and fight (combat step). Face the target.
+			-- In range: stand and fight (combat step). Face the target. (stage 8q: it no longer
+			-- counts as marching, so it fights in battle order, not in a column)
+			u.moving = false
 			local tx, tz = targetPosition(sim, targetId)
 			if tx and tz then
 				local dd = dist(u.x, u.z, tx, tz)
@@ -2343,7 +2394,14 @@ local function stepUnit(sim: Sim, u: Unit, index: number)
 				end
 			end
 			u.pathRev = -1 -- the order path is re-planned after the fight
+			local ox, oz = u.x, u.z
 			moveAlong(u :: any, speed)
+			if u.unitType == "Rider" and not isBuilding then
+				u.charge = (u.charge or 0) + dist(ox, oz, u.x, u.z)
+			end
+			if (targetDistance(sim, u, targetId) or INF) <= stats.range then
+				u.moving = false -- arrived at the foe: it fights from this tick on
+			end
 		end
 		return
 	end
@@ -2394,6 +2452,7 @@ type Hit = {
 	node: string?,
 	heavy: boolean?,
 	kind: string?,
+	charge: boolean?,
 }
 
 local function hitSeat(sim: Sim, hit: Hit): number?
@@ -2644,7 +2703,19 @@ local function stepCombat(sim: Sim)
 					damageAgainst(sim, sim.seats[u.seat], stats.damage, targetId, stats.vsBuildings, stats.counters)
 				damage *= 1 + u.rank * RulesConfig.veterancy.damagePerRank
 				damage *= 1 + u.tier * RulesConfig.levelEffects.unitBonus
-				table.insert(hits, { attacker = u.id, target = targetId, damage = damage, kind = u.unitType :: string })
+				-- stage 8q: a rider that ran at its foe lands a charge
+				local charge = (u.charge or 0) >= RulesConfig.charge.distance and sim.buildingById[targetId] == nil
+				if charge then
+					damage *= RulesConfig.charge.multiplier
+				end
+				u.charge = 0
+				table.insert(hits, {
+					attacker = u.id,
+					target = targetId,
+					damage = damage,
+					kind = u.unitType :: string,
+					charge = charge,
+				})
 				u.cooldown = RulesConfig.attackCooldownTicks
 			end
 		end
@@ -2901,7 +2972,7 @@ local function stepCombat(sim: Sim)
 			amount = hit.damage,
 			node = hit.node,
 			seat = hit.seat,
-			text = if hit.heavy then "heavy" else nil,
+			text = if hit.heavy then "heavy" elseif hit.charge then "charge" else nil,
 			tick = sim.tick,
 		})
 	end

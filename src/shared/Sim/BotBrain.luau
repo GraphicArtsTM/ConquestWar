@@ -72,7 +72,7 @@ local WORKERS: { [Types.BotStyle]: number } = { Rush = 18, Boom = 20, Control = 
 -- After its first wave a Rush bot grows its economy like the others.
 local RUSH_LATE_WORKERS = 18
 local WAVE_SIZE: { [Types.BotStyle]: number } = { Rush = 8, Boom = 8, Control = 6 }
-local WAVE_TICK: { [Types.BotStyle]: number } = { Rush = 4400, Boom = 4400, Control = 3400 }
+local WAVE_TICK: { [Types.BotStyle]: number } = { Rush = 3000, Boom = 3800, Control = 3000 }
 -- Part of the army stays home while a wave is out, so a neighbour does not walk into an
 -- empty camp.
 local HOME_GUARD: { [Types.BotStyle]: number } = { Rush = 0.25, Boom = 0.25, Control = 0.34 }

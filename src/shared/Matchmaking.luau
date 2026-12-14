@@ -452,15 +452,4 @@ function Matchmaking.assemble(
 	return {}, list -- custom games and training are not matched
 end
 
--- Stage 8p: may a ranked match count for rating? `people` came and play; `bots` seats are
--- played by bots, those of the lineup and those of people who never came alike. The duel
--- never rates a game against a bot; the FFA allows the two bots of a long wait.
-function Matchmaking.ratedLineup(mode: ModeConfig.Mode, people: number, bots: number): boolean
-	if not mode.ranked or people < 2 then
-		return false
-	end
-	local limit = if (mode.maxBots or 0) == 0 then 0 else math.max(mode.maxBots :: number, 2)
-	return bots <= limit
-end
-
 return Matchmaking

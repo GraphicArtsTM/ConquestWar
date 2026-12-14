@@ -318,7 +318,7 @@ local function launch(modeId: ModeConfig.ModeId, seats: { any }, custom: any?): 
 	-- Stage 8p: every person's answer is written before anyone leaves the queue. When one write
 	-- fails, the answers written are taken back and the tickets stay: the next round forms
 	-- the lineup again. (A lobby that already took its answer sends that player to this
-	-- arena; the match record stays for them, and a missing person never plays rated.)
+	-- arena; the match record stays for them, and the missing seats play as takeover bots.)
 	local written = {}
 	for _, seat in seats do
 		if not seat.bot then

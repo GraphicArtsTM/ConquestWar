@@ -975,7 +975,8 @@ local function makeTag(visual)
 		BackgroundTransparency = 0.1,
 		Visible = false,
 		Parent = billboard,
-	}, { Ui.corner(10) })
+	})
+	Ui.corner(10).Parent = fight
 	-- selected: a white chevron over the box
 	local chevron = Ui.label({
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -1291,9 +1292,10 @@ end
 -- A duel partner. A figure keeps its foe while that one stands (pairs stay stable through
 -- the whole fight instead of swapping every time someone falls); otherwise it takes the
 -- nearest enemy figure that is not already crowded, so nobody is left fighting the air.
-local function pickFoe(f, enemies, living, load, crowd: number)
+local function pickFoe(f, enemies, living, load, crowd: number, sticky: boolean?)
 	local current = f.duel
-	if current and living[current] and (load[current] or 0) < crowd then
+	-- stage 8q: a rider keeps its foe while it stands (a crowd never makes it swap mid-charge)
+	if current and living[current] and (sticky or (load[current] or 0) < crowd) then
 		load[current] = (load[current] or 0) + 1
 		return current
 	end
@@ -1416,6 +1418,15 @@ function SquadView.update(dt: number)
 		end
 		local x, z, fx, fz = MatchStore.squadPose(squad.id)
 		x, z = x or squad.x, z or squad.z
+		-- stage 8q: the squad's own speed, so riders ride along with it instead of trailing
+		local svx, svz = 0, 0
+		if visual.x and dt > 0 then
+			svx, svz = (x - visual.x) / dt, (z - visual.z) / dt
+			local sv = math.sqrt(svx * svx + svz * svz)
+			if sv > 40 then
+				svx, svz = 0, 0 -- a jump (teleport, first frame), not a march
+			end
+		end
 		visual.x, visual.z = x, z
 		local wantYaw = visual.yaw
 		if squad.moving then
@@ -1591,6 +1602,7 @@ function SquadView.update(dt: number)
 			if i > drawCap then
 				-- LOD: hidden while far, kept at its slot so it reappears in formation.
 				f.x, f.z = slot.X, slot.Z
+				f.vx, f.vz = nil, nil
 				if not figure.lodHidden then
 					figure.lodHidden = true
 					for _, part in figure.parts do
@@ -1619,22 +1631,28 @@ function SquadView.update(dt: number)
 					and (spot.x - f.x) ^ 2 + (spot.z - f.z) ^ 2 < 2.5
 					and (foeFig.x - f.x) ^ 2 + (foeFig.z - f.z) ^ 2 < 25
 			elseif skirmish and #enemies > 0 then
-				foeFig = pickFoe(f, enemies, living, duelLoad, if unitType == "Rider" then 2 else 3)
+				foeFig =
+					pickFoe(f, enemies, living, duelLoad, if unitType == "Rider" then 2 else 3, unitType == "Rider")
 				local dx, dz = f.x - foeFig.x, f.z - foeFig.z
 				local d = math.max(0.01, math.sqrt(dx * dx + dz * dz))
 				if unitType == "Rider" then
-					-- Charge through the enemy, wheel around, charge again.
+					-- Charge through the enemy, wheel around, charge again. Stage 8q: the wheel
+					-- comes at most once a second (at the leash the old code flipped every frame
+					-- and the horse shook on the spot), and only when the rider runs outwards.
 					if not f.chargeX then
 						f.chargeX, f.chargeZ = -dx / d, -dz / d
+						f.wheelAt = now
 					end
 					gx, gz = foeFig.x + f.chargeX * 6, foeFig.z + f.chargeZ * 6
 					local dg = math.sqrt((gx - f.x) ^ 2 + (gz - f.z) ^ 2)
-					local far = math.sqrt((f.x - x) ^ 2 + (f.z - z) ^ 2) > LEASH - 1
-					if dg < 1.5 or far then
+					local ox, oz = f.x - x, f.z - z
+					local far = ox * ox + oz * oz > (LEASH - 1) ^ 2 and ox * f.chargeX + oz * f.chargeZ > 0
+					if (dg < 1.5 or far) and now - (f.wheelAt or 0) > 1 then
 						f.chargeX, f.chargeZ = -dx / d, -dz / d -- wheel around: charge back through the foe
+						f.wheelAt = now
 						gx, gz = foeFig.x + f.chargeX * 6, foeFig.z + f.chargeZ * 6
 					end
-					canStrike = d < 3.2
+					canStrike = d < 3.4
 				else
 					-- Duel: stand just in front of the foe, a little to the side of the comrades.
 					local side = ((i % 3) - 1) * 0.7
@@ -1667,13 +1685,47 @@ function SquadView.update(dt: number)
 			local mx, mz = gx - f.x, gz - f.z
 			local md = math.sqrt(mx * mx + mz * mz)
 			local moved = 0
-			if md > 0.05 and unitType ~= "Ram" then
+			if unitType == "Rider" then
+				-- stage 8q: a horse has weight: its velocity turns and speeds up gradually, so it
+				-- rides arcs instead of snapping from one heading to another (softer in a fight,
+				-- tighter in formation, where it also rides along with the squad)
+				local inFight = fighting or skirmish
+				local gain = if inFight then 2.5 else 4
+				local wvx, wvz = svx, svz
+				if md > 0.05 then
+					local want = math.min(RUN.Rider + md * 2, md * gain)
+					wvx += mx / md * want
+					wvz += mz / md * want
+				end
+				local top = RUN.Rider + md * 2
+				local wv = math.sqrt(wvx * wvx + wvz * wvz)
+				if wv > top then
+					wvx, wvz = wvx / wv * top, wvz / wv * top
+				end
+				local k = math.clamp(dt * (if inFight then 4 else 8), 0, 1)
+				f.vx = (f.vx or 0) + (wvx - (f.vx or 0)) * k
+				f.vz = (f.vz or 0) + (wvz - (f.vz or 0)) * k
+				local sx, sz = f.vx * dt, f.vz * dt
+				f.x += sx
+				f.z += sz
+				moved = math.sqrt(sx * sx + sz * sz)
+			elseif md > 0.05 and unitType ~= "Ram" then
 				local step = math.min(md, (RUN[unitType] + md * 3) * dt)
 				f.x += mx / md * step
 				f.z += mz / md * step
 				moved = step
 			elseif unitType == "Ram" and squad.moving then
 				moved = stats.speed * dt
+			end
+			if f.pushX then
+				f.x += f.pushX * dt
+				f.z += f.pushZ * dt
+				local fade = math.max(0, 1 - dt * 6)
+				f.pushX *= fade
+				f.pushZ *= fade
+				if math.abs(f.pushX) + math.abs(f.pushZ) < 0.05 then
+					f.pushX, f.pushZ = nil, nil
+				end
 			end
 			local speedNow = if dt > 0 then moved / dt else 0
 			f.walk += (math.clamp(speedNow / 8, 0, 1) - f.walk) * math.clamp(dt * 10, 0, 1)
@@ -1687,10 +1739,13 @@ function SquadView.update(dt: number)
 				if ax * ax + az * az > 0.01 then
 					wantFace = math.atan2(-ax, -az)
 				end
+			elseif unitType == "Rider" and (f.vx or 0) ^ 2 + (f.vz or 0) ^ 2 > 4 then
+				wantFace = math.atan2(-f.vx, -f.vz) -- a horse faces the way it goes
 			elseif moved > 0.02 and md > 0.3 then
 				wantFace = math.atan2(-mx, -mz)
 			end
-			f.yaw = lerpAngle(f.yaw, wantFace, math.clamp(dt * 10, 0, 1))
+			-- a horse turns slower than a man on foot
+			f.yaw = lerpAngle(f.yaw, wantFace, math.clamp(dt * (if unitType == "Rider" then 5 else 10), 0, 1))
 			local ground = GroundHeight.at(f.x, f.z)
 
 			-- Strikes on the figure's own rhythm while its squad fights.
@@ -1732,8 +1787,11 @@ function SquadView.update(dt: number)
 							-- The lance strikes home: the foe is thrown back along the charge.
 							foeFig.flinch = 0.45
 							foeFig.hitAt = now
-							foeFig.x += f.chargeX * 0.6
-							foeFig.z += f.chargeZ * 0.6
+							-- stage 8q: a shove over a few frames, not a teleport (the struck horse jolted)
+							-- (a horse is heavy: it gives way less than a man on foot)
+							local shove = if foeVisual and foeVisual.unitType == "Rider" then 1.5 else 4
+							foeFig.pushX = (foeFig.pushX or 0) + f.chargeX * shove
+							foeFig.pushZ = (foeFig.pushZ or 0) + f.chargeZ * shove
 							if SquadView.onDust then
 								SquadView.onDust(Vector3.new(foeFig.x, ground + 0.6, foeFig.z), 3)
 							end

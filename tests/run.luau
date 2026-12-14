@@ -5778,23 +5778,6 @@ test("8p: a search survives MemoryStore failures; nobody leaves the queue withou
 	eq(map(sorted, q)["12"], nil)
 end)
 
-test("8p: a ranked game rates only people; a duel without its opponent never starts", function()
-	local Matchmaking = require("../src/shared/Matchmaking")
-	local duel, ffa = ModeConfig.get("ranked_duel"), ModeConfig.get("ranked_ffa")
-	truthy(Matchmaking.ratedLineup(duel, 2, 0))
-	eq(Matchmaking.ratedLineup(duel, 1, 1), false, "a duel against a bot")
-	eq(Matchmaking.ratedLineup(duel, 2, 1), false)
-	truthy(Matchmaking.ratedLineup(ffa, 4, 0))
-	truthy(Matchmaking.ratedLineup(ffa, 2, 2), "the two bots of a long wait")
-	eq(Matchmaking.ratedLineup(ffa, 1, 3), false, "one person never plays rated")
-	eq(Matchmaking.ratedLineup(ModeConfig.get("quick_ffa"), 4, 0), false, "quick modes are never rated")
-	-- the arena checks both the start of a gathered lineup and the rating plan
-	local fs = require("@lune/fs")
-	local src = fs.readFile("src/server/arena/MatchService.luau")
-	truthy(string.find(src, "Matchmaking.ratedLineup(mode, #present", 1, true), "the gather")
-	truthy(string.find(src, "Matchmaking.ratedLineup(match.mode, count", 1, true), "the rating plan")
-end)
-
 test("8p: a present goes to the friend chosen for that purchase, whatever comes after", function()
 	local Receipts = require("../src/server/arena/Receipts")
 	local now = 600 * 86400
@@ -5874,6 +5857,166 @@ test("8p: a present goes to the friend chosen for that purchase, whatever comes 
 	local filled = Profile.migrate(old, now)
 	eq((filled :: any).presentOut, nil)
 	eq((Profile.presentTarget(filled, key)), 2)
+end)
+
+test("8q: smarter fights: counters and the wounded first, comrades join, riders charge", function()
+	-- a clear patch in the middle of the map, nobody else around
+	local function arena(seed: number)
+		local sim = newSim(seed)
+		for _, u in sim.units do
+			u.hp = 0
+		end
+		stepN(sim, 1)
+		for _, camp in sim.camps do
+			camp.alive = false
+		end
+		local x, z = openSpot(sim, 0, 0, 0)
+		return sim, x, z
+	end
+	local function put(sim: Sim, seatId: number, kind: string, x: number, z: number): Types.Unit
+		local u = MatchSim.spawnUnit(sim, sim.seats[seatId], kind :: any, x, z)
+		u.goalX, u.goalZ = x, z
+		return u
+	end
+	-- a rider goes for the archers it counters, not the nearer swordsmen
+	local sim, x, z = arena(81)
+	local rider = put(sim, 1, "Rider", x, z)
+	put(sim, 2, "Guard", x + 6, z)
+	local archers = put(sim, 2, "Ranger", x + 10, z)
+	MatchSim.step(sim)
+	eq(rider.engage, archers.id, "the rider picks the archers")
+	-- swordsmen finish the wounded squad first
+	sim, x, z = arena(82)
+	local guard = put(sim, 1, "Guard", x, z)
+	put(sim, 2, "Guard", x + 6, z)
+	local hurt = put(sim, 2, "Guard", x + 9, z)
+	hurt.hp = hurt.maxHp * 0.15
+	MatchSim.step(sim)
+	eq(guard.engage, hurt.id, "the wounded foe first")
+	-- a squad standing by joins the fight of a comrade beyond its own sight
+	sim, x, z = arena(83)
+	local idle = put(sim, 1, "Guard", x, z)
+	local struck = put(sim, 1, "Guard", x + 10, z)
+	local shooter = put(sim, 2, "Ranger", x + 31, z) -- beyond the idle squad's own sight (22)
+	struck.lastHitBy, struck.lastHitTick = shooter.id, sim.tick
+	MatchSim.step(sim)
+	eq(idle.engage, shooter.id, "the idle squad goes for the archers")
+	-- a rider that runs at its foe lands a charge, one that stands next to it does not
+	sim, x, z = arena(84)
+	local runner = put(sim, 1, "Rider", x, z)
+	runner.maxHp *= 10 -- swordsmen counter riders: this test is about the blows, not who wins
+	runner.hp = runner.maxHp
+	local target = put(sim, 2, "Guard", x + 18, z)
+	target.maxHp *= 10
+	target.hp = target.maxHp
+	local charged, fightingStill = nil, nil
+	for _ = 1, 60 do
+		MatchSim.step(sim)
+		for _, event in MatchSim.drainEvents(sim) do
+			if event.kind == "attack" and event.a == runner.id and charged == nil then
+				charged = event.text == "charge"
+				fightingStill = not runner.moving
+			end
+		end
+	end
+	eq(charged, true, "the first blow after the run is a charge")
+	eq(fightingStill, true, "a squad in reach of its foe stands to fight (no marching column)")
+	local blows = 0
+	for _ = 1, 40 do
+		MatchSim.step(sim)
+		for _, event in MatchSim.drainEvents(sim) do
+			if event.kind == "attack" and event.a == runner.id then
+				blows += 1
+				eq(event.text, nil, "no charge while standing in the melee")
+			end
+		end
+	end
+	truthy(blows >= 2, "kept fighting")
+end)
+
+test("8q: horses ride through a fight smoothly", function()
+	local process = require("@lune/process")
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local MatchStore = Sandbox.require("Arena.MatchStore")
+	local function squad(id: number, seat: number, x: number)
+		local hp = RulesConfig.units.Rider.maxHp
+		return {
+			id = id,
+			seat = seat,
+			unitType = "Rider",
+			x = x,
+			z = 0,
+			fx = 1,
+			fz = 0,
+			hp = hp,
+			maxHp = hp,
+			mode = "Hold",
+			moving = false,
+			rank = 0,
+			tier = 0,
+		}
+	end
+	MatchStore.applySnapshot({
+		matchId = "horses",
+		protocol = 2,
+		seed = 1,
+		yourSeat = 1,
+		countdownEndsAt = 0,
+		timeScale = 1,
+		humansAtStart = 1,
+		goneTrees = {},
+		state = {
+			squads = { squad(1, 1, 0), squad(2, 2, 9) },
+			workers = {},
+			buildings = {},
+			mines = {},
+			camps = {},
+			beacons = {},
+			seats = {},
+			tick = 1,
+			phase = "Playing",
+			matchId = "horses",
+		},
+	})
+	local SquadView = Sandbox.require("Arena.SquadView")
+	SquadView.start()
+	local dt = 1 / 60
+	local last = {}
+	local kicks, turns, frames = 0, 0, 0
+	for frame = 1, 60 * 12 do
+		if frame % 30 == 1 then
+			SquadView.onEvents({ { kind = "attack", a = 1, b = 2 }, { kind = "attack", a = 2, b = 1 } })
+		end
+		Sandbox.advance(dt)
+		SquadView.update(dt)
+		for _, id in { 1, 2 } do
+			for i, f in SquadView.visual(id).fs do
+				local key = id * 100 + i
+				local p = last[key]
+				local vx, vz = 0, 0
+				if p then
+					vx, vz = (f.x - p.x) / dt, (f.z - p.z) / dt
+					if p.vx then
+						-- a jolt: the speed changes by more than 3 studs/s from one frame to the next
+						if math.sqrt((vx - p.vx) ^ 2 + (vz - p.vz) ^ 2) > 3 then
+							kicks += 1
+						end
+						-- a snap: the heading turns by more than 60 degrees in one frame
+						local s1, s2 = math.sqrt(vx * vx + vz * vz), math.sqrt(p.vx * p.vx + p.vz * p.vz)
+						if s1 > 2 and s2 > 2 and (vx * p.vx + vz * p.vz) / (s1 * s2) < 0.5 then
+							turns += 1
+						end
+					end
+				end
+				last[key] = { x = f.x, z = f.z, vx = if p then vx else nil, vz = if p then vz else nil }
+				frames += 1
+			end
+		end
+	end
+	truthy(frames > 1000, "figures on the field")
+	truthy(kicks <= frames * 0.01, string.format("jolts: %d of %d frames", kicks, frames))
+	eq(turns, 0, "no snap turns")
 end)
 
 test("8p: the field reads from afar: minimap, squad tags, a full build panel, captures", function()

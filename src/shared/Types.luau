@@ -106,6 +106,7 @@ export type Unit = {
 	kills: number, -- enemy squads, heroes and workers it finished
 	rank: number, -- veterancy: 0, 1 or 2 stars
 	tier: number, -- 0, 1 or 2: trained in a level 1 / 2 / 3 building (more health and damage)
+	charge: number?, -- riders: studs ridden at a foe since the last blow (a long run hits harder)
 }
 
 -- A neutral camp of guards (bandits at the old ruin of each sector). It attacks squads,

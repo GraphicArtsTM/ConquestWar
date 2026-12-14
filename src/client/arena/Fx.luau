@@ -562,6 +562,16 @@ function Fx.onEvents(events)
 				shakeNear(to, 0.35, 0.25, 70)
 			end
 		end
+		if kind == "attack" and event.text == "charge" then
+			-- stage 8q: a cavalry charge strikes home: a burst of dust and a thud
+			local to = positionOf(event.b)
+			if to then
+				Fx.dust(to - Vector3.new(0, 1.5, 0), 8)
+				Fx.burst(to + Vector3.new(0, 1, 0), Color3.fromRGB(235, 200, 140), 12)
+				Fx.ring(to, Color3.fromRGB(230, 200, 150), 7, 0.4)
+				shakeNear(to, 0.25, 0.2, 60)
+			end
+		end
 		if kind == "upgraded" then
 			local pos = if event.node
 				then Vector3.new(MapConfig.node(event.node).x, 6, MapConfig.node(event.node).z)

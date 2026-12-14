@@ -153,6 +153,14 @@ RulesConfig.acquireRadius = 22 -- engage enemies this close (ranged: range + 8)
 RulesConfig.leashRadius = 45 -- holding squads do not chase further than this
 RulesConfig.retaliateTicks = 30 -- a squad remembers who hurt it for this long (3 s) ...
 RulesConfig.retaliateRadius = 48 -- ... and strikes back if the attacker is this close
+-- stage 8q: a squad standing idle joins the fight of a comrade (own or allied) this close
+RulesConfig.assistRadius = 30
+RulesConfig.assistReach = 34 -- ... against a foe no further than this from itself
+-- stage 8q: target choice: a foe the squad counters, a wounded foe and the foe it already
+-- fights count as this many studs closer (rangers also prefer foes already in their range)
+RulesConfig.targetBias = { counter = 6, wounded = 6, keep = 3 }
+-- stage 8q: riders that run at a foe from afar land a charge: the first blow hits harder
+RulesConfig.charge = { distance = 6, multiplier = 1.6 }
 -- Veteran squads: kills (enemy squads, heroes, workers) earn stars; each star adds damage and
 -- takes some off the damage the squad receives.
 RulesConfig.veterancy = {
