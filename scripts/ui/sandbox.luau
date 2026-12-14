@@ -961,9 +961,20 @@ function methods.RemoveTag() end
 -- 3D bits the views touch on models and parts
 function methods.PivotTo(self, cf)
 	local r = raw(self)
-	r.props.WorldPivot = cf
 	if isA(r.className, "BasePart") then
+		r.props.WorldPivot = cf
 		r.props.CFrame = cf
+		return
+	end
+	-- a model: its parts move with the pivot, as in Roblox (stage 8n)
+	local old = r.props.WorldPivot or CFrame.new()
+	r.props.WorldPivot = cf
+	local delta = cf * old:Inverse()
+	for _, d in methods.GetDescendants(self) do
+		local dr = raw(d)
+		if isA(dr.className, "BasePart") and dr.props.CFrame then
+			dr.props.CFrame = delta * dr.props.CFrame
+		end
 	end
 end
 function methods.GetPivot(self)

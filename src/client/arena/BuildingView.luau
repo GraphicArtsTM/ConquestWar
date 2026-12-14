@@ -684,6 +684,500 @@ local THEMED: { [string]: { [string]: { Spec } } } = FactionModels.buildings({
 	BLADE = BLADE,
 })
 
+-- Yard props (stage 8n): every building gets a few small things around it in its set's manner —
+-- barrels, crates and torches for the medieval sets, drums and floodlights for the modern army,
+-- neon bollards for the cyber legion, lanterns and mushrooms for the elves, jars and braziers
+-- for Egypt, stone lanterns and bamboo for the samurai. They go to free spots near the edge of
+-- the plate (front first), clear of the building, of the props it has and of the corner
+-- pillars of the higher levels.
+local YARD: { [string]: { (x: number, z: number) -> { Spec } } } = {}
+do
+	local FLAME = Color3.fromRGB(255, 170, 70)
+	local function p(sx, sy, sz, x, y, z, e: { [string]: any }?): Spec
+		local out: any = { size = v(sx, sy, sz), pos = v(x, y, z) }
+		if e then
+			for k, val in e do
+				out[k] = val
+			end
+		end
+		return out
+	end
+	local UP = CFrame.Angles(0, 0, math.rad(90))
+	local M = Enum.Material
+	local function barrel(x, z)
+		return {
+			p(1.3, 1.1, 1.1, x, 0.65, z, { color = WOOD, material = M.Wood, shape = CYL, rot = UP }),
+			p(0.12, 1.16, 1.16, x, 0.95, z, { color = IRON, material = M.Metal, shape = CYL, rot = UP }),
+		}
+	end
+	local function crates(x, z)
+		return {
+			p(1.2, 1.2, 1.2, x, 0.6, z, { color = WOOD, material = M.WoodPlanks }),
+			p(
+				0.9,
+				0.9,
+				0.9,
+				x + 0.2,
+				1.65,
+				z + 0.1,
+				{ color = DARKWOOD, material = M.WoodPlanks, rot = CFrame.Angles(0, 0.4, 0) }
+			),
+		}
+	end
+	local function torch(x, z)
+		return {
+			p(0.3, 2.6, 0.3, x, 1.3, z, { color = DARKWOOD, material = M.Wood }),
+			p(0.6, 0.3, 0.6, x, 2.65, z, { color = IRON, material = M.Metal }),
+			p(0.42, 0.55, 0.42, x, 3.05, z, { color = FLAME, material = M.Neon }),
+		}
+	end
+	local function hay(x, z)
+		return {
+			p(1.6, 1.0, 1.0, x, 0.5, z, { color = Color3.fromRGB(214, 186, 104), material = M.Grass }),
+			p(1.0, 0.8, 0.9, x + 0.2, 1.3, z, { color = Color3.fromRGB(200, 172, 92), material = M.Grass }),
+		}
+	end
+	local function banner(x, z)
+		return {
+			p(0.24, 4.2, 0.24, x, 2.1, z, { color = DARKWOOD, material = M.Wood }),
+			p(0.12, 1.9, 1.1, x, 3.0, z - 0.6, { tint = 1.0, material = M.Fabric }),
+			p(0.36, 0.36, 0.36, x, 4.3, z, { color = GOLD, material = M.Metal, shape = Enum.PartType.Ball }),
+		}
+	end
+	local medieval = { barrel, crates, torch, hay, banner }
+	local OLIVE = Color3.fromRGB(86, 96, 62)
+	local function drums(x, z)
+		return {
+			p(1.2, 0.9, 0.9, x, 0.6, z, { color = OLIVE, material = M.Metal, shape = CYL, rot = UP }),
+			p(
+				1.2,
+				0.9,
+				0.9,
+				x + 0.95,
+				0.6,
+				z + 0.2,
+				{ color = Color3.fromRGB(150, 60, 40), material = M.Metal, shape = CYL, rot = UP }
+			),
+		}
+	end
+	local function ammo(x, z)
+		return {
+			p(1.5, 0.7, 0.9, x, 0.35, z, { color = OLIVE, material = M.Metal }),
+			p(1.5, 0.7, 0.9, x, 1.05, z, { color = Color3.fromRGB(76, 86, 54), material = M.Metal }),
+			p(0.5, 0.12, 0.92, x, 1.44, z, { color = Color3.fromRGB(230, 200, 60) }),
+		}
+	end
+	local function floodlight(x, z)
+		return {
+			p(0.25, 3.4, 0.25, x, 1.7, z, { color = IRON, material = M.Metal }),
+			p(0.9, 0.6, 0.4, x, 3.5, z - 0.1, { color = Color3.fromRGB(50, 52, 56), material = M.Metal }),
+			p(0.7, 0.42, 0.06, x, 3.5, z - 0.32, { color = Color3.fromRGB(255, 246, 210), material = M.Neon }),
+		}
+	end
+	local function bags(x, z)
+		return {
+			p(1.4, 0.55, 0.8, x, 0.3, z, { color = Color3.fromRGB(176, 158, 112), material = M.Fabric }),
+			p(1.4, 0.55, 0.8, x + 0.2, 0.82, z, { color = Color3.fromRGB(166, 148, 104), material = M.Fabric }),
+		}
+	end
+	local CYAN = Color3.fromRGB(0, 230, 255)
+	local MAGENTA = Color3.fromRGB(255, 60, 220)
+	local function bollard(x, z)
+		return {
+			p(0.5, 1.6, 0.5, x, 0.8, z, { color = Color3.fromRGB(36, 38, 50), material = M.Metal }),
+			p(0.52, 0.2, 0.52, x, 1.3, z, { color = CYAN, material = M.Neon }),
+			p(0.3, 0.3, 0.3, x, 1.75, z, { color = CYAN, material = M.Neon, shape = Enum.PartType.Ball }),
+		}
+	end
+	local function holo(x, z)
+		return {
+			p(0.3, 1.2, 0.3, x, 0.6, z, { color = Color3.fromRGB(36, 38, 50), material = M.Metal }),
+			p(1.4, 0.9, 0.06, x, 1.8, z, { color = MAGENTA, material = M.Neon }),
+			p(1.2, 0.08, 0.08, x, 1.6, z - 0.05, { color = CYAN, material = M.Neon }),
+		}
+	end
+	local function cargo(x, z)
+		return {
+			p(1.6, 1.1, 1.1, x, 0.55, z, { color = Color3.fromRGB(56, 60, 76), material = M.DiamondPlate }),
+			p(1.62, 0.12, 0.2, x, 0.9, z - 0.5, { color = CYAN, material = M.Neon }),
+		}
+	end
+	local LEAF = Color3.fromRGB(88, 150, 64)
+	local function mushrooms(x, z)
+		return {
+			p(0.3, 0.9, 0.3, x, 0.45, z, { color = Color3.fromRGB(230, 224, 200) }),
+			p(1.0, 0.45, 1.0, x, 0.95, z, { color = Color3.fromRGB(200, 70, 60), shape = Enum.PartType.Ball }),
+			p(0.24, 0.6, 0.24, x + 0.6, 0.3, z + 0.3, { color = Color3.fromRGB(230, 224, 200) }),
+			p(
+				0.7,
+				0.32,
+				0.7,
+				x + 0.6,
+				0.65,
+				z + 0.3,
+				{ color = Color3.fromRGB(240, 200, 90), shape = Enum.PartType.Ball }
+			),
+		}
+	end
+	local function elfLamp(x, z)
+		return {
+			p(0.22, 2.8, 0.22, x, 1.4, z, { color = Color3.fromRGB(110, 82, 50), material = M.Wood }),
+			p(0.9, 0.12, 0.12, x + 0.35, 2.75, z, { color = Color3.fromRGB(110, 82, 50), material = M.Wood }),
+			p(
+				0.42,
+				0.55,
+				0.42,
+				x + 0.7,
+				2.4,
+				z,
+				{ color = Color3.fromRGB(255, 220, 120), material = M.Neon, shape = Enum.PartType.Ball }
+			),
+		}
+	end
+	local function bush(x, z)
+		return {
+			p(1.5, 1.1, 1.3, x, 0.5, z, { color = LEAF, material = M.Grass, shape = Enum.PartType.Ball }),
+			p(
+				0.3,
+				0.3,
+				0.3,
+				x + 0.4,
+				0.9,
+				z - 0.5,
+				{ color = Color3.fromRGB(250, 220, 240), shape = Enum.PartType.Ball }
+			),
+			p(
+				0.3,
+				0.3,
+				0.3,
+				x - 0.4,
+				0.8,
+				z - 0.5,
+				{ color = Color3.fromRGB(255, 230, 120), shape = Enum.PartType.Ball }
+			),
+		}
+	end
+	local CLAY = Color3.fromRGB(184, 110, 70)
+	local function jars(x, z)
+		return {
+			p(0.9, 1.0, 0.9, x, 0.5, z, { color = CLAY, shape = Enum.PartType.Ball }),
+			p(0.4, 0.4, 0.4, x, 1.05, z, { color = CLAY, shape = CYL, rot = UP }),
+			p(
+				0.7,
+				0.8,
+				0.7,
+				x + 0.8,
+				0.4,
+				z + 0.2,
+				{ color = Color3.fromRGB(200, 130, 80), shape = Enum.PartType.Ball }
+			),
+		}
+	end
+	local function brazier(x, z)
+		return {
+			p(0.3, 1.6, 0.3, x, 0.8, z, { color = GOLD, material = M.Metal }),
+			p(1.0, 0.4, 1.0, x, 1.7, z, { color = GOLD, material = M.Metal, shape = CYL, rot = UP }),
+			p(0.6, 0.6, 0.6, x, 2.1, z, { color = FLAME, material = M.Neon }),
+		}
+	end
+	local function sapling(x, z)
+		return {
+			p(0.3, 1.8, 0.3, x, 0.9, z, { color = Color3.fromRGB(150, 112, 70), material = M.Wood }),
+			p(
+				2.2,
+				0.2,
+				0.6,
+				x,
+				1.9,
+				z,
+				{ color = Color3.fromRGB(70, 140, 60), material = M.Grass, rot = CFrame.Angles(0, 0.3, 0.2) }
+			),
+			p(
+				2.2,
+				0.2,
+				0.6,
+				x,
+				1.9,
+				z,
+				{ color = Color3.fromRGB(70, 140, 60), material = M.Grass, rot = CFrame.Angles(0, -1.2, -0.2) }
+			),
+		}
+	end
+	local STONEGREY = Color3.fromRGB(150, 150, 140)
+	local function stoneLantern(x, z)
+		return {
+			p(1.0, 0.3, 1.0, x, 0.15, z, { color = STONEGREY, material = M.Slate }),
+			p(0.4, 1.1, 0.4, x, 0.85, z, { color = STONEGREY, material = M.Slate }),
+			p(0.8, 0.6, 0.8, x, 1.7, z, { color = STONEGREY, material = M.Slate }),
+			p(0.5, 0.4, 0.82, x, 1.7, z, { color = Color3.fromRGB(255, 200, 110), material = M.Neon }),
+			p(1.3, 0.3, 1.3, x, 2.15, z, { color = STONEGREY, material = M.Slate }),
+		}
+	end
+	local function bamboo(x, z)
+		local list = {}
+		for i, o in { { 0, 0, 3.2 }, { 0.45, 0.2, 2.6 }, { -0.35, 0.3, 2.2 } } do
+			table.insert(
+				list,
+				p(0.22, o[3], 0.22, x + o[1], o[3] / 2, z + o[2], {
+					color = Color3.fromRGB(120, 170, 70) :: Color3,
+					material = M.Wood,
+				})
+			)
+			table.insert(
+				list,
+				p(0.6, 0.12, 0.3, x + o[1] + 0.25, o[3] - 0.3 * i, z + o[2], {
+					color = Color3.fromRGB(90, 150, 60) :: Color3,
+					material = M.Grass,
+				})
+			)
+		end
+		return list
+	end
+	local function sake(x, z)
+		return {
+			p(
+				1.0,
+				1.0,
+				1.0,
+				x,
+				0.5,
+				z,
+				{ color = Color3.fromRGB(222, 206, 160), material = M.Fabric, shape = CYL, rot = UP }
+			),
+			p(
+				0.9,
+				0.9,
+				0.9,
+				x + 0.95,
+				0.45,
+				z + 0.15,
+				{ color = Color3.fromRGB(222, 206, 160), material = M.Fabric, shape = CYL, rot = UP }
+			),
+			p(0.1, 0.5, 0.5, x, 0.55, z - 0.5, { color = Color3.fromRGB(180, 40, 40) }),
+		}
+	end
+	YARD.medieval = medieval
+	YARD.modern = { drums, ammo, floodlight, bags }
+	YARD.cyber = { bollard, holo, cargo, bollard }
+	YARD.elves = { elfLamp, mushrooms, bush, elfLamp }
+	YARD.egypt = { jars, brazier, sapling, jars }
+	YARD.samurai = { stoneLantern, bamboo, sake, stoneLantern }
+end
+
+-- Where a design is built up: boxes (x0, z0, x1, z1) of everything taller than a pad.
+local function footprint(specs: { Spec }): { { number } }
+	local boxes = {}
+	for _, spec in specs do
+		local top = spec.pos.Y + spec.size.Y / 2
+		if top < 0.3 then
+			continue
+		end
+		local half = if spec.rot then math.max(spec.size.X, spec.size.Z) / 2 else 0
+		local hx = if spec.rot then half else spec.size.X / 2
+		local hz = if spec.rot then half else spec.size.Z / 2
+		table.insert(boxes, { spec.pos.X - hx, spec.pos.Z - hz, spec.pos.X + hx, spec.pos.Z + hz })
+	end
+	return boxes
+end
+
+local function yardFor(btype: string, specs: { Spec }, kit: { (x: number, z: number) -> { Spec } })
+	local stats = RulesConfig.buildings[btype :: any]
+	if not stats or btype == "Palisade" then
+		return
+	end
+	local span = stats.size * MapConfig.cellSize
+	local edge = span / 2 - 0.4 - 1.0 -- prop centres sit a stud inside the plate
+	local boxes = footprint(specs)
+	local function free(x: number, z: number): boolean
+		local r = 0.95
+		for _, b in boxes do
+			if x + r > b[1] and x - r < b[3] and z + r > b[2] and z - r < b[4] then
+				return false
+			end
+		end
+		-- the corner pillars of levels 2 and 3
+		return math.abs(math.abs(x) - (span / 2 - 0.55)) > 1.4 or math.abs(math.abs(z) - (span / 2 - 0.55)) > 1.4
+	end
+	local spots = {}
+	local step = 1.4
+	local n = math.floor(2 * edge / step)
+	for i = 0, n do
+		local t = -edge + i * (2 * edge / math.max(1, n))
+		table.insert(spots, { t, -edge, 0 }) -- the front first
+	end
+	for i = 0, n do
+		local t = -edge + i * (2 * edge / math.max(1, n))
+		table.insert(spots, { -edge, t, 1 })
+		table.insert(spots, { edge, t, 1 })
+	end
+	local want = math.clamp(stats.size, 1, 4)
+	local placed = {}
+	local k = 0
+	for _, spot in spots do
+		if #placed >= want then
+			break
+		end
+		local x, z = spot[1], spot[2]
+		if not free(x, z) then
+			continue
+		end
+		local apart = true
+		for _, q in placed do
+			if (q[1] - x) ^ 2 + (q[2] - z) ^ 2 < 3.2 ^ 2 then
+				apart = false
+				break
+			end
+		end
+		if not apart then
+			continue
+		end
+		k += 1
+		local make = kit[((k + #btype) % #kit) + 1]
+		for _, spec in make(x, z) do
+			table.insert(specs, spec)
+		end
+		table.insert(placed, { x, z })
+		table.insert(boxes, { x - 1, z - 1, x + 1, z + 1 })
+	end
+end
+
+-- Facades (stage 8n): the themed sets' walls were bare boxes. Each big block of a themed
+-- building gets its set's dressing on the front (-Z, the side the camera sees) and both sides:
+-- glazed windows in frames for the modern army, neon bands in the owner's colour and lit panes
+-- for the cyber legion, warm round windows and vines for the elves, gold and lapis bands for
+-- Egypt, dark beams with paper windows for the samurai.
+local function facadeFor(theme: string, specs: { Spec })
+	local M = Enum.Material
+	local add: { Spec } = {}
+	local function f(size: Vector3, pos: Vector3, e: { [string]: any })
+		local out: any = { size = size, pos = pos }
+		for k, val in e do
+			out[k] = val
+		end
+		table.insert(add, out)
+	end
+	for _, spec in specs do
+		local size = spec.size
+		if
+			spec.rot
+			or spec.shape
+			or spec.wedge
+			or spec.roof
+			or spec.material == M.Neon
+			or size.X < 3
+			or size.Z < 3
+			or size.Y < 2.2
+		then
+			continue
+		end
+		local x0, y0, z0 = spec.pos.X, spec.pos.Y - size.Y / 2, spec.pos.Z
+		local front = z0 - size.Z / 2 - 0.06
+		local h = size.Y
+		local cols = math.clamp(math.floor((size.X - 1.2) / 2.6), 1, 5)
+		local rows = math.clamp(math.floor((h - 0.8) / 2.6), 1, 3)
+		local function each(fn: (x: number, y: number) -> ())
+			for r = 1, rows do
+				local y = y0 + h * r / (rows + 1)
+				for c = 1, cols do
+					local x = x0 - size.X / 2 + size.X * c / (cols + 1)
+					fn(x, y)
+				end
+			end
+		end
+		local function band(y: number, thick: number, e: { [string]: any })
+			f(v(size.X + 0.08, thick, 0.1), v(x0, y, front), e)
+			f(v(0.1, thick, size.Z + 0.08), v(x0 - size.X / 2 - 0.05, y, z0), e)
+			f(v(0.1, thick, size.Z + 0.08), v(x0 + size.X / 2 + 0.05, y, z0), e)
+		end
+		if theme == "modern" then
+			each(function(x, y)
+				f(v(1.3, 1.1, 0.1), v(x, y, front), { color = Color3.fromRGB(60, 64, 70), material = M.Metal })
+				f(
+					v(1.05, 0.85, 0.12),
+					v(x, y, front - 0.02),
+					{ color = Color3.fromRGB(120, 170, 210), material = M.Glass }
+				)
+			end)
+			band(y0 + h - 0.15, 0.3, { color = Color3.fromRGB(70, 72, 76), material = M.Concrete })
+		elseif theme == "cyber" then
+			band(y0 + h * 0.35, 0.16, { tint = 1.35, material = M.Neon })
+			band(y0 + h - 0.2, 0.12, { color = Color3.fromRGB(0, 230, 255), material = M.Neon })
+			each(function(x, y)
+				f(
+					v(1.0, 0.7, 0.1),
+					v(x, y + h * 0.12, front),
+					{ color = Color3.fromRGB(150, 235, 255), material = M.Neon }
+				)
+			end)
+			for c = 0, cols do
+				local x = x0 - size.X / 2 + size.X * (c + 0.5) / (cols + 1)
+				f(
+					v(0.12, h - 0.2, 0.08),
+					v(x, y0 + h / 2, front),
+					{ color = Color3.fromRGB(26, 28, 38), material = M.Metal }
+				)
+			end
+		elseif theme == "elves" then
+			each(function(x, y)
+				f(v(0.1, 1.1, 1.1), v(x, y, front), {
+					color = Color3.fromRGB(255, 214, 120),
+					material = M.Neon,
+					shape = Enum.PartType.Cylinder,
+					rot = CFrame.Angles(0, math.rad(90), 0),
+				})
+			end)
+			for i = 1, 2 do
+				local x = x0 + (if i == 1 then -1 else 1) * (size.X / 2 - 0.4)
+				f(
+					v(0.5, h * 0.8, 0.14),
+					v(x, y0 + h * 0.45, front),
+					{ color = Color3.fromRGB(70, 140, 60), material = M.Grass }
+				)
+			end
+		elseif theme == "egypt" then
+			band(y0 + h * 0.78, 0.28, { color = GOLD, material = M.Metal })
+			band(y0 + h * 0.78 - 0.28, 0.22, { color = Color3.fromRGB(40, 70, 150) })
+			if size.Y >= 3 then
+				each(function(x, y)
+					f(v(0.5, 0.7, 0.1), v(x, y - h * 0.1, front), { color = Color3.fromRGB(150, 110, 60) })
+				end)
+			end
+		elseif theme == "samurai" then
+			band(y0 + 0.25, 0.3, { color = Color3.fromRGB(56, 38, 30), material = M.Wood })
+			band(y0 + h - 0.2, 0.3, { color = Color3.fromRGB(56, 38, 30), material = M.Wood })
+			for c = 0, cols do
+				local x = x0 - size.X / 2 + size.X * (c + 0.5) / (cols + 1)
+				f(v(0.22, h, 0.1), v(x, y0 + h / 2, front), { color = Color3.fromRGB(56, 38, 30), material = M.Wood })
+			end
+			each(function(x, y)
+				f(
+					v(1.3, 1.0, 0.08),
+					v(x, y, front + 0.01),
+					{ color = Color3.fromRGB(240, 232, 210), material = M.Fabric }
+				)
+				f(v(0.08, 1.0, 0.1), v(x, y, front - 0.01), { color = Color3.fromRGB(80, 60, 44), material = M.Wood })
+			end)
+		end
+	end
+	for _, spec in add do
+		table.insert(specs, spec)
+	end
+end
+for theme, designs in THEMED do
+	for _, specs in designs do
+		facadeFor(theme, specs)
+	end
+end
+
+for btype, specs in DESIGNS do
+	yardFor(btype, specs, YARD.medieval)
+end
+for theme, designs in THEMED do
+	for btype, specs in designs do
+		yardFor(btype, specs, YARD[theme] or YARD.medieval)
+	end
+end
+
 local function designOf(btype: string, army: string?): ({ Spec }, boolean)
 	local theme = Armies.style(army).theme
 	local themed = if theme then THEMED[theme] else nil

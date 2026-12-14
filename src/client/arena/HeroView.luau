@@ -313,8 +313,94 @@ local NPC_DESIGN = {
 	{ size = Vector3.new(0.5, 0.5, 0.2), at = CFrame.new(-1.15, 2.7, -0.75), color = GOLD, material = METAL },
 }
 
+-- Stage 8n: the knight's left arm under the shield, pauldrons, a cross guard on the sword and
+-- a gold collar on the cape.
+for _, extra in
+	{
+		{ size = Vector3.new(0.5, 1.6, 0.55), at = CFrame.new(-1.12, 2.85, -0.1), tint = 0.75 },
+		{ size = Vector3.new(0.95, 0.55, 1.15), at = CFrame.new(-1.0, 3.62, 0), tint = 1.1, material = METAL },
+		{
+			size = Vector3.new(0.95, 0.55, 1.15),
+			at = CFrame.new(1.0, 3.62, 0),
+			tint = 1.1,
+			material = METAL,
+			role = "arm",
+			joint = Vector3.new(1.15, 3.5, 0),
+		},
+		{
+			size = Vector3.new(0.9, 0.16, 0.34),
+			at = CFrame.new(1.15, 1.62, -0.1),
+			color = GOLD,
+			material = METAL,
+			role = "arm",
+			joint = Vector3.new(1.15, 3.5, 0),
+		},
+		{ size = Vector3.new(1.9, 0.3, 0.4), at = CFrame.new(0, 3.75, 0.5), color = GOLD, material = METAL },
+		{ size = Vector3.new(0.5, 0.36, 0.08), at = CFrame.new(0, 1.8, -0.57), color = GOLD, material = METAL },
+	}
+do
+	table.insert(NPC_DESIGN, extra)
+end
+
 -- Themed sets' generals (stage 8m): the same limbs (legL, legR, arm), their own shapes.
 local THEMED = FactionModels.heroes({ GOLD = GOLD, STEEL = STEEL, DARK = DARK, SKIN = SKIN })
+
+-- Stage 8n: every general gets eyes, boots and a hand on the sword arm (in the head's colour).
+local EYE = Color3.fromRGB(28, 24, 22)
+local BOOT = Color3.fromRGB(56, 40, 28)
+local function detail(design: { any })
+	local skin = SKIN
+	for _, spec in design do
+		if spec.head then
+			skin = spec.color or SKIN
+		end
+	end
+	local extra = {}
+	local handed = false
+	for _, spec in design do
+		local size = spec.size
+		if spec.head and spec.ball then
+			local r = size.X / 2
+			for _, side in { -1, 1 } do
+				table.insert(extra, {
+					size = Vector3.new(0.14, 0.2, 0.06),
+					at = spec.at * CFrame.new(side * r * 0.38, r * 0.12, -r * 0.92),
+					color = EYE,
+				})
+			end
+		elseif (spec.role == "legL" or spec.role == "legR") and size.Y > 1 then
+			table.insert(extra, {
+				size = Vector3.new(size.X + 0.1, 0.45, size.Z + 0.25),
+				at = spec.at * CFrame.new(0, -size.Y / 2 + 0.22, -0.12),
+				color = if spec.color
+					then Color3.new(spec.color.R * 0.6, spec.color.G * 0.6, spec.color.B * 0.6)
+					elseif spec.tint then nil
+					else BOOT,
+				tint = if spec.tint and not spec.color then spec.tint * 0.6 else nil,
+				material = spec.material,
+				role = spec.role,
+				joint = spec.joint,
+			})
+		elseif spec.role == "arm" and not handed and size.X >= 0.35 and size.X <= 0.8 and size.Y >= 1.2 then
+			handed = true
+			table.insert(extra, {
+				size = Vector3.new(0.5, 0.5, 0.5),
+				at = spec.at * CFrame.new(0, -size.Y / 2 - 0.08, 0),
+				color = skin,
+				ball = true,
+				role = "arm",
+				joint = spec.joint,
+			})
+		end
+	end
+	for _, e in extra do
+		table.insert(design, e)
+	end
+end
+detail(NPC_DESIGN)
+for _, design in THEMED do
+	detail(design)
+end
 
 type Npc = {
 	parts: { BasePart },
@@ -494,16 +580,26 @@ local function placeNpc(npc: Npc, hero, swing, now: number, dt: number, list: { 
 	npc.walk += (math.clamp(speed / 8, 0, 1) - npc.walk) * math.clamp(dt * 10, 0, 1)
 	npc.phase += moved * 1.2
 	local leg = math.sin(npc.phase) * 0.7 * npc.walk
-	local arm = -math.sin(npc.phase) * 0.35 * npc.walk
+	local idle = 1 - npc.walk
+	-- stage 8n: at rest the sword arm drifts and the chest breathes; walking, the body sways
+	-- with the stride and leans into it; a blow turns the shoulders and bends the body forward
+	local arm = -math.sin(npc.phase) * 0.35 * npc.walk + math.sin(now * 1.2) * 0.06 * idle
+	local twist, lean = 0, -0.08 * npc.walk
 	if swing then
 		local t = (now - swing.start) / (if swing.heavy then HEAVY_SWING else SWING)
 		if t < 1 then
-			arm = swingPose(t, swing.heavy)
+			local raise, turn = swingPose(t, swing.heavy)
+			arm = raise
+			twist = (turn or 0) * 0.6
+			lean -= (if swing.heavy then 0.22 else 0.12) * math.sin(math.clamp(t, 0, 1) * math.pi)
 		end
 	end
 	local ground = GroundHeight.at(npc.x, npc.z)
-	local bob = math.abs(math.sin(npc.phase)) * 0.15 * npc.walk
-	local root = CFrame.new(npc.x, ground + bob, npc.z) * CFrame.Angles(0, npc.yaw, 0)
+	local bob = math.abs(math.sin(npc.phase)) * 0.15 * npc.walk + math.sin(now * 2.2) * 0.04 * idle
+	local roll = math.sin(npc.phase) * 0.05 * npc.walk
+	local root = CFrame.new(npc.x, ground + bob, npc.z)
+		* CFrame.Angles(0, npc.yaw + twist, 0)
+		* CFrame.Angles(lean, 0, roll)
 	for i, spec in npc.design do
 		local cf
 		if spec.role then

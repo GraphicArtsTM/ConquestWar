@@ -5337,6 +5337,140 @@ test("8k: the screens are full pages of the concepts, one lettering, nothing bro
 	truthy(string.find(page, "code >= 0x430 and code <= 0x44F", 1, true), "same rule in Page.upper")
 end)
 
+test("8n: the faction window of the concept, figures with hands and eyes, dressed buildings, livelier moves", function()
+	local fs = require("@lune/fs")
+	local process = require("@lune/process")
+	local Armies = require("../src/shared/Armies")
+	local Catalog = require("../src/shared/Catalog")
+	local Locale = require("../src/shared/Locale")
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local env = Sandbox.env
+	local ArmyStage = Sandbox.require("Arena.ArmyStage")
+	local SquadView = Sandbox.require("Arena.SquadView")
+	local BuildingView = Sandbox.require("Arena.BuildingView")
+	local HeroView = Sandbox.require("Arena.HeroView")
+	local side = env.Color3.fromRGB(60, 110, 220)
+	local function parts(root): { any }
+		local list = {}
+		for _, d in root:GetDescendants() do
+			if d:IsA("BasePart") then
+				table.insert(list, d)
+			end
+		end
+		return list
+	end
+
+	-- a model moves with its pivot in the headless preview, as in Roblox
+	local m = env.Instance.new("Model")
+	local p = env.Instance.new("Part")
+	p.CFrame = env.CFrame.new(1, 2, 3)
+	p.Parent = m
+	m:PivotTo(env.CFrame.new(10, 0, 0))
+	eq(p.CFrame.Position.X, 11, "PivotTo moves the parts")
+
+	-- every set has a land; its scene holds the general, the Town Hall, two towers and troops
+	for _, id in Armies.order do
+		truthy(ArmyStage.look(id) ~= nil, id .. " look")
+		local viewport = env.Instance.new("ViewportFrame")
+		local camera = env.Instance.new("Camera")
+		camera.Parent = viewport
+		viewport.CurrentCamera = camera
+		local sky = env.Instance.new("Frame")
+		ArmyStage.scene(viewport, sky, id, side)
+		local names = {}
+		for _, d in viewport:GetDescendants() do
+			if d:IsA("Model") then
+				names[d.Name] = (names[d.Name] or 0) + 1
+			end
+		end
+		eq(names.Hero, 1, id .. " general")
+		eq(names.TownHall, 1, id .. " hall")
+		eq(names.Tower, 2, id .. " towers")
+		truthy((names.Guard or 0) >= 3 and (names.Rider or 0) >= 2 and (names.Ranger or 0) >= 2, id .. " troops")
+		truthy(sky:FindFirstChildOfClass("UIGradient") ~= nil, id .. " sky")
+		eq(viewport.BackgroundTransparency, 1, id .. " the sky shows through")
+		for _, kind in { "hero", "buildings", "troops" } do
+			local tile = env.Instance.new("ViewportFrame")
+			local tileCamera = env.Instance.new("Camera")
+			tileCamera.Parent = tile
+			tile.CurrentCamera = tileCamera
+			ArmyStage.tile(tile, nil, id, side, kind)
+			truthy(#parts(tile) > 10, id .. " tile " .. kind)
+		end
+		local card = env.Instance.new("ViewportFrame")
+		ArmyStage.portrait(card, nil, id, side)
+		truthy(#parts(card) > 20, id .. " card")
+	end
+
+	-- the window: native size, set cards, a plaque, a ribbon, three tiles, an embers button
+	local shop = fs.readFile("src/client/arena/ShopView.luau")
+	truthy(string.find(shop, "buildArmy(pages.army)", 1, true), "drawn at full size")
+	for _, key in { "kit_plaque", "kit_ribbon_red", "kit_parch", "kit_panel_blue", "shop.armyTile.", "shop.armyTitle" } do
+		truthy(string.find(shop, key, 1, true), "window has " .. key)
+	end
+	for _, lang in { "en", "ru" } do
+		for _, key in { "shop.armyTitle", "shop.armyTile.hero", "shop.armyTile.buildings", "shop.armyTile.troops" } do
+			truthy(Locale.has(lang, key), lang .. " " .. key)
+		end
+	end
+	eq(Locale.get("ru", "shop.armyTitle"), "Наборы фракций", "the concept's title")
+	-- sets stay sold for embers (the concept's "899 R$" is no product)
+	for _, id in Armies.order do
+		local item = Catalog.get(id)
+		if item and item.rarity ~= "free" then
+			truthy(Catalog.forEmbers(item), id .. " for embers")
+		end
+	end
+	-- the page title never breaks over two lines
+	truthy(string.find(fs.readFile("src/client/common/Page.luau"), "Page.oneLine(title,", 1, true), "title one line")
+
+	-- figures: eyes, hands and boots for every set; the classic lancer has arms and legs
+	local EYE = env.Color3.fromRGB(28, 24, 22)
+	local function eyes(model): number
+		local n = 0
+		for _, part in parts(model) do
+			if part.Color == EYE then
+				n += 1
+			end
+		end
+		return n
+	end
+	for _, unit in { "Guard", "Ranger", "Rider" } do
+		truthy(eyes(SquadView.preview(unit, "army_classic", side)) >= 2, unit .. " eyes")
+	end
+	truthy(eyes(HeroView.preview("army_classic", side)) >= 2, "general's eyes")
+	for _, theme in Armies.themes do
+		local id
+		for _, sid in Armies.order do
+			if Armies.style(sid).theme == theme then
+				id = sid
+			end
+		end
+		truthy(#parts(SquadView.preview("Guard", id, side)) > 0, theme .. " guard")
+		-- (the cyber general wears a closed visor: no eyes to draw)
+		truthy(theme == "cyber" or eyes(HeroView.preview(id, side)) >= 2, theme .. " general's eyes")
+	end
+	local source = fs.readFile("src/client/arena/SquadView.luau")
+	for _, word in { "local function detail(", 'role = "rein"', '"neck"', '"tail"', "armSway", "twist" } do
+		truthy(string.find(source, word, 1, true), "SquadView " .. word)
+	end
+	local hero = fs.readFile("src/client/arena/HeroView.luau")
+	truthy(string.find(hero, "CFrame.Angles(lean, 0, roll)", 1, true), "the general sways and leans")
+
+	-- buildings: yard props for every set, facades for the themed ones
+	local building = fs.readFile("src/client/arena/BuildingView.luau")
+	truthy(string.find(building, "local function yardFor(", 1, true), "yard props")
+	truthy(string.find(building, "local function facadeFor(", 1, true), "facades")
+	local neon = 0
+	for _, part in parts(BuildingView.preview("TownHall", "army_cyber", side, 1)) do
+		if part.Material == env.Enum.Material.Neon then
+			neon += 1
+		end
+	end
+	truthy(neon >= 8, "the cyber hall glows: " .. neon)
+end)
+
 test("8m: themed sets draw their own troops, generals and buildings with the same limbs", function()
 	local fs = require("@lune/fs")
 	local process = require("@lune/process")
@@ -5445,7 +5579,10 @@ test("8m: themed sets draw their own troops, generals and buildings with the sam
 		end
 	end
 	local shop = fs.readFile("src/client/arena/ShopView.luau")
-	truthy(string.find(shop, "HeroView.preview(id, color)", 1, true), "the shop shows the set's general")
+	-- stage 8n: the faction window's scenes are drawn by ArmyStage, the general in front
+	local stage = fs.readFile("src/client/arena/ArmyStage.luau")
+	truthy(string.find(stage, "HeroView.preview(id, color)", 1, true), "the shop shows the set's general")
+	truthy(string.find(shop, "ArmyStage.scene(", 1, true), "the shop draws the set's scene")
 	truthy(fs.isFile("scripts/ui/models.luau") and fs.isFile("scripts/ui/render3d.js"), "3D check tools")
 end)
 

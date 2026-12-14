@@ -244,7 +244,7 @@ MatchStore.profileChanged:fire(view)
 MatchStore.lobbyChanged:fire(MatchStore.lobby)
 Sandbox.advance(0.2)
 if kind == "shop" then
-	started.ShopView.open(tab)
+	started.ShopView.open(tab, process.env.UI_PICK) -- UI_PICK=army_dune: the faction window at a set
 elseif kind == "career" then
 	started.CareerView.open(tab)
 elseif kind == "settings" then

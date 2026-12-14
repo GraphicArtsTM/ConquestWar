@@ -472,6 +472,180 @@ table.insert(
 	})
 )
 
+-- Stage 8n: the classic troops get the small things that make them read as people — a cross
+-- guard on the sword, a belt buckle, a nose guard, an emblem on the shield; fletching and a
+-- pouch for the archer; for the lancer's horse a mane, ears, eyes, a bridle and a saddle, and
+-- the lancer legs and arms of his own (he had none).
+local GOLD = Color3.fromRGB(214, 176, 90)
+local EYE = Color3.fromRGB(28, 24, 22)
+do
+	local ARM = Vector3.new(0.84, 2.6, 0)
+	local function add(unitType: string, list: { PartSpec })
+		for _, s in list do
+			table.insert(DESIGNS[unitType], s)
+		end
+	end
+	add("Guard", {
+		spec(
+			Vector3.new(0.55, 0.1, 0.22),
+			CFrame.new(0.84, 1.3, -0.05),
+			{ color = GOLD, role = "weapon", joint = ARM }
+		),
+		spec(Vector3.new(0.3, 0.2, 0.06), CFrame.new(0, 1.12, -0.45), { color = GOLD }),
+		spec(
+			Vector3.new(0.1, 0.36, 0.08),
+			CFrame.new(0, 3.02, -0.47),
+			{ color = METAL, material = Enum.Material.Metal }
+		),
+		spec(Vector3.new(1.12, 0.12, 1.12), CFrame.new(0, 3.07, 0), { color = METAL, material = Enum.Material.Metal }), -- helm rim
+		spec(
+			Vector3.new(0.24, 1.8, 0.05),
+			CFrame.new(-0.78, 1.85, -0.75),
+			{ tint = 1.4, role = "shield", joint = SHIELD_JOINT, acc = "kite" }
+		),
+		spec(
+			Vector3.new(1.3, 0.24, 0.05),
+			CFrame.new(-0.78, 2.2, -0.75),
+			{ tint = 1.4, role = "shield", joint = SHIELD_JOINT, acc = "kite" }
+		),
+	})
+	add("Ranger", {
+		spec(
+			Vector3.new(0.36, 0.32, 0.36),
+			CFrame.new(0.3, 2.2, 0.5) * CFrame.Angles(0.25, 0, -0.2) * CFrame.new(0, 0.78, 0),
+			{ color = Color3.fromRGB(196, 64, 52) }
+		), -- the fletching of the arrows in the quiver
+		spec(Vector3.new(0.3, 0.32, 0.22), CFrame.new(0.42, 1.0, -0.38), { color = LEATHER }),
+		spec(Vector3.new(0.26, 0.18, 0.06), CFrame.new(0, 1.12, -0.38), { color = GOLD }),
+	})
+	local neck = CFrame.new(0, 3.0, -1.6) * CFrame.Angles(-0.5, 0, 0)
+	local head = CFrame.new(0, 3.65, -2.25) * CFrame.Angles(0.35, 0, 0)
+	local LANCE = Vector3.new(0.75, 3.6, 0.4)
+	add("Rider", {
+		spec(Vector3.new(0.24, 1.5, 0.34), neck * CFrame.new(0, 0.15, 0.48), { color = HORSE_DARK }), -- mane
+		spec(Vector3.new(0.14, 0.32, 0.14), head * CFrame.new(-0.18, 0.45, 0.5), { color = MOUNT }),
+		spec(Vector3.new(0.14, 0.32, 0.14), head * CFrame.new(0.18, 0.45, 0.5), { color = MOUNT }),
+		spec(Vector3.new(0.66, 0.14, 0.14), head * CFrame.new(0, 0.12, -0.15), { color = EYE }), -- eyes
+		spec(Vector3.new(0.64, 0.12, 0.12), head * CFrame.new(0, -0.1, -0.4), { color = LEATHER }), -- bridle
+		spec(Vector3.new(1.2, 0.22, 1.2), CFrame.new(0, 2.92, 0.3), { color = LEATHER }), -- saddle
+		spec(Vector3.new(0.36, 1.1, 0.42), CFrame.new(-0.66, 2.55, 0.15), { color = DARK }), -- the rider's legs
+		spec(Vector3.new(0.36, 1.1, 0.42), CFrame.new(0.66, 2.55, 0.15), { color = DARK }),
+		spec(
+			Vector3.new(0.34, 1.0, 0.36),
+			CFrame.new(0.74, 3.85, -0.05) * CFrame.Angles(math.rad(70), 0, 0),
+			{ tint = 0.75, role = "lance", joint = LANCE }
+		), -- the lance arm
+		spec(
+			Vector3.new(0.32, 0.9, 0.34),
+			CFrame.new(-0.62, 3.6, -0.1) * CFrame.Angles(math.rad(55), 0, 0),
+			{ tint = 0.75, role = "rein", joint = Vector3.new(-0.62, 4.0, 0.25) }
+		), -- the rein arm
+		spec(Vector3.new(0.9, 0.16, 0.08), CFrame.new(0, 3.35, -0.14), { color = GOLD }), -- belt
+	})
+	-- the horse's neck and head (with mane, ears, eyes, bridle) nod about the withers; its
+	-- tail swishes
+	local NECK = Vector3.new(0, 2.7, -1.2)
+	local TAIL = Vector3.new(0, 2.6, 1.6)
+	for _, s in DESIGNS.Rider do
+		local pos = s.offset.Position
+		if s.role then
+			continue
+		elseif pos.Z < -1.1 and pos.Y > 2.5 then
+			s.role, s.joint = "neck", NECK
+		elseif pos.Z > 1.6 and pos.Y < 2.4 and s.size.Y > 1 then
+			s.role, s.joint = "tail", TAIL
+		end
+	end
+end
+
+-- Stage 8n: what every design gets, classic or themed: eyes on a round head, a hand at the end
+-- of each arm, boots under the legs and hooves under a horse's legs. Hand and eyes take the
+-- head's colour (an elf's or an Egyptian's skin), and follow the limb they belong to.
+local BOOT = Color3.fromRGB(58, 42, 30)
+local HOOF = Color3.fromRGB(40, 34, 30)
+local function darker(c: Color3): Color3
+	return Color3.new(c.R * 0.6, c.G * 0.6, c.B * 0.6)
+end
+local ARM_ROLES = { weapon = true, shield = true, bow = true, draw = true, lance = true, rein = true, arm = true }
+local function detail(unitType: string, specs: { PartSpec })
+	if unitType == "Ram" then
+		return
+	end
+	local skin = SKIN
+	for _, s in specs do
+		if s.shape == Enum.PartType.Ball and s.size.X >= 0.7 and s.size.X <= 1.0 and s.offset.Position.Y > 2.4 then
+			skin = s.color or SKIN
+			break
+		end
+	end
+	local extra = {}
+	local handed: { [string]: boolean } = {}
+	for _, s in specs do
+		local size = s.size
+		local y = s.offset.Position.Y
+		if s.shape == Enum.PartType.Ball and size.X >= 0.7 and size.X <= 1.0 and y > 2.4 and not s.acc then
+			local r = size.X / 2
+			for _, side in { -1, 1 } do
+				table.insert(
+					extra,
+					spec(
+						Vector3.new(0.12, 0.16, 0.06),
+						s.offset * CFrame.new(side * r * 0.4, r * 0.1, -r * 0.92),
+						{ color = EYE, role = s.role, joint = s.joint }
+					)
+				)
+			end
+		elseif (s.role == "legL" or s.role == "legR") and size.Y >= 0.8 and size.Y <= 1.3 then
+			table.insert(
+				extra,
+				spec(
+					Vector3.new(size.X + 0.08, 0.3, size.Z + 0.2),
+					s.offset * CFrame.new(0, -size.Y / 2 + 0.15, -0.1),
+					{
+						-- a darker shade of the leg (a cyber leg gets a cyber boot)
+						color = if s.color then darker(s.color) elseif s.tint then nil else BOOT,
+						tint = if s.tint and not s.color then s.tint * 0.6 else nil,
+						material = s.material,
+						role = s.role,
+						joint = s.joint,
+					}
+				)
+			)
+		elseif s.role and string.match(s.role, "^h%d$") and s.shape == nil and size.Y > 1.2 then
+			table.insert(
+				extra,
+				spec(
+					Vector3.new(size.X + 0.08, 0.28, size.Z + 0.1),
+					s.offset * CFrame.new(0, -size.Y / 2 + 0.14, 0),
+					{ color = HOOF, role = s.role, joint = s.joint }
+				)
+			)
+		elseif
+			s.role
+			and ARM_ROLES[s.role]
+			and not handed[s.role]
+			and s.shape == nil
+			and size.X >= 0.28
+			and size.X <= 0.5
+			and size.Y >= 0.8
+			and size.Y <= 1.4
+		then
+			handed[s.role] = true
+			table.insert(
+				extra,
+				spec(
+					Vector3.new(0.38, 0.38, 0.38),
+					s.offset * CFrame.new(0, -size.Y / 2 - 0.06, 0),
+					{ color = skin, shape = Enum.PartType.Ball, role = s.role, joint = s.joint }
+				)
+			)
+		end
+	end
+	for _, e in extra do
+		table.insert(specs, e)
+	end
+end
+
 -- Foot soldiers get longer legs (everything above the hips moves up), then every
 -- figure but the ram is scaled up: sizes, offsets and limb joints together, so the
 -- animations still pivot where they should.
@@ -505,6 +679,7 @@ local function scaleDesign(unitType: string, specs: { PartSpec })
 	end
 end
 for unitType, specs in DESIGNS do
+	detail(unitType, specs)
 	scaleDesign(unitType, specs)
 end
 
@@ -512,6 +687,7 @@ end
 local THEMED: { [string]: { [string]: { PartSpec } } } = FactionModels.squads({ SKIN = SKIN, STEEL = STEEL })
 for _, designs in THEMED do
 	for unitType, specs in designs do
+		detail(unitType, specs)
 		scaleDesign(unitType, specs)
 	end
 end
@@ -943,9 +1119,17 @@ local function pose(role: string, a): CFrame?
 	elseif role == "weapon" then
 		return CFrame.Angles(swingAngle(a.swing, a.armRest), 0, 0)
 	elseif role == "shield" then
-		return CFrame.new(0, 0.15 * a.block, -0.4 * a.block) * CFrame.Angles(0.2 * a.block, 0, 0)
+		-- stage 8n: the shield arm swings against the legs while marching, unless it guards
+		local sway = (a.armSway or 0) * (1 - math.min(1, a.block * 2))
+		return CFrame.new(0, 0.15 * a.block, -0.4 * a.block) * CFrame.Angles(0.2 * a.block + sway, 0, 0)
+	elseif role == "rein" then
+		return CFrame.Angles(a.rein or 0, 0, 0)
+	elseif role == "neck" then
+		return CFrame.Angles(a.nod or 0, 0, 0)
+	elseif role == "tail" then
+		return CFrame.Angles(0, a.swish or 0, 0)
 	elseif role == "bow" then
-		return CFrame.Angles(-0.1 * a.aim, 0, 0)
+		return CFrame.Angles(-0.1 * a.aim + (a.armSway or 0) * 0.5 * (1 - a.aim), 0, 0)
 	elseif role == "draw" then
 		return CFrame.new(0, 0, 0.6 * math.max(0, a.draw))
 	elseif role == "nock" then
@@ -992,6 +1176,7 @@ local function figState(visual, i: number, x: number, z: number, yaw: number)
 			z = z,
 			yaw = yaw,
 			phase = math.random() * 6,
+			seed = math.random() * 6, -- stage 8n: each figure idles on its own beat
 			walk = 0,
 			swingAt = -1,
 			nextSwing = os.clock() + math.random() * 0.9,
@@ -1096,6 +1281,15 @@ local function animFor(unitType: string, f, now: number, fighting: boolean, lung
 		thrust = 0,
 		couch = f.couch,
 	}
+	-- stage 8n: arms swing with the stride and drift a little at rest; a horse nods its head
+	-- with the gallop and swishes its tail
+	local idle = 1 - walk
+	local seed = f.seed or 0
+	a.armSway = -math.sin(p) * 0.45 * walk + math.sin(now * 1.3 + seed) * 0.05 * idle
+	a.armRest += math.sin(now * 1.1 + seed) * 0.06 * idle
+	a.rein = math.sin(p * 2) * 0.18 * walk + math.sin(now * 1.5 + seed) * 0.04
+	a.nod = math.sin(p * 2 + 0.6) * 0.16 * walk + math.sin(now * 0.9 + seed) * 0.05 * idle
+	a.swish = math.sin(now * (2 + walk * 4) + seed) * (0.25 + 0.2 * walk)
 	if unitType == "Ranger" and swing >= 0 then
 		a.draw = if swing < 0.6 then ease(swing / 0.6) else -1
 	elseif unitType == "Rider" and swing >= 0 then
@@ -1501,10 +1695,26 @@ function SquadView.update(dt: number)
 			if unitType == "Guard" and swing >= 0.35 and swing < 0.8 then
 				step = math.sin((swing - 0.35) / 0.45 * math.pi) * 0.4
 			end
+			-- stage 8n: a side to side sway with the stride; the swordsman turns his shoulders
+			-- into the blow (back on the wind-up, through on the strike); the archer rocks back
+			-- as the arrow leaves; a horse rocks nose to tail at the gallop
+			local roll = math.sin(f.phase) * 0.05 * f.walk
+			local twist = 0
+			if unitType == "Guard" and swing >= 0 and swing < 1 then
+				twist = if swing < 0.45
+					then -0.35 * ease(swing / 0.45)
+					elseif swing < 0.6 then -0.35 + 0.6 * ((swing - 0.45) / 0.15)
+					else 0.25 * (1 - ease((swing - 0.6) / 0.4))
+			elseif unitType == "Ranger" and swing >= 0.6 and swing < 0.9 then
+				lean += 0.1 * math.sin((swing - 0.6) / 0.3 * math.pi)
+			elseif unitType == "Rider" then
+				lean = math.sin(f.phase * 2) * 0.07 * f.walk - 0.04 * f.walk
+				roll *= 0.4
+			end
 			local root = CFrame.new(f.x, ground + (rise - 1) * 5 + bob, f.z)
-				* CFrame.Angles(0, f.yaw, 0)
+				* CFrame.Angles(0, f.yaw + twist, 0)
 				* CFrame.new(0, 0, 0.3 * stagger - step)
-				* CFrame.Angles(lean + 0.16 * stagger, 0, 0)
+				* CFrame.Angles(lean + 0.16 * stagger, 0, roll)
 			placeFigure(figure, root, anim, parts, cframes)
 		end
 		table.insert(parts, visual.anchor)

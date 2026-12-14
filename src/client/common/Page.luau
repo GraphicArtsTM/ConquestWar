@@ -299,6 +299,8 @@ function Page.new(opts: { [string]: any }): Page
 		Size = UDim2.new(1, -48, 1, -12),
 		Text = opts.title or "",
 	}, 40, 2.5)
+	-- stage 8n: one line always ("Наборы фракций" broke over two and ran out of the plaque)
+	Page.oneLine(title, (opts.titleWidth or 420) - 48, 40, 16)
 
 	local page = {
 		gui = gui,

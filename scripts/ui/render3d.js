@@ -18,7 +18,8 @@ const page = `<!doctype html><html><body style="margin:0;background:#9cc3e6">
 <script>${three}</script>
 <script>
 const dump = ${dump};
-const W = 1600, H = 900;
+const CAM = dump.camera; // stage 8n: a scene seen through its own camera
+const W = CAM ? Math.round(560 * CAM.aspect) : 1600, H = CAM ? 560 : 900;
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setSize(W, H);
 renderer.shadowMap.enabled = true;
@@ -83,6 +84,21 @@ let cell = 6, tall = 4;
 for (const b of sizes) { cell = Math.max(cell, b.max.x - b.min.x, b.max.z - b.min.z); tall = Math.max(tall, b.max.y); }
 cell += 3;
 const rows = Math.ceil(groups.length / COLS), cols = Math.min(COLS, groups.length);
+if (CAM) {
+  groups.forEach((g) => scene.add(g));
+  const sky = document.createElement("canvas"); sky.width = 2; sky.height = 256;
+  const ctx = sky.getContext("2d"); const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  const c = (v) => "rgb(" + v.map((x) => Math.round(x * 255)).join(",") + ")";
+  grad.addColorStop(0, c(CAM.sky[0])); grad.addColorStop(1, c(CAM.sky[1]));
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, 2, 256);
+  scene.background = new THREE.CanvasTexture(sky);
+  const cam = new THREE.PerspectiveCamera(CAM.fov, W / H, 0.5, 6000);
+  cam.position.set(...CAM.eye);
+  cam.lookAt(CAM.eye[0] + CAM.look[0], CAM.eye[1] + CAM.look[1], CAM.eye[2] + CAM.look[2]);
+  renderer.render(scene, cam);
+  window.done = true;
+  throw new Error("__done");
+}
 groups.forEach((g, i) => {
   const r = Math.floor(i / COLS), q = i % COLS;
   g.position.x = (q - (cols - 1) / 2) * cell;
@@ -106,8 +122,9 @@ window.done = true;
 
 (async () => {
   const browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"] });
-  const tab = await browser.newPage({ viewport: { width: 1600, height: 900 } });
-  tab.on("pageerror", (e) => console.error("page error:", e.message));
+  const cam = JSON.parse(dump).camera;
+  const tab = await browser.newPage({ viewport: cam ? { width: Math.round(560 * cam.aspect), height: 560 } : { width: 1600, height: 900 } });
+  tab.on("pageerror", (e) => { if (e.message !== "__done") console.error("page error:", e.message); });
   await tab.setContent(page);
   await tab.waitForFunction("window.done === true", null, { timeout: 60000 });
   await tab.screenshot({ path: outPath });

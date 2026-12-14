@@ -34,9 +34,7 @@ local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
 local CareerView = require(script.Parent.CareerView)
 local Looks = require(script.Parent.Looks)
-local SquadView = require(script.Parent.SquadView)
-local BuildingView = require(script.Parent.BuildingView)
-local HeroView = require(script.Parent.HeroView)
+local ArmyStage = require(script.Parent.ArmyStage)
 
 local ShopView = {}
 
@@ -1507,31 +1505,41 @@ local function framedCard(parent: Instance, rarity: string, props: { [string]: a
 	return frame
 end
 
+-- A viewport with a sky frame behind it, in a parent; returns both and the camera.
+local function stageView(parent: Instance, props: { [string]: any }, corner: number): (ViewportFrame, Frame, Camera)
+	local sky = Ui.make("Frame", {
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+		Parent = parent,
+	}, { Ui.corner(corner) }) :: Frame
+	for k, v in props do
+		(sky :: any)[k] = v
+	end
+	local viewport = Ui.make("ViewportFrame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		ZIndex = sky.ZIndex,
+		Parent = sky,
+	}) :: ViewportFrame
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = 40
+	camera.Parent = viewport
+	viewport.CurrentCamera = camera
+	return viewport, sky, camera
+end
+
 local function buildShowcase(pageFrame: Frame)
 	-- featured faction set
 	local feature = framedCard(pageFrame, "legendary", {
 		Name = "Feature",
 		Size = UDim2.fromOffset(FEATURE_W, 496),
 	})
-	local viewport = Ui.make("ViewportFrame", {
+	local viewport, sky, camera = stageView(feature, {
 		Position = UDim2.fromOffset(12, 12),
 		Size = UDim2.new(1, -24, 1, -24),
-		BackgroundColor3 = Color3.fromRGB(150, 190, 225),
-		Ambient = Color3.fromRGB(150, 150, 160),
-		LightColor = Color3.fromRGB(255, 244, 225),
-		LightDirection = Vector3.new(-0.5, -1, 0.35),
 		ZIndex = 2,
-		Parent = feature,
-	}, { Ui.corner(12) }) :: ViewportFrame
-	Ui.make("UIGradient", {
-		Color = ColorSequence.new(Color3.fromRGB(120, 160, 210), Color3.fromRGB(240, 222, 190)),
-		Rotation = 90,
-		Parent = viewport,
-	})
-	local camera = Instance.new("Camera")
-	camera.FieldOfView = 40
-	camera.Parent = viewport
-	viewport.CurrentCamera = camera
+	}, 12)
+	refs.featureSky = sky
 	refs.featureViewport, refs.featureCamera = viewport, camera
 	-- a dark band behind the title so it reads over the sky
 	local band = Ui.make("Frame", {
@@ -1795,192 +1803,269 @@ local function titleRow(parent: Instance, order: number, label: string, on: bool
 	end)
 end
 
--- Faction sets (stage 8i) ---------------------------------------------------------------------------
--- A list of the sets on the left; on the right a little scene in the chosen set — the Town
--- Hall with a swordsman, an archer and a lancer before it — slowly turning, with the name,
--- what the set dresses and the button to buy or wear it.
+-- Faction sets (stage 8n: the window of the concept) ----------------------------------------------
+-- On the left the sets as big cards — each a little picture of its general before its Town Hall,
+-- the picked one blue with a gold edge. On the right the picked set: its name on a plaque, a
+-- ribbon with its rarity, a wide scene in the set's own land (the general in front, the Town
+-- Hall between two towers, the troops beside), three parchment tiles — general, buildings,
+-- troops — and the big button to buy it for embers or to wear it.
 
 local armyPick: string? = nil
 local armyShown: string? = nil
 local armyAngle = 0
+local CARD_W = 372 -- the column of set cards
+local CARD_H = 128
 
-local function buildArmy(page: Frame)
+local function buildArmy(pageFrame: Frame)
+	-- the cards
 	local list = Ui.make("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, CONTENT_Y),
-		Size = UDim2.new(0, 226, 1, -CONTENT_Y),
+		Size = UDim2.new(0, CARD_W + 14, 1, 0),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		ScrollBarThickness = 5,
+		ScrollBarThickness = 6,
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		CanvasSize = UDim2.new(),
-		Parent = page,
+		Parent = pageFrame,
 	})
-	Ui.make("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
+	Ui.make("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
+	Ui.make("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingLeft = UDim.new(0, 2), Parent = list })
 	refs.armyList = list
-	local stage = Ui.make("Frame", {
-		Position = UDim2.fromOffset(236, CONTENT_Y),
-		Size = UDim2.new(1, -236, 0, 196),
-		BackgroundColor3 = Color3.fromRGB(28, 34, 48),
-		Parent = page,
-	}, { Ui.corner(12) })
-	Art.skin(stage, "kit_card", 14)
-	local viewport = Ui.make("ViewportFrame", {
-		Position = UDim2.fromOffset(6, 6),
-		Size = UDim2.new(1, -12, 1, -12),
-		BackgroundColor3 = Color3.fromRGB(150, 190, 225),
-		BackgroundTransparency = 0,
-		Ambient = Color3.fromRGB(150, 150, 160),
-		LightColor = Color3.fromRGB(255, 244, 225),
-		LightDirection = Vector3.new(-0.5, -1, 0.35),
-		ZIndex = 2,
-		Parent = stage,
-	}, { Ui.corner(10) }) :: ViewportFrame
-	-- a sky over the scene: pale at the horizon, deeper above
-	Ui.make("UIGradient", {
-		Color = ColorSequence.new(Color3.fromRGB(120, 160, 210), Color3.fromRGB(235, 225, 205)),
-		Rotation = 90,
-		Parent = viewport,
-	})
-	local camera = Instance.new("Camera")
-	camera.FieldOfView = 38
-	camera.Parent = viewport
-	viewport.CurrentCamera = camera
-	refs.armyViewport = viewport
-	refs.armyCamera = camera
-	refs.armyName = text(page, {
-		Position = UDim2.fromOffset(236, CONTENT_Y + 202),
-		Size = UDim2.new(1, -236, 0, 26),
-		TextSize = 21,
-		FontFace = Ui.fontTitle,
-		TextXAlignment = Enum.TextXAlignment.Left,
-	})
-	Ui.outline(refs.armyName, nil, 1.6)
-	refs.armyRarity = text(page, {
-		Position = UDim2.fromOffset(236, CONTENT_Y + 228),
-		Size = UDim2.new(1, -236, 0, 16),
-		TextSize = 13,
-		FontFace = Ui.fontBold,
-		TextXAlignment = Enum.TextXAlignment.Left,
-	})
-	refs.armyDesc = text(page, {
-		Position = UDim2.fromOffset(236, CONTENT_Y + 246),
-		Size = UDim2.new(1, -236, 0, 34),
-		TextSize = 13,
-		TextWrapped = true,
-		TextColor3 = Ui.colors.textDim,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Top,
-	})
-	refs.armyAction = Ui.make("Frame", {
-		Position = UDim2.fromOffset(236, CONTENT_Y + 282),
-		Size = UDim2.new(1, -236, 0, 40),
-		BackgroundTransparency = 1,
-		Parent = page,
-	})
-end
-
--- The scene of a set: rebuilt when another set is picked.
-local function stageScene(viewport: ViewportFrame, id: string)
-	for _, child in viewport:GetChildren() do
-		if child:IsA("Model") or child:IsA("BasePart") then
-			child:Destroy()
-		end
-	end
-	local color = Ui.sideColor(1)
-	local ground = Instance.new("Part")
-	ground.Anchored = true
-	ground.Size = Vector3.new(80, 1, 80)
-	ground.CFrame = CFrame.new(0, -1.7, 0)
-	ground.Color = Color3.fromRGB(96, 140, 70)
-	ground.Material = Enum.Material.Grass
-	ground.Parent = viewport
-	local hall = BuildingView.preview("TownHall", id, color, 2)
-	hall:PivotTo(CFrame.new(0, 0, 8))
-	hall.Parent = viewport
-	local troops = {
-		{ "Guard", -7, -5 },
-		{ "Guard", -4.5, -6.5 },
-		{ "Rider", 0, -6 },
-		{ "Ranger", 4.5, -6.5 },
-		{ "Ranger", 7, -5 },
-	}
-	local general = HeroView.preview(id, color) -- stage 8m: the set's own general
-	general:PivotTo(CFrame.new(0, -1.2, -1.5))
-	general.Parent = viewport
-	for _, t in troops do
-		local figure = SquadView.preview(t[1], id, color)
-		figure:PivotTo(CFrame.new(t[2], -1.2, t[3])) -- facing -Z: towards the camera
-		figure.Parent = viewport
-	end
-end
-
-local function stageArmy(id: string)
-	stageScene(refs.armyViewport, id)
-	armyShown = id
-end
-
-local function fillArmy(profile)
-	local list = refs.armyList
-	clear(list)
-	local wearingId = wearing(profile, "army") or Catalog.defaults.army
-	armyPick = armyPick or wearingId
+	refs.armyCards = {}
 	for i, id in Armies.order do
 		local item = Catalog.get(id)
 		if not item then
 			continue
 		end
-		local picked = id == armyPick
-		local row = Ui.make("TextButton", {
-			Size = UDim2.new(1, -8, 0, 52),
-			BackgroundColor3 = if picked then Ui.tabOn else Ui.colors.panelLight,
+		local card = Ui.make("TextButton", {
+			Name = id,
+			Size = UDim2.fromOffset(CARD_W, CARD_H),
+			BackgroundColor3 = Color3.fromRGB(40, 32, 30),
 			AutoButtonColor = false,
 			Text = "",
 			LayoutOrder = i,
 			Parent = list,
-		}, { Ui.corner(10) })
-		Art.skin(row, if picked then "kit_tab_on" else "kit_slot", 12, { textStroke = true })
-		Anim.hover(row, 0.02)
-		local disc = Ui.make("Frame", {
-			Position = UDim2.fromOffset(6, 6),
-			Size = UDim2.fromOffset(40, 40),
-			BackgroundColor3 = Looks.rarityColors[item.rarity],
+		}, { Ui.corner(14) })
+		local skin = Art.skin(card, "kit_card", 16)
+		local viewport, sky = stageView(card, {
+			Position = UDim2.fromOffset(8, 8),
+			Size = UDim2.new(1, -16, 1, -16),
 			ZIndex = 2,
-			Parent = row,
-		}, { Ui.corner(20) })
-		text(disc, {
-			Size = UDim2.fromScale(1, 1),
-			Text = item.glyph or "",
-			TextSize = 22,
+		}, 10)
+		-- a dark band under the name, so it reads over the land
+		local band = Ui.make("Frame", {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 8, 1, -8),
+			Size = UDim2.new(1, -16, 0, 54),
+			BackgroundColor3 = Color3.fromRGB(16, 12, 10),
+			BorderSizePixel = 0,
 			ZIndex = 3,
-		})
-		text(row, {
-			Position = UDim2.fromOffset(52, 5),
-			Size = UDim2.new(1, -58, 0, 22),
+			Parent = card,
+		}, { Ui.corner(10) })
+		Ui.make("UIGradient", { Rotation = -90, Transparency = NumberSequence.new(0.15, 1), Parent = band })
+		local name = Page.heading(card, {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 18, 1, -30),
+			Size = UDim2.new(1, -36, 0, 32),
 			Text = Looks.name(id),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 5,
+		}, 26, 2.5)
+		Page.oneLine(name, CARD_W - 90, 26, 14)
+		local state = text(card, {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 18, 1, -12),
+			Size = UDim2.new(1, -36, 0, 18),
 			TextSize = 15,
 			FontFace = Ui.fontBold,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			ZIndex = 2,
+			ZIndex = 5,
 		})
-		local state = if id == wearingId
-			then "✔ " .. Lang.t("shop.wearing")
-			elseif owns(profile, id) then Lang.t("shop.owned")
-			else "🔶 " .. priceOf(profile, id)
-		local line = text(row, {
-			Position = UDim2.fromOffset(52, 27),
-			Size = UDim2.new(1, -58, 0, 18),
-			Text = Looks.rarityText(item.rarity) .. "  ·  " .. state,
-			TextSize = 12,
-			TextColor3 = Looks.rarityColors[item.rarity],
-			TextXAlignment = Enum.TextXAlignment.Left,
-			ZIndex = 2,
-		})
-		Ui.outline(line, nil, 1)
-		row.Activated:Connect(function()
+		Ui.outline(state, nil, 1.4)
+		local gem = Ui.make("Frame", {
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -14, 0, 14),
+			Size = UDim2.fromOffset(34, 34),
+			BackgroundColor3 = Looks.rarityColors[item.rarity] or Ui.colors.accent,
+			ZIndex = 5,
+			Parent = card,
+		}, { Ui.corner(17) })
+		Ui.make("UIStroke", { Color = Color3.fromRGB(30, 20, 12), Thickness = 2, Parent = gem })
+		text(gem, { Size = UDim2.fromScale(1, 1), Text = item.glyph or "", TextSize = 18, ZIndex = 6 })
+		local edge = Ui.make("UIStroke", {
+			Color = Ui.colors.accent,
+			Thickness = 4,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			Parent = card,
+		}) :: UIStroke
+		Anim.hover(card, 0.02)
+		card.Activated:Connect(function()
 			Sfx.play("click")
 			armyPick = id
 			dirty = true
 		end)
+		-- the picture is drawn the first time the tab opens (13 little scenes: not at lobby load)
+		refs.armyCards[id] = {
+			card = card,
+			skin = skin,
+			name = name,
+			state = state,
+			edge = edge,
+			band = band,
+			view = viewport,
+			sky = sky,
+		}
+	end
+
+	-- the picked set
+	local x = CARD_W + 24
+	local panel = Ui.make("Frame", {
+		Name = "Set",
+		Position = UDim2.fromOffset(x, 0),
+		Size = UDim2.new(1, -x, 1, 0),
+		BackgroundColor3 = Color3.fromRGB(30, 24, 30),
+		BorderSizePixel = 0,
+		Parent = pageFrame,
+	}, { Ui.corner(16) })
+	Art.skin(panel, "kit_card", 22)
+	refs.armyPanel = panel
+	refs.armyBorder = Art.image("kit_rar_epic", {
+		Name = "Border",
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 8,
+		Parent = panel,
+	})
+	if refs.armyBorder then
+		refs.armyBorder.SliceScale = 1.1
+	end
+	local viewport, sky, camera = stageView(panel, {
+		Position = UDim2.fromOffset(14, 14),
+		Size = UDim2.new(1, -28, 0, 318),
+		ZIndex = 2,
+	}, 12)
+	refs.armyViewport, refs.armySky, refs.armyCamera = viewport, sky, camera
+	-- the plaque with the name, with laurel twigs, and the rarity ribbon under it
+	local plaque = Ui.panel("kit_plaque", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 22),
+		Size = UDim2.fromOffset(470, 62),
+		ZIndex = 5,
+		Parent = panel,
+	}, 14)
+	refs.armyName = Page.heading(plaque, {
+		Position = UDim2.fromOffset(56, 6),
+		Size = UDim2.new(1, -112, 1, -12),
+		ZIndex = 6,
+	}, 36, 2.5)
+	Page.oneLine(refs.armyName, 470 - 112, 34, 14)
+	for _, side_ in { -1, 1 } do
+		text(plaque, {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(if side_ < 0 then 0 else 1, side_ * -30, 0.5, 0),
+			Size = UDim2.fromOffset(36, 36),
+			Text = "🌿",
+			TextSize = 26,
+			Rotation = if side_ < 0 then -20 else 20,
+			ZIndex = 6,
+		})
+	end
+	local ribbon = Ui.panel("kit_ribbon_red", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 88),
+		Size = UDim2.fromOffset(330, 40),
+		ZIndex = 5,
+		Parent = panel,
+	}, 12)
+	refs.armyRibbon = ribbon
+	refs.armyRarity = Page.heading(ribbon, {
+		Position = UDim2.fromOffset(26, 4),
+		Size = UDim2.new(1, -52, 1, -8),
+		ZIndex = 6,
+	}, 22, 2)
+	-- the three tiles
+	refs.armyTiles = {}
+	local tilesY = 342
+	for i, kind in { "hero", "buildings", "troops" } do
+		local tile = Ui.panel("kit_parch", {
+			-- three equal tiles between 14 px margins with 10 px gaps
+			Position = UDim2.new((i - 1) / 3, 14 - (i - 1) * 6, 0, tilesY),
+			Size = UDim2.new(1 / 3, -16, 0, 132),
+			ZIndex = 3,
+			Parent = panel,
+		}, 12)
+		local tileView, tileSky, tileCamera = stageView(tile, {
+			Position = UDim2.fromOffset(10, 10),
+			Size = UDim2.new(1, -20, 1, -48),
+			ZIndex = 4,
+		}, 8)
+		local label = Page.ink(tile, {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 10, 1, -6),
+			Size = UDim2.new(1, -20, 0, 30),
+			Text = Lang.t("shop.armyTile." .. kind),
+			ZIndex = 5,
+		}, 22)
+		refs.armyTiles[kind] = { view = tileView, sky = tileSky, camera = tileCamera, label = label }
+	end
+	-- what the set is, and the button
+	refs.armyDesc = text(panel, {
+		Position = UDim2.fromOffset(22, 484),
+		Size = UDim2.new(1, -430, 0, 64),
+		TextSize = 16,
+		FontFace = Ui.fontBold,
+		TextWrapped = true,
+		TextColor3 = Ui.colors.text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		ZIndex = 5,
+	})
+	Ui.outline(refs.armyDesc, nil, 1.2)
+	refs.armyAction = Ui.make("Frame", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -18, 0, 482),
+		Size = UDim2.fromOffset(380, 68),
+		BackgroundTransparency = 1,
+		ZIndex = 5,
+		Parent = panel,
+	})
+end
+
+local function stageArmy(id: string)
+	local side = Ui.sideColor(1)
+	ArmyStage.scene(refs.armyViewport, refs.armySky, id, side)
+	for kind, tile in refs.armyTiles do
+		ArmyStage.tile(tile.view, tile.sky, id, side, kind)
+	end
+	armyShown = id
+end
+
+local function fillArmy(profile)
+	local wearingId = wearing(profile, "army") or Catalog.defaults.army
+	armyPick = armyPick or wearingId
+	for id, card in refs.armyCards do
+		if not card.drawn then
+			card.drawn = true
+			ArmyStage.portrait(card.view, card.sky, id, Ui.sideColor(1))
+		end
+		local item = Catalog.get(id)
+		local picked = id == armyPick
+		if card.skin then
+			Art.reskin(card.skin, if picked then "kit_panel_blue" else "kit_card")
+		end
+		card.card.BackgroundColor3 = if picked then Color3.fromRGB(44, 78, 150) else Color3.fromRGB(40, 32, 30)
+		card.edge.Enabled = picked
+		card.band.BackgroundColor3 = if picked then Color3.fromRGB(26, 52, 120) else Color3.fromRGB(16, 12, 10)
+		card.name.Text = Looks.name(id)
+		card.state.Text = if id == wearingId
+			then "✔ " .. Lang.t("shop.wearing")
+			elseif owns(profile, id) then Lang.t("shop.owned")
+			else "🔶 " .. Page.number(priceOf(profile, id))
+		card.state.TextColor3 = if id == wearingId
+			then Ui.colors.good
+			elseif owns(profile, id) then Ui.colors.text
+			else Ui.colors.accent
+		if item and item.rarity then
+			card.state.Text ..= "   ·   " .. Looks.rarityText(item.rarity)
+		end
 	end
 	local id = armyPick :: string
 	local item = Catalog.get(id)
@@ -1991,70 +2076,38 @@ local function fillArmy(profile)
 		stageArmy(id)
 	end
 	refs.armyName.Text = Looks.name(id)
-	refs.armyRarity.Text = Looks.rarityText(item.rarity) .. "  ·  " .. Lang.t("shop.armyParts")
-	refs.armyRarity.TextColor3 = Looks.rarityColors[item.rarity]
-	refs.armyDesc.Text = Lang.t("army.desc." .. id) .. "\n" .. Lang.t("shop.armyNote")
-	local action = refs.armyAction
-	clear(action)
-	local label, color, enabled, act
-	if id == wearingId then
-		label, color, enabled = "✔ " .. Lang.t("shop.wearing"), nil, false
-	elseif owns(profile, id) then
-		label, color, enabled = Lang.t("shop.equip"), Ui.colors.good, not busy
-		act = function()
-			equip("army", id)
-		end
-	else
-		local price = priceOf(profile, id)
-		local list = Catalog.priceOf(item) or price
-		local canPay = (profile.embers or 0) >= price
-		label = "🔶 " .. price .. (if price < list then "  (" .. list .. ")" else "")
-		color, enabled = Ui.colors.accent, not busy
-		act = function()
-			if not canPay then
-				messageGood = false
-				message = errorText("embers")
-				dirty = true
-				return
-			end
-			buy(id, false)
-		end
+	refs.armyRarity.Text = Lang.t("shop.setKind", Looks.rarityText(item.rarity))
+	local ribbonSkin = refs.armyRibbon:FindFirstChild("ArtSkin")
+	if ribbonSkin then
+		Art.reskin(ribbonSkin :: any, if item.rarity == "legendary" then "kit_ribbon_red" else "kit_ribbon")
 	end
-	local button = Ui.kitButton(if color == Ui.colors.accent then "gold" elseif color then "blue" else "wood", {
-		Size = UDim2.new(0, 220, 1, 0),
-		Text = label,
-		TextSize = 18,
-		FontFace = Ui.fontTitle,
-		AutoButtonColor = enabled,
-		Parent = action,
-	}, 14)
-	if not enabled then
-		button.TextTransparency = 0.25
+	if refs.armyBorder then
+		Art.reskin(refs.armyBorder, "kit_rar_" .. (if item.rarity == "free" then "common" else item.rarity))
+		refs.armyBorder.SliceScale = 1.1
 	end
-	button.Activated:Connect(function()
-		if enabled and act and not busy then
-			act()
-		end
-	end)
+	refs.armyDesc.Text = Lang.t("army.desc." .. id)
+	for kind, tile in refs.armyTiles do
+		tile.label.Text = Lang.t("shop.armyTile." .. kind)
+	end
+	clear(refs.armyAction)
+	actionButton(refs.armyAction, profile, id, UDim2.fromScale(1, 1), 30)
 end
 
--- The scene turns slowly while the tab is open.
+-- The scenes sway slowly while they are open.
 local function turnArmy(dt: number)
-	armyAngle += dt * 0.35
-	local yaw = math.sin(armyAngle) * 0.55
-	local focus = Vector3.new(0, 4, 2)
-	local eye = focus + Vector3.new(math.sin(yaw) * 46, 20, -math.cos(yaw) * 46)
-	for _, camera in { refs.armyCamera, refs.featureCamera } do
-		if camera then
-			(camera :: Camera).CFrame = CFrame.lookAt(eye, focus)
-		end
+	armyAngle += dt
+	if refs.armyCamera then
+		(refs.armyCamera :: Camera).CFrame = ArmyStage.camera(armyAngle, true)
+	end
+	if refs.featureCamera then
+		(refs.featureCamera :: Camera).CFrame = ArmyStage.camera(armyAngle, false)
 	end
 end
 
 -- Filling ------------------------------------------------------------------------------------------
 
 local function fill(profile)
-	page.title.Text = Lang.t("menu.shopCard")
+	page.title.Text = Lang.t(if tab == "army" then "shop.armyTitle" else "menu.shopCard")
 	page.retext()
 	page.setTab(tab)
 	for id, frame in pages do
@@ -2099,7 +2152,7 @@ local function fill(profile)
 		clear(refs.featureAction)
 		if fid then
 			if refs.featureShown ~= fid then
-				stageScene(refs.featureViewport, fid)
+				ArmyStage.scene(refs.featureViewport, refs.featureSky, fid, Ui.sideColor(1))
 				refs.featureShown = fid
 			end
 			local item = Catalog.get(fid)
@@ -2248,11 +2301,11 @@ function ShopView.start()
 	Ui.outline(refs.message, nil, 1.5)
 	-- the tabs made for the old window are drawn larger (stage 8k)
 	local zoomed = {}
-	for _, id in { "army", "emblem", "frame", "capture", "title", "boxes", "embers" } do
+	for _, id in { "emblem", "frame", "capture", "title", "boxes", "embers" } do
 		zoomed[id] = Page.zoom(pages[id], ZOOM)
 	end
 	buildShowcase(pages.showcase)
-	buildArmy(zoomed.army)
+	buildArmy(pages.army) -- stage 8n: drawn at full size
 	buildGrid(zoomed.emblem, "emblem")
 	buildGrid(zoomed.frame, "frame")
 	buildGrid(zoomed.capture, "capture")
@@ -2321,12 +2374,15 @@ function ShopView.start()
 end
 
 -- Opens the shop on a tab ("showcase" | "emblem" | "frame" | "title").
-function ShopView.open(which: string?)
+function ShopView.open(which: string?, pick: string?)
 	if CareerView.isOpen() then
 		CareerView.close()
 	end
 	page.show() -- stage 8k: a full-screen page
 	tab = if which and table.find(TABS, which) then which else "showcase"
+	if tab == "army" and pick and Catalog.get(pick) then
+		armyPick = pick -- stage 8n: open the faction window at a set
+	end
 	message = nil
 	dirty = true
 	ClientNet.send(ClientNet.C2S.RequestProfile, {})
