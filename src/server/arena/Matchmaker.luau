@@ -38,6 +38,7 @@ type Local = {
 	party: string?, -- the lobby party searching together (stage 7o)
 	partySize: number?,
 	partyLead: boolean?, -- stage 7p: the party re-forms after the match with the same leader
+	written: boolean?, -- stage 8p: the ticket is in the queue (nil while the first write runs)
 }
 
 local queued: { [Player]: Local } = {}
@@ -110,18 +111,33 @@ end
 
 local function writeTicket(player: Player, entry: Local)
 	entry.refreshedAt = OnlineStore.now()
-	OnlineStore.put(queueName(entry.mode), tostring(player.UserId), ticketOf(player, entry), entry.joinedAt, TICKET_TTL)
+	entry.written = OnlineStore.put(
+		queueName(entry.mode),
+		tostring(player.UserId),
+		ticketOf(player, entry),
+		entry.joinedAt,
+		TICKET_TTL
+	)
 end
 
--- Keeps a ticket alive, but never brings back one the coordinator has just taken.
-local function refreshTicket(player: Player, entry: Local)
+-- Keeps a ticket alive, but never brings back one the coordinator has just taken:
+-- "kept", "missing" (taken, or expired) or "failed" (MemoryStore did not answer).
+local function refreshTicket(player: Player, entry: Local): string
 	entry.refreshedAt = OnlineStore.now()
-	OnlineStore.updateSorted(queueName(entry.mode), tostring(player.UserId), TICKET_TTL, function(old, sortKey)
-		if old == nil then
-			return nil
+	local existed = false
+	local ok = OnlineStore.updateSorted(
+		queueName(entry.mode),
+		tostring(player.UserId),
+		TICKET_TTL,
+		function(old, sortKey)
+			if old == nil then
+				return nil
+			end
+			existed = true
+			return ticketOf(player, entry), sortKey
 		end
-		return ticketOf(player, entry), sortKey
-	end)
+	)
+	return if not ok then "failed" elseif existed then "kept" else "missing"
 end
 
 -- Public: search ------------------------------------------------------------------------------------
@@ -299,15 +315,32 @@ local function launch(modeId: ModeConfig.ModeId, seats: { any }, custom: any?): 
 	if not OnlineStore.set("mm_match", matchId, record, MATCH_TTL) then
 		return nil
 	end
+	-- Stage 8p: every person's answer is written before anyone leaves the queue. When one write
+	-- fails, the answers written are taken back and the tickets stay: the next round forms
+	-- the lineup again. (A lobby that already took its answer sends that player to this
+	-- arena; the match record stays for them, and a missing person never plays rated.)
+	local written = {}
 	for _, seat in seats do
 		if not seat.bot then
-			OnlineStore.set("mm_assign", tostring(seat.userId), {
+			local ok = OnlineStore.set("mm_assign", tostring(seat.userId), {
 				matchId = matchId,
 				code = code,
 				mode = modeId,
 				joinedAt = seat.joinedAt,
 			}, ASSIGN_TTL)
-			OnlineStore.drop(queueName(modeId), tostring(seat.userId))
+			if not ok then
+				for _, userId in written do
+					OnlineStore.remove("mm_assign", tostring(userId))
+				end
+				warn(string.format("[GeneralsConquest] lineup %s (%s) not sent: an answer failed", matchId, modeId))
+				return nil
+			end
+			table.insert(written, seat.userId)
+		end
+	end
+	if modeId ~= "custom" then
+		for _, userId in written do
+			OnlineStore.drop(queueName(modeId), tostring(userId))
 		end
 	end
 	print(string.format("[GeneralsConquest] lineup %s (%s): %d seat(s)", matchId, modeId, #seats))
@@ -385,12 +418,17 @@ local function routeLone(modeId: ModeConfig.ModeId, ticket: Matchmaking.Ticket):
 				return nil
 			end)
 			if claimed then
-				OnlineStore.set(
-					"mm_assign",
-					tostring(ticket.userId),
-					{ matchId = v.matchId, code = v.code, jip = true, mode = modeId, joinedAt = ticket.joinedAt },
-					ASSIGN_TTL
-				)
+				-- stage 8p: the ticket leaves the queue only with the answer written
+				if
+					not OnlineStore.set(
+						"mm_assign",
+						tostring(ticket.userId),
+						{ matchId = v.matchId, code = v.code, jip = true, mode = modeId, joinedAt = ticket.joinedAt },
+						ASSIGN_TTL
+					)
+				then
+					return false
+				end
 				OnlineStore.drop(queueName(modeId), tostring(ticket.userId))
 				return true
 			end
@@ -463,6 +501,22 @@ local function answers(assign: any, entry: Local): boolean
 	return type(assign.joinedAt) == "number" and math.abs(assign.joinedAt - entry.joinedAt) < 0.01
 end
 
+-- Stage 8p: a searcher whose ticket is not in the queue (the first write failed, or it expired
+-- while MemoryStore was down) gets it written again, unless the coordinator has already
+-- answered: the coordinator writes the assignment before it takes the ticket, so no answer
+-- after a missing ticket means the ticket was lost, not taken.
+local function restoreTicket(player: Player, entry: Local)
+	local ok, assign = OnlineStore.read("mm_assign", tostring(player.UserId))
+	if not ok or queued[player] ~= entry then
+		entry.refreshedAt = OnlineStore.now() -- try again at the next refresh
+		return
+	end
+	if type(assign) == "table" and assign.matchId and answers(assign, entry) then
+		return -- the next poll takes it
+	end
+	writeTicket(player, entry)
+end
+
 local function pollAssignments()
 	-- a copy: the loop yields (MemoryStore calls) while handlers add and remove searches
 	local list = {}
@@ -485,6 +539,8 @@ local function pollAssignments()
 			elseif queued[player] == entry and type(assign) == "table" and assign.matchId then
 				entry.teleporting = true
 				OnlineStore.remove("mm_assign", tostring(player.UserId))
+				-- a ticket written again just before the answer came must not join another lineup
+				OnlineStore.drop(queueName(entry.mode), tostring(player.UserId))
 				changed()
 				task.spawn(function()
 					-- a failed teleport puts the player back in the search with the time already waited
@@ -514,8 +570,12 @@ local function pollAssignments()
 						back(player)
 					end
 				end)
-			elseif OnlineStore.now() - entry.refreshedAt >= TICKET_REFRESH then
-				refreshTicket(player, entry)
+			elseif entry.written == false then
+				restoreTicket(player, entry)
+			elseif entry.written and OnlineStore.now() - entry.refreshedAt >= TICKET_REFRESH then
+				if refreshTicket(player, entry) == "missing" and queued[player] == entry then
+					restoreTicket(player, entry)
+				end
 			end
 		end
 	end
@@ -580,5 +640,18 @@ function Matchmaker.start(onChanged: () -> ())
 		end
 	end)
 end
+
+-- For the tests (stage 8p): the local loop and the launch without the timers.
+Matchmaker._test = {
+	launch = function(modeId, seats, custom)
+		return launch(modeId, seats, custom)
+	end,
+	poll = function()
+		pollAssignments()
+	end,
+	entry = function(player: Player)
+		return queued[player]
+	end,
+}
 
 return Matchmaker

@@ -91,6 +91,8 @@ export type RatingChange = {
 	left: boolean,
 }
 
+export type PresentChoice = { key: string, to: number, name: string, at: number, bought: boolean? }
+
 export type Data = {
 	schemaVersion: number,
 	xp: number,
@@ -134,9 +136,13 @@ export type Data = {
 	mapStats: { [string]: { matches: number, wins: number } }, -- public matches per map (7v)
 	-- rewarded ads watched on a UTC day (stage 7x)
 	ads: { day: number, count: number },
-	-- presents for friends (stage 7x): the one being bought (kept before the purchase prompt, so a
-	-- receipt processed on another server still knows the friend), and the counts
-	presentOut: { key: string, to: number, name: string, at: number },
+	-- presents for friends (stage 7x): the friends chosen before the purchase prompts (kept in the
+	-- profile, so a receipt processed on another server still knows the friend), oldest first;
+	-- `bought` once Roblox's window closed with a purchase. Stage 8p: a receipt binds one of
+	-- them to its PurchaseId at once, so a later choice or a second purchase never moves a
+	-- present to another friend, and a retry of the receipt finds the same friend.
+	presentQueue: { PresentChoice },
+	presentBound: { [string]: PresentChoice }, -- PurchaseId -> the friend of that receipt
 	presentsSent: number,
 	presentsGot: number,
 	-- player settings kept with the profile (stages 7l, 7m): Profile.settingRules
@@ -284,7 +290,8 @@ function Profile.new(now: number): Data
 		community = { id = "", claimed = 0 },
 		mapStats = {},
 		ads = { day = -1, count = 0 },
-		presentOut = { key = "", to = 0, name = "", at = 0 },
+		presentQueue = {},
+		presentBound = {},
 		presentsSent = 0,
 		presentsGot = 0,
 		settings = { classicLooks = false, snow = true, volume = 75, music = 50 },
@@ -328,6 +335,14 @@ function Profile.migrate(data: any, now: number): Data
 		return Profile.new(now)
 	end
 	data.commends, data.commendFrom = nil, nil -- commends (stage 7w) were removed
+	-- the one chosen present of stage 7x becomes the first of the queue (stage 8p)
+	local out = data.presentOut
+	data.presentOut = nil
+	if type(out) == "table" and type(out.to) == "number" and out.to > 0 and type(out.key) == "string" then
+		data.presentQueue = {
+			{ key = out.key, to = out.to, name = tostring(out.name or "?"), at = tonumber(out.at) or now },
+		}
+	end
 	local from = if type(data.schemaVersion) == "number" then data.schemaVersion else Profile.schemaVersion
 	if from < 2 and type(data.embers) == "number" then
 		data.embers = math.ceil(data.embers / 10) -- rounded up: nobody loses a part of an Ember
@@ -745,20 +760,107 @@ function Profile.grantAd(data: Data, purchaseId: string, now: number): (Grant?, 
 	return { key = "ad", embers = embers, doubled = false, compensated = false, ad = true }, nil
 end
 
--- The buyer chose the friend of a present: kept until its receipt.
+Profile.presentQueueSize = 8
+Profile.presentKeepSeconds = 3 * 86400 -- a choice whose receipt never came is forgotten
+
+local function prunePresents(data: Data, now: number)
+	local keep = {}
+	for _, c in data.presentQueue do
+		if now - c.at < Profile.presentKeepSeconds then
+			table.insert(keep, c)
+		end
+	end
+	while #keep > Profile.presentQueueSize do
+		table.remove(keep, 1)
+	end
+	data.presentQueue = keep
+end
+
+-- The buyer chose the friend of a present: kept until its receipt. A choice of the same product
+-- whose window never closed with a purchase is replaced (one purchase window at a time).
 function Profile.choosePresent(data: Data, key: string, to: number, name: string, now: number): boolean
 	if Catalog.product(key) ~= "present" or to <= 0 then
 		return false
 	end
-	data.presentOut = { key = key, to = to, name = string.sub(name, 1, 40), at = now }
+	prunePresents(data, now)
+	local keep = {}
+	for _, c in data.presentQueue do
+		if c.key ~= key or c.bought then
+			table.insert(keep, c)
+		end
+	end
+	table.insert(keep, { key = key, to = to, name = string.sub(name, 1, 40), at = now, bought = false })
+	data.presentQueue = keep
+	prunePresents(data, now)
 	return true
 end
 
--- The friend a present receipt goes to, or nil (none chosen for this product: the buyer gets it).
+-- Roblox's purchase window of a present closed (stage 8p): bought, the choice waits for its
+-- receipt; not bought, it is dropped. Returns whether anything changed.
+function Profile.presentPrompted(data: Data, key: string, bought: boolean): boolean
+	for i = #data.presentQueue, 1, -1 do
+		local c = data.presentQueue[i]
+		if c.key == key and not c.bought then
+			if bought then
+				c.bought = true
+			else
+				table.remove(data.presentQueue, i)
+			end
+			return true
+		end
+	end
+	return false
+end
+
+-- The friend a present receipt goes to (stage 8p): the friend bound to this PurchaseId, else the
+-- oldest bought choice of the product, else its open choice (the receipt came before the window
+-- closed); the choice taken is bound to the PurchaseId. (nil, nil): none chosen, the buyer gets
+-- it; (nil, "done"): this receipt was processed. Changes `data` only when it binds.
+function Profile.bindPresent(data: Data, key: string, purchaseId: string): (PresentChoice?, string?)
+	if table.find(data.receipts, purchaseId) then
+		return nil, "done"
+	end
+	local bound = data.presentBound[purchaseId]
+	if bound then
+		return bound, nil
+	end
+	local pick: number? = nil
+	for i, c in data.presentQueue do
+		if c.key == key and c.bought then
+			pick = i
+			break
+		end
+	end
+	if not pick then
+		for i = #data.presentQueue, 1, -1 do
+			local c = data.presentQueue[i]
+			if c.key == key and c.to > 0 then
+				pick = i
+				break
+			end
+		end
+	end
+	if not pick then
+		return nil, nil
+	end
+	local choice = table.remove(data.presentQueue, pick) :: PresentChoice
+	data.presentBound[purchaseId] = choice
+	return choice, nil
+end
+
+-- The friend of a product's next receipt, without binding (the shop's view and the tests).
 function Profile.presentTarget(data: Data, key: string): (number?, string?)
-	local out = data.presentOut
-	if out.key == key and out.to > 0 then
-		return out.to, out.name
+	local first: PresentChoice? = nil
+	for _, c in data.presentQueue do
+		if c.key == key and (c.bought or first == nil) then
+			first = c
+			if c.bought then
+				break
+			end
+		end
+	end
+	if first then
+		return first.to, first.name
 	end
 	return nil, nil
 end
@@ -794,7 +896,7 @@ function Profile.presentSent(data: Data, key: string, purchaseId: string, name: 
 	while #data.receipts > Profile.receiptsSize do
 		table.remove(data.receipts, 1)
 	end
-	data.presentOut = { key = "", to = 0, name = "", at = 0 }
+	data.presentBound[purchaseId] = nil
 	data.presentsSent += 1
 	return { key = key, embers = 0, doubled = false, compensated = false, sentTo = name }, nil
 end

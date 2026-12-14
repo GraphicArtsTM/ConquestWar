@@ -36,6 +36,7 @@ local ArenaBuilder = require(script.Parent.ArenaBuilder)
 local PlaceConfig = require(Shared.PlaceConfig)
 local OnlineStore = require(script.Parent.OnlineStore)
 local Matchmaker = require(script.Parent.Matchmaker)
+local Matchmaking = require(Shared.Matchmaking)
 local Party = require(script.Parent.Party)
 local ProfileService = require(script.Parent.ProfileService)
 local Analytics = require(script.Parent.Analytics)
@@ -948,6 +949,15 @@ local function rankedPlan(match: Match, result): { [number]: any }
 			place[seatId] = #stayed + 1
 		end
 	end
+	-- stage 8p: a ranked game with more bots than the mode allows (a duel whose opponent never
+	-- came) is played out but rates nobody
+	local count = 0
+	for _ in people do
+		count += 1
+	end
+	if not Matchmaking.ratedLineup(match.mode, count, #match.sim.seats - count) then
+		return {}
+	end
 	local kind = if #match.sim.seats == 2 then "duel" else "ffa"
 	local plan = {}
 	for seatId, p in people do
@@ -1546,6 +1556,23 @@ local function stepGather()
 	if #present >= humans or os.clock() - (gather.firstAt :: number) >= PlaceConfig.arrivalSeconds then
 		local modeId = if ModeConfig.isMode(record.mode) then record.mode else ModeConfig.defaultMode
 		gather = newGather()
+		local mode = ModeConfig.get(modeId)
+		-- stage 8p: a ranked lineup whose missing people would leave bots in their seats (a duel
+		-- without the opponent) does not start: the people who came search again at once
+		if mode.ranked and not Matchmaking.ratedLineup(mode, #present, mode.seats - #present) then
+			print(
+				string.format(
+					"[GeneralsConquest] ranked lineup %s cancelled: %d of %d came",
+					tostring(record.matchId),
+					#present,
+					humans
+				)
+			)
+			for _, player in present do
+				toLobby(player, { queue = modeId })
+			end
+			return
+		end
 		startMatch(present, modeId, {}, record.custom, record)
 	end
 end

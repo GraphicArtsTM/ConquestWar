@@ -214,6 +214,8 @@ local function checkInvite(userId: number, data: any)
 	end
 end
 
+local drainOutbox: (number) -> ()
+
 local function load(player: Player)
 	loading[player.UserId] = true
 	local inviterId = inviterOf(player)
@@ -258,6 +260,7 @@ local function load(player: Player)
 	changed(player)
 	if ok and data then
 		checkInvite(userId, data)
+		drainOutbox(userId) -- stage 8p: results a closing arena could not write
 	end
 end
 
@@ -290,11 +293,126 @@ function ProfileService.refresh(player: Player)
 	end)
 end
 
+-- Match results that must not be lost (stage 8p). A result is written as soon as the match
+-- ends, but the players may leave at once and the arena close: the server's close waits for
+-- the writes in flight, a failed write is tried again every RETRY_SECONDS while the server
+-- lives, and what is still unwritten at the close goes to an outbox record of the player's own
+-- (another DataStore), applied the next time any server loads the profile. Every apply is
+-- idempotent by matchId (Profile.applyMatch skips a processed match), so a retry, an outbox
+-- entry and a late write of the first try can never pay twice.
+local OUTBOX_NAME = "match_outbox_v1"
+local OUTBOX_SIZE = 20
+local RETRY_SECONDS = 20
+local CLOSE_WAIT = 20 -- of Roblox's 30 s for a closing server
+local outboxStore = nil
+local inflight = 0
+local retrying: { { userId: number, entry: Profile.MatchEntry } } = {}
+
+local applyOnce: (number, Profile.MatchEntry) -> (any, boolean)
+
 -- Applies a finished match to one player's profile (once per matchId). Works without a
 -- loaded copy: the update reads the stored record itself. Returns the applied reward, or
 -- { matchId, duplicate = true } when an earlier attempt (a write that answered too late)
 -- already applied it.
+-- A failed write returns nil and waits for a retry (the reward screen says "saving").
 function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): any
+	inflight += 1
+	local ok, result, failed = pcall(applyOnce, userId, entry)
+	inflight -= 1
+	if not ok or failed then
+		if not ok then
+			warn("[GeneralsConquest] match result: " .. tostring(result))
+		end
+		table.insert(retrying, { userId = userId, entry = entry })
+		return nil
+	end
+	return result
+end
+
+-- Writes in flight and results waiting for a retry (the tests and the close look at these).
+function ProfileService.pendingResults(): (number, number)
+	return inflight, #retrying
+end
+
+local function toOutbox(userId: number, entry: Profile.MatchEntry): boolean
+	if not outboxStore then
+		return false
+	end
+	local ok, err = pcall(function()
+		outboxStore:UpdateAsync(key(userId), function(old)
+			local list = if type(old) == "table" then old else {}
+			for _, e in list do
+				if type(e) == "table" and e.matchId == entry.matchId then
+					return nil -- already there
+				end
+			end
+			table.insert(list, entry)
+			while #list > OUTBOX_SIZE do
+				table.remove(list, 1)
+			end
+			return list
+		end)
+	end)
+	if not ok then
+		warn("[GeneralsConquest] match result outbox failed for " .. userId .. ": " .. tostring(err))
+	end
+	return ok
+end
+
+-- Tries the waiting results once more; those still failing stay (or, at the close, go to the
+-- outbox).
+local function retryResults(closing: boolean)
+	local list = retrying
+	retrying = {}
+	for _, item in list do
+		local ok, _, failed = pcall(applyOnce, item.userId, item.entry)
+		if not ok or failed then
+			if closing then
+				toOutbox(item.userId, item.entry)
+			else
+				table.insert(retrying, item)
+			end
+		end
+	end
+end
+
+-- Results of earlier matches that a closing server could not write: applied at the load.
+function drainOutbox(userId: number)
+	if not outboxStore then
+		return
+	end
+	local ok, list = pcall(function()
+		return outboxStore:GetAsync(key(userId))
+	end)
+	if not ok or type(list) ~= "table" or #list == 0 then
+		return
+	end
+	local done = {}
+	for _, entry in list do
+		if type(entry) == "table" and type(entry.matchId) == "string" then
+			local okApply, _, failed = pcall(applyOnce, userId, entry)
+			if okApply and not failed then
+				done[entry.matchId] = true
+			end
+		end
+	end
+	if next(done) then
+		pcall(function()
+			outboxStore:UpdateAsync(key(userId), function(old)
+				local keep = {}
+				for _, e in (if type(old) == "table" then old else {}) do
+					if type(e) == "table" and not done[e.matchId] then
+						table.insert(keep, e)
+					end
+				end
+				return keep
+			end)
+		end)
+	end
+end
+
+-- One write of a match result: (what the reward screen shows, failed).
+function applyOnce(userId: number, entry: Profile.MatchEntry): (any, boolean)
 	local duplicate = false
 	entry.community = communityTotal()
 	local ok, data, applied, delta = update(userId, function(d)
@@ -338,11 +456,11 @@ function ProfileService.applyMatch(userId: number, entry: Profile.MatchEntry): a
 		if change and data and data.rating.played >= Elo.calibrationMatches then
 			task.spawn(ProfileService.submitRating, userId, change.season, change.to)
 		end
-		return applied
+		return applied, false
 	elseif ok and duplicate then
-		return { matchId = entry.matchId, duplicate = true }
+		return { matchId = entry.matchId, duplicate = true }, false
 	end
-	return nil
+	return nil, not ok
 end
 
 -- The lobby's "Daily reward" button: (claim) or (nil, reason).
@@ -633,6 +751,17 @@ function ProfileService.choosePresent(player: Player, key: string, to: number, n
 	return ok and chosen == true
 end
 
+-- Roblox's window of a present closed (stage 8p): the choice waits for its receipt, or is dropped.
+function ProfileService.presentPrompted(userId: number, key: string, bought: boolean)
+	local ok, data = update(userId, function(d)
+		return Profile.presentPrompted(d, key, bought)
+	end)
+	local player = Players:GetPlayerByUserId(userId)
+	if ok and data and player then
+		remember(userId, data)
+	end
+end
+
 -- The emblem, frame and title a player wears, as last seen by this server (nil: never seen).
 function ProfileService.looksOf(userId: number): { [string]: string? }?
 	local k = known[userId]
@@ -867,6 +996,7 @@ function ProfileService.start(onChanged: (Player) -> ())
 	changed = onChanged
 	local ok, err = pcall(function()
 		store = DataStoreService:GetDataStore(STORE_NAME)
+		outboxStore = DataStoreService:GetDataStore(OUTBOX_NAME)
 	end)
 	if not ok then
 		if RunService:IsStudio() then
@@ -889,6 +1019,25 @@ function ProfileService.start(onChanged: (Player) -> ())
 		policies[player.UserId] = nil
 	end)
 	ProfileService.watchTop100()
+	-- stage 8p: failed match results are tried again; a closing server waits for the writes
+	-- in flight and puts what is still unwritten in the outbox
+	task.spawn(function()
+		while true do
+			task.wait(RETRY_SECONDS)
+			if #retrying > 0 then
+				retryResults(false)
+			end
+		end
+	end)
+	game:BindToClose(function()
+		local deadline = os.clock() + CLOSE_WAIT
+		while inflight > 0 and os.clock() < deadline do
+			task.wait(0.25)
+		end
+		if #retrying > 0 then
+			retryResults(true)
+		end
+	end)
 	if not memory then
 		CollectionStats.start()
 	end

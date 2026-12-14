@@ -4,8 +4,9 @@
 -- it Roblox's ProcessReceipt; ProfileService gives the writes.
 --
 --   * an ad reward (the ad channel): its fixed Embers, keyed by "ad:" .. PurchaseId;
---   * a present with a friend chosen: the friend's write (keyed by the PurchaseId, so a retry
---     never gives twice), then the buyer's side closed; no friend chosen: the buyer gets it;
+--   * a present with a friend chosen: the friend bound to the PurchaseId (stage 8p), the
+--     friend's write (keyed by the PurchaseId, so a retry never gives twice), then the buyer's
+--     side closed; no friend chosen: the buyer gets it;
 --   * anything else: the buyer's grant, keyed by the PurchaseId.
 -- "granted" only once every write it needs is stored; otherwise "retry" (Roblox asks again).
 
@@ -60,21 +61,25 @@ function Receipts.process(info: any, d: Deps): Outcome
 		return { decision = if grant or why == "done" then "granted" else "retry", grant = grant, reason = why }
 	end
 	if d.kindOf(key) == "present" then
-		local okRead, data = d.read(buyer)
-		if not okRead or not data then
+		-- stage 8p: the friend is bound to this PurchaseId in the buyer's profile first (one
+		-- atomic write), so another choice or purchase meanwhile never changes who gets it
+		local okBind, choice, why = write(d, buyer, key, function(data)
+			return P.bindPresent(data, key, purchaseId)
+		end)
+		if not okBind then
 			return { decision = "retry", reason = "profile" }
 		end
-		if table.find(data.receipts, purchaseId) then
+		if why == "done" then
 			return { decision = "granted", reason = "done" }
 		end
-		local to, toName = P.presentTarget(data, key)
-		if to then
+		if choice then
+			local to, toName = choice.to, choice.name
 			local from = d.nameOf(buyer)
-			local okFriend, given, why = write(d, to, key, function(friendData)
+			local okFriend, given, whyFriend = write(d, to, key, function(friendData)
 				return P.receivePresent(friendData, key, purchaseId, from, d.now())
 			end)
-			if not okFriend or (not given and why ~= "done") then
-				return { decision = "retry", reason = why or "profile" }
+			if not okFriend or (not given and whyFriend ~= "done") then
+				return { decision = "retry", reason = whyFriend or "profile" }
 			end
 			local okBuyer, grant = write(d, buyer, key, function(buyerData)
 				return P.presentSent(buyerData, key, purchaseId, toName or "?")

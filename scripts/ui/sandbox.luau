@@ -1527,6 +1527,12 @@ function Sandbox.mountProject(root: string)
 	mount(root .. "/src/client/arena", playerScripts, "Arena")
 end
 
+-- The server's modules too (stage 8p: the matchmaker's tests), under ServerScriptService.Arena.
+function Sandbox.mountServer(root: string)
+	local sss = services.ServerScriptService or service("ServerScriptService")
+	mount(root .. "/src/server/arena", sss, "Arena")
+end
+
 -- Environment --------------------------------------------------------------------------------
 
 local env = {}
@@ -1791,8 +1797,13 @@ function Sandbox.requirePath(path: string)
 end
 
 function Sandbox.find(path: string)
-	-- "Arena.MenuScreen" under PlayerScripts, "Shared.Catalog" under ReplicatedStorage
+	-- "Arena.MenuScreen" under PlayerScripts, "Shared.Catalog" under ReplicatedStorage,
+	-- "Server.Arena.Matchmaker" under ServerScriptService
 	local node = if string.sub(path, 1, 7) == "Shared." then ReplicatedStorage else playerScripts
+	if string.sub(path, 1, 7) == "Server." then
+		node = services.ServerScriptService
+		path = string.sub(path, 8)
+	end
 	for part in string.gmatch(path, "[^%.]+") do
 		node = methods.FindFirstChild(node, part)
 		if not node then

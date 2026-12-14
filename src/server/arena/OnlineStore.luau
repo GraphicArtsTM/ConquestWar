@@ -75,6 +75,13 @@ function OnlineStore.get(mapName: string, key: string): any
 	return value
 end
 
+-- Like get, but tells a failed read from an absent key: (ok, value).
+function OnlineStore.read(mapName: string, key: string): (boolean, any)
+	return try("read " .. mapName, function()
+		return hashMap(mapName):GetAsync(key)
+	end)
+end
+
 function OnlineStore.set(mapName: string, key: string, value: any, ttl: number): boolean
 	local ok = try("set " .. mapName, function()
 		return hashMap(mapName):SetAsync(key, value, math.max(1, math.floor(ttl)))

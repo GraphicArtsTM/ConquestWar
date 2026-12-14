@@ -2808,7 +2808,7 @@ function CareerView.rewardText(results): (string, Color3)
 	local reward = MatchStore.rewardFor(results.matchId)
 	if reward then
 		if reward.failed then
-			return Lang.t("reward.failed"), Ui.colors.bad
+			return Lang.t("reward.failed"), Ui.colors.textDim
 		elseif reward.duplicate then
 			return Lang.t("reward.saved"), Ui.colors.textDim
 		elseif not reward.qualified then

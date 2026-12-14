@@ -2633,6 +2633,7 @@ test("7x: presents: the friend gets it once, the buyer's side closes; no friend:
 	truthy(Profile.choosePresent(buyer, "present_embers", 9, "Friend", now))
 	eq(Profile.presentTarget(buyer, "present_pass"), nil, "another product: not this friend")
 	eq((Profile.presentTarget(buyer, "present_embers")), 9)
+	eq((Profile.bindPresent(buyer, "present_embers", "P1") :: any).to, 9, "the receipt takes the friend")
 	local g = Profile.receivePresent(friend, "present_embers", "P1", "Buyer", now) :: any
 	truthy(g.present)
 	eq(g.from, "Buyer")
@@ -5653,6 +5654,226 @@ test("8m: themed sets draw their own troops, generals and buildings with the sam
 	truthy(string.find(stage, "HeroView.preview(id, color)", 1, true), "the shop shows the set's general")
 	truthy(string.find(shop, "ArmyStage.scene(", 1, true), "the shop draws the set's scene")
 	truthy(fs.isFile("scripts/ui/models.luau") and fs.isFile("scripts/ui/render3d.js"), "3D check tools")
+end)
+
+test("8p: a search survives MemoryStore failures; nobody leaves the queue without an answer", function()
+	local process = require("@lune/process")
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	Sandbox.mountServer(process.cwd)
+	local OnlineStore = Sandbox.require("Server.Arena.OnlineStore")
+	-- a fake MemoryStore: maps in tables; `fail` names the calls that fail now
+	local hash: { [string]: { [string]: any } } = {}
+	local sorted: { [string]: { [string]: any } } = {}
+	local fail: { [string]: any } = {}
+	local clock = 1000
+	local sets = 0
+	local function map(of, name)
+		of[name] = of[name] or {}
+		return of[name]
+	end
+	OnlineStore.now = function()
+		return clock
+	end
+	OnlineStore.get = function(m, k)
+		return if fail.get then nil else map(hash, m)[k]
+	end
+	OnlineStore.read = function(m, k)
+		if fail.read then
+			return false, nil
+		end
+		return true, map(hash, m)[k]
+	end
+	OnlineStore.set = function(m, k, v)
+		sets += 1
+		if fail.set or (fail.setFrom and sets >= fail.setFrom) then
+			return false
+		end
+		map(hash, m)[k] = v
+		return true
+	end
+	OnlineStore.remove = function(m, k)
+		map(hash, m)[k] = nil
+	end
+	OnlineStore.put = function(m, k, v)
+		if fail.put then
+			return false
+		end
+		map(sorted, m)[k] = v
+		return true
+	end
+	OnlineStore.drop = function(m, k)
+		map(sorted, m)[k] = nil
+	end
+	OnlineStore.updateSorted = function(m, k, _ttl, fn)
+		if fail.updateSorted then
+			return false
+		end
+		local new = fn(map(sorted, m)[k], 0)
+		if new ~= nil then
+			map(sorted, m)[k] = new
+		end
+		return true
+	end
+	OnlineStore.reserve = function()
+		return "code", "private"
+	end
+	OnlineStore.teleport = function()
+		return true
+	end
+	local Matchmaker = Sandbox.require("Server.Arena.Matchmaker")
+	local T = Matchmaker._test
+	local player = Sandbox.services.Players.LocalPlayer
+	local uid = tostring(player.UserId)
+	local q = "mm_q_ranked_duel"
+
+	-- the first write of the ticket fails: the search writes it again, it never just "searches"
+	fail.put = true
+	truthy(Matchmaker.enqueue(player, "ranked_duel"))
+	eq(T.entry(player).written, false, "the failed write is known")
+	eq(map(sorted, q)[uid], nil)
+	T.poll()
+	eq(map(sorted, q)[uid], nil, "MemoryStore still down")
+	fail.put = nil
+	T.poll()
+	truthy(map(sorted, q)[uid], "written again once MemoryStore answers")
+	eq(T.entry(player).written, true)
+
+	-- the ticket expired while MemoryStore was down: brought back at the refresh
+	map(sorted, q)[uid] = nil
+	clock += 11
+	T.poll()
+	truthy(map(sorted, q)[uid], "an expired ticket comes back")
+
+	-- the ticket is gone because the coordinator answered: never brought back
+	local entry = T.entry(player)
+	map(sorted, q)[uid] = nil
+	map(hash, "mm_assign")[uid] = { matchId = "m1", code = "c", mode = "ranked_duel", joinedAt = entry.joinedAt }
+	fail.get = true -- the poll misses the answer, the refresh finds the ticket gone
+	clock += 11
+	T.poll()
+	eq(map(sorted, q)[uid], nil, "a taken ticket is not written again")
+	fail.get = nil
+	T.poll()
+	truthy(T.entry(player).teleporting, "the answer is taken next")
+	eq(map(hash, "mm_assign")[uid], nil)
+	eq(map(sorted, q)[uid], nil)
+
+	-- a lineup whose second answer fails: nobody leaves the queue, the first answer is taken back
+	map(sorted, q)["11"] = { userId = 11, name = "A", joinedAt = 1 }
+	map(sorted, q)["12"] = { userId = 12, name = "B", joinedAt = 2 }
+	local seats = { { userId = 11, name = "A", joinedAt = 1 }, { userId = 12, name = "B", joinedAt = 2 } }
+	sets = 0
+	fail.setFrom = 3 -- the match record and the first answer are written, the second fails
+	eq(T.launch("ranked_duel", seats, nil), nil, "not launched")
+	eq(map(hash, "mm_assign")["11"], nil, "the written answer is taken back")
+	eq(map(hash, "mm_assign")["12"], nil)
+	truthy(map(sorted, q)["11"] and map(sorted, q)["12"], "both stay in the queue")
+	fail.setFrom = nil
+	local matchId = T.launch("ranked_duel", seats, nil)
+	truthy(matchId, "the next round launches")
+	eq(map(hash, "mm_assign")["11"].matchId, matchId)
+	eq(map(hash, "mm_assign")["12"].matchId, matchId)
+	eq(map(sorted, q)["11"], nil, "they leave the queue with their answers written")
+	eq(map(sorted, q)["12"], nil)
+end)
+
+test("8p: a ranked game rates only people; a duel without its opponent never starts", function()
+	local Matchmaking = require("../src/shared/Matchmaking")
+	local duel, ffa = ModeConfig.get("ranked_duel"), ModeConfig.get("ranked_ffa")
+	truthy(Matchmaking.ratedLineup(duel, 2, 0))
+	eq(Matchmaking.ratedLineup(duel, 1, 1), false, "a duel against a bot")
+	eq(Matchmaking.ratedLineup(duel, 2, 1), false)
+	truthy(Matchmaking.ratedLineup(ffa, 4, 0))
+	truthy(Matchmaking.ratedLineup(ffa, 2, 2), "the two bots of a long wait")
+	eq(Matchmaking.ratedLineup(ffa, 1, 3), false, "one person never plays rated")
+	eq(Matchmaking.ratedLineup(ModeConfig.get("quick_ffa"), 4, 0), false, "quick modes are never rated")
+	-- the arena checks both the start of a gathered lineup and the rating plan
+	local fs = require("@lune/fs")
+	local src = fs.readFile("src/server/arena/MatchService.luau")
+	truthy(string.find(src, "Matchmaking.ratedLineup(mode, #present", 1, true), "the gather")
+	truthy(string.find(src, "Matchmaking.ratedLineup(match.mode, count", 1, true), "the rating plan")
+end)
+
+test("8p: a present goes to the friend chosen for that purchase, whatever comes after", function()
+	local Receipts = require("../src/server/arena/Receipts")
+	local now = 600 * 86400
+	local store = { [1] = Profile.new(now - 86400), [2] = Profile.new(now - 86400), [3] = Profile.new(now - 86400) }
+	local down: { [number]: boolean } = {}
+	local d: any = {
+		Profile = Profile,
+		keyOf = Products.keyOf,
+		kindOf = function(key)
+			return (Catalog.product(key))
+		end,
+		isAd = function()
+			return false
+		end,
+		update = function(userId, transform)
+			if down[userId] then
+				return false, nil, nil
+			end
+			local r = transform(store[userId])
+			return true, store[userId], if r == false then false else r
+		end,
+		read = function(userId)
+			return true, store[userId]
+		end,
+		nameOf = function(userId)
+			return "Player" .. userId
+		end,
+		now = function()
+			return now
+		end,
+	}
+	local key = "present_embers"
+	local function receipt(id: string)
+		return Receipts.process({ ProductId = Products.idOf(key), PurchaseId = id, PlayerId = 1 }, d)
+	end
+	local buyer = store[1]
+	-- friend 2 chosen and bought; the receipt waits (friend 2's profile does not answer)
+	truthy(Profile.choosePresent(buyer, key, 2, "Two", now))
+	truthy(Profile.presentPrompted(buyer, key, true))
+	down[2] = true
+	eq(receipt("P1").decision, "retry")
+	-- meanwhile friend 3 is chosen and bought: the waiting receipt keeps friend 2
+	truthy(Profile.choosePresent(buyer, key, 3, "Three", now))
+	truthy(Profile.presentPrompted(buyer, key, true))
+	eq(receipt("P2").decision, "granted")
+	eq(store[3].presentsGot, 1, "the second purchase reached friend 3")
+	down[2] = nil
+	eq(receipt("P1").decision, "granted")
+	eq(store[2].presentsGot, 1, "the first purchase reached friend 2, not friend 3 or the buyer")
+	eq(store[3].presentsGot, 1)
+	eq(buyer.presentsSent, 2)
+	eq(buyer.embers, 0, "the buyer never gets a present meant for a friend")
+	eq(next(buyer.presentBound), nil, "the bindings are closed")
+	eq(receipt("P1").decision, "granted", "a repeated receipt")
+	eq(store[2].presentsGot, 1, "pays nothing twice")
+	-- a window closed without a purchase drops its choice
+	truthy(Profile.choosePresent(buyer, key, 2, "Two", now))
+	truthy(Profile.presentPrompted(buyer, key, false))
+	eq(Profile.presentTarget(buyer, key), nil)
+	-- a choice replaced before its window closed: the new friend
+	truthy(Profile.choosePresent(buyer, key, 2, "Two", now))
+	truthy(Profile.choosePresent(buyer, key, 3, "Three", now))
+	eq(#buyer.presentQueue, 1)
+	-- the receipt before the window closed: it takes the open choice
+	eq(receipt("P3").decision, "granted")
+	eq(store[3].presentsGot, 2)
+	eq(Profile.presentPrompted(buyer, key, true), false, "nothing left to mark")
+	-- old choices are forgotten after a few days
+	truthy(Profile.choosePresent(buyer, key, 2, "Two", now))
+	Profile.presentPrompted(buyer, key, true)
+	truthy(Profile.choosePresent(buyer, "present_pass", 3, "Three", now + Profile.presentKeepSeconds + 1))
+	eq(#buyer.presentQueue, 1, "the stale bought choice is gone")
+	-- the one choice of a profile from stage 7x is kept
+	local old: any = Profile.new(now)
+	old.presentQueue, old.presentBound = nil, nil
+	old.presentOut = { key = key, to = 2, name = "Two", at = now }
+	local filled = Profile.migrate(old, now)
+	eq((filled :: any).presentOut, nil)
+	eq((Profile.presentTarget(filled, key)), 2)
 end)
 
 test("8l: living frames on the portraits; daily, awards, statistics and the party redrawn", function()

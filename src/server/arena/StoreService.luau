@@ -147,6 +147,13 @@ function StoreService.start()
 		MarketplaceService:PromptProductPurchase(player, Products.idOf(key :: string) :: number)
 		reply(player, requestId, true, nil)
 	end)
+	-- Stage 8p: the window of a present closed; a bought one waits for its receipt in the queue
+	MarketplaceService.PromptProductPurchaseFinished:Connect(function(userId, productId, isPurchased)
+		local key = Products.keyOf(productId)
+		if key and Catalog.product(key) == "present" then
+			task.spawn(ProfileService.presentPrompted, userId, key, isPurchased == true)
+		end
+	end)
 	-- A present for a Roblox friend on this server (stage 7x): the friend is kept in the buyer's
 	-- profile first, then Roblox's own purchase window opens.
 	Net.on(C2S.BuyPresent, function(player, payload)
