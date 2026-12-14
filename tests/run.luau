@@ -5205,6 +5205,43 @@ test("8i: faction sets dress troops, heroes and buildings, cost Embers only and 
 	truthy(string.find(fs.readFile("src/client/arena/MenuScreen.luau"), 'ShopView.open("army")', 1, true), "menu card")
 end)
 
+test("8j: skinned text draws over its skin, and no glyph the Roblox fonts lack", function()
+	local fs = require("@lune/fs")
+	local art = fs.readFile("src/client/common/Art.luau")
+	-- ZIndexBehavior.Sibling draws a child over its parent: the skin hid the parent's text
+	truthy(string.find(art, "local function mirrorText(", 1, true), "text copy")
+	truthy(string.find(art, "mirrorText(frame)", 1, true), "skins copy their text")
+	for _, prop in { "Text", "TextColor3", "TextTransparency", "FontFace", "TextScaled", "ZIndex" } do
+		truthy(string.find(art, '"' .. prop .. '"', 1, true), prop)
+	end
+	-- these showed as empty boxes in the game (✦ in the wallet, ☾ on the purple side)
+	local missing = { "✦", "☾", "★", "✓", "⚑", "➶", "−" }
+	local function scan(dir: string)
+		for _, name in fs.readDir(dir) do
+			local path = dir .. "/" .. name
+			if fs.isDir(path) then
+				scan(path)
+			elseif string.sub(name, -5) == ".luau" then
+				for number, line in string.split(fs.readFile(path), "\n") do
+					if not string.match(line, "^%s*%-%-") then
+						for _, glyph in missing do
+							truthy(not string.find(line, glyph, 1, true), path .. ":" .. number .. " " .. glyph)
+						end
+					end
+				end
+			end
+		end
+	end
+	scan("src")
+	-- the frame preview shows the player's face, not a gold "7"
+	local looks = fs.readFile("src/client/arena/Looks.luau")
+	truthy(not string.find(looks, 'label.Text = "7"', 1, true), "frame preview")
+	truthy(string.find(looks, "GetUserThumbnailAsync", 1, true), "face in the frame")
+	-- the title plaque does not wait for IsLoaded to hide behind the logo
+	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
+	truthy(string.find(menu, "plaque.Visible = false\n\t\ttask.spawn", 1, true), "plaque hidden at once")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

@@ -195,7 +195,7 @@ local function buildTop()
 	local minus = Ui.button({
 		Position = UDim2.fromOffset(262, 3),
 		Size = UDim2.fromOffset(34, 34),
-		Text = "−",
+		Text = "-",
 		TextSize = 20,
 		Parent = eco,
 	})
@@ -220,7 +220,7 @@ local function buildTop()
 		TextSize = 15,
 		Parent = eco,
 	})
-	-- "−" moves a worker from gold to wood, "+" from wood to gold.
+	-- "-" moves a worker from gold to wood, "+" from wood to gold.
 	minus.Activated:Connect(function()
 		Controller.setGoldWorkers(Controller.goldWorkers() - 1)
 	end)
@@ -294,7 +294,7 @@ local function buildMenu()
 		Name = "MenuButton",
 		Position = UDim2.fromOffset(8, 8),
 		Size = UDim2.fromOffset(48, 48),
-		Text = "≡",
+		Text = "⚙",
 		TextSize = 26,
 		BackgroundColor3 = Ui.colors.panel,
 		Parent = gui,
@@ -1301,7 +1301,7 @@ function Hud.onEvents(events)
 		elseif kind == "rankUp" and event.seat == mine then
 			local squad = MatchStore.squad(event.a)
 			local icon = if squad then RulesConfig.units[squad.unitType].icon else "⚔"
-			Hud.toast(Lang.t("toast.rankUp", icon, string.rep("★", event.amount or 1)), "good")
+			Hud.toast(Lang.t("toast.rankUp", icon, string.rep("⭐", event.amount or 1)), "good")
 		elseif kind == "research" and event.seat == mine and event.text then
 			Hud.toast(Lang.t("toast.research", Lang.t("research." .. event.text)), "good")
 		elseif kind == "eliminated" then
@@ -1395,7 +1395,7 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 				label = "🤝 " .. label
 			end
 			badge.name.Text = label
-			badge.score.Text = (if seat.alive and seat.score == best and best > 0 then "★ " else "")
+			badge.score.Text = (if seat.alive and seat.score == best and best > 0 then "⭐ " else "")
 				.. tostring(seat.score)
 			badge.score.TextColor3 = if seat.alive then Ui.colors.text else Ui.colors.textDim
 			badge.stroke.Color = color
@@ -1532,7 +1532,7 @@ local function updateCluster()
 	refs.queueToggle.BackgroundColor3 = if Controller.queueMode then Color3.fromRGB(70, 110, 60) else Ui.colors.panel
 	refs.selText.Size = UDim2.new(1, if refs.queueToggle.Visible then -214 else -120, 1, 0)
 	refs.selClear.Visible = any
-	refs.selClear.Text = "✕ " .. Lang.t("select.clear") .. keyHint("Esc")
+	refs.selClear.Text = "✖ " .. Lang.t("select.clear") .. keyHint("Esc")
 
 	local counts = { All = 0, Guard = 0, Ranger = 0, Rider = 0, Ram = 0 }
 	for _, squad in MatchStore.mySquads() do

@@ -7,6 +7,7 @@
 -- Custom game room: the host picks the map, the format, the length, the bot level and two
 -- options; the others see the same settings. "Start" fills empty places with bots.
 
+local ContentProvider = game:GetService("ContentProvider")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SocialService = game:GetService("SocialService")
@@ -557,7 +558,7 @@ local function rewardIcon(r): (string, string)
 	elseif (r.items or 0) > 0 then
 		return "icon_chest", "🎁"
 	end
-	return "res_embers", "✦"
+	return "res_embers", "🔶"
 end
 
 local function buildProfile(canvas: Instance)
@@ -628,13 +629,23 @@ local function buildTop(canvas: Instance)
 			ZIndex = 3,
 			Parent = canvas,
 		}) :: ImageLabel
-		local function loaded()
-			if logo.IsLoaded then
-				plaque.Visible = false
+		-- stage 8j: the plaque hides at once (it showed through behind the logo while waiting
+		-- for IsLoaded); it comes back only if the picture fails to load
+		plaque.Visible = false
+		task.spawn(function()
+			local ok = pcall(function()
+				ContentProvider:PreloadAsync({ logo }, function(_, status)
+					if status == Enum.AssetFetchStatus.Failure then
+						plaque.Visible = true
+						logo.Visible = false
+					end
+				end)
+			end)
+			if not ok then
+				plaque.Visible = true
+				logo.Visible = false
 			end
-		end
-		logo:GetPropertyChangedSignal("IsLoaded"):Connect(loaded)
-		loaded()
+		end)
 		slide(logo, 0, -120)
 		Anim.pulse(logo, 0.018, 3.2)
 	end
@@ -953,6 +964,8 @@ end
 -- The soldier on the faction card: rebuilt when the set worn changes, turning slowly.
 local armyFigure: Model? = nil
 local armyFigureId: string? = nil
+local armyFocus = Vector3.new(0, 2.5, 0)
+local armyDistance = 14
 local function updateArmyCard(profile)
 	local looks = profile and profile.looks or {}
 	local id = looks.army or "army_classic"
@@ -966,10 +979,16 @@ local function updateArmyCard(profile)
 		local figure = SquadView.preview("Guard", id, Ui.sideColor(1))
 		figure.Parent = refs.armyView
 		armyFigure = figure
+		-- frame the whole soldier (stage 8j: it stood small and cut at the edge)
+		local box, size = figure:GetBoundingBox()
+		armyFocus = box.Position
+		armyDistance = math.max(size.Y, size.X, size.Z) * 0.62 / math.tan(math.rad(15)) + size.Z
 	end
-	local yaw = os.clock() * 0.8
-	local focus = Vector3.new(0, 3.6, 0)
-	refs.armyCamera.CFrame = CFrame.lookAt(focus + Vector3.new(math.sin(yaw) * 15, 3, -math.cos(yaw) * 15), focus)
+	-- turning to and fro, his face to the player: a full turn showed his thin side
+	local yaw = math.sin(os.clock() * 0.7) * 0.7
+	local eye = armyFocus
+		+ Vector3.new(math.sin(yaw) * armyDistance, armyDistance * 0.18, -math.cos(yaw) * armyDistance)
+	refs.armyCamera.CFrame = CFrame.lookAt(eye, armyFocus)
 	-- under the event card when one shows
 	local at = UDim2.fromOffset(CANVAS_W - RIGHT_W, if refs.eventCard.Visible then 486 else 376)
 	if refs.armyCard.Position ~= at then
@@ -1444,7 +1463,7 @@ local function updateSearch(lobby, selected: string, matchRunning: boolean, extr
 	end
 	local search = lobby.search
 	if lobby.teleporting then
-		refs.sTimer.Text = "✓"
+		refs.sTimer.Text = "✔"
 		table.insert(info, Lang.t("menu.teleporting"))
 	else
 		if search then

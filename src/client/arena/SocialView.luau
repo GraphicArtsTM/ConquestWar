@@ -577,7 +577,7 @@ local function updateBoard(state)
 				name ..= "  ·  " .. Lang.t("social.out")
 			end
 			row.text.Text = string.format(
-				"%s      ⭐ %d   ⚔ %d   🏠 %d   👷 %d   ⚑ %d",
+				"%s      ⭐ %d   ⚔ %d   🏠 %d   👷 %d   🚩 %d",
 				name,
 				seat.score,
 				t.squads,

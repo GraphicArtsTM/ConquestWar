@@ -174,7 +174,7 @@ function CareerView.titleText(id: string): string
 	return Lang.t("title." .. id)
 end
 
--- "✦ 100", "🗝 field key", ... of one level reward.
+-- "🔶 100", "🗝 field key", ... of one level reward.
 function CareerView.levelRewardText(r): string
 	local parts = {}
 	if (r.embers or 0) > 0 then
@@ -195,7 +195,7 @@ function CareerView.levelRewardText(r): string
 	return table.concat(parts, " + ")
 end
 
--- The parts of one login day ("✦ 250", "+100 XP", "⚡ +50% XP 30 min", ...).
+-- The parts of one login day ("🔶 250", "+100 XP", "⚡ +50% XP 30 min", ...).
 local function loginRewardText(r): string
 	local parts = {}
 	if (r.embers or 0) > 0 then
@@ -329,7 +329,7 @@ function CareerView.strip(parent: Instance, onCareer: () -> (), onShop: (() -> (
 			name.Text = Lang.t(if profile and profile.failed then "profile.failed" else "profile.loading")
 			fill.Size = UDim2.fromScale(0, 1)
 			xpText.Text = ""
-			embers.Text = "✦ —"
+			embers.Text = "🔶 —"
 			career.Visible = false
 			extra.Visible = false
 			return
@@ -351,7 +351,7 @@ function CareerView.strip(parent: Instance, onCareer: () -> (), onShop: (() -> (
 		elseif (profile.returnLeft or 0) - left > 0 or (profile.boostLeft or 0) - left > 0 then
 			xpText.Text ..= "  ⚡" .. Lang.t("reward.boostShort")
 		end
-		embers.Text = "✦ " .. tostring(profile.embers or 0)
+		embers.Text = "🔶 " .. tostring(profile.embers or 0)
 		Looks.applyFrame(badge, profile.looks and profile.looks.frame)
 	end
 	return { frame = frame, update = update }
@@ -1271,11 +1271,11 @@ end
 
 -- Battle pass tab ----------------------------------------------------------------------------------
 
--- "✦ 50  🗝  🎟  💠 20" of one pass reward ("—" for none).
+-- "🔶 50  🗝  🎟  💠 20" of one pass reward ("—" for none).
 local function passRewardText(r): string
 	local parts = {}
 	if r.embers > 0 then
-		table.insert(parts, "✦ " .. r.embers)
+		table.insert(parts, "🔶 " .. r.embers)
 	end
 	for _ = 1, r.fieldKeys do
 		table.insert(parts, "🗝")
@@ -1428,7 +1428,7 @@ local function fillPass(profile)
 	for level, row in refs.pRows do
 		local reached = level <= pass.level
 		row.frame.BackgroundTransparency = if reached then 0.1 else 0.6
-		row.cells[1].Text = (if reached then "✓ " else "") .. Lang.t("pass.levelShort", level)
+		row.cells[1].Text = (if reached then "✔ " else "") .. Lang.t("pass.levelShort", level)
 		row.cells[1].TextColor3 = if reached then Ui.colors.good else Ui.colors.text
 		row.cells[3].TextTransparency = if pass.premium then 0 else 0.5
 	end

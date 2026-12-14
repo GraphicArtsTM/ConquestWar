@@ -496,7 +496,7 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 		local button = smallButton(
 			frame,
 			y,
-			if on then "✓ " .. Lang.t("shop.wearing") else Lang.t("shop.equip"),
+			if on then "✔ " .. Lang.t("shop.wearing") else Lang.t("shop.equip"),
 			if on then nil else Ui.colors.good,
 			not on and not busy
 		)
@@ -537,9 +537,9 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 	end
 	local price = priceOf(profile, id)
 	local list = Catalog.priceOf(item) or price
-	local priceLabel = "✦ " .. price
+	local priceLabel = "🔶 " .. price
 	if price < list then
-		priceLabel = "✦ " .. price .. "  (" .. list .. ")"
+		priceLabel = "🔶 " .. price .. "  (" .. list .. ")"
 	end
 	local embers = profile and profile.embers or 0
 	local canPay = embers >= price
@@ -592,7 +592,7 @@ local function packCard(parent: Instance, profile, pack, order: number)
 	sign(frame, Art.item(pack.id), {
 		Position = UDim2.new(0, 4, 0, 18),
 		Size = UDim2.new(1, -8, 0, 50),
-		Text = "✦",
+		Text = "🔶",
 		TextSize = 40,
 		FontFace = Ui.fontBold,
 		TextColor3 = Ui.colors.accent,
@@ -600,7 +600,7 @@ local function packCard(parent: Instance, profile, pack, order: number)
 	text(frame, {
 		Position = UDim2.new(0, 4, 0, 70),
 		Size = UDim2.new(1, -8, 0, 22),
-		Text = if first then "✦ " .. pack.embers * 2 .. "  (" .. pack.embers .. ")" else "✦ " .. pack.embers,
+		Text = if first then "🔶 " .. pack.embers * 2 .. "  (" .. pack.embers .. ")" else "🔶 " .. pack.embers,
 		TextSize = 18,
 		FontFace = Ui.fontBold,
 	})
@@ -661,7 +661,7 @@ local function starterCard(parent: Instance, profile, order: number)
 	text(frame, {
 		Position = UDim2.new(0, 4, 0, 84),
 		Size = UDim2.new(1, -8, 0, 18),
-		Text = "✦ " .. pack.embers .. "  ·  " .. Lang.t("starter.boost", pack.boostDays),
+		Text = "🔶 " .. pack.embers .. "  ·  " .. Lang.t("starter.boost", pack.boostDays),
 		TextSize = 13,
 		FontFace = Ui.fontBold,
 	})
@@ -697,7 +697,7 @@ local function redeem()
 		local r = reply.result or {}
 		local parts = {}
 		if (r.embers or 0) > 0 then
-			table.insert(parts, "✦ " .. r.embers)
+			table.insert(parts, "🔶 " .. r.embers)
 		end
 		if (r.fieldKeys or 0) > 0 then
 			table.insert(parts, "🗝 " .. r.fieldKeys)
@@ -819,7 +819,7 @@ local function adCard(parent: Instance, profile, order: number)
 	text(frame, {
 		Position = UDim2.new(0, 4, 0, 48),
 		Size = UDim2.new(1, -8, 0, 22),
-		Text = "+" .. Catalog.adReward.embers .. " ✦",
+		Text = "+" .. Catalog.adReward.embers .. " 🔶",
 		TextSize = 18,
 		FontFace = Ui.fontBold,
 		TextColor3 = Ui.colors.accent,
@@ -893,7 +893,7 @@ local function fillPicker()
 			"shop.presentTo",
 			if present and present.pass
 				then Lang.t("shop.presentPass")
-				else "✦ " .. tostring(present and present.embers)
+				else "🔶 " .. tostring(present and present.embers)
 		)
 	clear(picker.list)
 	local friends = friendsHere()
@@ -936,7 +936,7 @@ local function presentCard(parent: Instance, present, order: number)
 	text(frame, {
 		Position = UDim2.new(0, 4, 0, 48),
 		Size = UDim2.new(1, -8, 0, 22),
-		Text = if present.pass then Lang.t("shop.presentPass") else "✦ " .. present.embers,
+		Text = if present.pass then Lang.t("shop.presentPass") else "🔶 " .. present.embers,
 		TextSize = 16,
 		FontFace = Ui.fontBold,
 		TextColor3 = Ui.colors.accent,
@@ -1161,7 +1161,7 @@ local function fillBundle(profile)
 	if bundle.missing > 0 then
 		local canPay = (profile.embers or 0) >= bundle.price
 		local button = Ui.button({
-			Text = Lang.t("bundle.buy") .. "  ✦ " .. bundle.price,
+			Text = Lang.t("bundle.buy") .. "  🔶 " .. bundle.price,
 			AutoButtonColor = canPay and not busy,
 			AnchorPoint = Vector2.new(1, 0.5),
 			Position = UDim2.new(1, -8, 0.5, 0),
@@ -1510,7 +1510,7 @@ local function titleRow(parent: Instance, order: number, label: string, on: bool
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -4, 0.5, 0),
 		Size = UDim2.fromOffset(130, 28),
-		Text = if on then "✓ " .. Lang.t("shop.wearing") else Lang.t("shop.equip"),
+		Text = if on then "✔ " .. Lang.t("shop.wearing") else Lang.t("shop.equip"),
 		TextSize = 13,
 		BackgroundColor3 = if on or busy then Ui.colors.disabled else Ui.colors.good,
 		AutoButtonColor = not on,
@@ -1685,9 +1685,9 @@ local function fillArmy(profile)
 			ZIndex = 2,
 		})
 		local state = if id == wearingId
-			then "✓ " .. Lang.t("shop.wearing")
+			then "✔ " .. Lang.t("shop.wearing")
 			elseif owns(profile, id) then Lang.t("shop.owned")
-			else "✦ " .. priceOf(profile, id)
+			else "🔶 " .. priceOf(profile, id)
 		local line = text(row, {
 			Position = UDim2.fromOffset(52, 27),
 			Size = UDim2.new(1, -58, 0, 18),
@@ -1720,7 +1720,7 @@ local function fillArmy(profile)
 	clear(action)
 	local label, color, enabled, act
 	if id == wearingId then
-		label, color, enabled = "✓ " .. Lang.t("shop.wearing"), nil, false
+		label, color, enabled = "✔ " .. Lang.t("shop.wearing"), nil, false
 	elseif owns(profile, id) then
 		label, color, enabled = Lang.t("shop.equip"), Ui.colors.good, not busy
 		act = function()
@@ -1730,7 +1730,7 @@ local function fillArmy(profile)
 		local price = priceOf(profile, id)
 		local list = Catalog.priceOf(item) or price
 		local canPay = (profile.embers or 0) >= price
-		label = "✦ " .. price .. (if price < list then "  (" .. list .. ")" else "")
+		label = "🔶 " .. price .. (if price < list then "  (" .. list .. ")" else "")
 		color, enabled = Ui.colors.accent, not busy
 		act = function()
 			if not canPay then
@@ -1925,11 +1925,20 @@ function ShopView.start()
 		local button = Ui.button({
 			Position = UDim2.fromOffset((i - 1) * TAB_STEP, 0),
 			Size = UDim2.fromOffset(TAB_W, 36),
-			TextSize = 15,
+			TextSize = 14,
 			TextScaled = true,
+			TextWrapped = true, -- the sign over the word: eight tabs are narrow (stage 8j)
+			LineHeight = 0.9,
 			Parent = panel,
 		})
-		Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = button })
+		Ui.make("UIPadding", {
+			PaddingLeft = UDim.new(0, 3),
+			PaddingRight = UDim.new(0, 3),
+			PaddingTop = UDim.new(0, 2),
+			PaddingBottom = UDim.new(0, 2),
+			Parent = button,
+		})
+		Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 10, Parent = button })
 		button.Activated:Connect(function()
 			tab = id
 			message = nil
@@ -2070,7 +2079,7 @@ function ShopView.onGranted(grant)
 	elseif grant.present then
 		message = Lang.t("shop.presentGot", tostring(grant.from or "?"))
 			.. "  ·  "
-			.. (if grant.pass then Lang.t("pass.premiumOn") else "✦ " .. tostring(grant.embers or 0))
+			.. (if grant.pass then Lang.t("pass.premiumOn") else "🔶 " .. tostring(grant.embers or 0))
 	elseif grant.starter then
 		message = Lang.t("starter.granted")
 	elseif grant.pass then

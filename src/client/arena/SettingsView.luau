@@ -88,7 +88,7 @@ local function refresh()
 			local icon = if key == "music" then "🎵 " else "🔊 "
 			row.button.Text = (if value > 0 then icon else "🔇 ") .. tostring(value) .. "%"
 		else
-			row.button.Text = if value then "✓ " .. Lang.t("setting.on") else Lang.t("setting.off")
+			row.button.Text = if value then "✔ " .. Lang.t("setting.on") else Lang.t("setting.off")
 		end
 		row.button.BackgroundColor3 = if value == true or (type(value) == "number" and value > 0)
 			then Ui.colors.good

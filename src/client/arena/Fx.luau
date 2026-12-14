@@ -562,7 +562,7 @@ function Fx.onEvents(events)
 			Fx.flash(Vector3.new(node.x, ground + 4, node.z), seatColor(event.seat), 30, 0.8)
 			if event.seat == MatchStore.mySeat() then
 				Fx.sound("capture")
-				Fx.float(Vector3.new(node.x, ground + 6, node.z), "⚑", seatColor(event.seat))
+				Fx.float(Vector3.new(node.x, ground + 6, node.z), "🚩", seatColor(event.seat))
 			end
 		elseif kind == "cargoSpawn" then
 			Fx.burst(Vector3.new(0, 5, 0), Color3.fromRGB(120, 230, 255), 50)

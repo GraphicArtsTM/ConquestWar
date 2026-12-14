@@ -156,7 +156,7 @@ RulesConfig.retaliateRadius = 48 -- ... and strikes back if the attacker is this
 -- Veteran squads: kills (enemy squads, heroes, workers) earn stars; each star adds damage and
 -- takes some off the damage the squad receives.
 RulesConfig.veterancy = {
-	killsForRank = { 3, 8 }, -- ★ after 3 kills, ★★ after 8
+	killsForRank = { 3, 8 }, -- ⭐ after 3 kills, ⭐⭐ after 8
 	damagePerRank = 0.15,
 	armorPerRank = 0.12,
 }
@@ -784,7 +784,7 @@ RulesConfig.sides = {
 	{ id = "Blue", nameKey = "side.Blue", symbol = "◆", color = { 58, 120, 232 } },
 	{ id = "Amber", nameKey = "side.Amber", symbol = "☀", color = { 240, 164, 36 } },
 	{ id = "Green", nameKey = "side.Green", symbol = "▲", color = { 64, 178, 86 } },
-	{ id = "Purple", nameKey = "side.Purple", symbol = "☾", color = { 152, 88, 214 } },
+	{ id = "Purple", nameKey = "side.Purple", symbol = "●", color = { 152, 88, 214 } },
 } :: { SideInfo }
 
 function RulesConfig.unit(unitType: Types.UnitType): UnitStats

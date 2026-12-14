@@ -650,7 +650,7 @@ function BeaconView.update(dt: number)
 		marker.title.Text = Lang.t(node.nameKey) .. (if level > 1 then " " .. ROMAN[level] else "")
 		local isCenter = node.kind == "Center"
 		marker.points.Text = string.format(
-			"+%d ★ +%d💰",
+			"+%d ⭐ +%d💰",
 			if isCenter then RulesConfig.centerBeaconPoints else RulesConfig.sideBeaconPoints,
 			(if isCenter then RulesConfig.centerBeaconGold else RulesConfig.sideBeaconGold)
 				+ (RulesConfig.beaconLevelGold[level] or 0)

@@ -4,6 +4,7 @@
 -- the item names and the rarity colours. Used by the shop, the profile strip, the rating tab and
 -- the scoreboard; the Town Hall banners draw the emblem glyph themselves.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -101,6 +102,35 @@ function Looks.applyFrame(badge: GuiObject, frameId: string?)
 	end
 end
 
+-- The local player's head picture, fetched once for every frame preview.
+local headshotUrl: string? = nil
+local headshotTried = false
+local headshotBusy = false
+local function headshot(): string?
+	while headshotBusy do
+		task.wait() -- another preview is fetching it
+	end
+	if not headshotTried then
+		headshotTried = true
+		headshotBusy = true
+		local player = Players.LocalPlayer
+		if player then
+			local ok, url = pcall(function()
+				return Players:GetUserThumbnailAsync(
+					player.UserId,
+					Enum.ThumbnailType.HeadShot,
+					Enum.ThumbnailSize.Size150x150
+				)
+			end)
+			if ok then
+				headshotUrl = url
+			end
+		end
+		headshotBusy = false
+	end
+	return headshotUrl
+end
+
 -- The preview of an item for the shop: a big glyph for an emblem, a ringed disc for a frame.
 function Looks.preview(parent: Instance, id: string, size: number): Frame
 	local item = Catalog.get(id)
@@ -175,19 +205,23 @@ function Looks.preview(parent: Instance, id: string, size: number): Frame
 		label.Text = item.glyph or ""
 		label.Parent = holder
 	else
-		holder.BackgroundColor3 = Color3.fromRGB(225, 180, 70)
-		local label = Instance.new("TextLabel")
-		label.BackgroundTransparency = 1
-		label.Size = UDim2.fromScale(1, 1)
-		label.TextScaled = true
-		label.Font = Enum.Font.GothamBold
-		label.TextColor3 = Color3.fromRGB(20, 20, 24)
-		label.Text = "7"
-		label.Parent = holder
-		local pad = Instance.new("UIPadding")
-		pad.PaddingTop = UDim.new(0.22, 0)
-		pad.PaddingBottom = UDim.new(0.22, 0)
-		pad.Parent = holder
+		-- a frame (stage 8j): the player's own face in the ring, as on the profile badge (it
+		-- was a gold disc with a "7" on it)
+		holder.BackgroundColor3 = Color3.fromRGB(34, 38, 52)
+		local face = Instance.new("ImageLabel")
+		face.BackgroundTransparency = 1
+		face.Size = UDim2.fromScale(0.92, 0.92)
+		face.Position = UDim2.fromScale(0.04, 0.04)
+		local round = Instance.new("UICorner")
+		round.CornerRadius = UDim.new(0.5, 0)
+		round.Parent = face
+		face.Parent = holder
+		task.spawn(function()
+			local url = headshot()
+			if url and face.Parent then
+				face.Image = url
+			end
+		end)
 	end
 	-- the ring keeps its width with the size the badge is shown at
 	local stroke = Instance.new("UIStroke")

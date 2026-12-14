@@ -420,7 +420,7 @@ function MapPanel.update()
 		local beacon = MatchStore.beacon(id)
 		local owner = beacon and MatchStore.seat(beacon.owner)
 		entry.frame.BackgroundColor3 = if owner then Ui.sideColor(owner.side) else Color3.fromRGB(230, 225, 210)
-		entry.label.Text = if beacon and beacon.status == "Locked" then "🔒" else "⚑"
+		entry.label.Text = if beacon and beacon.status == "Locked" then "🔒" else "🚩"
 		local contested = beacon and beacon.status == "Contested"
 		entry.stroke.Color = if contested
 			then (if math.sin(os.clock() * 10) > 0 then Ui.colors.contested else Color3.new(1, 1, 1))

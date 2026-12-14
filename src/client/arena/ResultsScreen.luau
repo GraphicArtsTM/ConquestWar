@@ -361,7 +361,7 @@ function ResultsScreen.start()
 		Parent = panel,
 	})
 	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 8, Parent = refs.tip })
-	-- The career reward of this match: "+115 XP · +120 ✦ · Level 4!" once the server saved it.
+	-- The career reward of this match: "+115 XP · +120 🔶 · Level 4!" once the server saved it.
 	refs.note = Ui.label({
 		Position = UDim2.new(0, 0, 1, -88),
 		Size = UDim2.new(1, 0, 0, 24),

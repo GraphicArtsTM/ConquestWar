@@ -243,7 +243,7 @@ Catalog.items = {
 	},
 	-- capture effects (stage 7v): seen by everyone for a moment when a beacon is taken. Short
 	-- and above the zone: they never hide units. No legendary ones (no Robux products).
-	{ id = "capture_plain", slot = "capture", rarity = "free", glyph = "✦", fx = { style = "burst" } },
+	{ id = "capture_plain", slot = "capture", rarity = "free", glyph = "💫", fx = { style = "burst" } },
 	{
 		id = "capture_gold",
 		slot = "capture",

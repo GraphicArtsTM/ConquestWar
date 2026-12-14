@@ -110,6 +110,99 @@ end
 -- frame's own background and border stay until the picture has loaded (stage 8f: a picture
 -- still in moderation never leaves an invisible button). options.textStroke keeps the frame's
 -- UIStroke as an outline of its text instead of hiding it.
+-- The text of a skinned label or button, drawn again above its skin (stage 8j). Every screen
+-- uses ZIndexBehavior.Sibling, where a child always draws over its parent: the skin, a child,
+-- covered the parent's own text as soon as its picture loaded, so buttons looked empty. The
+-- copy follows the parent's text properties, its text outline (a Contextual UIStroke) and
+-- its UITextSizeConstraint; the parent keeps its text for layout, sizes and fallbacks.
+local MIRRORED = {
+	"Text",
+	"TextColor3",
+	"TextSize",
+	"FontFace",
+	"TextScaled",
+	"TextWrapped",
+	"TextXAlignment",
+	"TextYAlignment",
+	"TextTransparency",
+	"RichText",
+	"TextStrokeColor3",
+	"TextStrokeTransparency",
+	"LineHeight",
+	"TextTruncate",
+	"MaxVisibleGraphemes",
+	"ZIndex",
+}
+local STROKE_PROPS = { "Color", "Thickness", "Transparency", "LineJoinMode", "Enabled" }
+
+local function mirrorText(frame: GuiObject)
+	if not (frame:IsA("TextLabel") or frame:IsA("TextButton")) then
+		return
+	end
+	local source = frame :: TextLabel
+	local copy = Instance.new("TextLabel")
+	copy.Name = "SkinText"
+	copy.BackgroundTransparency = 1
+	copy.Size = UDim2.fromScale(1, 1)
+	copy.AutoLocalize = false
+	copy.Active = false
+	for _, prop in MIRRORED do
+		(copy :: any)[prop] = (source :: any)[prop]
+		source:GetPropertyChangedSignal(prop):Connect(function()
+			(copy :: any)[prop] = (source :: any)[prop]
+		end)
+	end
+	-- always shown: it lies exactly over the parent's text, which the loaded skin hides (not
+	-- waiting for IsLoaded, which the logo showed cannot always be trusted)
+	-- the text outline: a copy of the parent's Contextual stroke, kept in step
+	local outline: UIStroke? = nil
+	local watched: { [Instance]: boolean } = {}
+	local function syncStroke()
+		local stroke = source:FindFirstChildOfClass("UIStroke")
+		local contextual = stroke ~= nil and stroke.ApplyStrokeMode == Enum.ApplyStrokeMode.Contextual
+		if not contextual then
+			if outline then
+				outline.Enabled = false
+			end
+			return
+		end
+		local from = stroke :: UIStroke
+		if not outline then
+			local made = Instance.new("UIStroke")
+			made.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+			made.Parent = copy
+			outline = made
+		end
+		local to = outline :: UIStroke
+		for _, prop in STROKE_PROPS do
+			(to :: any)[prop] = (from :: any)[prop]
+		end
+	end
+	local function watch(child: Instance)
+		if child:IsA("UIStroke") and not watched[child] then
+			watched[child] = true
+			child.Changed:Connect(syncStroke)
+			child.Destroying:Connect(function()
+				watched[child] = nil
+				task.defer(syncStroke)
+			end)
+			syncStroke()
+		elseif child:IsA("UITextSizeConstraint") then
+			local limit = child:Clone()
+			limit.Parent = copy
+			child.Changed:Connect(function()
+				limit.MaxTextSize = child.MaxTextSize
+				limit.MinTextSize = child.MinTextSize
+			end)
+		end
+	end
+	for _, child in source:GetChildren() do
+		watch(child)
+	end
+	source.ChildAdded:Connect(watch)
+	copy.Parent = source
+end
+
 function Art.skin(frame: GuiObject, key: string, corner: number?, options: { [string]: any }?): ImageLabel?
 	local piece = Art.piece(key)
 	if not piece then
@@ -151,7 +244,8 @@ function Art.skin(frame: GuiObject, key: string, corner: number?, options: { [st
 	local function hide()
 		frame.BackgroundTransparency = 1
 		local stroke = frame:FindFirstChildOfClass("UIStroke")
-		if stroke and not textStroke then
+		-- the border stroke goes with the background; a text outline (Contextual) stays
+		if stroke and not textStroke and stroke.ApplyStrokeMode == Enum.ApplyStrokeMode.Border then
 			stroke.Enabled = false
 		end
 	end
@@ -165,6 +259,7 @@ function Art.skin(frame: GuiObject, key: string, corner: number?, options: { [st
 		end)
 	end
 	image:SetAttribute("SkinKey", key)
+	mirrorText(frame)
 	if frame:IsA("GuiButton") then
 		-- Hover and press feedback the hidden background used to give: the piece's own hover
 		-- and pressed pictures when it has them (stage 8g), a lighter or darker tint otherwise.

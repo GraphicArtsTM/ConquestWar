@@ -77,10 +77,16 @@ local logoRatio = Instance.new("UIAspectRatioConstraint")
 logoRatio.AspectRatio = 1024 / 396
 logoRatio.Parent = logo
 task.spawn(function()
+	-- the fetch status decides (stage 8j): IsLoaded could still read false right after
+	local fetched = false
 	pcall(function()
-		ContentProvider:PreloadAsync({ logo })
+		ContentProvider:PreloadAsync({ logo }, function(_, status)
+			if status == Enum.AssetFetchStatus.Success then
+				fetched = true
+			end
+		end)
 	end)
-	if logo.IsLoaded then
+	if fetched or logo.IsLoaded then
 		title.Visible = false
 		TweenService:Create(logo, TweenInfo.new(0.6, Enum.EasingStyle.Quad), { ImageTransparency = 0 }):Play()
 		-- the logo breathes a little while the game loads

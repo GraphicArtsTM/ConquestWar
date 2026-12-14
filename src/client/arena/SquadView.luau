@@ -1501,7 +1501,7 @@ function SquadView.update(dt: number)
 			local mastery = MatchStore.masteryLevel(squad.seat, squad.unitType)
 			local text = visual.tagText
 				.. (if tier > 0 then " " .. (if tier >= 2 then "III" else "II") else "")
-				.. string.rep("★", rank)
+				.. string.rep("⭐", rank)
 				.. (if mastery > 0 then " ◆" .. mastery else "")
 			visual.tagLabel.Text = if carrying then "💎 " .. text else text
 			local shown = rank * 100 + mastery
