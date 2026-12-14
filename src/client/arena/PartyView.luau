@@ -3,6 +3,9 @@
 -- first) with an invite button, the party, "Leave". An invite to this player shows a banner with
 -- "Accept" / "Decline" wherever the menu is. The server decides everything (Party.luau); this
 -- only shows `lobby.party` and asks.
+-- Stage 8l: drawn like the other windows of the concepts — a wood window on a 1280x720 canvas
+-- scaled to the screen, the party's two seats with portraits on the left, the players with
+-- their portraits and kit buttons on the right, the banner on wood with kit buttons.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -12,6 +15,7 @@ local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
 local Anim = require(Common:WaitForChild("Anim"))
+local Page = require(Common:WaitForChild("Page"))
 
 local PlaceConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PlaceConfig"))
 
@@ -21,10 +25,13 @@ local CareerView = require(script.Parent.CareerView)
 
 local PartyView = {}
 
-local W, H = 400, 380
+local CANVAS_W, CANVAS_H = 1280, 720
+local W, H = 900, 600
+local ROW_H = 72
 
 local gui: ScreenGui
 local window: Frame
+local shade: TextButton
 local refs: { [string]: any } = {}
 local busy = false
 local note: string? = nil
@@ -108,45 +115,127 @@ end
 
 local function clearList()
 	for _, child in refs.list:GetChildren() do
-		if child:IsA("Frame") then
+		if child:IsA("GuiObject") or child:IsA("UIListLayout") then
 			child:Destroy()
 		end
 	end
 end
 
-local function row(order: number, text: string, buttonText: string?, enabled: boolean, onClick: (() -> ())?)
+-- One row of the list: { kind = "header", text } or { kind = "player", userId, name, tag,
+-- button, enabled, onClick }. Rows are rebuilt only when what they show changes (`rowsKey`).
+type Row = { [string]: any }
+
+local function headerRow(order: number, text: string)
 	local frame = Ui.make("Frame", {
-		Size = UDim2.new(1, -8, 0, 36),
+		Size = UDim2.new(1, -16, 0, 40),
 		LayoutOrder = order,
-		BackgroundColor3 = Ui.colors.panelLight,
-		BackgroundTransparency = 0.4,
+		BackgroundTransparency = 1,
+		ZIndex = 4,
 		Parent = refs.list,
-	}, { Ui.corner(8) :: Instance })
-	Ui.label({
-		Position = UDim2.fromOffset(10, 0),
-		Size = UDim2.new(1, -140, 1, 0),
-		Text = text,
-		TextSize = 14,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextTruncate = Enum.TextTruncate.AtEnd,
-		Parent = frame,
 	})
-	if buttonText then
-		local button = Ui.button({
+	Page.ink(frame, {
+		Position = UDim2.fromOffset(8, 6),
+		Size = UDim2.new(1, -16, 1, -8),
+		Text = text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 4,
+	}, 24)
+end
+
+local function playerRow(order: number, r: Row)
+	local frame = Ui.panel("kit_row", {
+		Size = UDim2.new(1, -16, 0, ROW_H - 8),
+		LayoutOrder = order,
+		ZIndex = 4,
+		Parent = refs.list,
+	}, 14)
+	Page.portrait(frame, {
+		Position = UDim2.fromOffset(8, 6),
+		Size = UDim2.fromOffset(52, 52),
+		ZIndex = 5,
+	}, r.userId, r.name)
+	local name = Page.heading(frame, {
+		Position = UDim2.fromOffset(70, 6),
+		Size = UDim2.fromOffset(250, 28),
+		Text = r.name,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 5,
+	}, 24, 1.5)
+	Page.oneLine(name, 250, 24, 12)
+	local tag = Page.heading(frame, {
+		Position = UDim2.fromOffset(70, 36),
+		Size = UDim2.fromOffset(250, 22),
+		Text = r.tag or "",
+		TextColor3 = if r.friend then Color3.fromRGB(255, 214, 120) else Ui.colors.textDim,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		FontFace = Ui.fontBold,
+		ZIndex = 5,
+	}, 17, 1)
+	Page.oneLine(tag, 250, 17, 10)
+	if r.button then
+		local enabled = r.enabled == true
+		local button = Ui.kitButton(if enabled then "gold" else "wood", {
 			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -4, 0.5, 0),
-			Size = UDim2.fromOffset(124, 28),
-			Text = buttonText,
-			TextSize = 13,
-			AutoButtonColor = enabled and not busy,
-			BackgroundColor3 = if enabled then Ui.colors.good else Ui.colors.disabled,
+			Position = UDim2.new(1, -10, 0.5, 0),
+			Size = UDim2.fromOffset(168, 48),
+			Text = r.button,
+			FontFace = Page.fontHeavy,
+			TextSize = 22,
+			AutoButtonColor = enabled,
+			ZIndex = 5,
 			Parent = frame,
-		})
+		}, 14)
+		Page.fit(button, 22, 10)
+		local onClick = r.onClick
 		button.Activated:Connect(function()
 			if enabled and not busy and onClick then
 				onClick()
 			end
 		end)
+	end
+end
+
+local function rowsKey(rows: { Row }): string
+	local parts = { Lang.current, tostring(busy) }
+	for _, r in rows do
+		table.insert(
+			parts,
+			table.concat({
+				r.kind,
+				tostring(r.userId),
+				tostring(r.text or r.name),
+				tostring(r.tag),
+				tostring(r.button),
+				tostring(r.enabled),
+			}, "|")
+		)
+	end
+	return table.concat(parts, "/")
+end
+
+-- The two seats of the party on the left.
+local function fillSeats(members: { any })
+	for i, seat in refs.seats do
+		local m = members[i]
+		local key = if m then tostring(m.userId) .. tostring(m.leader) else "free"
+		seat.role.Text = Lang.t(if m == nil then "party.free" elseif m.leader then "party.leader" else "party.member")
+		seat.name.Text = if m then tostring(m.name) else ""
+		seat.crown.Visible = m ~= nil and m.leader == true
+		if seat.key ~= key then
+			seat.key = key
+			if seat.face then
+				seat.face.holder:Destroy()
+				seat.face = nil
+			end
+			if m then
+				seat.face = Page.portrait(seat.card, {
+					Position = UDim2.fromOffset(14, 14),
+					Size = UDim2.fromOffset(104, 104),
+					ZIndex = 5,
+				}, m.userId, tostring(m.name))
+			end
+			seat.plus.Visible = m == nil
+		end
 	end
 end
 
@@ -193,37 +282,45 @@ function PartyView.update()
 	end
 	if not state then
 		window.Visible = false
+		shade.Visible = false
 		return
 	end
-	refs.title.Text = "🤝 " .. Lang.t("party.title")
-	refs.close.Text = "✕"
+	refs.title.Text = Lang.t("party.title")
+	refs.yours.Text = Lang.t("party.yours")
+	refs.nearby.Text = Lang.t("party.nearby")
 	local members = state.members or {}
+	fillSeats(members)
 	if #members > 0 then
-		local names = {}
-		for _, m in members do
-			table.insert(names, (if m.leader then "👑 " else "") .. tostring(m.name))
-		end
-		refs.status.Text = Lang.t("party.members", table.concat(names, " + "))
-			.. "\n"
-			.. Lang.t(if state.leader then "party.leaderHint" else "party.memberHint")
+		refs.status.Text = Lang.t(if state.leader then "party.leaderHint" else "party.memberHint")
 	else
 		refs.status.Text = Lang.t("party.hint")
 	end
 	if note then
-		refs.status.Text = note .. "\n" .. refs.status.Text
+		refs.status.Text = note
 	end
 	refs.leave.Visible = #members > 0
 	refs.leave.Text = Lang.t("party.leave")
-	clearList()
+	local rows: { Row } = {}
 	-- people met in recent matches (stage 7p), newest first
 	local profile = MatchStore.profile
 	local recent: { any } = if profile and type(profile.recent) == "table" then profile.recent else {}
 	local pals: { [string]: any } = if profile and type(profile.pals) == "table" then profile.pals else {}
-	local function togetherText(userId: number): string
+	local function togetherText(userId: number): string?
 		local pal = pals[tostring(userId)]
-		return if pal and (pal.matches or 0) > 0
-			then "  ·  " .. Lang.t("party.together", pal.matches, pal.wins or 0)
-			else ""
+		return if pal and (pal.matches or 0) > 0 then Lang.t("party.together", pal.matches, pal.wins or 0) else nil
+	end
+	local function tagOf(userId: number, friend: boolean, recentHere: boolean): string
+		local parts = {}
+		if friend then
+			table.insert(parts, "⭐ " .. Lang.t("party.friend"))
+		elseif recentHere then
+			table.insert(parts, "🕘 " .. Lang.t("party.recentTag"))
+		end
+		local together = togetherText(userId)
+		if together then
+			table.insert(parts, together)
+		end
+		return table.concat(parts, "  ·  ")
 	end
 	local recentAt: { [number]: number } = {}
 	for i, r in recent do
@@ -244,33 +341,37 @@ function PartyView.update()
 		return tostring(a.name) < tostring(b.name)
 	end)
 	local full = #members >= 2
-	for i, other in others do
+	local canInvite = not full and (#members == 0 or state.leader)
+	for _, other in others do
 		local mine = false
 		for _, m in members do
 			mine = mine or m.userId == other.userId
 		end
 		local sent = table.find(state.sent or {}, other.userId) ~= nil
-		local label = (if other.friend then "⭐ " elseif recentAt[other.userId] then "🕘 " else "")
-			.. tostring(other.name)
-			.. togetherText(other.userId)
+		local userId = other.userId
+		local r: Row = {
+			kind = "player",
+			userId = userId,
+			name = tostring(other.name),
+			friend = other.friend,
+			tag = tagOf(userId, other.friend, recentAt[userId] ~= nil),
+		}
 		if mine then
-			row(i, label, Lang.t("party.inYours"), false, nil)
+			r.button, r.enabled = Lang.t("party.inYours"), false
 		elseif other.inParty then
-			row(i, label, Lang.t("party.busy"), false, nil)
+			r.button, r.enabled = Lang.t("party.busy"), false
 		elseif sent then
-			row(i, label, Lang.t("party.sent"), false, nil)
+			r.button, r.enabled = Lang.t("party.sent"), false
 		else
-			local can = not full and (#members == 0 or state.leader)
-			local userId = other.userId
-			row(i, label, Lang.t("party.invite"), can, function()
+			r.button, r.enabled = Lang.t("party.invite"), canInvite
+			r.onClick = function()
 				request(ClientNet.C2S.PartyInvite, { userId = userId })
-			end)
+			end
 		end
+		table.insert(rows, r)
 	end
-	local order = #others + 1
 	-- Roblox friends on other lobby servers (stage 7q): "Call here"; one who came here since the
 	-- list was asked is in the list above already
-	local canInvite = not full and (#members == 0 or state.leader)
 	local away = {}
 	for _, f in friendsAway do
 		if not Players:GetPlayerByUserId(f.userId) then
@@ -278,18 +379,24 @@ function PartyView.update()
 		end
 	end
 	if #away > 0 then
-		row(order, "👥 " .. Lang.t("party.friendsAway"), nil, false, nil)
-		order += 1
+		table.insert(rows, { kind = "header", text = Lang.t("party.friendsAway") })
 		for _, f in away do
 			local userId = f.userId
-			if table.find(state.sentRemote or {}, userId) then
-				row(order, "⭐ " .. f.name, Lang.t("party.sent"), false, nil)
-			else
-				row(order, "⭐ " .. f.name, Lang.t("party.callHere"), canInvite, function()
-					request(ClientNet.C2S.PartyInviteRemote, { userId = userId })
-				end)
-			end
-			order += 1
+			local sent = table.find(state.sentRemote or {}, userId) ~= nil
+			table.insert(rows, {
+				kind = "player",
+				userId = userId,
+				name = f.name,
+				friend = true,
+				tag = tagOf(userId, true, false),
+				button = Lang.t(if sent then "party.sent" else "party.callHere"),
+				enabled = not sent and canInvite,
+				onClick = if sent
+					then nil
+					else function()
+						request(ClientNet.C2S.PartyInviteRemote, { userId = userId })
+					end,
+			})
 		end
 	end
 	-- recent players who are not on this server: their card
@@ -305,25 +412,52 @@ function PartyView.update()
 		if not here[r.userId] and type(r.userId) == "number" then
 			if not header then
 				header = true
-				row(order, "🕘 " .. Lang.t("party.recent"), nil, false, nil)
-				order += 1
+				table.insert(rows, { kind = "header", text = Lang.t("party.recent") })
 			end
 			local userId = r.userId
-			local tag = Lang.t(if r.ally then "party.recentAlly" else "party.recentRival")
-			row(
-				order,
-				tostring(r.name) .. "  ·  " .. tag .. togetherText(userId),
-				Lang.t("party.card"),
-				true,
-				function()
+			local together = togetherText(userId)
+			table.insert(rows, {
+				kind = "player",
+				userId = userId,
+				name = tostring(r.name),
+				tag = Lang.t(if r.ally then "party.recentAlly" else "party.recentRival")
+					.. (if together then "  ·  " .. together else ""),
+				button = Lang.t("party.card"),
+				enabled = true,
+				onClick = function()
 					CareerView.openCard(userId)
-				end
-			)
-			order += 1
+				end,
+			})
 		end
 	end
-	refs.empty.Visible = #others == 0 and not header and #away == 0
+	local key = rowsKey(rows)
+	if refs.rowsKey ~= key then
+		refs.rowsKey = key
+		clearList()
+		Ui.make("UIListLayout", {
+			Padding = UDim.new(0, 8),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Parent = refs.list,
+		})
+		for order, r in rows do
+			if r.kind == "header" then
+				headerRow(order, r.text)
+			else
+				playerRow(order, r)
+			end
+		end
+	end
+	local empty = #rows == 0
+	refs.empty.Visible = empty
+	if refs.emptyPic then
+		refs.emptyPic.Visible = empty
+	end
 	refs.empty.Text = Lang.t("party.alone")
+end
+
+local function close()
+	window.Visible = false
+	shade.Visible = false
 end
 
 function PartyView.open()
@@ -332,112 +466,223 @@ function PartyView.open()
 		Anim.windowIn(window) -- stage 8h
 	end
 	window.Visible = true
+	shade.Visible = true
 	refreshFriends()
 	PartyView.update()
 end
 
 function PartyView.start()
 	gui = Ui.screen("FB_Party", 30, Players.LocalPlayer:WaitForChild("PlayerGui"))
-	window = Ui.make("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(W, H),
-		BackgroundColor3 = Ui.colors.panel,
+	shade = Ui.make("TextButton", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 0.45,
+		AutoButtonColor = false,
+		Text = "",
 		Visible = false,
 		Parent = gui,
-	}, { Ui.corner(14) :: Instance, Ui.padding(14) :: Instance }) :: Frame
-	Art.skin(window, "kit_wood", 24)
-	refs.title = Ui.label({
-		Size = UDim2.new(1, -40, 0, 28),
-		TextSize = 20,
-		FontFace = Ui.fontBold,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = window,
-	})
-	Ui.titleStyle(refs.title)
-	refs.close = Ui.button({
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 0),
-		Size = UDim2.fromOffset(34, 30),
-		TextSize = 16,
-		Parent = window,
-	})
-	refs.close.Activated:Connect(function()
-		window.Visible = false
-	end)
-	refs.status = Ui.label({
-		Position = UDim2.fromOffset(0, 34),
-		Size = UDim2.new(1, 0, 0, 50),
-		TextSize = 13,
-		TextWrapped = true,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Top,
-		TextColor3 = Ui.colors.textDim,
-		Parent = window,
-	})
-	refs.list = Ui.make("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, 90),
-		Size = UDim2.new(1, 0, 1, -136),
+	}) :: TextButton
+	shade.Activated:Connect(close)
+	-- the 1280x720 canvas, scaled to fit the screen
+	local canvas = Ui.make("Frame", {
+		Name = "Canvas",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(CANVAS_W, CANVAS_H),
 		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ScrollBarThickness = 6,
-		AutomaticCanvasSize = Enum.AutomaticSize.Y,
-		CanvasSize = UDim2.new(),
-		Parent = window,
+		ZIndex = 2,
+		Parent = gui,
 	})
-	Ui.make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = refs.list })
-	refs.empty = Ui.label({
-		Position = UDim2.fromOffset(0, 100),
-		Size = UDim2.new(1, 0, 0, 40),
-		TextSize = 13,
+	local scale = Ui.make("UIScale", { Parent = canvas }) :: UIScale
+	local function fit()
+		local size = gui.AbsoluteSize
+		scale.Scale = math.clamp(math.min(size.X / CANVAS_W, size.Y / CANVAS_H), 0.3, 1.6)
+	end
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
+	window = Ui.panel("kit_wood", {
+		Name = "Window",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 20),
+		Size = UDim2.fromOffset(W, H),
+		Visible = false,
+		ZIndex = 2,
+		Parent = canvas,
+	}, 26)
+	local plaque = Ui.panel("kit_header", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0, 0),
+		Size = UDim2.fromOffset(400, 80),
+		ZIndex = 6,
+		Parent = window,
+	}, 26)
+	refs.title = Page.heading(plaque, {
+		Position = UDim2.fromOffset(30, 10),
+		Size = UDim2.new(1, -60, 1, -20),
+		ZIndex = 7,
+	}, 40, 2.5)
+	refs.close = Ui.kitButton("brown", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -14, 0, 14),
+		Size = UDim2.fromOffset(56, 52),
+		Text = "✕",
+		FontFace = Page.fontHeavy,
+		TextSize = 28,
+		ZIndex = 6,
+		Parent = window,
+	}, 12)
+	refs.close.Activated:Connect(close)
+	-- left: the party's two seats, the hint and Leave
+	local left = Page.panel(window, "parch", {
+		Position = UDim2.fromOffset(20, 76),
+		Size = UDim2.fromOffset(300, H - 96),
+		ZIndex = 3,
+	})
+	refs.yours = Page.ink(left, {
+		Position = UDim2.fromOffset(18, 16),
+		Size = UDim2.new(1, -36, 0, 34),
+		ZIndex = 4,
+	}, 28)
+	refs.seats = {}
+	for i = 1, 2 do
+		local card = Ui.panel("kit_card", {
+			Position = UDim2.fromOffset(16, 58 + (i - 1) * 146),
+			Size = UDim2.fromOffset(268, 134),
+			ZIndex = 4,
+			Parent = left,
+		}, 16)
+		local plus = Page.heading(card, {
+			Position = UDim2.fromOffset(14, 14),
+			Size = UDim2.fromOffset(104, 104),
+			Text = "+",
+			TextColor3 = Color3.fromRGB(150, 120, 90),
+			ZIndex = 5,
+		}, 72, 2)
+		local name = Page.heading(card, {
+			Position = UDim2.fromOffset(128, 28),
+			Size = UDim2.fromOffset(128, 34),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 5,
+		}, 24, 1.5)
+		Page.oneLine(name, 128, 24, 11)
+		local role = Page.heading(card, {
+			Position = UDim2.fromOffset(128, 66),
+			Size = UDim2.fromOffset(128, 26),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = Color3.fromRGB(255, 214, 120),
+			FontFace = Ui.fontBold,
+			ZIndex = 5,
+		}, 18, 1.2)
+		Page.oneLine(role, 128, 18, 10)
+		local crown = Art.image("icon_crown", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(104, 22),
+			Size = UDim2.fromOffset(40, 40),
+			ZIndex = 9,
+			Parent = card,
+		}) or Ui.label({
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(104, 22),
+			Size = UDim2.fromOffset(40, 40),
+			Text = "👑",
+			TextSize = 28,
+			ZIndex = 9,
+			Parent = card,
+		})
+		refs.seats[i] = { card = card, plus = plus, name = name, role = role, crown = crown, key = nil, face = nil }
+	end
+	refs.status = Page.ink(left, {
+		Position = UDim2.fromOffset(18, 350),
+		Size = UDim2.fromOffset(264, 64),
 		TextWrapped = true,
-		TextColor3 = Ui.colors.textDim,
-		Parent = window,
-	})
-	refs.leave = Ui.button({
+		FontFace = Ui.fontBold,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		ZIndex = 4,
+	}, 17)
+	refs.leave = Ui.kitButton("brown", {
 		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, 0),
-		Size = UDim2.fromOffset(180, 38),
-		TextSize = 15,
-		BackgroundColor3 = Ui.colors.bad,
-		Parent = window,
-	})
+		Position = UDim2.new(0.5, 0, 1, -16),
+		Size = UDim2.fromOffset(264, 56),
+		FontFace = Page.fontHeavy,
+		TextSize = 24,
+		ZIndex = 4,
+		Parent = left,
+	}, 14)
+	Page.fit(refs.leave, 24, 10)
 	refs.leave.Activated:Connect(function()
 		request(ClientNet.C2S.PartyLeave, {})
 	end)
-	-- the invite banner (top of the screen)
-	refs.banner = Ui.make("Frame", {
+	-- right: the players
+	local right = Page.panel(window, "parch", {
+		Position = UDim2.fromOffset(336, 76),
+		Size = UDim2.fromOffset(W - 356, H - 96),
+		ZIndex = 3,
+	})
+	refs.nearby = Page.ink(right, {
+		Position = UDim2.fromOffset(18, 16),
+		Size = UDim2.new(1, -36, 0, 34),
+		ZIndex = 4,
+	}, 28)
+	refs.list = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(14, 58),
+		Size = UDim2.new(1, -28, 1, -72),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 10,
+		ScrollBarImageColor3 = Color3.fromRGB(120, 80, 40),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		ZIndex = 4,
+		Parent = right,
+	})
+	refs.emptyPic = Art.image("icon_banner", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.4, 0),
+		Size = UDim2.fromOffset(110, 110),
+		ImageTransparency = 0.3,
+		ZIndex = 4,
+		Parent = right,
+	})
+	refs.empty = Page.ink(right, {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 12),
-		Size = UDim2.fromOffset(420, 92),
-		BackgroundColor3 = Ui.colors.panel,
-		Visible = false,
-		Parent = gui,
-	}, {
-		Ui.corner(12) :: Instance,
-		Ui.padding(10) :: Instance,
-		Ui.make("UIStroke", { Color = Ui.colors.accent, Thickness = 2 }) :: Instance,
-	})
-	refs.bannerText = Ui.label({
-		Size = UDim2.new(1, 0, 0, 30),
-		TextSize = 15,
-		FontFace = Ui.fontBold,
+		Position = UDim2.new(0.5, 0, 0.4, 70),
+		Size = UDim2.new(1, -60, 0, 70),
 		TextWrapped = true,
+		ZIndex = 4,
+	}, 22)
+	-- the invite banner (top of the screen, on the canvas)
+	refs.banner = Ui.panel("kit_wood", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 14),
+		Size = UDim2.fromOffset(560, 136),
+		Visible = false,
+		ZIndex = 20,
+		Parent = canvas,
+	}, 22)
+	refs.bannerText = Page.heading(refs.banner, {
+		Position = UDim2.fromOffset(24, 14),
+		Size = UDim2.new(1, -48, 0, 44),
+		TextWrapped = true,
+		ZIndex = 21,
+	}, 24, 1.5)
+	refs.accept = Ui.kitButton("gold", {
+		Position = UDim2.new(0, 20, 1, -70),
+		Size = UDim2.new(0.5, -26, 0, 54),
+		FontFace = Page.fontHeavy,
+		TextSize = 24,
+		ZIndex = 21,
 		Parent = refs.banner,
-	})
-	refs.accept = Ui.button({
-		Position = UDim2.new(0, 0, 1, -36),
-		Size = UDim2.new(0.5, -5, 0, 36),
-		TextSize = 15,
-		BackgroundColor3 = Ui.colors.good,
+	}, 14)
+	Page.fit(refs.accept, 24, 10)
+	refs.decline = Ui.kitButton("brown", {
+		Position = UDim2.new(0.5, 6, 1, -70),
+		Size = UDim2.new(0.5, -26, 0, 54),
+		FontFace = Page.fontHeavy,
+		TextSize = 24,
+		ZIndex = 21,
 		Parent = refs.banner,
-	})
-	refs.decline = Ui.button({
-		Position = UDim2.new(0.5, 5, 1, -36),
-		Size = UDim2.new(0.5, -5, 0, 36),
-		TextSize = 15,
-		Parent = refs.banner,
-	})
+	}, 14)
+	Page.fit(refs.decline, 24, 10)
 	refs.accept.Activated:Connect(function()
 		request(ClientNet.C2S.PartyAnswer, { accept = true })
 	end)

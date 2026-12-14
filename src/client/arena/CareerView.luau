@@ -45,18 +45,8 @@ CareerView.openShop = function(_: string) end
 -- Puts the player in the ranked queue; the menu sets it (it owns the queue buttons).
 CareerView.playRanked = function() end
 
-local PANEL_W = 560 -- the old window's width: some rows of the zoomed tabs are measured on it
 local STAT_MODES = { "quick_ffa", "quick_2v2", "ranked_ffa", "ranked_duel" }
-local STAT_COLUMNS = {
-	{ key = "career.mode", width = 0.34 },
-	{ key = "career.matches", width = 0.13 },
-	{ key = "career.wins", width = 0.13 },
-	{ key = "career.avgPlace", width = 0.14 },
-	{ key = "career.kills", width = 0.13 },
-	{ key = "career.captures", width = 0.13 },
-}
 local TABS = { "career", "quests", "daily", "rating", "pass", "awards", "history" }
-local ZOOM = 1.5 -- the tabs built for the old window, drawn larger on the full-screen page
 -- The plaque over the window names the open tab (stage 8f).
 local WINDOW_TITLES = {
 	career = "menu.career",
@@ -367,47 +357,6 @@ end
 
 -- Panel helpers ----------------------------------------------------------------------------------
 
-local function line(parent: Instance, y: number, color: Color3, bold: boolean?, size: number?)
-	local l = Ui.label({
-		Position = UDim2.fromOffset(0, y),
-		Size = UDim2.new(1, 0, 0, 22),
-		TextSize = size or 14,
-		TextColor3 = color,
-		FontFace = if bold then Ui.fontBold else Ui.font,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextWrapped = false,
-		TextScaled = true,
-		Parent = parent,
-	})
-	Ui.make("UITextSizeConstraint", { MaxTextSize = size or 14, MinTextSize = 9, Parent = l })
-	return l
-end
-
-local function statsRow(parent: Instance, y: number)
-	local frame = Ui.make("Frame", {
-		Position = UDim2.fromOffset(0, y),
-		Size = UDim2.new(1, 0, 0, 24),
-		BackgroundColor3 = Ui.colors.panelLight,
-		BackgroundTransparency = 0.6,
-		Parent = parent,
-	}, { Ui.corner(6) })
-	local cells = {}
-	local x = 0
-	for i, column in STAT_COLUMNS do
-		cells[i] = Ui.label({
-			Position = UDim2.new(x, 4, 0, 0),
-			Size = UDim2.new(column.width, -8, 1, 0),
-			TextSize = 13,
-			TextXAlignment = if i == 1 then Enum.TextXAlignment.Left else Enum.TextXAlignment.Center,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			TextWrapped = false,
-			Parent = frame,
-		})
-		x += column.width
-	end
-	return { frame = frame, cells = cells }
-end
-
 local function formatDate(unix: number): string
 	local ok, text = pcall(function()
 		return DateTime.fromUnixTimestamp(unix):FormatLocalTime("D MMM, HH:mm", Lang.t("career.dateLocale"))
@@ -445,160 +394,6 @@ local function request(name: string, payload: { [string]: any })
 	end)
 end
 
--- Career tab ------------------------------------------------------------------------------------
-
-local function buildCareer(page: Frame)
-	refs.summary = line(page, 0, Ui.colors.text, true)
-	refs.wallet = line(page, 22, Ui.colors.accent)
-	refs.next = line(page, 44, Ui.colors.textDim)
-	local stats = Ui.make("Frame", {
-		Position = UDim2.fromOffset(0, 72),
-		Size = UDim2.new(1, 0, 0, 22 + #STAT_MODES * 26),
-		BackgroundTransparency = 1,
-		Parent = page,
-	})
-	refs.header = statsRow(stats, 0)
-	refs.header.frame.BackgroundTransparency = 1
-	for _, cell in refs.header.cells do
-		cell.TextColor3 = Ui.colors.textDim
-		cell.TextSize = 12
-	end
-	refs.statRows = {}
-	for i = 1, #STAT_MODES do
-		refs.statRows[i] = statsRow(stats, 22 + (i - 1) * 26)
-	end
-	local historyY = 72 + 22 + #STAT_MODES * 26 + 6
-	refs.historyTitle = line(page, historyY, Ui.colors.text, true)
-	refs.history = Ui.make("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, historyY + 24),
-		Size = UDim2.new(1, 0, 1, -(historyY + 24)),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ScrollBarThickness = 6,
-		AutomaticCanvasSize = Enum.AutomaticSize.Y,
-		CanvasSize = UDim2.new(),
-		Parent = page,
-	})
-	Ui.make("UIListLayout", {
-		Padding = UDim.new(0, 4),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-		Parent = refs.history,
-	})
-	refs.empty = line(page, historyY + 28, Ui.colors.textDim)
-end
-
-local function fillCareer(profile)
-	local summary = Lang.t("career.summary", stepName(profile), profile.level, profile.xp)
-	if profile.titles and #profile.titles > 0 then
-		local names = {}
-		for _, t in profile.titles do
-			table.insert(names, CareerView.titleText(t))
-		end
-		summary ..= "  ·  " .. table.concat(names, ", ")
-	end
-	refs.summary.Text = summary
-	local keys = profile.keys or {}
-	refs.wallet.Text = Lang.t(
-		"career.wallet",
-		profile.embers or 0,
-		keys.field or 0,
-		keys.royal or 0,
-		profile.unclaimedItems or 0
-	) .. (if (keys.event or 0) > 0 then "  ·  " .. Lang.t("box.keys.event", keys.event) else "")
-	refs.next.Text = Lang.t("career.next", profile.level + 1, CareerView.levelRewardText(profile.nextReward or {}))
-	local invite = profile.invite
-	if invite and invite.pending then
-		refs.next.Text ..= "  ·  " .. Lang.t("career.invitePending", invite.level)
-	end
-	for i, column in STAT_COLUMNS do
-		refs.header.cells[i].Text = Lang.t(column.key)
-	end
-	local stats = profile.stats or {}
-	local shown = 0
-	for _, r in refs.statRows do
-		r.frame.Visible = false
-	end
-	for _, modeId in STAT_MODES do
-		local s = stats[modeId]
-		-- modes not in the queue yet (ranked FFA) show up once they have a match
-		if s or ModeConfig.get(modeId).queueable then
-			shown += 1
-			local r = refs.statRows[shown]
-			r.frame.Visible = true
-			local matches = if s then s.matches else 0
-			r.cells[1].Text = Lang.t(ModeConfig.get(modeId).nameKey)
-			r.cells[2].Text = tostring(matches)
-			r.cells[3].Text = if s then tostring(s.wins) else "0"
-			r.cells[4].Text = if s and matches > 0 then string.format("%.1f", s.placeSum / matches) else "—"
-			r.cells[5].Text = if s then tostring(s.kills) else "0"
-			r.cells[6].Text = if s then tostring(s.captures) else "0"
-		end
-	end
-	-- the title, then wins per map (stage 7v): "Frost Vale: 3 wins of 10"
-	local title = Lang.t("career.history")
-	for _, key in MapConfig.mapOrder do
-		local m = (profile.mapStats or {})[key]
-		if m and m.matches > 0 and key ~= MapConfig.defaultMap then
-			title ..= "  ·  " .. Lang.t("career.mapLine", Lang.t("map." .. key), m.wins, m.matches)
-		end
-	end
-	refs.historyTitle.Text = title
-	for _, child in refs.history:GetChildren() do
-		if child:IsA("Frame") then
-			child:Destroy()
-		end
-	end
-	local history = profile.history or {}
-	refs.empty.Visible = #history == 0
-	refs.empty.Text = Lang.t("career.noHistory")
-	for i, h in history do
-		local frame = Ui.make("Frame", {
-			Size = UDim2.new(1, -8, 0, 24),
-			LayoutOrder = i,
-			BackgroundColor3 = Ui.colors.panelLight,
-			BackgroundTransparency = if h.place == 1 then 0.3 else 0.7,
-			Parent = refs.history,
-		}, { Ui.corner(6) })
-		local mode = if ModeConfig.isMode(h.mode) then Lang.t(ModeConfig.get(h.mode).nameKey) else tostring(h.mode)
-		if h.map and MapConfig.get(h.map).winter then
-			mode ..= " ❄" -- played on the Frost Vale (stage 7v)
-		end
-		local gain = if (h.xp or 0) > 0 then Lang.t("career.xpGain", h.xp) else Lang.t("career.noXp")
-		if (h.quests or 0) > 0 then
-			gain ..= "  📜" .. h.quests
-		end
-		if h.rating then
-			gain = Lang.t("rating.short", (if h.rating > 0 then "+" else "") .. h.rating)
-				.. (if h.left then " ⛔" else "")
-		end
-		local cells = {
-			{ formatDate(h.at or 0), 0.26, Ui.colors.textDim },
-			{ mode, 0.32, Ui.colors.text },
-			{
-				Lang.t("career.place", h.place, h.seats),
-				0.17,
-				if h.place == 1 then Ui.colors.accent else Ui.colors.text,
-			},
-			{ gain, 0.25, if (h.xp or 0) > 0 then Ui.colors.good else Ui.colors.textDim },
-		}
-		local x = 0
-		for _, c in cells do
-			Ui.label({
-				Position = UDim2.new(x, 6, 0, 0),
-				Size = UDim2.new(c[2], -12, 1, 0),
-				Text = c[1],
-				TextSize = 13,
-				TextColor3 = c[3],
-				TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd,
-				TextWrapped = false,
-				Parent = frame,
-			})
-			x += c[2]
-		end
-	end
-end
-
 -- Career page (stage 8k, concept 07) ----------------------------------------------------------------
 -- The profile card (portrait, name, level, experience), three stat tiles and the commander's
 -- path: the reward of the level reached, of the next one and of the two after it.
@@ -623,7 +418,7 @@ local function buildCareerPage(page: Frame)
 	-- profile card
 	local card = Page.panel(page, "parch", { Name = "Profile", Size = UDim2.fromOffset(612, 236) })
 	local player = Players.LocalPlayer
-	Page.portrait(card, {
+	refs.cFace = Page.portrait(card, {
 		Position = UDim2.fromOffset(22, 22),
 		Size = UDim2.fromOffset(192, 192),
 		ZIndex = 2,
@@ -785,6 +580,7 @@ local function buildCareerPage(page: Frame)
 end
 
 local function fillCareerPage(profile)
+	Looks.ring(refs.cFace.holder, profile.looks and profile.looks.frame)
 	refs.cLevel.Text = Lang.t("pass.levelShort", profile.level)
 		.. "  ·  "
 		.. Lang.t("progress.step." .. tostring(profile.step or "recruit"))
@@ -831,65 +627,6 @@ local function fillCareerPage(profile)
 	end
 	-- the blue track reaches the reached level, then fills towards the next with experience
 	refs.cTrackFill.Size = UDim2.fromScale(share / (PATH_NODES - 1), 1)
-end
-
--- A row with a text, a bar and a count (the awards tab).
-local function questRow(page: Frame, y: number, index: number?)
-	local frame = Ui.make("Frame", {
-		Position = UDim2.fromOffset(0, y),
-		Size = UDim2.new(1, 0, 0, 42),
-		BackgroundColor3 = Ui.colors.panelLight,
-		BackgroundTransparency = 0.5,
-		Parent = page,
-	}, { Ui.corner(8) })
-	local text = Ui.label({
-		Position = UDim2.fromOffset(10, 2),
-		Size = UDim2.new(1, -200, 0, 20),
-		TextSize = 14,
-		FontFace = Ui.fontBold,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextWrapped = false,
-		TextScaled = true,
-		Parent = frame,
-	})
-	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 9, Parent = text })
-	local bar = Ui.make("Frame", {
-		Position = UDim2.fromOffset(10, 25),
-		Size = UDim2.new(1, -200, 0, 10),
-		BackgroundColor3 = Ui.colors.panel,
-		ClipsDescendants = true,
-		Parent = frame,
-	}, { Ui.corner(5) })
-	local fill = Ui.make("Frame", {
-		Size = UDim2.fromScale(0, 1),
-		BackgroundColor3 = Ui.colors.accent,
-		BorderSizePixel = 0,
-		Parent = bar,
-	}, { Ui.corner(5) })
-	local count = Ui.label({
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -96, 0, 0),
-		Size = UDim2.fromOffset(86, 42),
-		TextSize = 13,
-		TextXAlignment = Enum.TextXAlignment.Right,
-		Parent = frame,
-	})
-	local swap = nil
-	if index then
-		swap = Ui.button({
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -6, 0.5, 0),
-			Size = UDim2.fromOffset(84, 30),
-			TextSize = 12,
-			TextScaled = true,
-			Parent = frame,
-		})
-		Ui.make("UITextSizeConstraint", { MaxTextSize = 12, MinTextSize = 8, Parent = swap })
-		swap.Activated:Connect(function()
-			request(ClientNet.C2S.ReplaceQuest, { index = index })
-		end)
-	end
-	return { frame = frame, text = text, fill = fill, count = count, swap = swap }
 end
 
 -- Quests page (stage 8k, concept 06) ---------------------------------------------------------------
@@ -1200,108 +937,901 @@ local function fillQuestsPage(profile)
 	refs.dClaim.TextColor3 = if login.canClaim then Ui.colors.ink else Ui.colors.text
 end
 
--- Daily reward tab ---------------------------------------------------------------------------------
+-- Daily, awards and statistics pages (stage 8l) ---------------------------------------------------
+-- The three tabs that were still the old 600 px window drawn larger, laid out like the other
+-- pages: wood panels with parchment, cards with pictures, kit bars and buttons.
 
-local function buildDaily(page: Frame)
-	refs.dailyHead = line(page, 0, Ui.colors.text, true, 15)
-	refs.cells = {}
-	local gap = 6
-	local width = (PANEL_W - 32 - gap * 6) / 7
-	for d = 1, 7 do
-		local cell = Ui.make("Frame", {
-			Position = UDim2.fromOffset((d - 1) * (width + gap), 30),
-			Size = UDim2.fromOffset(width, 170),
-			BackgroundColor3 = Ui.colors.panelLight,
-			Parent = page,
-		}, { Ui.corner(10) })
-		local title = Ui.label({
-			Size = UDim2.new(1, 0, 0, 26),
-			TextSize = 14,
-			FontFace = Ui.fontBold,
-			Parent = cell,
-		})
-		local body = Ui.label({
-			Position = UDim2.fromOffset(4, 28),
-			Size = UDim2.new(1, -8, 1, -32),
-			TextSize = 12,
-			TextScaled = true,
-			TextYAlignment = Enum.TextYAlignment.Top,
-			Parent = cell,
-		})
-		Ui.make("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 7, Parent = body })
-		refs.cells[d] = { frame = cell, title = title, body = body }
-	end
-	refs.claim = Ui.button({
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 214),
-		Size = UDim2.fromOffset(240, 56),
-		BackgroundColor3 = Color3.fromRGB(70, 150, 80),
-		TextSize = 22,
-		Parent = page,
+local CONTENT_W = Page.W - 2 * Page.MARGIN
+local CONTENT_H = 560
+
+-- A picture from the atlas, with an emoji in its place when the art is missing.
+local function picture(parent: Instance, props: { [string]: any }, glyphSize: number?)
+	local image = Ui.make("ImageLabel", props) :: ImageLabel
+	image.BackgroundTransparency = 1
+	image.Parent = parent
+	local glyph = Ui.label({
+		Size = UDim2.fromScale(1, 1),
+		TextSize = glyphSize or 40,
+		ZIndex = image.ZIndex + 1,
+		Parent = image,
 	})
-	refs.claim.Activated:Connect(function()
-		request(ClientNet.C2S.ClaimDaily, {})
-	end)
-	refs.dailyNote = Ui.label({
-		Position = UDim2.fromOffset(0, 280),
-		Size = UDim2.new(1, 0, 0, 86),
-		TextSize = 13,
-		TextScaled = true,
-		TextColor3 = Ui.colors.textDim,
-		Parent = page,
-	})
-	Ui.make("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 9, Parent = refs.dailyNote })
+	return {
+		image = image,
+		set = function(key: string?, fallback: string)
+			if key and Art.apply(image, key) then
+				glyph.Text = ""
+			else
+				image.Image = ""
+				glyph.Text = fallback
+			end
+		end,
+	}
 end
 
-local function fillDaily(profile)
-	local login = profile.login
-	if not login then
-		refs.dailyHead.Text = Lang.t("profile.loading")
-		return
+-- A kit tab button that is "on" or not (the quests page's daily / weekly pair).
+local function setTabOn(button: TextButton, on: boolean)
+	local skin = button:FindFirstChild("ArtSkin")
+	if skin then
+		Art.reskin(skin :: any, if on then "kit_tab_on" else "kit_btn_wood")
 	end
-	refs.dailyHead.Text = Lang.t("daily.title")
-	if (profile.returnLeft or 0) - since() > 0 then
-		refs.dailyHead.Text ..= "  ·  " .. Lang.t("daily.returned")
+end
+
+-- A bar's fill turns green when the goal is reached.
+local function setBarDone(bar, done: boolean)
+	local skin = bar.fill:FindFirstChild("ArtSkin")
+	if skin then
+		Art.reskin(skin :: any, if done then "kit_bar_green" else "kit_bar_fill")
 	end
-	for d, cell in refs.cells do
-		local claimed = d < login.day or (d == login.day and not login.canClaim)
-		local current = d == login.day and login.canClaim
-		cell.title.Text = Lang.t("daily.day", d)
-		cell.body.Text = loginRewardText(login.row[d] or {})
-		cell.frame.BackgroundColor3 = if current
-			then Ui.colors.accent
-			elseif claimed then Color3.fromRGB(52, 80, 58)
-			else Ui.colors.panelLight
-		cell.title.TextColor3 = if current then Ui.colors.panel else Ui.colors.text
-		cell.body.TextColor3 = if current then Ui.colors.panel else Ui.colors.text
-		cell.title.Text = (if claimed then "✔ " else "") .. cell.title.Text
+	bar.fill.BackgroundColor3 = if done then DONE_COLOR else Color3.fromRGB(70, 130, 230)
+end
+
+-- Daily reward page ---------------------------------------------------------------------------------
+-- Seven day cards (picture, reward, a check on the claimed ones, a glow and a ribbon on today's),
+-- the month calendar under them and the claim corner with the chest.
+
+-- The picture of a login day: its best part.
+local function dayPicture(r): (string, string)
+	if (r.royalKeys or 0) > 0 then
+		return "key_royal", "👑"
+	elseif (r.fieldKeys or 0) > 0 then
+		return "key_field", "🗝"
+	elseif (r.items or 0) > 0 then
+		return "icon_chest", "🎟"
+	elseif (r.boostMinutes or 0) > 0 then
+		return "icon_star", "⚡"
+	elseif (r.embers or 0) > 0 then
+		return "res_embers", "🔶"
 	end
-	refs.claim.Visible = login.canClaim == true
-	refs.claim.Text = "🎁 " .. Lang.t("daily.claim")
-	local note = Lang.t("daily.rule")
+	return "icon_scroll", "📜"
+end
+
+local function buildDailyPage(pageFrame: Frame)
+	-- the panels start 24 px down: the caption plaque hangs over their top edge
+	local week = Page.panel(pageFrame, "wood", {
+		Name = "Week",
+		Position = UDim2.fromOffset(0, 24),
+		Size = UDim2.fromOffset(CONTENT_W, 308),
+	})
+	refs.dyCaption = Page.caption(week, "", 520)
+	local sheet = Page.panel(week, "parch", {
+		Position = UDim2.fromOffset(14, 34),
+		Size = UDim2.new(1, -28, 1, -48),
+		ZIndex = 2,
+	})
+	local gap = 12
+	local cw = math.floor((CONTENT_W - 28 - 24 - gap * 6) / 7)
+	refs.dyCards = {}
+	for d = 1, 7 do
+		local x = 12 + (d - 1) * (cw + gap)
+		local glow = Ui.make("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(x + cw / 2, 128),
+			Size = UDim2.fromOffset(cw + 16, 244),
+			BackgroundColor3 = Color3.fromRGB(255, 214, 110),
+			BackgroundTransparency = 0.35,
+			Visible = false,
+			ZIndex = 3,
+			Parent = sheet,
+		}, { Ui.corner(26) })
+		Anim.pulse(glow, 0.03, 1.6)
+		local card = Ui.panel("kit_card", {
+			Position = UDim2.fromOffset(x, 14),
+			Size = UDim2.fromOffset(cw, 228),
+			ZIndex = 4,
+			Parent = sheet,
+		}, 18)
+		local plaque = Ui.panel("kit_plaque", {
+			Position = UDim2.fromOffset(8, 8),
+			Size = UDim2.new(1, -16, 0, 44),
+			ZIndex = 5,
+			Parent = card,
+		}, 12)
+		local title = Page.heading(plaque, {
+			Position = UDim2.fromOffset(8, 5),
+			Size = UDim2.new(1, -16, 1, -10),
+			ZIndex = 6,
+		}, 24)
+		local pic = picture(card, {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 58),
+			Size = UDim2.fromOffset(88, 88),
+			ZIndex = 5,
+		}, 52)
+		local check = Art.image("icon_check", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 40, 0, 136),
+			Size = UDim2.fromOffset(46, 46),
+			ZIndex = 7,
+			Parent = card,
+		})
+		-- cream words with an outline: the card is dark wood
+		local text = Page.heading(card, {
+			Position = UDim2.fromOffset(10, 150),
+			Size = UDim2.new(1, -20, 0, 66),
+			TextWrapped = true,
+			ZIndex = 5,
+		}, 20, 1.5)
+		local ribbon = Ui.panel("kit_ribbon_red", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 1, 2),
+			Size = UDim2.fromOffset(cw + 14, 40),
+			Visible = false,
+			ZIndex = 8,
+			Parent = card,
+		}, 10)
+		local today = Page.heading(ribbon, {
+			Position = UDim2.fromOffset(14, 4),
+			Size = UDim2.new(1, -28, 1, -10),
+			ZIndex = 9,
+		}, 22)
+		refs.dyCards[d] = {
+			card = card,
+			glow = glow,
+			title = title,
+			pic = pic,
+			check = check,
+			text = text,
+			ribbon = ribbon,
+			today = today,
+		}
+	end
+	-- the month calendar
+	local month = Page.panel(pageFrame, "wood", {
+		Name = "Month",
+		Position = UDim2.fromOffset(0, 346),
+		Size = UDim2.fromOffset(CONTENT_W - 440, 214),
+	})
+	refs.dyMonthTitle = Page.heading(month, {
+		Position = UDim2.fromOffset(30, 12),
+		Size = UDim2.new(1, -44, 0, 40),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 3,
+	}, 30)
+	local msheet = Page.panel(month, "parch", {
+		Position = UDim2.fromOffset(14, 58),
+		Size = UDim2.new(1, -28, 1, -72),
+		ZIndex = 2,
+	})
+	local mw = CONTENT_W - 440 - 28
+	refs.dyMonthPic = picture(msheet, {
+		Position = UDim2.fromOffset(14, 10),
+		Size = UDim2.fromOffset(70, 70),
+		ZIndex = 3,
+	}, 44)
+	refs.dyMonthBar = Page.bar(msheet, {
+		Position = UDim2.fromOffset(96, 14),
+		Size = UDim2.fromOffset(mw - 96 - 290, 42),
+		ZIndex = 3,
+	})
+	refs.dyMonthPrize = Page.ink(msheet, {
+		Position = UDim2.fromOffset(mw - 280, 14),
+		Size = UDim2.fromOffset(266, 42),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 3,
+	}, 24)
+	refs.dyMonthItem = Page.ink(msheet, {
+		Position = UDim2.fromOffset(96, 62),
+		Size = UDim2.fromOffset(mw - 110, 28),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		FontFace = Ui.fontBold,
+		ZIndex = 3,
+	}, 20)
+	refs.dyNote = Page.ink(msheet, {
+		Position = UDim2.fromOffset(14, 96),
+		Size = UDim2.fromOffset(mw - 28, 30),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		FontFace = Ui.fontBold,
+		ZIndex = 3,
+	}, 19)
+	-- the claim corner
+	local claim = Page.panel(pageFrame, "wood", {
+		Name = "Claim",
+		Position = UDim2.fromOffset(CONTENT_W - 424, 346),
+		Size = UDim2.fromOffset(424, 214),
+	})
+	refs.dyChest = Art.image("icon_chest", {
+		Position = UDim2.fromOffset(16, 10),
+		Size = UDim2.fromOffset(104, 104),
+		ZIndex = 3,
+		Parent = claim,
+	})
+	if refs.dyChest then
+		Anim.pulse(refs.dyChest, 0.05, 2.2)
+	end
+	refs.dyStatus = Page.heading(claim, {
+		Position = UDim2.fromOffset(128, 16),
+		Size = UDim2.fromOffset(280, 92),
+		TextWrapped = true,
+		ZIndex = 3,
+	}, 28)
+	refs.dyClaim = Ui.kitButton("gold", {
+		Position = UDim2.fromOffset(16, 120),
+		Size = UDim2.new(1, -32, 0, 78),
+		FontFace = Page.fontHeavy,
+		TextSize = 34,
+		ZIndex = 3,
+		Parent = claim,
+	}, 18)
+	Page.fit(refs.dyClaim, 34, 12)
+	refs.dyClaim.Activated:Connect(function()
+		local login = (MatchStore.profile or {}).login
+		if login and login.canClaim then
+			request(ClientNet.C2S.ClaimDaily, {})
+		end
+	end)
+end
+
+local function fillDailyPage(profile)
+	local login = profile.login or { day = 1, row = {} }
+	local day = login.day or 1
+	refs.dyCaption.Text = Lang.t("daily.loginTitle")
+	for d, c in refs.dyCards do
+		local claimed = d < day or (d == day and not login.canClaim)
+		local current = d == day and login.canClaim == true
+		local r = (login.row or {})[d] or {}
+		c.title.Text = Lang.t("daily.day", d)
+		local key, glyph = dayPicture(r)
+		c.pic.set(key, glyph)
+		c.pic.image.ImageTransparency = if claimed then 0.4 else 0
+		c.text.Text = loginRewardText(r)
+		c.text.TextTransparency = if claimed then 0.4 else 0
+		if c.check then
+			c.check.Visible = claimed
+		end
+		c.glow.Visible = current
+		c.ribbon.Visible = current
+		c.today.Text = Lang.t("daily.today")
+	end
+	-- the month calendar
 	local month = profile.month
+	refs.dyMonthTitle.Text = Lang.t("daily.calendar")
+	refs.dyMonthPic.set("key_royal", "👑")
 	if month then
-		note = (
-			if month.rewarded
-				then Lang.t("month.rewarded")
-				else Lang.t("month.progress", math.min(month.days, month.need), month.need, month.embers)
-		)
-			.. (if month.item then "\n" .. Lang.t("month.item", Lang.t("item." .. tostring(month.item))) else "")
-			.. "\n"
-			.. note
+		local need = math.max(1, month.need or 1)
+		local days = math.min(month.days or 0, need)
+		refs.dyMonthBar.set(if month.rewarded then 1 else days / need)
+		setBarDone(refs.dyMonthBar, month.rewarded == true)
+		refs.dyMonthBar.caption.Text = Lang.t("daily.days", days, need)
+		refs.dyMonthPrize.Text = if month.rewarded
+			then Lang.t("daily.calendarDone")
+			else Lang.t("daily.calendarPrize", month.embers or 0)
+		refs.dyMonthItem.Text = if month.item then Lang.t("month.item", Lang.t("item." .. tostring(month.item))) else ""
+	else
+		refs.dyMonthBar.set(0)
+		refs.dyMonthBar.caption.Text = ""
+		refs.dyMonthPrize.Text = ""
+		refs.dyMonthItem.Text = ""
 	end
+	local note = Lang.t("daily.rule")
 	if (login.weeks or 0) > 0 then
 		note = Lang.t("daily.weeks", login.weeks, math.min(login.weeks * Quests.weekBonus, Quests.weekBonusMax))
-			.. "\n"
-			.. note
 	end
-	if not login.canClaim then
-		note = Lang.t("daily.next", duration((login.untilNext or 0) - since())) .. "\n" .. note
+	if (profile.returnLeft or 0) - since() > 0 then
+		note = Lang.t("daily.returned")
 	end
-	if message then
-		note = message .. "\n" .. note
+	refs.dyNote.Text = note
+	-- the claim corner
+	refs.dyStatus.Text = message
+		or (
+			if login.canClaim
+				then Lang.t("daily.ready")
+				else Lang.t("daily.next", duration((login.untilNext or 0) - since()))
+		)
+	refs.dyClaim.Text = Lang.t(if login.canClaim then "daily.claim" else "daily.done")
+	refs.dyClaim.AutoButtonColor = login.canClaim == true
+	local skin = refs.dyClaim:FindFirstChild("ArtSkin")
+	if skin then
+		Art.reskin(skin :: any, if login.canClaim then "kit_btn_gold" else "kit_btn_wood")
 	end
-	refs.dailyNote.Text = note
+	refs.dyClaim.TextColor3 = if login.canClaim then Ui.colors.ink else Ui.colors.text
+	if refs.dyChest then
+		refs.dyChest.ImageTransparency = if login.canClaim then 0 else 0.45
+	end
+end
+
+-- Awards page -------------------------------------------------------------------------------------
+-- Achievements, mastery and collections behind three tabs, as cards in two columns on the
+-- parchment: the medal in the gold ring, the name, what to do (or the set's items), a bar with
+-- the count and the prize.
+
+local awardsKind = "ach"
+local AWARD_CARD_H = 128
+local AWARD_MINIS = 6
+
+local function awardCard(parent: Instance, x: number, y: number, w: number)
+	local card = Page.panel(parent, "parch", {
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(w, AWARD_CARD_H - 12),
+		ZIndex = 4,
+	})
+	local ring = Ui.make("Frame", {
+		Position = UDim2.fromOffset(12, 12),
+		Size = UDim2.fromOffset(92, 92),
+		BackgroundColor3 = Color3.fromRGB(40, 54, 92),
+		ZIndex = 5,
+		Parent = card,
+	}, { Ui.corner(60) })
+	Art.image("kit_ring", { Size = UDim2.fromScale(1, 1), ZIndex = 7, Parent = ring })
+	local pic = picture(ring, {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(0.76, 0.76),
+		ZIndex = 6,
+	}, 40)
+	local textW = w - 116 - 140
+	local title = Page.ink(card, {
+		Position = UDim2.fromOffset(116, 12),
+		Size = UDim2.fromOffset(textW, 32),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 5,
+	}, 26)
+	local desc = Page.ink(card, {
+		Position = UDim2.fromOffset(116, 44),
+		Size = UDim2.fromOffset(textW, 24),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		FontFace = Ui.fontBold,
+		ZIndex = 5,
+	}, 19)
+	local minis = {}
+	for i = 1, AWARD_MINIS do
+		minis[i] = picture(card, {
+			Position = UDim2.fromOffset(116 + (i - 1) * 30, 42),
+			Size = UDim2.fromOffset(28, 28),
+			ZIndex = 5,
+		}, 20)
+	end
+	local bar = Page.bar(card, {
+		Position = UDim2.fromOffset(116, 72),
+		Size = UDim2.fromOffset(textW, 34),
+		ZIndex = 5,
+	})
+	local chip = Ui.panel("kit_plaque", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -12, 0.5, 0),
+		Size = UDim2.fromOffset(118, 88),
+		ZIndex = 5,
+		Parent = card,
+	}, 14)
+	local prizePic = picture(chip, {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 6),
+		Size = UDim2.fromOffset(44, 44),
+		ZIndex = 6,
+	}, 30)
+	local prize = Page.heading(chip, {
+		Position = UDim2.fromOffset(8, 52),
+		Size = UDim2.new(1, -16, 0, 28),
+		ZIndex = 6,
+	}, 22)
+	local done = Art.image("icon_check", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromOffset(94, 94),
+		Size = UDim2.fromOffset(42, 42),
+		ZIndex = 8,
+		Parent = card,
+	})
+	return {
+		card = card,
+		pic = pic,
+		title = title,
+		desc = desc,
+		minis = minis,
+		bar = bar,
+		prizePic = prizePic,
+		prize = prize,
+		done = done,
+	}
+end
+
+local function buildAwardsPage(pageFrame: Frame)
+	local box = Page.panel(pageFrame, "wood", { Size = UDim2.fromOffset(CONTENT_W, CONTENT_H) })
+	refs.awKinds = {}
+	local kinds = { "ach", "mastery", "col" }
+	local bw = math.floor((CONTENT_W - 32 - 16) / 3)
+	for i, kind in kinds do
+		local button = Ui.kitButton("wood", {
+			Position = UDim2.fromOffset(16 + (i - 1) * (bw + 8), 14),
+			Size = UDim2.fromOffset(bw, 60),
+			FontFace = Page.fontHeavy,
+			TextSize = 28,
+			ZIndex = 3,
+			Parent = box,
+		}, 16)
+		Page.fit(button, 28, 12)
+		button.Activated:Connect(function()
+			awardsKind = kind
+			refs.awScroll.CanvasPosition = Vector2.zero
+			dirty = true
+		end)
+		refs.awKinds[kind] = button
+	end
+	local sheet = Page.panel(box, "parch", {
+		Position = UDim2.fromOffset(14, 84),
+		Size = UDim2.new(1, -28, 1, -98),
+		ZIndex = 2,
+	})
+	refs.awHead = Page.ink(sheet, {
+		Position = UDim2.fromOffset(24, 12),
+		Size = UDim2.new(1, -48, 0, 34),
+		ZIndex = 3,
+	}, 24)
+	refs.awScroll = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(14, 52),
+		Size = UDim2.new(1, -28, 1, -64),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 10,
+		ScrollBarImageColor3 = Color3.fromRGB(120, 80, 40),
+		CanvasSize = UDim2.new(),
+		ZIndex = 3,
+		Parent = sheet,
+	})
+	local inner = CONTENT_W - 28 - 28
+	local cw = math.floor((inner - 14 - 12) / 2)
+	local n = math.max(#Achievements.list, #Mastery.kinds, #Collection.sets)
+	refs.awCards = {}
+	for i = 1, n do
+		local column, row = (i - 1) % 2, (i - 1) // 2
+		refs.awCards[i] = awardCard(refs.awScroll, column * (cw + 12), row * AWARD_CARD_H, cw)
+	end
+end
+
+local function masteryKindName(kind: string): string
+	return if kind == "Hero" then Lang.t("mastery.hero") else Lang.t("unit." .. kind)
+end
+
+local function fillAwardsPage(profile)
+	for kind, button in refs.awKinds do
+		setTabOn(button, kind == awardsKind)
+		button.Text = Lang.t("awards.tab." .. kind)
+	end
+	local items = {}
+	local done = 0
+	if awardsKind == "ach" then
+		local rows = profile.achievements or {}
+		for _, a in rows do
+			done += if a.done then 1 else 0
+			local royal = (a.royalKeys or 0) > 0
+			table.insert(items, {
+				pic = Art.achievement(a.id),
+				glyph = "🏅",
+				title = Lang.t("ach." .. a.id),
+				desc = Lang.t("achDesc." .. a.id, a.target),
+				share = a.value / math.max(1, a.target),
+				count = Page.number(math.min(a.value, a.target)) .. " / " .. Page.number(a.target),
+				prizeKey = if royal then "key_royal" else "res_embers",
+				prizeGlyph = if royal then "👑" else "🔶",
+				prize = if royal then Lang.t("awards.key") else Page.number(a.embers or 0),
+				done = a.done == true,
+			})
+		end
+		refs.awHead.Text = Lang.t("awards.title", done, #rows)
+	elseif awardsKind == "mastery" then
+		for _, m in profile.mastery or {} do
+			local max = m.nextAt == nil
+			local from = Mastery.thresholds[m.level] or 0
+			local to = m.nextAt or m.points
+			table.insert(items, {
+				pic = "unit_" .. m.kind,
+				glyph = "⚔",
+				title = masteryKindName(m.kind),
+				desc = Page.capital(Lang.t("mastery.level", m.level)),
+				share = if max then 1 else (m.points - from) / math.max(1, to - from),
+				count = if max then Page.number(m.points) else Page.number(m.points) .. " / " .. Page.number(to),
+				prizeKey = "res_embers",
+				prizeGlyph = "🔶",
+				prize = "+" .. Page.number(Mastery.levelEmbers),
+				done = max,
+			})
+		end
+		refs.awHead.Text = Lang.t("mastery.title", Mastery.levelEmbers)
+	else
+		local rows = profile.collections or {}
+		for _, c in rows do
+			done += if c.done then 1 else 0
+			local title = Lang.t("col." .. c.id)
+			local collectors = (profile.collectors or {})[c.id]
+			if type(collectors) == "number" and collectors > 0 then
+				title ..= "  " .. Lang.t("col.collectors", collectors)
+			end
+			table.insert(items, {
+				pic = (c.items or {})[1],
+				glyph = "📖",
+				title = title,
+				minis = c.items or {},
+				share = c.have / math.max(1, c.total),
+				count = tostring(c.have) .. " / " .. tostring(c.total),
+				prizeKey = if (c.embers or 0) > 0 then "res_embers" else "icon_crown",
+				prizeGlyph = if (c.embers or 0) > 0 then "🔶" else "🎖",
+				prize = if (c.embers or 0) > 0 then Page.number(c.embers) else Lang.t("col.frame"),
+				done = c.done == true,
+			})
+		end
+		refs.awHead.Text = Lang.t("col.title", done, #rows)
+	end
+	for i, card in refs.awCards do
+		local it = items[i]
+		card.card.Visible = it ~= nil
+		if it then
+			card.pic.set(it.pic, it.glyph)
+			card.pic.image.ImageTransparency = if it.done or awardsKind ~= "ach" then 0 else 0.3
+			card.title.Text = it.title
+			card.desc.Text = it.desc or ""
+			card.desc.Visible = it.minis == nil
+			for m, mini in card.minis do
+				local id = it.minis and it.minis[m]
+				mini.image.Visible = id ~= nil
+				if id then
+					local item = Catalog.get(id)
+					mini.set(id, if item and item.glyph then item.glyph else "◯")
+				end
+			end
+			card.bar.set(it.share)
+			setBarDone(card.bar, it.done)
+			card.bar.caption.Text = it.count
+			card.prizePic.set(it.prizeKey, it.prizeGlyph)
+			card.prize.Text = it.prize
+			if card.done then
+				card.done.Visible = it.done
+			end
+		end
+	end
+	refs.awScroll.CanvasSize = UDim2.fromOffset(0, math.ceil(#items / 2) * AWARD_CARD_H)
+end
+
+-- Statistics page ---------------------------------------------------------------------------------
+-- Left: the table of the modes and the treasury (Embers, keys, tokens, the next level's
+-- reward); right: the last matches as cards with the place medal.
+
+local STATS_W = 600
+local STAT_COLS = {
+	{ key = "career.mode", width = 196 },
+	{ key = "career.matches", width = 72 },
+	{ key = "career.wins", width = 72 },
+	{ key = "career.avgPlace", width = 76 },
+	{ key = "career.kills", width = 70 },
+	{ key = "career.captures", width = 66 },
+}
+local PLACE_COLORS = {
+	Color3.fromRGB(240, 190, 60),
+	Color3.fromRGB(190, 200, 215),
+	Color3.fromRGB(200, 125, 70),
+}
+
+local function buildStatsPage(pageFrame: Frame)
+	local left = Page.panel(pageFrame, "wood", {
+		Name = "Modes",
+		Position = UDim2.fromOffset(0, 24),
+		Size = UDim2.fromOffset(STATS_W, 276),
+	})
+	refs.stCaption = Page.caption(left, "", 360)
+	local sheet = Page.panel(left, "parch", {
+		Position = UDim2.fromOffset(14, 34),
+		Size = UDim2.new(1, -28, 1, -48),
+		ZIndex = 2,
+	})
+	local band = Ui.panel("kit_panel_blue", {
+		Position = UDim2.fromOffset(10, 14),
+		Size = UDim2.new(1, -20, 0, 42),
+		ZIndex = 3,
+		Parent = sheet,
+	}, 12)
+	refs.stHead = {}
+	local x = 0
+	for i, col in STAT_COLS do
+		local cell = Page.heading(band, {
+			Position = UDim2.fromOffset(x + 6, 6),
+			Size = UDim2.fromOffset(col.width - 12, 30),
+			TextXAlignment = if i == 1 then Enum.TextXAlignment.Left else Enum.TextXAlignment.Center,
+			ZIndex = 4,
+		}, 20, 1.5)
+		Page.oneLine(cell, col.width - 12, 20, 10)
+		refs.stHead[i] = cell
+		x += col.width
+	end
+	refs.stRows = {}
+	for r = 1, #STAT_MODES do
+		local row = Ui.make("Frame", {
+			Position = UDim2.fromOffset(10, 62 + (r - 1) * 46),
+			Size = UDim2.new(1, -20, 0, 42),
+			BackgroundColor3 = Color3.fromRGB(196, 160, 110),
+			BackgroundTransparency = if r % 2 == 1 then 0.55 else 0.8,
+			ZIndex = 3,
+			Parent = sheet,
+		}, { Ui.corner(8) })
+		local icon = picture(row, {
+			Position = UDim2.fromOffset(4, 3),
+			Size = UDim2.fromOffset(36, 36),
+			ZIndex = 4,
+		}, 24)
+		local cells = {}
+		local cx = 0
+		for i, col in STAT_COLS do
+			local offset = if i == 1 then 44 else 0
+			local cell = Page.ink(row, {
+				Position = UDim2.fromOffset(cx + 6 + offset, 6),
+				Size = UDim2.fromOffset(col.width - 12 - offset, 30),
+				TextXAlignment = if i == 1 then Enum.TextXAlignment.Left else Enum.TextXAlignment.Center,
+				ZIndex = 4,
+			}, 22)
+			if i == 1 then
+				Page.oneLine(cell, col.width - 12 - offset, 20, 10)
+			end
+			cells[i] = cell
+			cx += col.width
+		end
+		refs.stRows[r] = { row = row, icon = icon, cells = cells }
+	end
+	-- the treasury
+	local wallet = Page.panel(pageFrame, "wood", {
+		Name = "Treasury",
+		Position = UDim2.fromOffset(0, 316),
+		Size = UDim2.fromOffset(STATS_W, 244),
+	})
+	refs.stWalletTitle = Page.heading(wallet, {
+		Position = UDim2.fromOffset(30, 10),
+		Size = UDim2.new(1, -60, 0, 36),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 3,
+	}, 30)
+	refs.stChips = {}
+	for i, spec in
+		{
+			{ "res_embers", "🔶" },
+			{ "key_field", "🗝" },
+			{ "key_royal", "👑" },
+			{ "icon_chest", "🎟" },
+		}
+	do
+		local column, row = (i - 1) % 2, (i - 1) // 2
+		local chip = Page.panel(wallet, "parch", {
+			Position = UDim2.fromOffset(14 + column * 290, 50 + row * 76),
+			Size = UDim2.fromOffset(282, 72),
+			ZIndex = 2,
+		})
+		local pic = picture(chip, {
+			Position = UDim2.fromOffset(12, 12),
+			Size = UDim2.fromOffset(48, 48),
+			ZIndex = 3,
+		}, 32)
+		pic.set(spec[1], spec[2])
+		local value = Page.ink(chip, {
+			Position = UDim2.fromOffset(70, 12),
+			Size = UDim2.fromOffset(196, 28),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 3,
+		}, 26)
+		local label = Page.ink(chip, {
+			Position = UDim2.fromOffset(70, 40),
+			Size = UDim2.fromOffset(196, 20),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			FontFace = Ui.fontBold,
+			ZIndex = 3,
+		}, 17)
+		refs.stChips[i] = { value = value, label = label }
+	end
+	refs.stNext = Page.heading(wallet, {
+		Position = UDim2.fromOffset(30, 202),
+		Size = UDim2.new(1, -60, 0, 28),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		FontFace = Ui.fontBold,
+		ZIndex = 3,
+	}, 20, 1.5)
+	-- the last matches
+	local right = Page.panel(pageFrame, "wood", {
+		Name = "History",
+		Position = UDim2.fromOffset(STATS_W + 16, 24),
+		Size = UDim2.fromOffset(CONTENT_W - STATS_W - 16, CONTENT_H - 24),
+	})
+	refs.stHistTitle = Page.caption(right, "", 420)
+	refs.stMaps = Page.heading(right, {
+		Position = UDim2.fromOffset(20, 38),
+		Size = UDim2.new(1, -40, 0, 26),
+		FontFace = Ui.fontBold,
+		ZIndex = 3,
+	}, 20, 1.5)
+	local hsheet = Page.panel(right, "parch", {
+		Position = UDim2.fromOffset(14, 70),
+		Size = UDim2.new(1, -28, 1, -84),
+		ZIndex = 2,
+	})
+	refs.stScroll = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(12, 12),
+		Size = UDim2.new(1, -24, 1, -24),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 10,
+		ScrollBarImageColor3 = Color3.fromRGB(120, 80, 40),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		ZIndex = 3,
+		Parent = hsheet,
+	})
+	Ui.make("UIListLayout", {
+		Padding = UDim.new(0, 8),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = refs.stScroll,
+	})
+	refs.stEmptyPic = Art.image("icon_swords", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.4, 0),
+		Size = UDim2.fromOffset(120, 120),
+		ImageTransparency = 0.3,
+		ZIndex = 3,
+		Parent = hsheet,
+	})
+	refs.stEmpty = Page.ink(hsheet, {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0.4, 76),
+		Size = UDim2.new(1, -40, 0, 34),
+		ZIndex = 3,
+	}, 24)
+end
+
+local function historyCard(parent: Instance, i: number, h)
+	local row = Ui.panel("kit_row", {
+		Size = UDim2.new(1, -16, 0, 74),
+		LayoutOrder = i,
+		ZIndex = 4,
+		Parent = parent,
+	}, 14)
+	local place = h.place or 0
+	local medal = Ui.make("Frame", {
+		Position = UDim2.fromOffset(10, 11),
+		Size = UDim2.fromOffset(52, 52),
+		BackgroundColor3 = PLACE_COLORS[place] or Color3.fromRGB(110, 96, 80),
+		ZIndex = 5,
+		Parent = row,
+	}, { Ui.corner(30), Ui.make("UIStroke", { Color = Color3.fromRGB(60, 36, 16), Thickness = 3 }) })
+	Page.heading(medal, {
+		Size = UDim2.fromScale(1, 1),
+		Text = if place > 0 then tostring(place) else "—",
+		ZIndex = 6,
+	}, 32, 2)
+	local icon = picture(row, {
+		Position = UDim2.fromOffset(72, 13),
+		Size = UDim2.fromOffset(48, 48),
+		ZIndex = 5,
+	}, 30)
+	icon.set(if ModeConfig.isMode(h.mode) then "mode_" .. h.mode else nil, "⚔")
+	local mode = if ModeConfig.isMode(h.mode) then Lang.t(ModeConfig.get(h.mode).nameKey) else tostring(h.mode)
+	if h.map and MapConfig.get(h.map).winter then
+		mode ..= " ❄" -- played on the Frost Vale (stage 7v)
+	end
+	local name = Page.heading(row, {
+		Position = UDim2.fromOffset(130, 8),
+		Size = UDim2.fromOffset(240, 32),
+		Text = mode,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 5,
+	}, 24, 1.5)
+	Page.oneLine(name, 240, 24, 12)
+	Page.heading(row, {
+		Position = UDim2.fromOffset(130, 42),
+		Size = UDim2.fromOffset(250, 24),
+		Text = formatDate(h.at or 0),
+		TextColor3 = Ui.colors.textDim,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		FontFace = Ui.fontBold,
+		ZIndex = 5,
+	}, 18, 1)
+	local gain = if (h.xp or 0) > 0 then Lang.t("career.xpGain", h.xp) else Lang.t("career.noXp")
+	local gainColor = if (h.xp or 0) > 0 then Color3.fromRGB(150, 230, 120) else Ui.colors.textDim
+	if h.rating then
+		gain = Lang.t("rating.short", (if h.rating > 0 then "+" else "") .. h.rating) .. (if h.left then " ⛔" else "")
+		gainColor = if h.rating >= 0 then Color3.fromRGB(150, 230, 120) else Color3.fromRGB(240, 120, 100)
+	end
+	local gainLabel = Page.heading(row, {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -14, 0, 8),
+		Size = UDim2.fromOffset(170, 32),
+		Text = gain,
+		TextColor3 = gainColor,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		ZIndex = 5,
+	}, 24, 1.5)
+	Page.oneLine(gainLabel, 170, 24, 12)
+	Page.heading(row, {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -14, 0, 42),
+		Size = UDim2.fromOffset(180, 24),
+		Text = Lang.t("career.place", place, h.seats or 0)
+			.. (if (h.quests or 0) > 0 then "  📜" .. h.quests else ""),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		FontFace = Ui.fontBold,
+		ZIndex = 5,
+	}, 18, 1)
+end
+
+local function fillStatsPage(profile)
+	refs.stCaption.Text = Lang.t("career.statsTitle")
+	for i, col in STAT_COLS do
+		refs.stHead[i].Text = Lang.t(col.key)
+	end
+	local stats = profile.stats or {}
+	local shown = 0
+	for _, r in refs.stRows do
+		r.row.Visible = false
+	end
+	for _, modeId in STAT_MODES do
+		local s = stats[modeId]
+		-- modes not in the queue yet (ranked FFA) show up once they have a match
+		if s or ModeConfig.get(modeId).queueable then
+			shown += 1
+			local r = refs.stRows[shown]
+			r.row.Visible = true
+			r.icon.set("mode_" .. modeId, "⚔")
+			local matches = if s then s.matches else 0
+			r.cells[1].Text = Lang.t(ModeConfig.get(modeId).nameKey)
+			r.cells[2].Text = Page.number(matches)
+			r.cells[3].Text = if s then Page.number(s.wins) else "0"
+			r.cells[4].Text = if s and matches > 0 then string.format("%.1f", s.placeSum / matches) else "—"
+			r.cells[5].Text = if s then Page.number(s.kills) else "0"
+			r.cells[6].Text = if s then Page.number(s.captures) else "0"
+		end
+	end
+	-- the treasury
+	refs.stWalletTitle.Text = Lang.t("career.walletTitle")
+	local keys = profile.keys or {}
+	local values = { profile.embers or 0, keys.field or 0, keys.royal or 0, profile.unclaimedItems or 0 }
+	for i, key in { "career.embersLabel", "career.fieldKeys", "career.royalKeys", "career.tokens" } do
+		refs.stChips[i].value.Text = Page.number(values[i])
+		refs.stChips[i].label.Text = Lang.t(key)
+	end
+	local nextText = Lang.t("career.next", profile.level + 1, CareerView.levelRewardText(profile.nextReward or {}))
+	local invite = profile.invite
+	if invite and invite.pending then
+		nextText = Lang.t("career.invitePending", invite.level)
+	end
+	refs.stNext.Text = nextText
+	-- the last matches, rebuilt only when they change
+	refs.stHistTitle.Text = Lang.t("career.history")
+	local maps = {}
+	for _, key in MapConfig.mapOrder do
+		local m = (profile.mapStats or {})[key]
+		if m and m.matches > 0 and key ~= MapConfig.defaultMap then
+			table.insert(maps, Lang.t("career.mapLine", Lang.t("map." .. key), m.wins, m.matches))
+		end
+	end
+	refs.stMaps.Text = table.concat(maps, "  •  ")
+	local history = profile.history or {}
+	local key = tostring(Lang.current) .. #history .. ":" .. tostring(history[1] and history[1].at)
+	if refs.stHistKey ~= key then
+		refs.stHistKey = key
+		for _, child in refs.stScroll:GetChildren() do
+			if child:IsA("GuiObject") then
+				child:Destroy()
+			end
+		end
+		for i, h in history do
+			historyCard(refs.stScroll, i, h)
+		end
+	end
+	refs.stEmpty.Visible = #history == 0
+	refs.stEmpty.Text = Lang.t("career.noHistory")
+	if refs.stEmptyPic then
+		refs.stEmptyPic.Visible = #history == 0
+	end
 end
 
 -- Rating tab -------------------------------------------------------------------------------------
@@ -1321,157 +1851,6 @@ local function requestBoard(force: boolean?)
 		end
 		dirty = true
 	end)
-end
-
--- Achievements tab (stage 7g) --------------------------------------------------------------------
-
-local function buildAwards(page: Frame)
-	refs.aTitle = line(page, 0, Ui.colors.text, true, 15)
-	local scroll = Ui.make("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, 26),
-		Size = UDim2.new(1, 0, 1, -26),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ScrollBarThickness = 6,
-		CanvasSize = UDim2.fromOffset(0, (#Achievements.list + #Mastery.kinds + #Collection.sets) * 46 + 60),
-		Parent = page,
-	})
-	refs.aRows = {}
-	for i = 1, #Achievements.list do
-		local row = questRow(scroll :: any, (i - 1) * 46, nil)
-		row.frame.Size = UDim2.new(1, -10, 0, 42)
-		-- the medal of the achievement on the left (stage 8b)
-		row.picture = Art.image(Art.achievement(Achievements.list[i].id), {
-			Position = UDim2.fromOffset(4, 2),
-			Size = UDim2.fromOffset(38, 38),
-			Parent = row.frame,
-		})
-		if row.picture then
-			for _, child in row.frame:GetChildren() do
-				if child:IsA("GuiObject") and child ~= row.picture and child.Position.X.Offset == 10 then
-					child.Position += UDim2.fromOffset(38, 0)
-					child.Size -= UDim2.fromOffset(38, 0)
-				end
-			end
-		end
-		refs.aRows[i] = row
-	end
-	-- mastery of the troops and the hero (stage 7i)
-	local top = #Achievements.list * 46 + 4
-	refs.mTitle = line(scroll :: any, top, Ui.colors.text, true, 15)
-	refs.mRows = {}
-	for i = 1, #Mastery.kinds do
-		local row = questRow(scroll :: any, top + 26 + (i - 1) * 46, nil)
-		row.frame.Size = UDim2.new(1, -10, 0, 42)
-		refs.mRows[i] = row
-	end
-	-- the collection book (stage 7j)
-	top += 26 + #Mastery.kinds * 46 + 4
-	refs.cTitle = line(scroll :: any, top, Ui.colors.text, true, 15)
-	refs.cRows = {}
-	for i = 1, #Collection.sets do
-		local row = questRow(scroll :: any, top + 26 + (i - 1) * 46, nil)
-		row.frame.Size = UDim2.new(1, -10, 0, 42)
-		refs.cRows[i] = row
-	end
-end
-
-local function fillCollection(profile)
-	local rows = profile.collections or {}
-	local done = 0
-	for i, row in refs.cRows do
-		local c = rows[i]
-		row.frame.Visible = c ~= nil
-		if c then
-			done += if c.done then 1 else 0
-			local glyphs = {}
-			for _, id in c.items or {} do
-				local item = Catalog.get(id)
-				table.insert(glyphs, if item and item.glyph then item.glyph else "◯")
-			end
-			local prize = Lang.t("col.titleOnly") .. " + " .. Lang.t("col.frame")
-			if (c.embers or 0) > 0 then
-				prize = Lang.t("reward.embers", c.embers) .. " + " .. prize
-			end
-			row.text.Text = (if c.done then "✔ " else "")
-				.. Lang.t("col." .. c.id)
-				.. "  "
-				.. table.concat(glyphs, "")
-				.. "   "
-				.. prize
-			row.text.TextColor3 = if c.done then DONE_COLOR else Ui.colors.text
-			row.fill.Size = UDim2.fromScale(math.clamp(c.have / math.max(1, c.total), 0, 1), 1)
-			row.fill.BackgroundColor3 = if c.done then DONE_COLOR else Ui.colors.accent
-			row.count.Text = tostring(c.have) .. " / " .. tostring(c.total)
-			-- how many players completed the set (stage 7l)
-			local collectors = (profile.collectors or {})[c.id]
-			if type(collectors) == "number" and collectors > 0 then
-				row.text.Text ..= "   " .. Lang.t("col.collectors", collectors)
-			end
-		end
-	end
-	refs.cTitle.Text = Lang.t("col.title", done, #rows)
-end
-
-local function masteryKindName(kind: string): string
-	return if kind == "Hero" then Lang.t("mastery.hero") else Lang.t("unit." .. kind)
-end
-
-local function fillMastery(profile)
-	refs.mTitle.Text = Lang.t("mastery.title", Mastery.levelEmbers)
-	local rows = profile.mastery or {}
-	for i, row in refs.mRows do
-		local m = rows[i]
-		row.frame.Visible = m ~= nil
-		if m then
-			local max = m.nextAt == nil
-			row.text.Text = (if max then "✔ " else "")
-				.. masteryKindName(m.kind)
-				.. " — "
-				.. Lang.t("mastery.level", m.level)
-				.. (if m.level > 0 then "  ◆" .. m.level else "")
-			row.text.TextColor3 = if max then DONE_COLOR else Ui.colors.text
-			local from = Mastery.thresholds[m.level] or 0
-			local to = m.nextAt or m.points
-			row.fill.Size = if max
-				then UDim2.fromScale(1, 1)
-				else UDim2.fromScale(math.clamp((m.points - from) / math.max(1, to - from), 0, 1), 1)
-			row.fill.BackgroundColor3 = if max then DONE_COLOR else Ui.colors.accent
-			row.count.Text = if max then tostring(m.points) else tostring(m.points) .. " / " .. tostring(to)
-		end
-	end
-end
-
-local function fillAwards(profile)
-	local rows = profile.achievements or {}
-	local done = 0
-	for i, row in refs.aRows do
-		local a = rows[i]
-		row.frame.Visible = a ~= nil
-		if a then
-			done += if a.done then 1 else 0
-			local prize = if (a.royalKeys or 0) > 0
-				then Lang.t("reward.royalKey")
-				else Lang.t("reward.embers", a.embers or 0)
-			row.text.Text = (if a.done then "✔ " else "")
-				.. Lang.t("ach." .. a.id)
-				.. " — "
-				.. Lang.t("achDesc." .. a.id, a.target)
-				.. "   "
-				.. prize
-			row.text.TextColor3 = if a.done then DONE_COLOR else Ui.colors.text
-			if row.picture then
-				Art.apply(row.picture, Art.achievement(a.id))
-				row.picture.ImageTransparency = if a.done then 0 else 0.35
-			end
-			row.fill.Size = UDim2.fromScale(math.clamp(a.value / math.max(1, a.target), 0, 1), 1)
-			row.fill.BackgroundColor3 = if a.done then DONE_COLOR else Ui.colors.accent
-			row.count.Text = tostring(a.value) .. " / " .. tostring(a.target)
-		end
-	end
-	refs.aTitle.Text = Lang.t("awards.title", done, #rows)
-	fillMastery(profile)
-	fillCollection(profile)
 end
 
 -- A player's Roblox head shot into `image` (stage 7n; empty until it arrives).
@@ -2066,7 +2445,7 @@ local function rebuild()
 	if tab == "career" then
 		fillCareerPage(profile)
 	elseif tab == "history" then
-		fillCareer(profile)
+		fillStatsPage(profile)
 	elseif tab == "quests" then
 		fillQuestsPage(profile)
 	elseif tab == "rating" then
@@ -2074,9 +2453,9 @@ local function rebuild()
 	elseif tab == "pass" then
 		fillPassPage(profile)
 	elseif tab == "awards" then
-		fillAwards(profile)
+		fillAwardsPage(profile)
 	else
-		fillDaily(profile)
+		fillDailyPage(profile)
 	end
 end
 
@@ -2270,7 +2649,6 @@ function CareerView.start()
 	})
 	gui = page.gui
 	local panel = page.content
-	local zoomed = {}
 	for _, id in TABS do
 		pages[id] = Ui.make("Frame", {
 			Name = id,
@@ -2279,7 +2657,6 @@ function CareerView.start()
 			Visible = false,
 			Parent = panel,
 		}) :: Frame
-		zoomed[id] = Page.zoom(pages[id], ZOOM)
 	end
 	refs.loading = Page.heading(panel, {
 		Position = UDim2.fromOffset(0, 20),
@@ -2288,12 +2665,12 @@ function CareerView.start()
 		TextColor3 = Ui.colors.textDim,
 	}, 26, 1.5)
 	buildCareerPage(pages.career)
-	buildCareer(zoomed.history)
+	buildStatsPage(pages.history)
 	buildQuestsPage(pages.quests)
-	buildDaily(zoomed.daily)
+	buildDailyPage(pages.daily)
 	buildRatingPage(pages.rating)
 	buildPassPage(pages.pass)
-	buildAwards(zoomed.awards)
+	buildAwardsPage(pages.awards)
 	refs.card = buildCard(page.root)
 	MatchStore.profileChanged:connect(function()
 		dirty = true

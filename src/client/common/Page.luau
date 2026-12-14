@@ -40,8 +40,20 @@ function Page.oneLine(label: TextLabel, width: number, maxSize: number, minSize:
 		constraint:Destroy()
 	end
 	local function refit()
-		local n = math.max(1, utf8.len(label.Text) or #label.Text)
-		local size = math.floor(width / (n * 0.66))
+		-- stage 8l: capitals are wider than small letters (a long nickname overflowed)
+		local ems = 0
+		for _, code in utf8.codes(label.Text) do
+			if code == 32 then
+				ems += 0.3
+			elseif (code >= 65 and code <= 90) or (code >= 0x410 and code <= 0x42F) or code == 0x401 then
+				ems += 0.76
+			elseif (code >= 48 and code <= 57) or (code >= 0x430 and code <= 0x44F) or code == 0x451 then
+				ems += 0.66 -- digits and small Cyrillic letters are wide in the heavy font
+			else
+				ems += 0.6
+			end
+		end
+		local size = math.floor(width / math.max(0.6, ems))
 		label.TextSize = math.clamp(size, minSize or 10, maxSize)
 	end
 	label:GetPropertyChangedSignal("Text"):Connect(refit)
@@ -112,7 +124,6 @@ function Page.chip(parent: Instance, icon: string, glyph: string, props: { [stri
 	return chip, value
 end
 
--- Groups a number by thousands with a thin space: 12450 -> "12 450" (the concept's numbers).
 -- Capital letters, Cyrillic too (string.upper changes only a-z): the "FIND MATCH" button.
 function Page.upper(text: string): string
 	local out = {}
@@ -129,6 +140,16 @@ function Page.upper(text: string): string
 	return table.concat(out)
 end
 
+-- The first letter in capitals: "уровень 3" -> "Уровень 3" (stage 8l).
+function Page.capital(text: string): string
+	local second = utf8.offset(text, 2)
+	if not second then
+		return Page.upper(text)
+	end
+	return Page.upper(string.sub(text, 1, second - 1)) .. string.sub(text, second)
+end
+
+-- Groups a number by thousands with a thin space: 12450 -> "12 450" (the concept's numbers).
 function Page.number(n: number): string
 	local s = tostring(math.floor(math.abs(n)))
 	local out = s:reverse():gsub("(%d%d%d)", "%1 "):reverse()
@@ -479,6 +500,8 @@ function Page.portrait(parent: Instance, props: { [string]: any }, userId: numbe
 	local holder = Ui.make("Frame", props)
 	holder.BackgroundTransparency = 1
 	holder.Parent = parent
+	-- stage 8l: the face sits two steps up, so a frame of the shop (Looks.ring) can draw its
+	-- coloured band under it and its gem and sparks over it
 	local face = Ui.make("ImageLabel", {
 		Name = "Face",
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -486,15 +509,20 @@ function Page.portrait(parent: Instance, props: { [string]: any }, userId: numbe
 		Size = UDim2.fromScale(0.86, 0.86),
 		BackgroundColor3 = Color3.fromRGB(64, 92, 150),
 		Image = "",
-		ZIndex = holder.ZIndex,
+		ZIndex = holder.ZIndex + 2,
 		Parent = holder,
 	}, { Ui.corner(400) }) :: ImageLabel
 	local letter = Page.heading(face, {
 		Size = UDim2.fromScale(1, 1),
-		Text = string.upper(string.sub(name or "?", 1, 1)),
-		ZIndex = holder.ZIndex + 1,
+		Text = Page.upper(utf8.char(utf8.codepoint(if name and name ~= "" then name else "?", 1))),
+		ZIndex = holder.ZIndex + 3,
 	}, 80, 2)
-	local ring = Art.image("kit_ring", { Size = UDim2.fromScale(1, 1), ZIndex = holder.ZIndex + 2, Parent = holder })
+	local ring = Art.image("kit_ring", {
+		Name = "PlainRing",
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = holder.ZIndex + 4,
+		Parent = holder,
+	})
 	if not ring then
 		Ui.stroke(Ui.colors.accent, 4, 0).Parent = face
 	end

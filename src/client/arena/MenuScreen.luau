@@ -27,6 +27,7 @@ local Anim = require(Common:WaitForChild("Anim"))
 local Page = require(Common:WaitForChild("Page"))
 local ArtConfig = require(Shared:WaitForChild("ArtConfig"))
 local Progress = require(Shared:WaitForChild("Progress"))
+local Looks = require(script.Parent:WaitForChild("Looks"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -551,18 +552,6 @@ local function bar(parent: Instance, position: UDim2, size: UDim2)
 	}
 end
 
--- The local player's head shot (empty until it arrives).
-local function headshot(image: ImageLabel, userId: number)
-	task.spawn(function()
-		local ok, url = pcall(function()
-			return Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
-		end)
-		if ok and type(url) == "string" then
-			image.Image = url
-		end
-	end)
-end
-
 -- A round portrait: a head shot (or a letter) inside the gold ring.
 local function portrait(parent: Instance, props: { [string]: any })
 	local holder = Ui.make("Frame", props)
@@ -628,13 +617,14 @@ local function buildProfile(canvas: Instance)
 		CareerView.open("career")
 	end)
 	slide(box, -60, -40)
-	local face = portrait(box, { Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(110, 110) })
 	local player = Players.LocalPlayer
-	face.letter.Text = string.upper(string.sub(player.DisplayName, 1, 1))
-	headshot(face.face, player.UserId)
-	face.face:GetPropertyChangedSignal("Image"):Connect(function()
-		face.letter.Visible = face.face.Image == ""
-	end)
+	-- stage 8l: the portrait wears the equipped frame, alive as in the shop (Looks.ring)
+	refs.pFace = Page.portrait(
+		box,
+		{ Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(110, 110), ZIndex = box.ZIndex + 1 },
+		player.UserId,
+		player.DisplayName
+	)
 	refs.pName = heading(box, {
 		Position = UDim2.fromOffset(132, 12),
 		Size = UDim2.fromOffset(200, 36),
@@ -1531,6 +1521,7 @@ local function updateProfile(profile)
 		return
 	end
 	refs.pLevel.Text = Lang.t("pass.levelShort", profile.level)
+	Looks.ring(refs.pFace.holder, profile.looks and profile.looks.frame)
 	refs.pStep.Text = Lang.t("progress.step." .. tostring(profile.step or "recruit"))
 	local need = math.max(1, profile.xpNeed or 1)
 	local share = (profile.xpInto or 0) / need

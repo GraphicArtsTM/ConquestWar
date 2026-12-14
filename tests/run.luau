@@ -5337,6 +5337,57 @@ test("8k: the screens are full pages of the concepts, one lettering, nothing bro
 	truthy(string.find(page, "code >= 0x430 and code <= 0x44F", 1, true), "same rule in Page.upper")
 end)
 
+test("8l: living frames on the portraits; daily, awards, statistics and the party redrawn", function()
+	local fs = require("@lune/fs")
+	local looks = fs.readFile("src/client/arena/Looks.luau")
+	truthy(string.find(looks, "function Looks.ring(", 1, true), "Looks.ring")
+	-- every rarity of frame has a look, and the animation runs from one loop
+	for _, rarity in { "free", "common", "rare", "epic", "legendary" } do
+		truthy(string.find(looks, rarity .. " = ", 1, true), "tier " .. rarity)
+	end
+	truthy(select(2, string.gsub(looks, "RenderStepped:Connect", "")) == 2, "one ring loop next to the badge loop")
+	-- the menu's and the career's portrait wear the equipped frame
+	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
+	truthy(string.find(menu, "Looks.ring(refs.pFace.holder, profile.looks and profile.looks.frame)", 1, true), "menu")
+	local career = fs.readFile("src/client/arena/CareerView.luau")
+	truthy(string.find(career, "Looks.ring(refs.cFace.holder", 1, true), "career")
+	-- the shop's frame preview shows the same ring
+	truthy(string.find(looks, "Looks.ring(holder, id)", 1, true), "shop preview")
+	-- the face sits under the ring's gem and sparks, over its band
+	local page = fs.readFile("src/client/common/Page.luau")
+	truthy(string.find(page, "ZIndex = holder.ZIndex + 2,", 1, true), "face two steps up")
+	truthy(string.find(page, 'Name = "PlainRing"', 1, true), "plain ring named")
+	truthy(string.find(page, "function Page.capital(", 1, true), "Page.capital")
+	-- the old 600 px tabs are gone: no zoom and the new pages are built
+	truthy(not string.find(career, "Page.zoom(", 1, true), "no zoomed tabs")
+	for _, fn in { "buildDailyPage", "buildAwardsPage", "buildStatsPage" } do
+		truthy(string.find(career, "local function " .. fn .. "(", 1, true), fn)
+	end
+	-- the party: a canvas window with portraits and kit buttons
+	local party = fs.readFile("src/client/arena/PartyView.luau")
+	truthy(string.find(party, "CANVAS_W, CANVAS_H = 1280, 720", 1, true), "party canvas")
+	truthy(string.find(party, "Page.portrait(frame", 1, true), "party portraits")
+	truthy(not string.find(party, "Ui.button(", 1, true), "no plain buttons in the party")
+	-- new words in both languages
+	for _, key in
+		{
+			"awards.tab.ach",
+			"awards.tab.mastery",
+			"awards.tab.col",
+			"daily.calendar",
+			"daily.today",
+			"daily.ready",
+			"career.walletTitle",
+			"career.statsTitle",
+			"party.yours",
+			"party.nearby",
+			"party.free",
+		}
+	do
+		truthy(Locale.has("en", key) and Locale.has("ru", key), key)
+	end
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

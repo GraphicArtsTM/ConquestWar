@@ -32,8 +32,22 @@ data.tutorialDone = true
 pcall(function()
 	data.owned = data.owned or {}
 end)
+-- UI_FRAME=frame_ember shows the profile in a shop frame (stage 8l)
+local frameId = process.env.UI_FRAME
+if frameId and frameId ~= "" then
+	table.insert(data.owned, frameId)
+	data.equipped.frame = frameId
+end
 local view = Profile.view(data, 1309714966, now)
 view.loaded = true
+-- a few finished matches for the statistics page
+view.history = {
+	{ at = now - 3600, mode = "quick_ffa", map = "valley", place = 1, seats = 4, xp = 320 },
+	{ at = now - 7200, mode = "quick_2v2", map = "frost", place = 2, seats = 4, xp = 180, quests = 1 },
+	{ at = now - 86400, mode = "ranked_duel", map = "isthmus", place = 1, seats = 2, xp = 0, rating = 24 },
+	{ at = now - 90000, mode = "quick_ffa", map = "valley", place = 4, seats = 4, xp = 60 },
+	{ at = now - 99000, mode = "ranked_duel", map = "isthmus", place = 2, seats = 2, xp = 0, rating = -18 },
+}
 
 -- A made-up leaderboard and shop answers: requests to the server answer at once.
 local ClientNet = Sandbox.require("Arena.ClientNet")
@@ -62,6 +76,19 @@ MatchStore.lobby = {
 	queueMode = "ffa4",
 	teleporting = false,
 	search = if screen == "search" then { found = 3, need = 4, seconds = 12, wait = 40 } else nil,
+	party = if screen == "party" or screen == "invite"
+		then {
+			leader = true,
+			members = { { userId = 1309714966, name = "GraphicArtsTM", leader = true } },
+			others = {
+				{ userId = 2, name = "Niksh" },
+				{ userId = 3, name = "Chloe", inParty = true },
+				{ userId = 4, name = "Falcon_The_Brave" },
+			},
+			sent = { 4 },
+			invite = if screen == "invite" then { userId = 2, name = "Niksh" } else nil,
+		}
+		else nil,
 	custom = if screen == "custom"
 		then {
 			member = true,
@@ -224,6 +251,8 @@ elseif kind == "settings" then
 	Sandbox.require("Arena.SettingsView").open(tab)
 elseif kind == "party" then
 	started.PartyView.open()
+elseif kind == "invite" then
+	started.PartyView.update()
 end
 Sandbox.advance(3)
 
