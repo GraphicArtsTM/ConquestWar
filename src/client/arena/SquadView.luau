@@ -25,6 +25,7 @@ local Ui = require(Common:WaitForChild("Ui"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local GroundHeight = require(script.Parent.GroundHeight)
+local FactionModels = require(script.Parent.FactionModels)
 
 local SquadView = {}
 
@@ -33,7 +34,7 @@ SquadView.onHeal = nil :: ((Vector3) -> ())?
 
 -- Set by Fx (which knows every view): world position of any entity id, and effects.
 SquadView.positionOf = nil :: ((number) -> Vector3?)?
-SquadView.onArrow = nil :: ((Vector3, Vector3) -> ())?
+SquadView.onArrow = nil :: ((Vector3, Vector3, string?) -> ())? -- the shooter's set (stage 8m)
 SquadView.onSpark = nil :: ((Vector3) -> ())?
 SquadView.onDust = nil :: ((Vector3, number) -> ())?
 
@@ -475,9 +476,9 @@ table.insert(
 -- figure but the ram is scaled up: sizes, offsets and limb joints together, so the
 -- animations still pivot where they should.
 local LEG_STRETCH = { Guard = 0.25, Ranger = 0.25 } -- extra leg length (legs were 1 stud)
-for unitType, specs in DESIGNS do
+local function scaleDesign(unitType: string, specs: { PartSpec })
 	if unitType == "Ram" then
-		continue
+		return
 	end
 	local lift = LEG_STRETCH[unitType] or 0
 	local k = FIGURE_SCALE
@@ -502,6 +503,22 @@ for unitType, specs in DESIGNS do
 			s.joint = Vector3.new(joint.X * k, jy * k, joint.Z * k)
 		end
 	end
+end
+for unitType, specs in DESIGNS do
+	scaleDesign(unitType, specs)
+end
+
+-- Themed sets (stage 8m): their own troops, with the same limbs, scaled the same way.
+local THEMED: { [string]: { [string]: { PartSpec } } } = FactionModels.squads({ SKIN = SKIN, STEEL = STEEL })
+for _, designs in THEMED do
+	for unitType, specs in designs do
+		scaleDesign(unitType, specs)
+	end
+end
+
+local function designOf(unitType: string, style): { PartSpec }
+	local themed = if style.theme then THEMED[style.theme] else nil
+	return (themed and themed[unitType]) or DESIGNS[unitType]
 end
 
 type Figure = {
@@ -598,7 +615,7 @@ local function buildFigure(unitType: string, army: string, parent: Instance?): F
 	}
 	local accent = c3(t.accent)
 	local i = 0
-	for _, spec in DESIGNS[unitType] do
+	for _, spec in designOf(unitType, style) do
 		if not wears(style, spec, classic) then
 			continue
 		end
@@ -1422,7 +1439,8 @@ function SquadView.update(dt: number)
 							SquadView.onArrow(
 								Vector3.new(f.x, ground + 3.1, f.z)
 									+ yawCF:VectorToWorldSpace(Vector3.new(-0.75, 0, -1.4)),
-								to
+								to,
+								visual.army
 							)
 						end
 					elseif foeFig then

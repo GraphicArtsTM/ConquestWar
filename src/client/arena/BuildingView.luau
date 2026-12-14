@@ -17,6 +17,7 @@ local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local Catalog = require(Shared:WaitForChild("Catalog"))
 local Armies = require(Shared:WaitForChild("Armies"))
+local FactionModels = require(script.Parent.FactionModels)
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -672,6 +673,26 @@ local DESIGNS: { [string]: { Spec } } = {
 	},
 }
 
+-- Themed sets (stage 8m): their own buildings on the same footprints.
+local THEMED: { [string]: { [string]: { Spec } } } = FactionModels.buildings({
+	gable = gable,
+	GOLD = GOLD,
+	EMBER = EMBER,
+	WATER = WATER,
+	DARKWOOD = DARKWOOD,
+	SOOT = SOOT,
+	BLADE = BLADE,
+})
+
+local function designOf(btype: string, army: string?): ({ Spec }, boolean)
+	local theme = Armies.style(army).theme
+	local themed = if theme then THEMED[theme] else nil
+	if themed and themed[btype] then
+		return themed[btype], true
+	end
+	return DESIGNS[btype], false
+end
+
 local folder: Folder
 local visuals: { [number]: any } = {}
 local selectedId: number? = nil
@@ -692,7 +713,7 @@ local function topOf(specs: { Spec }): number
 	return top
 end
 
-local function levelExtras(btype: string, level: number, span: number, top: number): { Spec }
+local function levelExtras(btype: string, level: number, span: number, top: number, themed: boolean?): { Spec }
 	local list: { Spec } = {}
 	if level <= 1 or not RulesConfig.levels[btype] then
 		return list
@@ -725,7 +746,7 @@ local function levelExtras(btype: string, level: number, span: number, top: numb
 		table.insert(list, team(v(span * 0.32, 2.6, 0.12), v(0, math.min(pillar, top) * 0.6, -half - 0.1), 1.1, CLOTH))
 		table.insert(list, box(v(span * 0.34, 0.25, 0.2), v(0, math.min(pillar, top) * 0.6 + 1.35, -half - 0.1), GOLD))
 	end
-	if btype == "Tower" then
+	if btype == "Tower" and not themed then
 		-- timber hoarding under the crenels
 		table.insert(list, box(v(8.4, 1.3, 8.4), v(0, 11.6, 0), WOOD, PLANKS))
 		table.insert(list, box(v(8.6, 0.25, 8.6), v(0, 12.35, 0), if level >= 3 then GOLD else DARKWOOD))
@@ -1221,12 +1242,13 @@ local function createVisual(b)
 	local stats = RulesConfig.buildings[b.btype]
 	local x, z = MapConfig.rectCenter(b.cx, b.cz, stats.size)
 	local level = b.level or 1
-	local specs = table.clone(DESIGNS[b.btype])
-	for _, spec in levelExtras(b.btype, level, stats.size * MapConfig.cellSize, topOf(specs)) do
-		table.insert(specs, spec)
-	end
 	local color = sideColorOf(b.seat)
 	local army = MatchStore.seatLook(b.seat).army or "army_classic"
+	local design, themed = designOf(b.btype, army)
+	local specs = table.clone(design)
+	for _, spec in levelExtras(b.btype, level, stats.size * MapConfig.cellSize, topOf(specs), themed) do
+		table.insert(specs, spec)
+	end
 	local dress = dressOf(army)
 	if b.btype ~= "Palisade" then
 		for _, spec in finialSpecs(dress, specs, stats.size * MapConfig.cellSize) do
@@ -1671,8 +1693,9 @@ end
 function BuildingView.preview(btype: string, army: string, color: Color3, level: number?): Model
 	local stats = RulesConfig.buildings[btype :: any]
 	local span = stats.size * MapConfig.cellSize
-	local specs = table.clone(DESIGNS[btype])
-	for _, spec in levelExtras(btype :: any, level or 1, span, topOf(specs)) do
+	local design, themed = designOf(btype, army)
+	local specs = table.clone(design)
+	for _, spec in levelExtras(btype :: any, level or 1, span, topOf(specs), themed) do
 		table.insert(specs, spec)
 	end
 	local dress = dressOf(army)

@@ -53,7 +53,9 @@ export type Buildings = {
 	aura: string?, -- embers | snow | leaves | arcane | gold: a slow light in the air
 }
 
-export type Style = { id: string, troops: Troops, buildings: Buildings }
+-- theme (stage 8m): the set draws its own troops, general and buildings (FactionModels on the
+-- client): modern | cyber | elves | egypt | samurai. Without one it is the medieval look.
+export type Style = { id: string, troops: Troops, buildings: Buildings, theme: string? }
 
 local function rgb(r: number, g: number, b: number): Rgb
 	return { r, g, b }
@@ -104,7 +106,7 @@ local CLASSIC: Style = {
 	},
 }
 
-local function derive(id: string, troops: { [string]: any }, buildings: { [string]: any }): Style
+local function derive(id: string, troops: { [string]: any }, buildings: { [string]: any }, theme: string?): Style
 	local t = table.clone(CLASSIC.troops) :: any
 	for k, value in troops do
 		t[k] = value
@@ -113,7 +115,7 @@ local function derive(id: string, troops: { [string]: any }, buildings: { [strin
 	for k, value in buildings do
 		b[k] = value
 	end
-	return { id = id, troops = t, buildings = b }
+	return { id = id, troops = t, buildings = b, theme = theme }
 end
 
 Armies.styles = {
@@ -151,7 +153,7 @@ Armies.styles = {
 		plateMat = "DiamondPlate",
 		finial = "spire",
 	}),
-	-- Forest Wardens: bronze and leather, hoods and capes; log walls, moss and turf roofs.
+	-- Forest Elves (stage 8m: a theme): leaf crowns, glaives, longbows, stags; tree halls.
 	army_forest = derive("army_forest", {
 		metal = rgb(150, 118, 70),
 		steel = rgb(196, 190, 160),
@@ -170,7 +172,7 @@ Armies.styles = {
 		wood = rgb(124, 88, 52),
 		darkwood = rgb(80, 58, 36),
 		plaster = rgb(146, 108, 66),
-		trim = rgb(150, 196, 92),
+		trim = rgb(226, 196, 104),
 		glow = rgb(255, 210, 120),
 		stoneMat = "Cobblestone",
 		darkstoneMat = "Rock",
@@ -180,10 +182,10 @@ Armies.styles = {
 		roof = rgb(88, 128, 58),
 		roofMix = 0.45,
 		plateMat = "Grass",
-		finial = "tree",
+		finial = "none",
 		aura = "leaves",
-	}),
-	-- Sun Sands: brass, wrapped helms and round shields; sandstone, limestone, terracotta.
+	}, "elves"),
+	-- Pharaoh's Egypt (stage 8m: a theme): nemes, khopesh, chariots; pyramids and obelisks.
 	army_dune = derive("army_dune", {
 		metal = rgb(204, 164, 84),
 		metalMat = "Foil",
@@ -214,8 +216,9 @@ Armies.styles = {
 		roof = rgb(204, 120, 70),
 		roofMix = 0.4,
 		plateMat = "Sandstone",
-		finial = "dome",
-	}),
+		finial = "none",
+		aura = "gold",
+	}, "egypt"),
 	-- Northern Host: horned helms, round shields and furs; dark rock and shingled halls.
 	army_north = derive("army_north", {
 		metal = rgb(140, 140, 146),
@@ -417,6 +420,110 @@ Armies.styles = {
 		finial = "sun",
 		aura = "gold",
 	}),
+	-- Modern Army (stage 8m): helmets, plate carriers, rifles, jeeps and tanks; a concrete base.
+	army_modern = derive("army_modern", {
+		metal = rgb(84, 92, 56),
+		metalMat = "SmoothPlastic",
+		steel = rgb(60, 62, 66),
+		leather = rgb(70, 64, 48),
+		dark = rgb(62, 66, 48),
+		wood = rgb(84, 70, 52),
+		mount = rgb(84, 92, 56),
+		horseDark = rgb(40, 40, 40),
+		armorMat = "Fabric",
+		accent = rgb(232, 190, 40),
+	}, {
+		stone = rgb(158, 156, 150),
+		darkstone = rgb(104, 104, 100),
+		wood = rgb(120, 100, 70),
+		darkwood = rgb(70, 66, 56),
+		plaster = rgb(110, 116, 78),
+		brick = rgb(170, 154, 112),
+		straw = rgb(150, 138, 98),
+		trim = rgb(232, 190, 40),
+		trimMat = "SmoothPlastic",
+		glow = rgb(255, 236, 180),
+		iron = rgb(54, 56, 60),
+		stoneMat = "Concrete",
+		darkstoneMat = "Concrete",
+		plasterMat = "Fabric",
+		roofMat = "CorrodedMetal",
+		roof = rgb(84, 92, 56),
+		roofMix = 0.45,
+		plateMat = "Asphalt",
+		finial = "none",
+	}, "modern"),
+	-- Cyber Legion (stage 8m): black armour, chrome and light, energy blades, hover bikes;
+	-- glass towers in neon.
+	army_cyber = derive("army_cyber", {
+		metal = rgb(188, 196, 212),
+		metalMat = "Foil",
+		steel = rgb(210, 220, 236),
+		leather = rgb(38, 40, 52),
+		dark = rgb(22, 24, 32),
+		wood = rgb(38, 40, 52),
+		log = rgb(60, 64, 80),
+		mount = rgb(30, 32, 40),
+		horseDark = rgb(20, 22, 30),
+		armorMat = "Foil",
+		accent = rgb(70, 230, 255),
+		glow = true,
+	}, {
+		stone = rgb(40, 42, 54),
+		darkstone = rgb(24, 26, 34),
+		wood = rgb(60, 64, 80),
+		darkwood = rgb(30, 32, 42),
+		plaster = rgb(188, 196, 212),
+		brick = rgb(56, 60, 76),
+		straw = rgb(90, 96, 120),
+		trim = rgb(70, 230, 255),
+		trimMat = "Neon",
+		glow = rgb(70, 230, 255),
+		iron = rgb(30, 32, 42),
+		stoneMat = "SmoothPlastic",
+		darkstoneMat = "Metal",
+		plasterMat = "Foil",
+		woodMat = "Metal",
+		roofMat = "Glass",
+		roof = rgb(30, 34, 48),
+		roofMix = 0.4,
+		plateMat = "Glass",
+		finial = "none",
+		aura = "arcane",
+	}, "cyber"),
+	-- Samurai (stage 8m): lacquered armour, horned kabuto, katanas and banners; castle keeps
+	-- on stone bases, white walls and dark tiles.
+	army_samurai = derive("army_samurai", {
+		metal = rgb(34, 28, 30),
+		steel = rgb(214, 218, 226),
+		leather = rgb(62, 42, 32),
+		dark = rgb(34, 28, 30),
+		wood = rgb(96, 62, 44),
+		mount = rgb(34, 28, 30),
+		horseDark = rgb(20, 16, 16),
+		armorMat = "SmoothPlastic",
+		accent = rgb(232, 186, 66),
+	}, {
+		stone = rgb(130, 128, 122),
+		darkstone = rgb(92, 90, 86),
+		wood = rgb(96, 62, 44),
+		darkwood = rgb(62, 42, 32),
+		plaster = rgb(238, 234, 224),
+		brick = rgb(150, 146, 138),
+		straw = rgb(210, 182, 112),
+		trim = rgb(232, 186, 66),
+		glow = rgb(255, 170, 90),
+		iron = rgb(40, 38, 40),
+		stoneMat = "Cobblestone",
+		darkstoneMat = "Slate",
+		plasterMat = "Plaster",
+		roofMat = "Slate",
+		roof = rgb(70, 72, 80),
+		roofMix = 0.55,
+		plateMat = "Slate",
+		finial = "none",
+		aura = "leaves",
+	}, "samurai"),
 } :: { [string]: Style }
 
 Armies.order = {
@@ -430,7 +537,12 @@ Armies.order = {
 	"army_frost",
 	"army_moon",
 	"army_sun",
+	"army_modern",
+	"army_cyber",
+	"army_samurai",
 }
+
+Armies.themes = { "modern", "cyber", "elves", "egypt", "samurai" }
 
 Armies.helms = { "crest", "plume", "horns", "crown", "spike", "wings", "bucket", "turban", "hood" }
 Armies.shields = { "kite", "round", "tower" }

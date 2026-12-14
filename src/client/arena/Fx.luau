@@ -11,6 +11,7 @@ local TweenService = game:GetService("TweenService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local Catalog = require(Shared:WaitForChild("Catalog"))
+local Armies = require(Shared:WaitForChild("Armies"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -40,7 +41,7 @@ local emberEmitter: ParticleEmitter -- stage 8h: glowing embers rising from fire
 local motesHolder: Part -- stage 8h: soft glowing motes drifting around the view
 local lights: { PointLight } = {} -- stage 8h: a few pooled flashes of light
 local nextLight = 1
-local arrows: { { part: BasePart, from: Vector3, to: Vector3, t: number, speed: number } } = {}
+local arrows: { { part: BasePart, from: Vector3, to: Vector3, t: number, speed: number, arc: number } } = {}
 local arrowPool: { BasePart } = {}
 local HIDDEN = CFrame.new(0, -500, 0)
 
@@ -443,7 +444,22 @@ local function positionOf(id: number?): Vector3?
 	return WorkerView.position(id) or BuildingView.position(id) or HeroView.position(id) or CampView.position(id)
 end
 
-local function shoot(from: Vector3, to: Vector3, big: boolean)
+-- What a themed set's ranged troops fire (stage 8m): rifles fire straight yellow tracers, the
+-- cyber legion's rifles a beam of the set's glow; everyone else looses arcing arrows.
+local ARROW = Color3.fromRGB(240, 230, 200)
+local TRACER = Color3.fromRGB(255, 214, 120)
+local function shotOf(army: string?)
+	local style = Armies.style(army)
+	if style.theme == "modern" then
+		return { color = TRACER, size = Vector3.new(0.12, 0.12, 1.8), arc = 0, pace = 240 }
+	elseif style.theme == "cyber" then
+		local a = style.troops.accent
+		return { color = Color3.fromRGB(a[1], a[2], a[3]), size = Vector3.new(0.18, 0.18, 3.4), arc = 0, pace = 320 }
+	end
+	return nil
+end
+
+local function shoot(from: Vector3, to: Vector3, big: boolean, army: string?)
 	if #arrows >= MAX_ARROWS then
 		return -- the volley is already thick enough to read
 	end
@@ -456,12 +472,17 @@ local function shoot(from: Vector3, to: Vector3, big: boolean)
 		part.CanTouch = false
 		part.CastShadow = false
 		part.Material = Enum.Material.Neon
-		part.Color = Color3.fromRGB(240, 230, 200)
 		part.Parent = folder
 	end
-	part.Size = if big then Vector3.new(0.3, 0.3, 3) else Vector3.new(0.18, 0.18, 2.4)
-	local speed = math.max(0.2, (to - from).Magnitude / 60)
-	table.insert(arrows, { part = part, from = from, to = to, t = 0, speed = speed })
+	local shot = shotOf(army)
+	part.Color = if shot then shot.color else ARROW
+	part.Size = if shot then shot.size elseif big then Vector3.new(0.3, 0.3, 3) else Vector3.new(0.18, 0.18, 2.4)
+	local distance = (to - from).Magnitude
+	local speed = if shot then math.max(0.06, distance / shot.pace) else math.max(0.2, distance / 60)
+	table.insert(
+		arrows,
+		{ part = part, from = from, to = to, t = 0, speed = speed, arc = if shot then shot.arc else 3 }
+	)
 end
 
 function Fx.update(dt: number)
@@ -486,7 +507,7 @@ function Fx.update(dt: number)
 			table.insert(arrowPool, arrow.part)
 			table.remove(arrows, i)
 		else
-			local pos = arrow.from:Lerp(arrow.to, arrow.t) + Vector3.new(0, math.sin(arrow.t * math.pi) * 3, 0)
+			local pos = arrow.from:Lerp(arrow.to, arrow.t) + Vector3.new(0, math.sin(arrow.t * math.pi) * arrow.arc, 0)
 			table.insert(parts, arrow.part)
 			table.insert(cframes, CFrame.lookAt(pos, arrow.to + Vector3.new(0, 0.001, 0)))
 		end
@@ -522,7 +543,10 @@ function Fx.onEvents(events)
 				local to = positionOf(event.b)
 				if to then
 					shots += 1
-					shoot(building, to, true)
+					-- a themed set's towers fire its own shots (stage 8m)
+					local owner = if event.node then nil else MatchStore.building(event.a)
+					local army = if owner then MatchStore.seatLook(owner.seat).army else nil
+					shoot(building, to, true, army)
 				end
 			end
 		end
@@ -639,9 +663,9 @@ end
 
 -- The battle staging in SquadView asks for positions and effects through these hooks.
 SquadView.positionOf = positionOf
-SquadView.onArrow = function(from: Vector3, to: Vector3)
+SquadView.onArrow = function(from: Vector3, to: Vector3, army: string?)
 	if holder and #arrows < 140 then
-		shoot(from, to, false)
+		shoot(from, to, false, army)
 	end
 end
 SquadView.onSpark = function(position: Vector3)

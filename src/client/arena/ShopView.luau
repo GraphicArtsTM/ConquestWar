@@ -36,6 +36,7 @@ local CareerView = require(script.Parent.CareerView)
 local Looks = require(script.Parent.Looks)
 local SquadView = require(script.Parent.SquadView)
 local BuildingView = require(script.Parent.BuildingView)
+local HeroView = require(script.Parent.HeroView)
 
 local ShopView = {}
 
@@ -1903,6 +1904,9 @@ local function stageScene(viewport: ViewportFrame, id: string)
 		{ "Ranger", 4.5, -6.5 },
 		{ "Ranger", 7, -5 },
 	}
+	local general = HeroView.preview(id, color) -- stage 8m: the set's own general
+	general:PivotTo(CFrame.new(0, -1.2, -1.5))
+	general.Parent = viewport
 	for _, t in troops do
 		local figure = SquadView.preview(t[1], id, color)
 		figure:PivotTo(CFrame.new(t[2], -1.2, t[3])) -- facing -Z: towards the camera

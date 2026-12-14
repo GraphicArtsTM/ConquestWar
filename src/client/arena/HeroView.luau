@@ -23,6 +23,7 @@ local WorkerView = require(script.Parent.WorkerView)
 local BuildingView = require(script.Parent.BuildingView)
 local CampView = require(script.Parent.CampView)
 local GroundHeight = require(script.Parent.GroundHeight)
+local FactionModels = require(script.Parent.FactionModels)
 
 local HeroView = {}
 
@@ -312,6 +313,9 @@ local NPC_DESIGN = {
 	{ size = Vector3.new(0.5, 0.5, 0.2), at = CFrame.new(-1.15, 2.7, -0.75), color = GOLD, material = METAL },
 }
 
+-- Themed sets' generals (stage 8m): the same limbs (legL, legR, arm), their own shapes.
+local THEMED = FactionModels.heroes({ GOLD = GOLD, STEEL = STEEL, DARK = DARK, SKIN = SKIN })
+
 type Npc = {
 	parts: { BasePart },
 	head: BasePart,
@@ -326,6 +330,7 @@ type Npc = {
 	faceUntil: number,
 	ghost: boolean,
 	army: string, -- the faction set the knight wears (stage 8i)
+	design: { any }, -- its parts' design (a themed set draws its own general, stage 8m)
 }
 
 local function shade(color: Color3, k: number): Color3
@@ -365,7 +370,14 @@ local function heroAura(part: BasePart, army: string?): ParticleEmitter?
 	return e
 end
 
-local function newNpc(hero, color: Color3, army: string?): Npc
+-- The knight's design under a set: a themed set (stage 8m) draws its own general.
+local function designOf(army: string?)
+	local theme = Armies.style(army).theme
+	return (if theme then THEMED[theme] else nil) or NPC_DESIGN
+end
+
+-- The parts of a drawn general in `color`, wearing the set, in `parent`.
+local function buildNpcParts(design, color: Color3, army: string?, parent: Instance?): ({ BasePart }, BasePart?)
 	local style = Armies.style(army)
 	local t = style.troops
 	local classic = style.id == "army_classic"
@@ -380,7 +392,7 @@ local function newNpc(hero, color: Color3, army: string?): Npc
 	}
 	local parts = {}
 	local head
-	for i, spec in NPC_DESIGN do
+	for i, spec in design do
 		local p = Instance.new("Part")
 		p.Anchored = true
 		p.CanCollide = false
@@ -397,13 +409,25 @@ local function newNpc(hero, color: Color3, army: string?): Npc
 		end
 		if spec.ball then
 			p.Shape = Enum.PartType.Ball
+		elseif spec.cyl then
+			p.Shape = Enum.PartType.Cylinder
 		end
-		p.Parent = folder
+		if spec.size.Magnitude < 1 then
+			p.CastShadow = false
+		end
+		p.Parent = parent or folder
 		parts[i] = p
 		if spec.head then
 			head = p
 		end
 	end
+	return parts, head
+end
+
+local function newNpc(hero, color: Color3, army: string?): Npc
+	local style = Armies.style(army)
+	local design = designOf(army)
+	local parts, head = buildNpcParts(design, color, army)
 	-- an invisible anchor for the bar and for "where is this hero"
 	local root = Instance.new("Part")
 	root.Anchored = true
@@ -428,6 +452,7 @@ local function newNpc(hero, color: Color3, army: string?): Npc
 		faceUntil = 0,
 		ghost = false,
 		army = style.id,
+		design = design,
 	}
 end
 
@@ -479,7 +504,7 @@ local function placeNpc(npc: Npc, hero, swing, now: number, dt: number, list: { 
 	local ground = GroundHeight.at(npc.x, npc.z)
 	local bob = math.abs(math.sin(npc.phase)) * 0.15 * npc.walk
 	local root = CFrame.new(npc.x, ground + bob, npc.z) * CFrame.Angles(0, npc.yaw, 0)
-	for i, spec in NPC_DESIGN do
+	for i, spec in npc.design do
 		local cf
 		if spec.role then
 			local angle = if spec.role == "legL" then leg elseif spec.role == "legR" then -leg else arm
@@ -749,6 +774,20 @@ function HeroView.start()
 	f.Name = "FB_Heroes"
 	f.Parent = Workspace
 	folder = f
+end
+
+-- A drawn general for a picture (the shop's preview of a set, the 3D check of stage 8m): a
+-- Model at rest in `color`, facing -Z with its feet at the origin.
+function HeroView.preview(army: string, color: Color3): Model
+	local model = Instance.new("Model")
+	model.Name = "Hero"
+	local design = designOf(army)
+	local parts = buildNpcParts(design, color, army, model)
+	for i, spec in design do
+		parts[i].CFrame = spec.at
+	end
+	model.WorldPivot = CFrame.identity
+	return model
 end
 
 return HeroView

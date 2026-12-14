@@ -5337,6 +5337,118 @@ test("8k: the screens are full pages of the concepts, one lettering, nothing bro
 	truthy(string.find(page, "code >= 0x430 and code <= 0x44F", 1, true), "same rule in Page.upper")
 end)
 
+test("8m: themed sets draw their own troops, generals and buildings with the same limbs", function()
+	local fs = require("@lune/fs")
+	local process = require("@lune/process")
+	local Armies = require("../src/shared/Armies")
+	local Catalog = require("../src/shared/Catalog")
+	-- every theme is worn by a set on sale, themed sets carry no medieval roof finial
+	local worn = {}
+	for _, id in Armies.order do
+		local style = Armies.style(id)
+		if style.theme then
+			worn[style.theme] = true
+			eq(style.buildings.finial, "none", id .. " finial")
+			truthy(Catalog.get(id) ~= nil, id .. " in the catalog")
+		end
+	end
+	for _, theme in Armies.themes do
+		truthy(worn[theme], theme .. " is worn by a set")
+	end
+	for _, id in { "army_modern", "army_cyber", "army_samurai" } do
+		truthy(table.find(Armies.order, id) ~= nil, id)
+		eq(Catalog.priceOf(Catalog.get(id)), Catalog.armyPrices[Catalog.get(id).rarity]) -- Embers only
+		eq(Catalog.tokenTakes(Catalog.get(id)), false) -- no Robux token hands it out
+	end
+	eq(Armies.style("army_forest").theme, "elves")
+	eq(Armies.style("army_dune").theme, "egypt")
+
+	-- build every themed model headless and check the limbs the animations drive
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local SquadView = Sandbox.require("Arena.SquadView")
+	local BuildingView = Sandbox.require("Arena.BuildingView")
+	local HeroView = Sandbox.require("Arena.HeroView")
+	local FactionModels = Sandbox.require("Arena.FactionModels")
+	local side = Sandbox.env.Color3.fromRGB(60, 110, 220)
+	local NEEDS = {
+		Guard = { "legL", "legR", "weapon" },
+		Ranger = { "legL", "legR", "bow", "draw", "nock" },
+		Rider = { "h1", "h2", "h3", "h4", "lance" },
+		Ram = { "log" },
+	}
+	local squads = FactionModels.squads({ SKIN = side, STEEL = side })
+	local heroes = FactionModels.heroes({ GOLD = side, STEEL = side, DARK = side, SKIN = side })
+	local buildings = FactionModels.buildings({
+		gable = function() end,
+		GOLD = side,
+		EMBER = side,
+		WATER = side,
+		DARKWOOD = side,
+		SOOT = side,
+		BLADE = side,
+	})
+	for _, theme in Armies.themes do
+		for unit, roles in NEEDS do
+			local design = squads[theme][unit]
+			truthy(design and #design >= 8, theme .. " " .. unit)
+			local has = {}
+			for _, spec in design do
+				if spec.role then
+					has[spec.role] = true
+					truthy(spec.joint ~= nil, theme .. " " .. unit .. " joint")
+				end
+			end
+			for _, role in roles do
+				truthy(has[role], theme .. " " .. unit .. " has " .. role)
+			end
+		end
+		local hero, head, roles = heroes[theme], false, {}
+		for _, spec in hero do
+			head = head or spec.head == true
+			if spec.role then
+				roles[spec.role] = true
+			end
+		end
+		truthy(head and roles.legL and roles.legR and roles.arm, theme .. " general")
+		for _, btype in { "TownHall", "House", "Storehouse", "Barracks", "Stable", "Forge", "Tower", "Palisade" } do
+			truthy(buildings[theme][btype] and #buildings[theme][btype] >= 4, theme .. " " .. btype)
+		end
+		local emblem, smoke = false, false
+		for _, spec in buildings[theme].TownHall do
+			emblem = emblem or spec.emblem == true
+		end
+		for _, spec in buildings[theme].Forge do
+			smoke = smoke or spec.smoke == true
+		end
+		truthy(emblem, theme .. " town hall carries the emblem")
+		truthy(smoke, theme .. " forge smokes")
+	end
+	-- the views really use them: a themed set's figures and halls differ from the classic ones
+	local function count(model): number
+		local n = 0
+		for _, d in model:GetDescendants() do
+			if d:IsA("BasePart") then
+				n += 1
+			end
+		end
+		return n
+	end
+	local classicGuard = count(SquadView.preview("Guard", "army_classic", side))
+	local classicHall = count(BuildingView.preview("TownHall", "army_classic", side, 1))
+	local classicHero = count(HeroView.preview("army_classic", side))
+	for _, id in Armies.order do
+		if Armies.style(id).theme then
+			truthy(count(SquadView.preview("Guard", id, side)) ~= classicGuard, id .. " guard")
+			truthy(count(BuildingView.preview("TownHall", id, side, 3)) ~= classicHall, id .. " hall")
+			truthy(count(HeroView.preview(id, side)) ~= classicHero, id .. " general")
+		end
+	end
+	local shop = fs.readFile("src/client/arena/ShopView.luau")
+	truthy(string.find(shop, "HeroView.preview(id, color)", 1, true), "the shop shows the set's general")
+	truthy(fs.isFile("scripts/ui/models.luau") and fs.isFile("scripts/ui/render3d.js"), "3D check tools")
+end)
+
 test("8l: living frames on the portraits; daily, awards, statistics and the party redrawn", function()
 	local fs = require("@lune/fs")
 	local looks = fs.readFile("src/client/arena/Looks.luau")

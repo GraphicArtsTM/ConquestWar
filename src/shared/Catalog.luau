@@ -336,7 +336,7 @@ Catalog.items = {
 	-- faction sets (stage 8i): the look of a whole army (Shared/Armies has each style)
 	{ id = "army_classic", slot = "army", rarity = "free", glyph = "🏰" },
 	{ id = "army_iron", slot = "army", rarity = "common", glyph = "⚙" },
-	{ id = "army_forest", slot = "army", rarity = "common", glyph = "🌲" },
+	{ id = "army_forest", slot = "army", rarity = "rare", glyph = "🌲" },
 	{ id = "army_dune", slot = "army", rarity = "rare", glyph = "🏜" },
 	{ id = "army_north", slot = "army", rarity = "rare", glyph = "🪓" },
 	{ id = "army_royal", slot = "army", rarity = "epic", glyph = "👑" },
@@ -344,6 +344,9 @@ Catalog.items = {
 	{ id = "army_frost", slot = "army", rarity = "epic", glyph = "❄" },
 	{ id = "army_moon", slot = "army", rarity = "epic", glyph = "🌙" },
 	{ id = "army_sun", slot = "army", rarity = "epic", glyph = "☀" },
+	{ id = "army_modern", slot = "army", rarity = "rare", glyph = "🎖" },
+	{ id = "army_cyber", slot = "army", rarity = "epic", glyph = "🤖" },
+	{ id = "army_samurai", slot = "army", rarity = "epic", glyph = "⛩" },
 	{
 		id = "frame_set_signs",
 		slot = "frame",
