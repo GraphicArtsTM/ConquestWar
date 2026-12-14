@@ -23,6 +23,61 @@ ArtConfig.backgrounds = {
 	menu = 108874905189405,
 } :: { [string]: number }
 
+export type Rect = { number } -- x, y, w, h in the picture's pixels
+export type FactionArt = { image: number, w: number, h: number, hero: Rect, buildings: Rect, troops: Rect }
+
+-- the key art of a faction set (stage 8o): the big scene, and the tiles cut out of it
+ArtConfig.factions = {
+	army_cyber = {
+		image = 98039370389714,
+		w = 1024,
+		h = 576,
+		hero = { 0, 55, 440, 210 },
+		buildings = { 486, 56, 480, 229 },
+		troops = { 646, 275, 360, 171 },
+	},
+	army_dune = {
+		image = 103480847051285,
+		w = 1024,
+		h = 576,
+		hero = { 0, 59, 440, 210 },
+		buildings = { 584, 79, 440, 210 },
+		troops = { 535, 332, 330, 157 },
+	},
+	army_forest = {
+		image = 94658008283630,
+		w = 1024,
+		h = 576,
+		hero = { 0, 49, 440, 210 },
+		buildings = { 510, 91, 460, 219 },
+		troops = { 605, 254, 320, 152 },
+	},
+	army_modern = {
+		image = 129302629055561,
+		w = 1024,
+		h = 576,
+		hero = { 0, 45, 440, 210 },
+		buildings = { 390, 71, 460, 219 },
+		troops = { 620, 259, 340, 162 },
+	},
+	army_samurai = {
+		image = 98922309753692,
+		w = 1024,
+		h = 576,
+		hero = { 0, 35, 440, 210 },
+		buildings = { 430, 81, 460, 219 },
+		troops = { 470, 295, 360, 171 },
+	},
+	army_viking = {
+		image = 98192819032788,
+		w = 1024,
+		h = 576,
+		hero = { 0, 83, 440, 210 },
+		buildings = { 564, 81, 460, 219 },
+		troops = { 704, 292, 320, 152 },
+	},
+} :: { [string]: FactionArt }
+
 ArtConfig.pieces = {
 	ach_arena_winner = { atlas = "icons1", x = 0, y = 0, w = 128, h = 128 },
 	ach_brothers = { atlas = "icons1", x = 128, y = 0, w = 128, h = 128 },

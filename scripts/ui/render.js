@@ -43,7 +43,8 @@ for (const node of dump.nodes) {
   if (node.image && !node.image.file.startsWith("missing") && node.image.file !== "thumb") {
     const file = path.join(root, node.image.file);
     if (!images[node.image.file] && fs.existsSync(file)) {
-      images[node.image.file] = "data:image/png;base64," + fs.readFileSync(file).toString("base64");
+      const mime = file.endsWith(".jpg") ? "image/jpeg" : "image/png";
+      images[node.image.file] = `data:${mime};base64,` + fs.readFileSync(file).toString("base64");
     }
   }
 }

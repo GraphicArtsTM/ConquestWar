@@ -956,12 +956,52 @@ do
 			p(0.1, 0.5, 0.5, x, 0.55, z - 0.5, { color = Color3.fromRGB(180, 40, 40) }),
 		}
 	end
+	-- vikings (8o): firewood, a rune stone, a snowy rock, an iron fire basket
+	local SNOW = Color3.fromRGB(236, 242, 248)
+	local function firewood(x, z)
+		local list = {}
+		for r = 0, 1 do
+			for k = 0, 2 - r do
+				table.insert(
+					list,
+					p(1.6, 0.42, 0.42, x, 0.22 + r * 0.4, z - 0.45 + k * 0.45 + r * 0.22, {
+						color = WOOD,
+						material = M.Wood,
+						shape = CYL,
+					})
+				)
+			end
+		end
+		table.insert(list, p(1.4, 0.14, 0.9, x, 0.95, z, { color = SNOW, material = M.Snow }))
+		return list
+	end
+	local function runeStone(x, z)
+		return {
+			p(0.9, 2.0, 0.5, x, 1.0, z, { color = Color3.fromRGB(116, 120, 124), material = M.Rock }),
+			p(0.1, 1.4, 0.1, x, 1.1, z - 0.27, { color = GOLD, material = M.Metal, rot = CFrame.Angles(0, 0, 0.3) }),
+			p(0.8, 0.14, 0.45, x, 2.05, z, { color = SNOW, material = M.Snow }),
+		}
+	end
+	local function snowRock(x, z)
+		return {
+			p(1.6, 1.0, 1.3, x, 0.5, z, { color = Color3.fromRGB(104, 108, 114), material = M.Rock }),
+			p(1.3, 0.25, 1.0, x, 1.05, z, { color = SNOW, material = M.Snow }),
+		}
+	end
+	local function fireBasket(x, z)
+		return {
+			p(0.3, 1.8, 0.3, x, 0.9, z, { color = IRON, material = M.Metal }),
+			p(0.4, 1.1, 1.1, x, 1.9, z, { color = IRON, material = M.Metal, shape = CYL, rot = UP }),
+			p(0.65, 0.7, 0.65, x, 2.35, z, { color = FLAME, material = M.Neon }),
+		}
+	end
 	YARD.medieval = medieval
 	YARD.modern = { drums, ammo, floodlight, bags }
 	YARD.cyber = { bollard, holo, cargo, bollard }
 	YARD.elves = { elfLamp, mushrooms, bush, elfLamp }
 	YARD.egypt = { jars, brazier, sapling, jars }
 	YARD.samurai = { stoneLantern, bamboo, sake, stoneLantern }
+	YARD.vikings = { fireBasket, firewood, runeStone, snowRock, barrel }
 end
 
 -- Where a design is built up: boxes (x0, z0, x1, z1) of everything taller than a pad.
@@ -1045,7 +1085,8 @@ end
 -- building gets its set's dressing on the front (-Z, the side the camera sees) and both sides:
 -- glazed windows in frames for the modern army, neon bands in the owner's colour and lit panes
 -- for the cyber legion, warm round windows and vines for the elves, gold and lapis bands for
--- Egypt, dark beams with paper windows for the samurai.
+-- Egypt, dark beams with paper windows for the samurai, carved boards and lit shutters for the
+-- vikings.
 local function facadeFor(theme: string, specs: { Spec })
 	local M = Enum.Material
 	local add: { Spec } = {}
@@ -1142,6 +1183,20 @@ local function facadeFor(theme: string, specs: { Spec })
 					f(v(0.5, 0.7, 0.1), v(x, y - h * 0.1, front), { color = Color3.fromRGB(150, 110, 60) })
 				end)
 			end
+		elseif theme == "vikings" then
+			-- carved boards under the eaves and a dark sill; small shutters high on wide walls
+			band(y0 + h - 0.3, 0.36, { color = Color3.fromRGB(76, 54, 36), material = M.Wood })
+			band(y0 + 0.2, 0.3, { color = Color3.fromRGB(76, 54, 36), material = M.Wood })
+			if size.X >= 9 then
+				for _, sx in { -1, 1 } do
+					local x = x0 + sx * (size.X / 2 - 1.4)
+					f(v(0.9, 0.7, 0.1), v(x, y0 + h - 1.0, front), { color = Color3.fromRGB(56, 40, 28) })
+					f(v(0.6, 0.45, 0.12), v(x, y0 + h - 1.0, front - 0.02), {
+						color = Color3.fromRGB(255, 190, 110),
+						material = M.Neon,
+					})
+				end
+			end
 		elseif theme == "samurai" then
 			band(y0 + 0.25, 0.3, { color = Color3.fromRGB(56, 38, 30), material = M.Wood })
 			band(y0 + h - 0.2, 0.3, { color = Color3.fromRGB(56, 38, 30), material = M.Wood })
@@ -1207,7 +1262,29 @@ local function topOf(specs: { Spec }): number
 	return top
 end
 
-local function levelExtras(btype: string, level: number, span: number, top: number, themed: boolean?): { Spec }
+-- Where the gilded finial of a level stands: on the highest part over the middle line (x = 0) at
+-- that part's depth. The themed buildings' tallest bits are often off it (dragon heads on the
+-- gable ends, masts, pylons): over the middle the finial would float in the air (stage 8o).
+local function crownOf(specs: { Spec }): Vector3
+	local top, z = 0, 0
+	for _, spec in specs do
+		local half = if spec.rot then math.max(spec.size.X, spec.size.Z) / 2 else spec.size.X / 2
+		local y = spec.pos.Y + spec.size.Y / 2
+		if math.abs(spec.pos.X) <= half and y > top then
+			top, z = y, spec.pos.Z
+		end
+	end
+	return v(0, top, z)
+end
+
+local function levelExtras(
+	btype: string,
+	level: number,
+	span: number,
+	top: number,
+	themed: boolean?,
+	crown: Vector3?
+): { Spec }
 	local list: { Spec } = {}
 	if level <= 1 or not RulesConfig.levels[btype] then
 		return list
@@ -1233,8 +1310,9 @@ local function levelExtras(btype: string, level: number, span: number, top: numb
 		end
 	end
 	-- gilded finial on the ridge
-	table.insert(list, box(v(0.3, 1.6, 0.3), v(0, top + 0.8, 0), GOLD, Enum.Material.Metal))
-	table.insert(list, box(v(0.8, 0.8, 0.8), v(0, top + 1.8, 0), GOLD, Enum.Material.Metal, { shape = BALL }))
+	local at = crown or v(0, top, 0)
+	table.insert(list, box(v(0.3, 1.6, 0.3), at + v(0, 0.8, 0), GOLD, Enum.Material.Metal))
+	table.insert(list, box(v(0.8, 0.8, 0.8), at + v(0, 1.8, 0), GOLD, Enum.Material.Metal, { shape = BALL }))
 	if level >= 3 then
 		-- a banner on the front between the pillars
 		table.insert(list, team(v(span * 0.32, 2.6, 0.12), v(0, math.min(pillar, top) * 0.6, -half - 0.1), 1.1, CLOTH))
@@ -1740,7 +1818,8 @@ local function createVisual(b)
 	local army = MatchStore.seatLook(b.seat).army or "army_classic"
 	local design, themed = designOf(b.btype, army)
 	local specs = table.clone(design)
-	for _, spec in levelExtras(b.btype, level, stats.size * MapConfig.cellSize, topOf(specs), themed) do
+	local crown = if themed then crownOf(specs) else nil
+	for _, spec in levelExtras(b.btype, level, stats.size * MapConfig.cellSize, topOf(specs), themed, crown) do
 		table.insert(specs, spec)
 	end
 	local dress = dressOf(army)
@@ -2189,7 +2268,8 @@ function BuildingView.preview(btype: string, army: string, color: Color3, level:
 	local span = stats.size * MapConfig.cellSize
 	local design, themed = designOf(btype, army)
 	local specs = table.clone(design)
-	for _, spec in levelExtras(btype :: any, level or 1, span, topOf(specs), themed) do
+	local crown = if themed then crownOf(specs) else nil
+	for _, spec in levelExtras(btype :: any, level or 1, span, topOf(specs), themed, crown) do
 		table.insert(specs, spec)
 	end
 	local dress = dressOf(army)

@@ -1528,6 +1528,19 @@ local function stageView(parent: Instance, props: { [string]: any }, corner: num
 	return viewport, sky, camera
 end
 
+-- The set's key art over a stage (stage 8o), hidden until a set with art is shown.
+local function artOver(sky: GuiObject, corner: number): ImageLabel
+	return Ui.make("ImageLabel", {
+		Name = "Art",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		ScaleType = Enum.ScaleType.Crop,
+		Visible = false,
+		ZIndex = sky.ZIndex + 1,
+		Parent = sky,
+	}, { Ui.corner(corner) }) :: ImageLabel
+end
+
 local function buildShowcase(pageFrame: Frame)
 	-- featured faction set
 	local feature = framedCard(pageFrame, "legendary", {
@@ -1541,6 +1554,7 @@ local function buildShowcase(pageFrame: Frame)
 	}, 12)
 	refs.featureSky = sky
 	refs.featureViewport, refs.featureCamera = viewport, camera
+	refs.featureArt = artOver(sky, 12)
 	-- a dark band behind the title so it reads over the sky
 	local band = Ui.make("Frame", {
 		Position = UDim2.fromOffset(12, 12),
@@ -1812,6 +1826,9 @@ end
 
 local armyPick: string? = nil
 local armyShown: string? = nil
+local armyArt = true -- sets with key art show it; the button turns to the 3D stage and back
+local armyScene3d: string? = nil -- the set whose 3D stage is built in the scene
+local armyTiles3d: string? = nil -- and in the tiles
 local armyAngle = 0
 local CARD_W = 372 -- the column of set cards
 local CARD_H = 128
@@ -1905,6 +1922,7 @@ local function buildArmy(pageFrame: Frame)
 		end)
 		-- the picture is drawn the first time the tab opens (13 little scenes: not at lobby load)
 		refs.armyCards[id] = {
+			art = artOver(sky, 10),
 			card = card,
 			skin = skin,
 			name = name,
@@ -1943,6 +1961,41 @@ local function buildArmy(pageFrame: Frame)
 		ZIndex = 2,
 	}, 12)
 	refs.armyViewport, refs.armySky, refs.armyCamera = viewport, sky, camera
+	refs.armyArt = artOver(sky, 12)
+	-- the art / 3D switch at the scene's lower right corner
+	local switch = Ui.make("TextButton", {
+		Name = "ArtSwitch",
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.new(1, -24, 0, 322),
+		Size = UDim2.fromOffset(170, 38),
+		BackgroundColor3 = Color3.fromRGB(20, 16, 14),
+		BackgroundTransparency = 0.2,
+		AutoButtonColor = false,
+		Text = "",
+		ZIndex = 7,
+		Parent = panel,
+	}, { Ui.corner(10) })
+	Ui.make("UIStroke", {
+		Color = Ui.colors.accent,
+		Thickness = 2,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Parent = switch,
+	})
+	refs.armySwitchText = text(switch, {
+		Size = UDim2.fromScale(1, 1),
+		TextSize = 18,
+		FontFace = Ui.fontBold,
+		TextColor3 = Ui.colors.accent,
+		ZIndex = 8,
+	})
+	Anim.hover(switch, 0.04)
+	switch.Activated:Connect(function()
+		Sfx.play("click")
+		armyArt = not armyArt
+		armyShown = nil
+		dirty = true
+	end)
+	refs.armySwitch = switch
 	-- the plaque with the name, with laurel twigs, and the rarity ribbon under it
 	local plaque = Ui.panel("kit_plaque", {
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -2004,7 +2057,31 @@ local function buildArmy(pageFrame: Frame)
 			Text = Lang.t("shop.armyTile." .. kind),
 			ZIndex = 5,
 		}, 22)
-		refs.armyTiles[kind] = { view = tileView, sky = tileSky, camera = tileCamera, label = label }
+		-- the key art fills the tile, its name on a parchment band over the picture's foot
+		local art = artOver(tile, 8)
+		art.Position = UDim2.fromOffset(8, 8)
+		art.Size = UDim2.new(1, -16, 1, -16)
+		art.ZIndex = 4
+		local band = Ui.make("Frame", {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 8, 1, -8),
+			Size = UDim2.new(1, -16, 0, 32),
+			BackgroundColor3 = Color3.fromRGB(240, 226, 190),
+			BackgroundTransparency = 0.08,
+			BorderSizePixel = 0,
+			Visible = false,
+			ZIndex = 5,
+			Parent = tile,
+		}, { Ui.corner(8) })
+		label.ZIndex = 6
+		refs.armyTiles[kind] = {
+			view = tileView,
+			sky = tileSky,
+			camera = tileCamera,
+			label = label,
+			art = art,
+			band = band,
+		}
 	end
 	-- what the set is, and the button
 	refs.armyDesc = text(panel, {
@@ -2029,12 +2106,39 @@ local function buildArmy(pageFrame: Frame)
 	})
 end
 
+-- The scene and the tiles of a set: its key art, or its 3D stage (built only when first shown).
 local function stageArmy(id: string)
 	local side = Ui.sideColor(1)
-	ArmyStage.scene(refs.armyViewport, refs.armySky, id, side)
-	for kind, tile in refs.armyTiles do
-		ArmyStage.tile(tile.view, tile.sky, id, side, kind)
+	local hasArt = ArmyStage.art(id) ~= nil
+	local painted = hasArt and armyArt
+	if painted then
+		ArmyStage.showArt(refs.armyArt, id, "scene")
+	else
+		refs.armyArt.Visible = false
+		if armyScene3d ~= id then
+			ArmyStage.scene(refs.armyViewport, refs.armySky, id, side)
+			armyScene3d = id
+		end
 	end
+	refs.armyViewport.Visible = not painted
+	for kind, tile in refs.armyTiles do
+		tile.band.Visible = painted
+		tile.sky.Visible = not painted
+		if painted then
+			ArmyStage.showArt(tile.art, id, kind)
+		else
+			tile.art.Visible = false
+			if armyTiles3d ~= id then
+				ArmyStage.tile(tile.view, tile.sky, id, side, kind)
+			end
+		end
+		tile.view.Visible = not painted
+	end
+	if not painted then
+		armyTiles3d = id
+	end
+	refs.armySwitch.Visible = hasArt
+	refs.armySwitchText.Text = Lang.t(if painted then "shop.show3d" else "shop.showArt")
 	armyShown = id
 end
 
@@ -2044,7 +2148,11 @@ local function fillArmy(profile)
 	for id, card in refs.armyCards do
 		if not card.drawn then
 			card.drawn = true
-			ArmyStage.portrait(card.view, card.sky, id, Ui.sideColor(1))
+			-- the band of the set's key art, else a little 3D scene
+			card.view.Visible = not ArmyStage.showArt(card.art, id, "card")
+			if card.view.Visible then
+				ArmyStage.portrait(card.view, card.sky, id, Ui.sideColor(1))
+			end
 		end
 		local item = Catalog.get(id)
 		local picked = id == armyPick
@@ -2152,7 +2260,12 @@ local function fill(profile)
 		clear(refs.featureAction)
 		if fid then
 			if refs.featureShown ~= fid then
-				ArmyStage.scene(refs.featureViewport, refs.featureSky, fid, Ui.sideColor(1))
+				-- the set's key art when it has one, else its 3D stage
+				local painted = ArmyStage.showArt(refs.featureArt, fid, "feature")
+				refs.featureViewport.Visible = not painted
+				if not painted then
+					ArmyStage.scene(refs.featureViewport, refs.featureSky, fid, Ui.sideColor(1))
+				end
 				refs.featureShown = fid
 			end
 			local item = Catalog.get(fid)
@@ -2382,6 +2495,11 @@ function ShopView.open(which: string?, pick: string?)
 	tab = if which and table.find(TABS, which) then which else "showcase"
 	if tab == "army" and pick and Catalog.get(pick) then
 		armyPick = pick -- stage 8n: open the faction window at a set
+		-- stage 8o: and scroll the list of sets to its card
+		local at = table.find(Armies.order, pick)
+		if refs.armyList and at then
+			refs.armyList.CanvasPosition = Vector2.new(0, math.max(0, (at - 3) * (CARD_H + 10)))
+		end
 	end
 	message = nil
 	dirty = true

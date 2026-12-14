@@ -54,7 +54,7 @@ export type Buildings = {
 }
 
 -- theme (stage 8m): the set draws its own troops, general and buildings (FactionModels on the
--- client): modern | cyber | elves | egypt | samurai. Without one it is the medieval look.
+-- client): modern | cyber | elves | egypt | samurai | vikings. Without one it is the medieval look.
 export type Style = { id: string, troops: Troops, buildings: Buildings, theme: string? }
 
 local function rgb(r: number, g: number, b: number): Rgb
@@ -524,13 +524,43 @@ Armies.styles = {
 		finial = "none",
 		aura = "leaves",
 	}, "samurai"),
+	-- Viking Clan (8o): nasal helms, braided beards, furs, round painted shields, axes and
+	-- spears; longhouses with dragon heads and snowy roofs, a palisade, a fjord.
+	army_viking = derive("army_viking", {
+		metal = rgb(120, 118, 116),
+		steel = rgb(206, 210, 216),
+		leather = rgb(110, 76, 46),
+		dark = rgb(70, 52, 36),
+		wood = rgb(112, 78, 46),
+		mount = rgb(132, 98, 64),
+		horseDark = rgb(70, 50, 32),
+		helm = "spike",
+		shield = "round",
+		cape = true,
+		accent = rgb(226, 182, 74),
+	}, {
+		stone = rgb(128, 130, 134),
+		darkstone = rgb(88, 90, 94),
+		wood = rgb(116, 82, 50),
+		darkwood = rgb(70, 50, 32),
+		plaster = rgb(128, 94, 60),
+		trim = rgb(226, 182, 74),
+		glow = rgb(255, 150, 60),
+		stoneMat = "Rock",
+		darkstoneMat = "Slate",
+		plasterMat = "WoodPlanks",
+		roofMat = "WoodPlanks",
+		roof = rgb(92, 66, 42),
+		roofMix = 0.4,
+		finial = "none",
+		aura = "snow",
+	}, "vikings"),
 } :: { [string]: Style }
 
 Armies.order = {
+	-- by rarity: free, common, rare, legendary (the shop lists them in this order)
 	"army_classic",
 	"army_iron",
-	"army_forest",
-	"army_dune",
 	"army_north",
 	"army_royal",
 	"army_ash",
@@ -538,11 +568,14 @@ Armies.order = {
 	"army_moon",
 	"army_sun",
 	"army_modern",
-	"army_cyber",
+	"army_forest",
 	"army_samurai",
+	"army_dune",
+	"army_cyber",
+	"army_viking",
 }
 
-Armies.themes = { "modern", "cyber", "elves", "egypt", "samurai" }
+Armies.themes = { "modern", "cyber", "elves", "egypt", "samurai", "vikings" }
 
 Armies.helms = { "crest", "plume", "horns", "crown", "spike", "wings", "bucket", "turban", "hood" }
 Armies.shields = { "kite", "round", "tower" }

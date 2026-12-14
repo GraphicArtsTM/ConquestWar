@@ -1,7 +1,7 @@
 --!nonstrict
 -- Themed faction sets (stage 8m): a set with a `theme` draws its own troops, its own general
 -- and its own buildings, not the medieval ones in other colours. Five themes: a modern army,
--- a cyber legion, forest elves, the pharaoh's Egypt and samurai.
+-- a cyber legion, forest elves, the pharaoh's Egypt, samurai and (8o) a viking clan.
 --
 -- Every design keeps the limbs (roles) of the medieval one it replaces, so the same animations
 -- drive it: legL/legR walk, `weapon` swings about the right shoulder, `shield` blocks, `bow`
@@ -25,7 +25,7 @@ local function rgb(r: number, g: number, b: number): Color3
 	return Color3.fromRGB(r, g, b)
 end
 
-FactionModels.themes = { "modern", "cyber", "elves", "egypt", "samurai" }
+FactionModels.themes = { "modern", "cyber", "elves", "egypt", "samurai", "vikings" }
 
 -- Colours of the themes. None equals a medieval fixed colour, so a set's palette does not
 -- repaint them: a themed design looks the way it is written here.
@@ -85,6 +85,23 @@ local C = {
 	brass = rgb(206, 168, 80),
 	paper = rgb(246, 238, 214),
 	straw = rgb(210, 182, 112),
+	-- vikings
+	fur = rgb(122, 98, 74),
+	furLight = rgb(178, 156, 126),
+	furDark = rgb(80, 62, 46),
+	ginger = rgb(196, 104, 48),
+	wool = rgb(62, 82, 118),
+	woolBrown = rgb(118, 86, 58),
+	longWood = rgb(124, 90, 58),
+	longWoodDark = rgb(76, 54, 36),
+	vgold = rgb(218, 172, 72),
+	horse = rgb(156, 116, 74),
+	horseLight = rgb(196, 168, 128),
+	hide = rgb(182, 154, 116),
+	runeStone = rgb(116, 120, 124),
+	snow = rgb(236, 242, 248),
+	pine = rgb(46, 84, 60),
+	iron = rgb(58, 58, 62),
 }
 FactionModels.colors = C
 
@@ -779,6 +796,164 @@ function FactionModels.squads(kit)
 	p(0.08, 1.6, 0.8, 0, 4.6, 2.4, { tint = 1.15, material = M.Fabric }) -- nobori banner
 	out.samurai.Ram = list
 
+	-- VIKINGS: nasal helms with gold bands, ginger braided beards, fur mantles, round painted
+	-- shields with a golden knot in the side colour, bearded axes, spears, shaggy horses.
+	out.vikings = {}
+	local function nasal(y: number, w: number, z: number?)
+		local zz = z or 0
+		-- (wider than 1 stud: SquadView draws eyes only on head-sized balls)
+		p(w + 0.2, w * 0.68, w + 0.2, 0, y, zz, { color = kit.STEEL, material = M.Metal, shape = BALL })
+		p(
+			0.12,
+			w + 0.18,
+			w + 0.18,
+			0,
+			y - 0.12,
+			zz,
+			{ color = C.vgold, material = M.Metal, shape = CYL },
+			A(0, 0, math.rad(90))
+		)
+		p(0.12, 0.18, w, 0, y + w * 0.3, zz, { color = C.vgold, material = M.Metal })
+		p(0.12, 0.42, 0.1, 0, y - 0.38, zz - w / 2 - 0.04, { color = kit.STEEL, material = M.Metal })
+	end
+	local function beard(y: number, z: number, s: number?)
+		local k = s or 1
+		p(0.68 * k, 0.5 * k, 0.32, 0, y, z, { color = C.ginger })
+		p(0.6 * k, 0.12, 0.1, 0, y + 0.2 * k, z - 0.14, { color = C.ginger })
+		for _, sx in { -1, 1 } do -- braids with gold beads
+			p(0.15, 0.42 * k, 0.15, sx * 0.16 * k, y - 0.38 * k, z - 0.04, { color = C.ginger })
+			p(0.18, 0.1, 0.18, sx * 0.16 * k, y - 0.58 * k, z - 0.04, { color = C.vgold, material = M.Metal })
+		end
+	end
+	-- a round shield facing -Z: planks in the side colour, a wooden rim, a gold boss and knot
+	local function roundShield(x: number, y: number, z: number, d: number, e)
+		local face = A(0, math.rad(90), 0)
+		p(0.16, d, d, x, y, z, with(e, { tint = 1.0, shape = CYL, material = M.Wood }), face)
+		p(0.12, d + 0.12, d + 0.12, x, y, z + 0.06, with(e, { color = C.longWoodDark, shape = CYL }), face)
+		for _, r in { 0.785, -0.785 } do
+			p(0.1, d * 0.8, 0.06, x, y, z - 0.1, with(e, { color = C.vgold }), A(0, 0, r))
+		end
+		p(d * 0.28, d * 0.28, d * 0.28, x, y, z - 0.12, with(e, { color = C.vgold, material = M.Metal, shape = BALL }))
+	end
+	list = {}
+	legs(C.woolBrown, C.furDark)
+	p(1.3, 1.5, 0.8, 0, 1.75, 0, { color = C.wool, material = M.Fabric }) -- blue tunic
+	p(1.36, 1.0, 0.86, 0, 1.95, 0, { tint = 0.72, material = M.Fabric }) -- the side's tabard
+	p(1.4, 0.55, 0.9, 0, 1.0, 0, { color = C.wool, material = M.Fabric })
+	p(1.4, 0.2, 0.9, 0, 1.3, 0, { color = C.longWoodDark })
+	p(0.28, 0.24, 0.1, 0, 1.3, -0.46, { color = C.vgold, material = M.Metal })
+	p(1.65, 0.45, 1.0, 0, 2.45, 0.05, { color = C.fur, material = M.Fabric }) -- fur mantle
+	p(1.3, 1.5, 0.14, 0, 1.85, 0.5, { color = C.fur, material = M.Fabric }, A(0.08, 0, 0))
+	p(0.88, 0.88, 0.88, 0, 2.95, 0, { color = SKIN, shape = BALL })
+	beard(2.62, -0.34)
+	nasal(3.28, 0.9)
+	arm({ color = C.wool, material = M.Fabric })
+	p(0.13, 1.6, 0.13, 0.84, 0.85, -0.05, with(W, { color = C.longWood, material = M.Wood })) -- axe haft
+	p(0.08, 0.62, 0.5, 0.84, 0.3, -0.32, with(W, { color = kit.STEEL, material = M.Metal })) -- bearded head
+	p(0.09, 0.2, 0.3, 0.84, 0.0, -0.5, with(W, { color = kit.STEEL, material = M.Metal }))
+	roundShield(-0.84, 2.0, -0.55, 1.6, S)
+	out.vikings.Guard = list
+
+	list = {}
+	legs(C.woolBrown, C.furDark)
+	p(1.1, 1.5, 0.7, 0, 1.75, 0, { color = C.wool, material = M.Fabric })
+	p(1.16, 0.9, 0.76, 0, 2.0, 0, { tint = 0.72, material = M.Fabric })
+	p(1.3, 0.55, 0.8, 0, 0.98, 0, { color = C.woolBrown, material = M.Fabric })
+	p(1.2, 0.2, 0.8, 0, 1.3, 0, { color = C.longWoodDark })
+	p(0.85, 0.85, 0.85, 0, 2.9, 0, { color = SKIN, shape = BALL })
+	beard(2.58, -0.32, 0.9)
+	p(1.08, 0.72, 1.08, 0, 3.22, 0.08, { color = C.fur, material = M.Fabric, shape = BALL }) -- fur hood
+	p(1.5, 0.4, 0.95, 0, 2.45, 0.08, { color = C.furLight, material = M.Fabric })
+	p(0.4, 1.3, 0.4, 0.3, 2.35, 0.5, { color = C.longWoodDark }, A(0, 0, 0.3)) -- quiver
+	for _, dx in { -0.08, 0.08 } do
+		p(0.08, 0.3, 0.2, 0.55 + dx, 3.05, 0.5, { color = C.linen }, A(0, 0, 0.3))
+	end
+	bowArms({ color = C.wool, material = M.Fabric })
+	p(0.14, 1.7, 0.2, -0.62, 3.15, -1.05, with(B, { color = C.longWood, material = M.Wood }), A(0.25, 0, 0))
+	p(0.14, 1.7, 0.2, -0.62, 1.65, -1.05, with(B, { color = C.longWood, material = M.Wood }), A(-0.25, 0, 0))
+	p(0.18, 0.3, 0.24, -0.62, 2.4, -1.15, with(B, { color = C.furDark }))
+	p(0.05, 3.1, 0.05, -0.62, 2.4, -0.8, { color = C.linen, role = "draw", joint = ZERO })
+	p(0.08, 0.08, 1.7, -0.55, 2.4, -1.3, { color = C.longWood, role = "nock", joint = ZERO })
+	out.vikings.Ranger = list
+
+	list = {}
+	p(1.5, 1.35, 3.0, 0, 2.2, 0, { color = C.horse }) -- a shaggy northern horse
+	p(1.56, 0.5, 2.6, 0, 1.6, 0, { color = C.horseLight })
+	p(0.75, 1.5, 0.95, 0, 3.0, -1.5, { color = C.horse }, A(-0.5, 0, 0))
+	p(0.62, 0.66, 1.3, 0, 3.62, -2.2, { color = C.horse }, A(0.35, 0, 0))
+	p(0.3, 1.5, 0.5, 0, 3.4, -1.3, { color = C.furDark }, A(-0.5, 0, 0)) -- mane
+	p(0.66, 0.3, 0.4, 0, 3.95, -1.95, { color = C.furDark })
+	p(0.36, 1.4, 0.44, 0, 2.15, 1.7, { color = C.furDark }, A(0.45, 0, 0)) -- tail
+	horseLegs(C.horse, C.furDark, 0.4)
+	p(1.6, 0.5, 1.6, 0, 2.95, 0.2, { tint = 0.75, material = M.Fabric }) -- saddle cloth
+	p(1.0, 1.3, 0.7, 0, 3.55, 0.25, { color = C.wool, material = M.Fabric })
+	p(1.04, 0.8, 0.74, 0, 3.7, 0.25, { tint = 0.72, material = M.Fabric })
+	p(1.4, 0.38, 0.9, 0, 4.1, 0.3, { color = C.fur, material = M.Fabric })
+	p(0.8, 0.8, 0.8, 0, 4.55, 0.25, { color = SKIN, shape = BALL })
+	beard(4.25, -0.06, 0.85)
+	nasal(4.86, 0.82, 0.25)
+	local Ly = { role = "lance", joint = V(0.75, 3.6, 0.4) }
+	p(0.14, 0.14, 5.0, 0.75, 3.7, -1.3, with(Ly, { color = C.longWood, material = M.Wood })) -- spear
+	p(0.1, 0.3, 0.9, 0.75, 3.7, -4.2, with(Ly, { color = kit.STEEL, material = M.Metal }))
+	p(0.14, 1.3, 1.3, -0.78, 3.4, 0.4, { tint = 1.0, shape = CYL, material = M.Wood }) -- shield on the side
+	p(0.36, 0.36, 0.36, -0.88, 3.4, 0.4, { color = C.vgold, material = M.Metal, shape = BALL })
+	out.vikings.Rider = list
+
+	list = {}
+	p(3.6, 0.8, 6.0, 0, 1.2, 0, { color = C.longWood, material = M.WoodPlanks })
+	for _, x in { -2.0, 2.0 } do
+		for _, z in { -1.8, 1.8 } do
+			p(0.5, 1.6, 1.6, x, 0.8, z, { color = C.longWoodDark, shape = CYL })
+			p(0.56, 0.5, 0.5, x, 0.8, z, { color = C.iron, shape = CYL, material = M.Metal })
+		end
+	end
+	for _, x in { -1.6, 1.6 } do
+		for _, z in { -2.4, 2.4 } do
+			p(0.35, 2.8, 0.35, x, 3.0, z, { color = C.longWoodDark })
+		end
+	end
+	-- a roof of hides in the side colour along the ram, a ridge beam
+	p(2.4, 0.25, 6.2, -1.0, 4.6, 0, { tint = 0.75, material = M.Fabric }, A(0, 0, 0.5))
+	p(2.4, 0.25, 6.2, 1.0, 4.6, 0, { tint = 0.75, material = M.Fabric }, A(0, 0, -0.5))
+	p(0.3, 0.3, 6.6, 0, 5.15, 0, { color = C.longWoodDark })
+	for _, sx in { -1, 1 } do -- shields hung along the sides
+		for _, z in { -1.8, 0, 1.8 } do
+			p(0.14, 1.2, 1.2, sx * 2.0, 2.3, z, { tint = 1.0, shape = CYL, material = M.Wood })
+			p(0.32, 0.32, 0.32, sx * 2.1, 2.3, z, { color = C.vgold, material = M.Metal, shape = BALL })
+		end
+	end
+	local Lv = { role = "log", joint = ZERO }
+	p(
+		7.2,
+		1.0,
+		1.0,
+		0,
+		2.6,
+		-0.8,
+		with(Lv, { color = C.longWood, shape = CYL, material = M.Wood }),
+		A(0, math.rad(90), 0)
+	)
+	p(1.1, 1.2, 1.4, 0, 2.8, -4.6, with(Lv, { color = C.longWoodDark, material = M.Wood })) -- dragon head
+	p(0.8, 0.6, 1.1, 0, 2.6, -5.7, with(Lv, { color = C.longWoodDark, material = M.Wood }))
+	p(0.7, 0.2, 0.9, 0, 2.2, -5.5, with(Lv, { color = C.iron, material = M.Metal }))
+	for _, sx in { -1, 1 } do
+		p(0.2, 0.2, 0.2, sx * 0.5, 3.05, -5.0, with(Lv, { color = C.vgold, material = M.Metal }))
+		p(0.14, 0.8, 0.14, sx * 0.3, 3.6, -4.2, with(Lv, { color = C.vgold }), A(0.6, 0, -sx * 0.3))
+	end
+	p(
+		1.08,
+		1.08,
+		0.3,
+		0,
+		2.6,
+		-3.6,
+		with(Lv, { color = C.iron, shape = CYL, material = M.Metal }),
+		A(0, math.rad(90), 0)
+	)
+	p(0.3, 2.8, 0.3, 0, 4.2, 2.8, { color = C.longWoodDark })
+	p(0.08, 1.4, 1.0, 0, 4.9, 2.3, { tint = 1.15, material = M.Fabric }) -- a raven banner
+	out.vikings.Ram = list
+
 	return out
 end
 
@@ -943,6 +1118,44 @@ function FactionModels.heroes(kit)
 	p(0.5, 0.08, 0.5, 1.15, 1.15, -0.1, W({ color = C.brass, cyl = true }), A(0, 0, math.rad(90)))
 	p(0.12, 3.0, 0.26, 1.15, -0.4, -0.2, W({ color = kit.STEEL, material = M.Metal }), A(-0.08, 0, 0))
 	out.samurai = list
+
+	-- vikings: a jarl with a ginger braided beard, a gold-banded nasal helm, a fur mantle,
+	-- a cloak in the side colour, a round knot shield and a great bearded axe
+	list = {}
+	legs(C.woolBrown, C.furDark)
+	p(1.8, 2.0, 1.0, 0, 2.7, 0, { color = C.wool, material = M.Fabric })
+	p(1.86, 1.1, 1.06, 0, 2.2, 0, { color = kit.STEEL, material = M.Metal }) -- mail
+	p(1.95, 1.0, 1.1, 0, 1.55, 0, { tint = 0.6, material = M.Fabric })
+	p(1.96, 0.25, 1.12, 0, 2.05, 0, { color = C.longWoodDark })
+	p(0.38, 0.32, 0.1, 0, 2.05, -0.6, { color = kit.GOLD, material = M.Metal })
+	p(2.4, 0.6, 1.2, 0, 3.75, 0.15, { color = C.fur, material = M.Fabric }) -- fur mantle
+	p(2.2, 0.3, 1.1, 0, 3.45, 0.12, { color = C.furLight, material = M.Fabric })
+	p(1.9, 3.0, 0.15, 0, 2.4, 0.7, { tint = 0.55, material = M.Fabric }, A(0.1, 0, 0)) -- cloak
+	p(1.1, 1.1, 1.1, 0, 4.25, 0, { color = kit.SKIN, ball = true, head = true })
+	p(1.0, 0.8, 0.4, 0, 4.15, 0.42, { color = C.ginger }) -- hair
+	p(0.9, 0.75, 0.42, 0, 3.8, -0.42, { color = C.ginger }) -- beard
+	p(0.8, 0.14, 0.12, 0, 4.05, -0.58, { color = C.ginger })
+	for _, sx in { -1, 1 } do
+		p(0.2, 0.75, 0.2, sx * 0.22, 3.2, -0.52, { color = C.ginger })
+		p(0.24, 0.16, 0.24, sx * 0.22, 2.86, -0.52, { color = kit.GOLD, material = M.Metal })
+	end
+	p(1.2, 0.75, 1.2, 0, 4.65, 0, { color = kit.STEEL, material = M.Metal, ball = true }) -- helm
+	p(1.24, 0.16, 1.24, 0, 4.47, 0, { color = kit.GOLD, material = M.Metal, cyl = true }, A(0, 0, math.rad(90)))
+	p(0.16, 0.3, 1.1, 0, 4.98, 0, { color = kit.GOLD, material = M.Metal })
+	p(0.16, 0.55, 0.12, 0, 4.25, -0.62, { color = kit.STEEL, material = M.Metal })
+	arm({ color = C.wool, material = M.Fabric })
+	p(0.56, 0.4, 0.6, 1.15, 2.2, 0, W({ color = C.longWoodDark })) -- bracer
+	p(0.2, 3.2, 0.2, 1.15, 1.0, -0.1, W({ color = C.longWood, material = M.Wood }))
+	p(0.12, 1.1, 1.0, 1.15, -0.3, -0.55, W({ color = kit.STEEL, material = M.Metal })) -- bearded axe
+	p(0.14, 0.2, 0.7, 1.15, 0.1, -0.5, W({ color = kit.GOLD, material = M.Metal }))
+	local face = A(0, math.rad(90), 0)
+	p(0.3, 2.0, 2.0, -1.25, 2.7, -0.35, { tint = 1.0, material = M.Wood, cyl = true }, face)
+	p(0.24, 2.14, 2.14, -1.22, 2.7, -0.28, { color = C.longWoodDark, cyl = true }, face)
+	for _, r in { 0.785, -0.785 } do
+		p(0.12, 1.6, 0.08, -1.25, 2.7, -0.52, { color = kit.GOLD }, A(0, 0, r))
+	end
+	p(0.5, 0.5, 0.5, -1.25, 2.7, -0.55, { color = kit.GOLD, material = M.Metal, ball = true })
+	out.vikings = list
 
 	return out
 end
@@ -1941,6 +2154,272 @@ function FactionModels.buildings(kit)
 	t(4, 0.7, 0.7, 0, 4.15, -0.35, 0.72, M.Slate, { wedge = true, roof = true })
 	t(4, 0.7, 0.7, 0, 4.15, 0.35, 0.72, M.Slate, { wedge = true, roof = true, rot = A(0, math.pi, 0) })
 	out.samurai.Palisade = list
+
+	-- VIKINGS: plank longhouses on stone footings with shingled roofs in the side colour,
+	-- snow along the ridges and dragon heads at the gable ends, round shields hung on the
+	-- walls, braziers, snowy pines, a wooden watchtower with a fire and a longship on the fjord.
+	local function snowcap(width, height, depth, y, z, x)
+		local half = depth / 2
+		local hs, ds = height * 0.5, half * 0.5
+		b(width + 0.1, hs, ds, x or 0, y + height - hs / 2 + 0.12, z - ds / 2, C.snow, M.Snow, { wedge = true })
+		b(width + 0.1, hs, ds, x or 0, y + height - hs / 2 + 0.12, z + ds / 2, C.snow, M.Snow, {
+			wedge = true,
+			rot = A(0, math.pi, 0),
+		})
+	end
+	local function dragonEnds(width, ridgeY, z, x)
+		for _, sx in { -1, 1 } do
+			local ex = (x or 0) + sx * width / 2
+			b(0.35, 1.8, 0.4, ex, ridgeY + 0.7, z, C.longWoodDark, M.Wood, { rot = A(0, 0, -sx * 0.35) })
+			b(1.1, 0.55, 0.45, ex + sx * 0.6, ridgeY + 1.5, z, C.longWoodDark, M.Wood)
+			b(0.6, 0.2, 0.4, ex + sx * 0.95, ridgeY + 1.15, z, C.longWoodDark, M.Wood, { rot = A(0, 0, sx * 0.3) })
+			b(0.16, 0.16, 0.5, ex + sx * 0.75, ridgeY + 1.65, z, GOLD, M.Metal)
+		end
+	end
+	-- a longhouse: footing, plank walls with dark posts, shingle roof, snow, ridge, dragons
+	local function longhouse(w, d, h, roofH, x, z)
+		b(w + 0.6, 0.6, d + 0.6, x, 0.3, z, C.runeStone, M.Rock)
+		b(w, h, d, x, 0.6 + h / 2, z, C.longWood, M.WoodPlanks)
+		for _, sx in { -1, 1 } do
+			for _, sz in { -1, 1 } do
+				b(0.5, h, 0.5, x + sx * w / 2, 0.6 + h / 2, z + sz * d / 2, C.longWoodDark, M.Wood)
+			end
+		end
+		local n = math.max(2, math.floor(w / 2.6))
+		for i = 1, n - 1 do
+			b(0.25, h, 0.12, x - w / 2 + w * i / n, 0.6 + h / 2, z - d / 2 - 0.06, C.longWoodDark, M.Wood)
+		end
+		b(w + 0.1, 0.3, d + 0.1, x, 0.6 + h - 0.15, z, C.longWoodDark, M.Wood)
+		gable(w + 1.2, roofH, d + 1.6, 0.6 + h, z, 0.72, x, M.WoodPlanks)
+		snowcap(w + 1.2, roofH, d + 1.6, 0.6 + h, z, x)
+		b(w + 1.4, 0.4, 0.4, x, 0.6 + h + roofH + 0.15, z, C.longWoodDark, M.Wood)
+		dragonEnds(w + 1.2, 0.6 + h + roofH, z, x)
+	end
+	local function hungShield(x, y, z, tint)
+		t(0.15, 1.2, 1.2, x, y, z, tint or 1.0, M.Wood, { shape = CYL, rot = FACE })
+		b(0.12, 1.3, 1.3, x, y, z + 0.05, C.longWoodDark, M.Wood, { shape = CYL, rot = FACE })
+		b(0.32, 0.32, 0.32, x, y, z - 0.12, GOLD, M.Metal, { shape = BALL })
+	end
+	local function brazier(x, z, h)
+		post(h, 0.35, x, 0, z, C.iron, M.Metal)
+		disc(0.4, 1.2, x, h + 0.15, z, C.iron, M.Metal)
+		b(0.75, 0.8, 0.75, x, h + 0.7, z, EMBER, M.Neon)
+	end
+	local function snowPine(x, z, h)
+		b(0.5, h, 0.5, x, h / 2, z, C.longWoodDark, M.Wood)
+		for i, s in { 3.2, 2.4, 1.5 } do
+			local y = h * 0.45 + i * 1.0
+			b(s, 0.9, s, x, y, z, C.pine, M.Grass, { rot = A(0, i * 0.5, 0) })
+			b(s * 0.75, 0.25, s * 0.75, x, y + 0.55, z, C.snow, M.Snow, { rot = A(0, i * 0.5, 0) })
+		end
+	end
+	local function woodpile(x, z, rows)
+		for r = 0, (rows or 3) - 1 do
+			for k = 0, 2 - r % 2 do
+				b(1.8, 0.45, 0.45, x, 0.25 + r * 0.42, z - 0.5 + k * 0.48 + (r % 2) * 0.24, C.longWood, M.Wood, {
+					shape = CYL,
+				})
+			end
+		end
+	end
+	local function barrel(x, z)
+		post(1.2, 1.0, x, 0, z, C.longWood, M.WoodPlanks)
+		disc(0.12, 1.06, x, 0.3, z, C.iron, M.Metal)
+		disc(0.12, 1.06, x, 0.9, z, C.iron, M.Metal)
+	end
+	local function stake(x, z, h)
+		post(h, 0.62, x, 0, z, C.longWood, M.Wood)
+		b(0.44, 0.44, 0.44, x, h + 0.05, z, C.longWood, M.Wood, { rot = A(0, math.rad(45), math.rad(45)) })
+	end
+	out.vikings = {}
+
+	list = {}
+	longhouse(15, 8, 4.8, 4.6, 0, 3)
+	b(2.2, 3.0, 0.3, 0, 2.1, -1.1, C.longWoodDark, M.Wood) -- the doors
+	for _, sx in { -1, 1 } do
+		b(0.45, 3.8, 0.45, sx * 1.4, 2.5, -1.25, C.longWoodDark, M.Wood)
+		b(0.5, 0.5, 0.5, sx * 1.4, 4.5, -1.25, GOLD, M.Metal, { shape = BALL })
+	end
+	b(3.3, 0.4, 0.45, 0, 4.3, -1.25, C.longWoodDark, M.Wood)
+	for _, x in { -6, -4.6, -3.2, 3.2, 4.6, 6 } do
+		hungShield(x, 2.9, -1.2, if x < 0 then 1.0 else 0.82)
+	end
+	-- the great banner with the owner's emblem
+	b(0.35, 9.4, 0.35, -8.4, 4.7, -4.8, C.longWoodDark, M.Wood)
+	b(2.8, 0.25, 0.25, -8.4, 9.0, -4.8, C.longWoodDark, M.Wood)
+	t(2.4, 3.4, 0.1, -8.4, 7.1, -4.86, 1.1, M.Fabric, { emblem = true })
+	b(0.5, 0.5, 0.5, -8.4, 9.6, -4.8, GOLD, M.Metal, { shape = BALL })
+	brazier(-2.8, -4.2, 1.6)
+	brazier(2.8, -4.2, 1.6)
+	b(1.0, 2.4, 0.5, 7.6, 1.2, -4.2, C.runeStone, M.Rock) -- a rune stone
+	b(0.12, 1.8, 0.1, 7.6, 1.3, -4.47, GOLD, M.Metal, { rot = A(0, 0, 0.3) })
+	woodpile(5.2, -3.6, 3)
+	snowPine(8.6, 8.4, 6)
+	snowPine(-9.0, 8.0, 7)
+	flag(8.8, -1.0, 7)
+	out.vikings.TownHall = list
+
+	list = {}
+	longhouse(6, 4.4, 2.4, 2.6, 0, 0.8)
+	b(1.2, 1.8, 0.2, 0, 1.5, -1.5, C.longWoodDark, M.Wood)
+	hungShield(1.9, 2.0, -1.55)
+	woodpile(-2.6, -2.8, 2)
+	brazier(2.8, -2.8, 1.0)
+	out.vikings.House = list
+
+	list = {}
+	for _, x in { -2.4, 2.4 } do -- a raised storehouse on posts (stabbur)
+		for _, z in { -0.8, 2.8 } do
+			b(0.9, 0.4, 0.9, x, 0.2, z, C.runeStone, M.Rock)
+			b(0.6, 1.4, 0.6, x, 1.0, z, C.longWoodDark, M.Wood)
+		end
+	end
+	b(6.4, 0.4, 5, 0, 1.9, 1, C.longWood, M.WoodPlanks)
+	b(5.6, 3.0, 4.4, 0, 3.6, 1, C.longWood, M.WoodPlanks)
+	b(1.2, 2.2, 0.2, 0, 3.2, -1.25, C.longWoodDark, M.Wood)
+	b(1.4, 0.3, 2.0, 0, 1.2, -2.2, C.longWoodDark, M.Wood, { rot = A(-0.5, 0, 0) }) -- steps
+	gable(7, 2.2, 6, 5.1, 1, 0.72, 0, M.WoodPlanks)
+	snowcap(7, 2.2, 6, 5.1, 1)
+	b(7.2, 0.4, 0.4, 0, 7.45, 1, C.longWoodDark, M.Wood)
+	dragonEnds(7, 7.3, 1)
+	barrel(-4.2, -2.8)
+	barrel(-3.1, -3.6)
+	barrel(4.4, -1.0)
+	for _, at in { { 2.4, -3.6 }, { 3.4, -3.3 }, { 2.9, -4.4 } } do
+		b(0.9, 0.8, 0.7, at[1], 0.4, at[2], C.hide, M.Fabric)
+	end
+	woodpile(-4.4, 3.4, 3)
+	out.vikings.Storehouse = list
+
+	list = {}
+	longhouse(11, 6, 3.4, 3.6, 0, 3.8)
+	b(1.8, 2.6, 0.3, 0, 1.9, 0.7, C.longWoodDark, M.Wood)
+	for _, x in { -4, -2.4, 2.4, 4 } do
+		hungShield(x, 2.4, 0.68, if x < 0 then 1.0 else 0.82)
+	end
+	-- the training yard: a weapon rack, a straw man, a target
+	for _, x in { -6.4, -3.6 } do
+		b(0.3, 2.2, 0.3, x, 1.1, -4.5, C.longWoodDark, M.Wood)
+	end
+	b(3.2, 0.25, 0.3, -5, 1.9, -4.5, C.longWoodDark, M.Wood)
+	for k = 0, 3 do
+		local x = -6.0 + k * 0.75
+		b(0.12, 2.4, 0.12, x, 1.2, -4.25, C.longWood, M.Wood, { rot = A(0.25, 0, 0) })
+		b(0.1, if k % 2 == 0 then 0.6 else 0.3, 0.45, x, 2.35, -4.05, kit.BLADE, M.Metal)
+	end
+	b(0.3, 2.6, 0.3, 0.6, 1.3, -5.2, C.longWoodDark, M.Wood)
+	b(1.8, 0.25, 0.25, 0.6, 2.0, -5.2, C.longWoodDark, M.Wood)
+	b(0.9, 1.2, 0.7, 0.6, 1.9, -5.2, C.hide, M.Fabric)
+	b(0.7, 0.7, 0.7, 0.6, 2.85, -5.2, C.hide, M.Fabric, { shape = BALL })
+	b(0.3, 2.2, 2.2, 5.2, 1.4, -4.8, C.hide, M.Fabric, { shape = CYL, rot = FACE })
+	t(0.32, 1.4, 1.4, 5.2, 1.4, -4.86, 1.1, M.Fabric, { shape = CYL, rot = FACE })
+	b(0.34, 0.6, 0.6, 5.2, 1.4, -4.9, C.snow, M.Fabric, { shape = CYL, rot = FACE })
+	brazier(-1.8, -2.2, 1.4)
+	brazier(1.8, -2.2, 1.4)
+	flag(7.2, -2.0, 7)
+	out.vikings.Barracks = list
+
+	list = {}
+	b(12, 3, 4.6, 0, 1.5, 4.6, C.longWood, M.WoodPlanks) -- the stable shed
+	for _, x in { -4.5, -1.5, 1.5, 4.5 } do
+		b(2.2, 2.2, 0.1, x, 1.3, 2.28, C.longWoodDark)
+	end
+	gable(13, 2, 6.4, 3, 4.6, 0.72, 0, M.WoodPlanks)
+	snowcap(13, 2, 6.4, 3, 4.6)
+	b(13.2, 0.4, 0.4, 0, 5.15, 4.6, C.longWoodDark, M.Wood)
+	dragonEnds(13, 5.0, 4.6)
+	for _, at in { { -6.4, 1.4 }, { 6.6, 1.2 } } do
+		b(1.2, 0.9, 0.9, at[1], 0.45, at[2], C.straw, M.Fabric, { shape = CYL })
+	end
+	-- the fjord inlet and a longship drawn up in it
+	b(15, 0.12, 4.0, 0, 0.06, -4.6, WATER, M.Glass)
+	b(9, 1.1, 2.6, 0, 0.9, -4.6, C.longWoodDark, M.WoodPlanks)
+	t(9.2, 0.35, 2.7, 0, 1.5, -4.6, 0.85, M.WoodPlanks)
+	for _, sx in { -1, 1 } do
+		b(1.8, 0.9, 1.8, sx * 5.1, 1.25, -4.6, C.longWoodDark, M.WoodPlanks, { rot = A(0, 0, -sx * 0.35) })
+		b(0.4, 2.4, 0.5, sx * 6.0, 2.5, -4.6, C.longWoodDark, M.Wood, { rot = A(0, 0, -sx * 0.4) })
+	end
+	b(1.1, 0.5, 0.45, 6.9, 3.6, -4.6, C.longWoodDark, M.Wood) -- the dragon prow
+	b(0.18, 0.18, 0.5, 6.9, 3.8, -4.6, GOLD, M.Metal)
+	b(0.6, 0.6, 0.5, -6.6, 3.6, -4.6, C.longWoodDark, M.Wood, { rot = A(0, 0, 0.8) }) -- the stern curl
+	for _, x in { -3.4, -1.7, 0, 1.7, 3.4 } do
+		for _, sz in { -1, 1 } do
+			t(0.9, 0.9, 0.14, x, 1.6, -4.6 + sz * 1.42, 1.0, M.Wood, { shape = CYL, rot = FACE })
+			b(0.26, 0.26, 0.26, x, 1.6, -4.6 + sz * 1.52, GOLD, M.Metal, { shape = BALL })
+		end
+	end
+	b(0.3, 5.6, 0.3, 0, 4.2, -4.6, C.longWoodDark, M.Wood) -- mast, yard, striped sail
+	b(0.25, 0.25, 4.6, 0, 6.7, -4.6, C.longWoodDark, M.Wood)
+	t(0.1, 3.2, 4.2, 0.2, 5.0, -4.6, 1.0, M.Fabric)
+	for _, z in { -5.8, -4.6, -3.4 } do
+		b(0.12, 3.2, 0.6, 0.22, 5.0, z, C.linen, M.Fabric)
+	end
+	snowPine(-7.2, 7.4, 5)
+	out.vikings.Stable = list
+
+	list = {}
+	b(7, 3.2, 5.6, -1, 1.6, 2.2, C.longWood, M.WoodPlanks)
+	b(2.6, 2.2, 0.1, -1, 1.2, -0.62, C.longWoodDark)
+	gable(8.4, 2.2, 7.2, 3.2, 2.2, 0.72, -1, M.WoodPlanks)
+	snowcap(8.4, 2.2, 7.2, 3.2, 2.2, -1)
+	b(1.2, 4.0, 1.2, 2.0, 4.4, 3.4, C.runeStone, M.Rock) -- the chimney
+	b(0.12, 0.9, 0.9, 2.0, 6.45, 3.4, kit.SOOT, nil, { smoke = true })
+	b(2.4, 1.2, 2.0, 3.2, 0.6, -2.4, C.runeStone, M.Rock) -- hearth
+	b(1.4, 0.4, 1.0, 3.2, 1.35, -2.4, EMBER, M.Neon)
+	b(0.9, 0.7, 0.9, 0.6, 0.35, -2.6, C.longWoodDark, M.Wood, { shape = CYL, rot = UP }) -- anvil on a stump
+	b(1.1, 0.4, 0.5, 0.6, 0.9, -2.6, C.iron, M.Metal)
+	barrel(-1.4, -2.8)
+	b(0.9, 0.12, 0.9, -1.4, 1.22, -2.8, WATER, M.Glass)
+	b(0.3, 1.4, 1.4, -3.6, 1.0, -2.6, C.runeStone, M.Rock, { shape = CYL }) -- grindstone
+	b(2.2, 1.6, 0.2, -1, 1.6, -4.6, C.longWoodDark, M.Wood) -- a rack of axes
+	for k = 0, 2 do
+		local x = -1.7 + k * 0.7
+		b(0.1, 1.2, 0.1, x, 1.5, -4.75, C.longWood, M.Wood)
+		b(0.08, 0.4, 0.4, x, 1.95, -4.9, kit.BLADE, M.Metal)
+	end
+	out.vikings.Forge = list
+
+	list = {}
+	for _, cx in { -2.2, 2.2 } do -- a timber watchtower with a fire on top
+		for _, cz in { -2.2, 2.2 } do
+			b(0.5, 12, 0.5, cx, 6, cz, C.longWoodDark, M.Wood)
+		end
+	end
+	for _, y in { 2.6, 5.6 } do
+		for _, sz in { -1, 1 } do
+			b(4.9, 0.25, 0.25, 0, y, sz * 2.2, C.longWood, M.Wood, { rot = A(0, 0, sz * 0.55) })
+		end
+	end
+	b(5.8, 0.5, 5.8, 0, 8.25, 0, C.longWood, M.WoodPlanks)
+	for _, sz in { -1, 1 } do
+		b(5.8, 1.0, 0.2, 0, 9.0, sz * 2.8, C.longWood, M.WoodPlanks)
+		b(0.2, 1.0, 5.8, sz * 2.8, 9.0, 0, C.longWood, M.WoodPlanks)
+	end
+	hungShield(-1.3, 9.1, -2.95)
+	hungShield(1.3, 9.1, -2.95, 0.82)
+	disc(0.5, 1.6, 0, 8.75, 0, C.iron, M.Metal)
+	b(1.1, 1.2, 1.1, 0, 9.5, 0, EMBER, M.Neon)
+	gable(6.4, 2.0, 6.4, 12, 0, 0.72, 0, M.WoodPlanks)
+	snowcap(6.4, 2.0, 6.4, 12, 0)
+	b(6.6, 0.4, 0.4, 0, 14.15, 0, C.longWoodDark, M.Wood)
+	dragonEnds(6.4, 14.0, 0)
+	for _, sx in { -1, 1 } do -- the ladder
+		b(0.18, 8.2, 0.18, sx * 0.5, 4.1, -2.75, C.longWood, M.Wood)
+	end
+	for k = 1, 7 do
+		b(1.1, 0.14, 0.14, 0, k * 1.05, -2.75, C.longWood, M.Wood)
+	end
+	out.vikings.Tower = list
+
+	list = {}
+	b(4.2, 0.5, 1.4, 0, 0.25, 0, C.runeStone, M.Rock)
+	for i, x in { -1.5, -0.5, 0.5, 1.5 } do
+		stake(x, 0, 3.8 + (i % 2) * 0.4)
+	end
+	b(4.2, 0.35, 0.3, 0, 2.6, -0.4, C.longWoodDark, M.Wood)
+	b(4.2, 0.35, 0.3, 0, 1.2, -0.4, C.longWoodDark, M.Wood)
+	b(3.0, 0.2, 0.6, 0, 4.0, 0, C.snow, M.Snow)
+	out.vikings.Palisade = list
 
 	return out
 end

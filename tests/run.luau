@@ -3706,7 +3706,8 @@ test("catalog: a showcase of 4 a day, one deal, the same for everyone", function
 		seen[offer.id] = true
 		local item = Catalog.get(offer.id) :: Catalog.Item
 		truthy(item.rarity ~= "free", "free items are not sold")
-		legendary += if item.rarity == "legendary" then 1 else 0 -- Robux only: never for Embers
+		-- legendary items are Robux only, except the legendary faction sets (8o: Embers only)
+		legendary += if item.rarity == "legendary" and item.slot ~= "army" then 1 else 0
 		eq(offer.deal, i == 1)
 		if offer.deal then
 			truthy(offer.price < (Catalog.priceOf(item) :: number), "the deal is cheaper")
@@ -5335,6 +5336,74 @@ test("8k: the screens are full pages of the concepts, one lettering, nothing bro
 	eq(upper(Locale.get("ru", "menu.play")), "НАЙТИ МАТЧ")
 	eq(upper("Ёлка find"), "ЁЛКА FIND")
 	truthy(string.find(page, "code >= 0x430 and code <= 0x44F", 1, true), "same rule in Page.upper")
+end)
+
+test("8o: sets sorted by rarity, a viking clan, painted key art in the faction window", function()
+	local fs = require("@lune/fs")
+	local process = require("@lune/process")
+	local Armies = require("../src/shared/Armies")
+	local Catalog = require("../src/shared/Catalog")
+	local Locale = require("../src/shared/Locale")
+	local ArtConfig = require("../src/shared/ArtConfig")
+	-- the sets go free, common, rare, legendary; every paid one is Embers only, never Robux
+	local rank = { free = 0, common = 1, rare = 2, epic = 3, legendary = 4 }
+	local last, kinds = -1, {}
+	for _, id in Armies.order do
+		local item = Catalog.get(id) :: Catalog.Item
+		truthy(item ~= nil and item.slot == "army", id)
+		truthy(rank[item.rarity] >= last, id .. " sorted by rarity")
+		last = rank[item.rarity]
+		kinds[item.rarity] = (kinds[item.rarity] or 0) + 1
+		eq(Catalog.forRobux(item), false, id .. " never a Robux product")
+		if item.rarity ~= "free" then
+			truthy(Catalog.forEmbers(item), id .. " for Embers")
+			eq(Catalog.priceOf(item), Catalog.armyPrices[item.rarity], id .. " price")
+		end
+	end
+	truthy(kinds.common >= 5 and kinds.rare >= 3 and kinds.legendary >= 3, "common, rare and legendary sets")
+	eq(Catalog.armyPrices.legendary, 2400)
+	-- the viking clan
+	local viking = Catalog.get("army_viking") :: Catalog.Item
+	eq(viking.rarity, "legendary")
+	eq(Armies.style("army_viking").theme, "vikings")
+	truthy(table.find(Armies.themes, "vikings") ~= nil, "a vikings theme")
+	for _, lang in { "en", "ru" } do
+		for _, key in { "item.army_viking", "army.desc.army_viking", "shop.show3d", "shop.showArt" } do
+			truthy(Locale.has(lang, key), lang .. " " .. key)
+		end
+	end
+	-- the key arts: uploaded pictures of 1024 x 576 with the tiles cut inside them
+	local arts = 0
+	for id, art in ArtConfig.factions do
+		arts += 1
+		truthy(table.find(Armies.order, id) ~= nil, id .. " art for a set on sale")
+		truthy(art.image > 0 and art.w == 1024 and art.h == 576, id .. " picture")
+		for _, kind in { "hero", "buildings", "troops" } do
+			local r = (art :: any)[kind]
+			truthy(r[1] >= 0 and r[2] >= 0 and r[1] + r[3] <= art.w and r[2] + r[4] <= art.h, id .. " " .. kind)
+			truthy(r[3] / r[4] > 1.6, id .. " " .. kind .. " as wide as a tile")
+		end
+		truthy(fs.isFile("art/factions/" .. id .. ".jpg"), id .. " art file")
+	end
+	eq(arts, 6)
+	truthy(ArtConfig.factions.army_viking ~= nil, "the vikings have their art")
+
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local env = Sandbox.env
+	local ArmyStage = Sandbox.require("Arena.ArmyStage")
+	local image = env.Instance.new("ImageLabel")
+	truthy(ArmyStage.showArt(image, "army_viking", "hero"), "the viking art shows")
+	eq(image.Image, "rbxassetid://" .. ArtConfig.factions.army_viking.image)
+	eq(image.ImageRectSize.X, ArtConfig.factions.army_viking.hero[3])
+	eq(image.Visible, true)
+	eq(ArmyStage.showArt(image, "army_iron", "scene"), false)
+	eq(image.Visible, false, "no art: the 3D stage stays")
+	local shop = fs.readFile("src/client/arena/ShopView.luau")
+	for _, word in { 'ArmyStage.showArt(refs.armyArt, id, "scene")', '"shop.show3d"', "armyArt = not armyArt" } do
+		truthy(string.find(shop, word, 1, true), "shop " .. word)
+	end
+	truthy(string.find(fs.readFile("src/client/arena/BuildingView.luau"), "YARD.vikings", 1, true), "viking yards")
 end)
 
 test("8n: the faction window of the concept, figures with hands and eyes, dressed buildings, livelier moves", function()

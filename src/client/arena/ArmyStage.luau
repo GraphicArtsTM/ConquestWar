@@ -9,6 +9,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Armies = require(Shared:WaitForChild("Armies"))
+local ArtConfig = require(Shared:WaitForChild("ArtConfig"))
 
 local SquadView = require(script.Parent.SquadView)
 local BuildingView = require(script.Parent.BuildingView)
@@ -184,7 +185,57 @@ local LOOKS: { [string]: Look } = {
 		M.Pebble,
 		"sakura"
 	),
+	army_viking = look(
+		rgb(96, 130, 176),
+		rgb(226, 232, 238),
+		rgb(222, 230, 236),
+		M.Snow,
+		rgb(140, 124, 104),
+		M.Ground,
+		"fjord",
+		rgb(150, 160, 176),
+		rgb(255, 236, 214)
+	),
 }
+
+-- Key art (stage 8o) ---------------------------------------------------------------------------
+-- The sets with a painted key art show it instead of the 3D stage: the whole picture in the big
+-- scene, its upper band on the set cards, and the general, the buildings and the troops cut out of
+-- it for the three tiles. The 3D stage stays a button away.
+local WIDE = {
+	scene = { 0, 0, 1024, 420 }, -- the window's scene, about 2.5 : 1, the heads kept in
+	card = { 0, 16, 1024, 320 }, -- the set cards, about 3.2 : 1
+	feature = { 40, 0, 660, 576 }, -- the showcase's tall featured set: the general and the hall
+}
+
+function ArmyStage.art(id: string): ArtConfig.FactionArt?
+	return ArtConfig.factions[id]
+end
+
+-- The rectangle of a set's art for a place: scene | card | feature | hero | buildings | troops.
+function ArmyStage.artRect(id: string, place: string): { number }?
+	local art = ArtConfig.factions[id]
+	if not art then
+		return nil
+	end
+	return WIDE[place] or (art :: any)[place] or { 0, 0, art.w, art.h }
+end
+
+-- Shows the set's art (or the part of it for the place) on an image; false when it has none.
+function ArmyStage.showArt(image: ImageLabel, id: string, place: string): boolean
+	local art = ArtConfig.factions[id]
+	local rect = ArmyStage.artRect(id, place)
+	if not art or not rect then
+		image.Visible = false
+		return false
+	end
+	image.Image = "rbxassetid://" .. art.image
+	image.ImageRectOffset = Vector2.new(rect[1], rect[2])
+	image.ImageRectSize = Vector2.new(rect[3], rect[4])
+	image.ScaleType = Enum.ScaleType.Crop
+	image.Visible = true
+	return true
+end
 
 function ArmyStage.look(id: string): Look
 	return LOOKS[id] or LOOKS.army_classic
@@ -410,6 +461,48 @@ function PROPS.hedge(m: Instance, x: number, z: number, s: number)
 	end
 end
 
+function PROPS.brazier(m: Instance, x: number, z: number, s: number)
+	part(m, Vector3.new(0.4 * s, 3 * s, 0.4 * s), at(x, 1.5 * s, z), rgb(58, 58, 62), M.Metal)
+	part(
+		m,
+		Vector3.new(0.5 * s, 1.6 * s, 1.6 * s),
+		at(x, 3.1 * s, z) * UP,
+		rgb(58, 58, 62),
+		M.Metal,
+		Enum.PartType.Cylinder
+	)
+	part(m, Vector3.new(1 * s, 1.1 * s, 1 * s), at(x, 3.8 * s, z), rgb(255, 150, 60), M.Neon)
+end
+
+-- a far mountain: two dark rock wedges back to back, a snowy top
+local function wedge(parent: Instance, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material)
+	local p = Instance.new("WedgePart")
+	p.Anchored = true
+	p.CanCollide = false
+	p.CastShadow = false
+	p.Size = size
+	p.CFrame = cf
+	p.Color = color
+	p.Material = material
+	p.Parent = parent
+end
+
+function PROPS.mountain(m: Instance, x: number, z: number, s: number)
+	local w, h = 60 * s, 30 * s
+	for _, turn in { 0.8, 0.8 + math.pi } do -- turned, so a ridge faces the camera
+		local r = CFrame.Angles(0, turn, 0)
+		wedge(m, Vector3.new(w, h, w / 2), at(x, h / 2, z) * r * CFrame.new(0, 0, -w / 4), rgb(92, 100, 112), M.Rock)
+		local hs, ds = h * 0.4, w * 0.2
+		wedge(
+			m,
+			Vector3.new(w + 0.2, hs, ds),
+			at(x, h - hs / 2 + 0.3, z) * r * CFrame.new(0, 0, -ds / 2),
+			rgb(236, 242, 248),
+			M.Snow
+		)
+	end
+end
+
 function PROPS.pillar(m: Instance, x: number, z: number, s: number, color: Color3)
 	part(m, Vector3.new(2.6 * s, 0.6 * s, 2.6 * s), at(x, 0.3 * s, z), color, M.Marble)
 	part(m, Vector3.new(7 * s, 1.6 * s, 1.6 * s), at(x, 4 * s, z) * UP, color, M.Marble, Enum.PartType.Cylinder)
@@ -509,6 +602,18 @@ local function dress(m: Instance, kind: string, w: number, far: number)
 		for i = -2, 4 do
 			part(m, Vector3.new(120, 0.12, 0.25), at(0, 0.05, i * 12), rgb(200, 40, 220), M.Neon)
 		end
+	elseif kind == "fjord" then
+		-- snowy pines at the sides, the fjord's water behind the hall, mountains beyond
+		sides(function(x, z, s)
+			PROPS.pine(m, x, z, s * 1.1, true)
+		end, back)
+		part(m, Vector3.new(400, 0.2, 40), at(0, 0.08, far + 34), rgb(52, 92, 128), M.Glass).Transparency = 0.1
+		PROPS.mountain(m, -70, far + 110, 1.4)
+		PROPS.mountain(m, 40, far + 130, 1.8)
+		PROPS.mountain(m, 120, far + 100, 1.2)
+		PROPS.brazier(m, 0.35 * w, -12, 1)
+		PROPS.brazier(m, -0.35 * w, -12, 1)
+		PROPS.banner(m, 0.6 * w, -6, 0.9, rgb(40, 70, 130))
 	elseif kind == "sakura" then
 		sides(function(x, z, s)
 			PROPS.cherry(m, x, z, s * 1.1)

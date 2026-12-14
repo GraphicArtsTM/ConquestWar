@@ -1,6 +1,9 @@
 """Write src/shared/ArtConfig.luau from the packer manifest and the uploaded ids.
 
-Usage: python3 -I scripts/art/luau.py MANIFEST_JSON IDS_JSON OUT_LUAU
+Usage: python3 -I scripts/art/luau.py MANIFEST_JSON IDS_JSON OUT_LUAU [FACTION_RECTS_JSON]
+
+The faction set arts (stage 8o, art/factions/*.jpg, 1024x576) come with the rectangles of their
+general, buildings and troops (art/factions/rects.json), cut out for the tiles of the set window.
 """
 
 import json
@@ -27,7 +30,23 @@ def main():
     lines += ["} :: { [string]: number }", "", "ArtConfig.backgrounds = {"]
     for name in sorted(ids["background"]):
         lines.append(f"\t{name} = {ids['background'][name]},")
-    lines += ["} :: { [string]: number }", "", "ArtConfig.pieces = {"]
+    lines += ["} :: { [string]: number }", ""]
+    rects = json.load(open(sys.argv[4])) if len(sys.argv) > 4 else {}
+    lines += [
+        "export type Rect = { number } -- x, y, w, h in the picture's pixels",
+        "export type FactionArt = { image: number, w: number, h: number, hero: Rect, buildings: Rect, troops: Rect }",
+        "",
+        "-- the key art of a faction set (stage 8o): the big scene, and the tiles cut out of it",
+        "ArtConfig.factions = {",
+    ]
+    for name in sorted(ids.get("factions", {})):
+        r = rects[name]
+        # one field a line, the way stylua lays the table out
+        lines += [f"\t{name} = {{", f"\t\timage = {ids['factions'][name]},", "\t\tw = 1024,", "\t\th = 576,"]
+        for k in ("hero", "buildings", "troops"):
+            lines.append(f"\t\t{k} = {{ " + ", ".join(str(v) for v in r[k]) + " },")
+        lines.append("\t},")
+    lines += ["} :: { [string]: FactionArt }", "", "ArtConfig.pieces = {"]
     for key in sorted(manifest):
         entry = manifest[key]
         x, y, w, h = entry["rect"]

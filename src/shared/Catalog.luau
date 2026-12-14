@@ -49,7 +49,7 @@ Catalog.rarityOrder = { "free", "common", "rare", "epic", "legendary" } :: { Rar
 Catalog.tokenRarities = { free = true, common = true, rare = true } :: { [Rarity]: boolean }
 Catalog.slots = { "emblem", "frame", "title", "capture", "army" } :: { Slot }
 -- Faction sets cost more than the small items (a whole army and every building).
-Catalog.armyPrices = { common = 450, rare = 900, epic = 1500 } :: { [Rarity]: number }
+Catalog.armyPrices = { common = 450, rare = 900, epic = 1500, legendary = 2400 } :: { [Rarity]: number }
 
 local function rgb(r: number, g: number, b: number): { number }
 	return { r, g, b }
@@ -334,19 +334,23 @@ Catalog.items = {
 		fx = { style = "rise", colors = { rgb(220, 180, 255), rgb(130, 70, 230) } },
 	},
 	-- faction sets (stage 8i): the look of a whole army (Shared/Armies has each style)
+	-- stage 8o: sorted into three kinds — common: the medieval army in other colours and
+	-- materials; rare: a set of its own models; legendary: its own models and the brightest
+	-- look (all for Embers: a faction set is never a Robux product)
 	{ id = "army_classic", slot = "army", rarity = "free", glyph = "🏰" },
 	{ id = "army_iron", slot = "army", rarity = "common", glyph = "⚙" },
-	{ id = "army_forest", slot = "army", rarity = "rare", glyph = "🌲" },
-	{ id = "army_dune", slot = "army", rarity = "rare", glyph = "🏜" },
-	{ id = "army_north", slot = "army", rarity = "rare", glyph = "🪓" },
-	{ id = "army_royal", slot = "army", rarity = "epic", glyph = "👑" },
-	{ id = "army_ash", slot = "army", rarity = "epic", glyph = "🌋" },
-	{ id = "army_frost", slot = "army", rarity = "epic", glyph = "❄" },
-	{ id = "army_moon", slot = "army", rarity = "epic", glyph = "🌙" },
-	{ id = "army_sun", slot = "army", rarity = "epic", glyph = "☀" },
+	{ id = "army_north", slot = "army", rarity = "common", glyph = "🪓" },
+	{ id = "army_royal", slot = "army", rarity = "common", glyph = "👑" },
+	{ id = "army_ash", slot = "army", rarity = "common", glyph = "🌋" },
+	{ id = "army_frost", slot = "army", rarity = "common", glyph = "❄" },
+	{ id = "army_moon", slot = "army", rarity = "common", glyph = "🌙" },
+	{ id = "army_sun", slot = "army", rarity = "common", glyph = "☀" },
 	{ id = "army_modern", slot = "army", rarity = "rare", glyph = "🎖" },
-	{ id = "army_cyber", slot = "army", rarity = "epic", glyph = "🤖" },
-	{ id = "army_samurai", slot = "army", rarity = "epic", glyph = "⛩" },
+	{ id = "army_forest", slot = "army", rarity = "rare", glyph = "🌲" },
+	{ id = "army_samurai", slot = "army", rarity = "rare", glyph = "⛩" },
+	{ id = "army_dune", slot = "army", rarity = "legendary", glyph = "🏜" },
+	{ id = "army_cyber", slot = "army", rarity = "legendary", glyph = "🤖" },
+	{ id = "army_viking", slot = "army", rarity = "legendary", glyph = "⛵" },
 	{
 		id = "frame_set_signs",
 		slot = "frame",
@@ -471,7 +475,7 @@ function Catalog.product(key: string?): (string?, any)
 		return "pack", pack
 	end
 	local item = byId[key]
-	if item and not item.exclusive and Catalog.robuxPrices[item.rarity] ~= nil then
+	if item and Catalog.forRobux(item) then
 		return "item", item
 	end
 	return nil, nil
@@ -489,7 +493,7 @@ function Catalog.productKeys(): { string }
 		table.insert(keys, present.id)
 	end
 	for _, item in Catalog.items do
-		if not item.exclusive and Catalog.robuxPrices[item.rarity] ~= nil then
+		if Catalog.forRobux(item) then
 			table.insert(keys, item.id)
 		end
 	end
@@ -503,9 +507,21 @@ Catalog.dealPercent = 30 -- the deal of the day: one showcase item this much che
 
 export type Offer = { id: string, price: number, deal: boolean }
 
--- Sold for Embers: paid, not Robux-only.
+-- Sold for Embers: paid, not Robux-only. A faction set is always sold for Embers, a legendary
+-- one too (stage 8o): its own price.
 function Catalog.forEmbers(item: Item): boolean
-	return item.rarity ~= "free" and not item.exclusive and Catalog.prices[item.rarity] ~= nil
+	if item.rarity == "free" or item.exclusive then
+		return false
+	end
+	if item.slot == "army" then
+		return item.price ~= nil
+	end
+	return Catalog.prices[item.rarity] ~= nil
+end
+
+-- A Robux-only item (a developer product of its own): legendary small items; never a set.
+function Catalog.forRobux(item: Item): boolean
+	return not item.exclusive and item.slot ~= "army" and Catalog.robuxPrices[item.rarity] ~= nil
 end
 
 -- The showcase of a UTC day (the same for everyone): 4 different items sold for Embers; the

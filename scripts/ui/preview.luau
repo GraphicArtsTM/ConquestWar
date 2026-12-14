@@ -266,6 +266,9 @@ end
 files[tostring(ids.background.menu)] = "art/atlas/bg_menu.png"
 files[tostring(ids.background.loading)] = "art/atlas/bg_loading.png"
 files[tostring(ids.background.logo)] = "art/logo/logo.png"
+for name, id in ids.factions or {} do -- the faction set arts (8o)
+	files[tostring(id)] = "art/factions/" .. name .. ".jpg"
+end
 
 local function color(c, transparency)
 	return {
