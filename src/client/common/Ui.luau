@@ -14,8 +14,9 @@ local Ui = {}
 
 Ui.font = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Medium)
 Ui.fontBold = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold)
--- Headings in the stage 8f look: a book serif like the window titles of the concept screens.
-Ui.fontTitle = Font.new("rbxasset://fonts/families/Merriweather.json", Enum.FontWeight.Bold)
+-- Headings: a heavy sans like the lettering of the concept screens (stage 8k; it was the book
+-- serif Merriweather, which mixed two letterings on one screen).
+Ui.fontTitle = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Heavy)
 
 -- Stage 8f: warm wood and gold (the concept screens) instead of the old slate grey; every
 -- frame that used these colours follows.

@@ -24,6 +24,7 @@ local Collection = require(Shared:WaitForChild("Collection"))
 local Catalog = require(Shared:WaitForChild("Catalog"))
 local Products = require(Shared:WaitForChild("Products"))
 local Events = require(Shared:WaitForChild("Events"))
+local Progress = require(Shared:WaitForChild("Progress"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -31,6 +32,7 @@ local Sfx = require(Common:WaitForChild("Sfx"))
 local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
 local Anim = require(Common:WaitForChild("Anim"))
+local Page = require(Common:WaitForChild("Page"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -38,8 +40,12 @@ local Looks = require(script.Parent.Looks)
 
 local CareerView = {}
 
-local PANEL_W, PANEL_H = 560, 450
-local TOP = 44 -- tabs row
+-- Opens the shop on a tab; the menu sets it (the shop needs this module, not the other way).
+CareerView.openShop = function(_: string) end
+-- Puts the player in the ranked queue; the menu sets it (it owns the queue buttons).
+CareerView.playRanked = function() end
+
+local PANEL_W = 560 -- the old window's width: some rows of the zoomed tabs are measured on it
 local STAT_MODES = { "quick_ffa", "quick_2v2", "ranked_ffa", "ranked_duel" }
 local STAT_COLUMNS = {
 	{ key = "career.mode", width = 0.34 },
@@ -49,7 +55,8 @@ local STAT_COLUMNS = {
 	{ key = "career.kills", width = 0.13 },
 	{ key = "career.captures", width = 0.13 },
 }
-local TABS = { "career", "quests", "daily", "rating", "pass", "awards" }
+local TABS = { "career", "quests", "daily", "rating", "pass", "awards", "history" }
+local ZOOM = 1.5 -- the tabs built for the old window, drawn larger on the full-screen page
 -- The plaque over the window names the open tab (stage 8f).
 local WINDOW_TITLES = {
 	career = "menu.career",
@@ -58,13 +65,14 @@ local WINDOW_TITLES = {
 	rating = "menu.rating",
 	pass = "menu.passCard",
 	awards = "menu.collection",
+	history = "menu.career",
 }
 local DONE_COLOR = Color3.fromRGB(110, 200, 120)
 
 local gui: ScreenGui
 local refs: { [string]: any } = {}
 local pages: { [string]: Frame } = {}
-local tabButtons: { [string]: TextButton } = {}
+local page: any = nil -- the full-screen page (stage 8k)
 local tab = "career"
 local dirty = true
 local busy = false
@@ -591,8 +599,241 @@ local function fillCareer(profile)
 	end
 end
 
--- Quests tab -------------------------------------------------------------------------------------
+-- Career page (stage 8k, concept 07) ----------------------------------------------------------------
+-- The profile card (portrait, name, level, experience), three stat tiles and the commander's
+-- path: the reward of the level reached, of the next one and of the two after it.
 
+local PATH_NODES = 4
+
+local function rewardIcon(r): (string, string)
+	if (r.royalKeys or 0) > 0 then
+		return "key_royal", "👑"
+	elseif (r.fieldKeys or 0) > 0 then
+		return "key_field", "🗝"
+	elseif r.title then
+		return "icon_crown", "🎖"
+	elseif (r.items or 0) > 0 then
+		return "icon_chest", "🎁"
+	end
+	return "res_embers", "🔶"
+end
+
+local function buildCareerPage(page: Frame)
+	local W = Page.W - 2 * Page.MARGIN
+	-- profile card
+	local card = Page.panel(page, "parch", { Name = "Profile", Size = UDim2.fromOffset(612, 236) })
+	local player = Players.LocalPlayer
+	Page.portrait(card, {
+		Position = UDim2.fromOffset(22, 22),
+		Size = UDim2.fromOffset(192, 192),
+		ZIndex = 2,
+	}, player.UserId, player.DisplayName)
+	local name = Page.ink(card, {
+		Position = UDim2.fromOffset(236, 26),
+		Size = UDim2.fromOffset(352, 60),
+		Text = player.DisplayName,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 2,
+	}, 50)
+	Page.oneLine(name, 352, 50, 18)
+	refs.cLevel = Page.ink(card, {
+		Position = UDim2.fromOffset(236, 88),
+		Size = UDim2.fromOffset(352, 42),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 2,
+	}, 34)
+	refs.cXp = Page.bar(card, {
+		Position = UDim2.fromOffset(236, 146),
+		Size = UDim2.fromOffset(352, 50),
+		ZIndex = 2,
+	})
+	-- stat tiles
+	local tiles = Page.panel(page, "wood", {
+		Name = "Stats",
+		Position = UDim2.fromOffset(624, 0),
+		Size = UDim2.fromOffset(W - 624, 236),
+	})
+	refs.cTiles = {}
+	local tw = math.floor((W - 624 - 24 - 24) / 3)
+	for i, icon in { "icon_banner", "icon_trophy", "icon_castle" } do
+		local tile = Page.panel(tiles, "parch", {
+			Position = UDim2.fromOffset(12 + (i - 1) * (tw + 12), 12),
+			Size = UDim2.fromOffset(tw, 212),
+			ZIndex = 2,
+		})
+		Art.image(icon, {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 14),
+			Size = UDim2.fromOffset(84, 84),
+			ZIndex = 3,
+			Parent = tile,
+		})
+		local value = Page.ink(tile, {
+			Position = UDim2.fromOffset(8, 100),
+			Size = UDim2.new(1, -16, 0, 56),
+			ZIndex = 3,
+		}, 52)
+		local label = Page.ink(tile, {
+			Position = UDim2.fromOffset(10, 156),
+			Size = UDim2.new(1, -20, 0, 46),
+			TextWrapped = true,
+			ZIndex = 3,
+		}, 22)
+		refs.cTiles[i] = { value = value, label = label }
+	end
+	-- commander's path
+	local path = Page.panel(page, "wood", {
+		Name = "Path",
+		Position = UDim2.fromOffset(0, 266),
+		Size = UDim2.fromOffset(W, 294),
+	})
+	local inner = Page.panel(path, "parch", {
+		Position = UDim2.fromOffset(14, 14),
+		Size = UDim2.new(1, -28, 1, -28),
+		ZIndex = 2,
+	})
+	refs.cPathTitle = Page.caption(path, "", 440)
+	local iw = W - 28
+	-- the track under the rewards
+	local x0, x1 = iw / (2 * PATH_NODES), iw - iw / (2 * PATH_NODES)
+	local track = Ui.make("Frame", {
+		Position = UDim2.fromOffset(x0, 228),
+		Size = UDim2.fromOffset(x1 - x0, 12),
+		BackgroundColor3 = Color3.fromRGB(150, 140, 125),
+		BorderSizePixel = 0,
+		ZIndex = 3,
+		Parent = inner,
+	}, { Ui.corner(6) })
+	refs.cTrackFill = Ui.make("Frame", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = Color3.fromRGB(50, 110, 220),
+		BorderSizePixel = 0,
+		ZIndex = 4,
+		Parent = track,
+	}, { Ui.corner(6) })
+	refs.cNodes = {}
+	for i = 1, PATH_NODES do
+		local cx = iw * (i - 0.5) / PATH_NODES
+		local level = Page.ink(inner, {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.fromOffset(cx, 30),
+			Size = UDim2.fromOffset(220, 42),
+			ZIndex = 4,
+		}, 38)
+		local glow = Ui.make("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(cx, 134),
+			Size = UDim2.fromOffset(150, 150),
+			BackgroundColor3 = Color3.fromRGB(255, 220, 120),
+			BackgroundTransparency = 0.45,
+			ZIndex = 3,
+			Visible = false,
+			Parent = inner,
+		}, { Ui.corner(200) })
+		Ui.make("UIGradient", {
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Parent = glow,
+		})
+		local icon = Ui.make("ImageLabel", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(cx, 134),
+			Size = UDim2.fromOffset(112, 112),
+			BackgroundTransparency = 1,
+			ZIndex = 4,
+			Parent = inner,
+		}) :: ImageLabel
+		local glyph = Ui.label({ Size = UDim2.fromScale(1, 1), TextSize = 64, ZIndex = 5, Parent = icon })
+		local badge = Ui.make("ImageLabel", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(1, -8, 1, -10),
+			Size = UDim2.fromOffset(52, 52),
+			BackgroundTransparency = 1,
+			ZIndex = 6,
+			Parent = icon,
+		}) :: ImageLabel
+		local badgeGlyph = Ui.label({ Size = UDim2.fromScale(1, 1), TextSize = 36, ZIndex = 7, Parent = badge })
+		local reward = Page.ink(inner, {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.fromOffset(cx, 194),
+			Size = UDim2.fromOffset(270, 26),
+			FontFace = Ui.fontBold,
+			ZIndex = 4,
+		}, 20)
+		local dot = Ui.make("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(cx, 234),
+			Size = UDim2.fromOffset(34, 34),
+			BackgroundColor3 = Color3.fromRGB(150, 150, 150),
+			ZIndex = 5,
+			Parent = inner,
+		}, { Ui.corner(20) })
+		Ui.make("UIStroke", { Color = Color3.fromRGB(255, 250, 235), Thickness = 3, Parent = dot })
+		refs.cNodes[i] = {
+			level = level,
+			glow = glow,
+			icon = icon,
+			glyph = glyph,
+			badge = badge,
+			badgeGlyph = badgeGlyph,
+			reward = reward,
+			dot = dot,
+		}
+	end
+end
+
+local function fillCareerPage(profile)
+	refs.cLevel.Text = Lang.t("pass.levelShort", profile.level)
+		.. "  ·  "
+		.. Lang.t("progress.step." .. tostring(profile.step or "recruit"))
+	local need = math.max(1, profile.xpNeed or 1)
+	local share = math.clamp((profile.xpInto or 0) / need, 0, 1)
+	refs.cXp.set(share)
+	refs.cXp.caption.Text = Lang.t("profile.xp", Page.number(profile.xpInto or 0), Page.number(need))
+	local matches, wins, captures = 0, 0, 0
+	for _, s in profile.stats or {} do
+		matches += s.matches or 0
+		wins += s.wins or 0
+		captures += s.captures or 0
+	end
+	local values = { matches, wins, captures }
+	for i, key in { "career.tileMatches", "career.tileWins", "career.tileCaptures" } do
+		refs.cTiles[i].value.Text = Page.number(values[i])
+		refs.cTiles[i].label.Text = Lang.t(key)
+	end
+	refs.cPathTitle.Text = Lang.t("menu.path")
+	for i, node in refs.cNodes do
+		local level = profile.level + i - 1
+		local r = Progress.levelReward(level)
+		local key, glyph = rewardIcon(r)
+		if Art.apply(node.icon, key) then
+			node.glyph.Text = ""
+		else
+			node.glyph.Text = glyph
+		end
+		node.level.Text = Lang.t("pass.levelShort", level)
+		node.reward.Text = CareerView.levelRewardText(r)
+		local done, next_ = i == 1, i == 2
+		node.glow.Visible = next_
+		node.icon.ImageTransparency = if done or next_ then 0 else 0.25
+		local badgeKey = if done then "icon_check" elseif next_ then nil else "icon_lock"
+		node.badge.Visible = badgeKey ~= nil
+		if badgeKey and Art.apply(node.badge, badgeKey) then
+			node.badgeGlyph.Text = ""
+		else
+			node.badgeGlyph.Text = if done then "✔" else "🔒"
+		end
+		node.dot.BackgroundColor3 = if done or next_
+			then Color3.fromRGB(50, 110, 220)
+			else Color3.fromRGB(150, 150, 150)
+	end
+	-- the blue track reaches the reached level, then fills towards the next with experience
+	refs.cTrackFill.Size = UDim2.fromScale(share / (PATH_NODES - 1), 1)
+end
+
+-- A row with a text, a bar and a count (the awards tab).
 local function questRow(page: Frame, y: number, index: number?)
 	local frame = Ui.make("Frame", {
 		Position = UDim2.fromOffset(0, y),
@@ -651,51 +892,312 @@ local function questRow(page: Frame, y: number, index: number?)
 	return { frame = frame, text = text, fill = fill, count = count, swap = swap }
 end
 
-local function buildQuests(page: Frame)
-	refs.dailyTitle = line(page, 0, Ui.colors.text, true, 15)
-	refs.dailyRows = {}
-	for i = 1, 3 do
-		refs.dailyRows[i] = questRow(page, 26 + (i - 1) * 46, i)
-	end
-	refs.weeklyTitle = line(page, 172, Ui.colors.text, true, 15)
-	refs.weeklyRows = {}
-	for i = 1, 3 do
-		refs.weeklyRows[i] = questRow(page, 198 + (i - 1) * 46, nil)
-	end
-	refs.questNote = line(page, 340, Ui.colors.textDim, false, 13)
+-- Quests page (stage 8k, concept 06) ---------------------------------------------------------------
+-- Left: the daily or weekly quests on parchment (icon, bar, count, reward, replace); right: the
+-- daily login with its chest, the seven day badges and the claim button.
+
+local QUEST_ICONS = {
+	play2 = "icon_swords",
+	capture4 = "icon_castle",
+	deliver1 = "icon_chest",
+	build6 = "bld_Barracks",
+	gold1500 = "res_gold",
+	heroes2 = "icon_crown",
+	camps2 = "icon_shield",
+	camps10 = "icon_shield",
+	top3 = "icon_star",
+	manual3 = "icon_crown",
+	win3 = "icon_trophy",
+	ranked5 = "icon_trophy",
+	halls2 = "bld_TownHall",
+	teamWins3 = "icon_banner",
+	upgrade5 = "icon_star",
+	influence1000 = "icon_banner",
+	modes3 = "icon_scroll",
+}
+local questKind = "daily"
+local QUEST_ROW_H = 118
+
+local function questPageRow(parent: Instance, y: number, index: number)
+	local row = Page.panel(parent, "parch", {
+		Position = UDim2.fromOffset(16, y),
+		Size = UDim2.new(1, -32, 0, QUEST_ROW_H - 8),
+		ZIndex = 3,
+	})
+	local ring = Ui.make("Frame", {
+		Position = UDim2.fromOffset(14, 9),
+		Size = UDim2.fromOffset(92, 92),
+		BackgroundColor3 = Color3.fromRGB(40, 54, 92),
+		ZIndex = 4,
+		Parent = row,
+	}, { Ui.corner(60) })
+	Art.image("kit_ring", { Size = UDim2.fromScale(1, 1), ZIndex = 6, Parent = ring })
+	local icon = Ui.make("ImageLabel", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(0.66, 0.66),
+		BackgroundTransparency = 1,
+		ZIndex = 5,
+		Parent = ring,
+	}) :: ImageLabel
+	local title = Page.ink(row, {
+		Position = UDim2.fromOffset(122, 14),
+		Size = UDim2.fromOffset(418, 36),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 4,
+	}, 26)
+	local bar = Page.bar(row, {
+		Position = UDim2.fromOffset(122, 58),
+		Size = UDim2.fromOffset(296, 36),
+		ZIndex = 4,
+	})
+	bar.caption.Visible = false
+	local count = Page.ink(row, {
+		Position = UDim2.fromOffset(424, 58),
+		Size = UDim2.fromOffset(70, 36),
+		ZIndex = 4,
+	}, 26)
+	local chip = Page.panel(row, "parch", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -16, 0.5, 0),
+		Size = UDim2.fromOffset(170, 72),
+		ZIndex = 4,
+	})
+	Art.image("res_embers", {
+		Position = UDim2.fromOffset(14, 14),
+		Size = UDim2.fromOffset(44, 44),
+		ZIndex = 5,
+		Parent = chip,
+	})
+	local reward = Page.ink(chip, {
+		Position = UDim2.fromOffset(62, 10),
+		Size = UDim2.new(1, -72, 1, -20),
+		ZIndex = 5,
+	}, 32)
+	-- replace: a small blue button with the arrows (the word is its tooltip-less fallback)
+	local swap = Ui.kitButton("blue", {
+		AnchorPoint = Vector2.new(0, 0),
+		Position = UDim2.fromOffset(498, 54),
+		Size = UDim2.fromOffset(46, 44),
+		FontFace = Page.fontHeavy,
+		TextSize = 18,
+		ZIndex = 5,
+		Parent = row,
+	}, 12)
+	local arrows = Art.image("icon_refresh", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(30, 30),
+		ZIndex = 8,
+		Parent = swap,
+	})
+	swap:SetAttribute("Icon", arrows ~= nil)
+	swap.Activated:Connect(function()
+		request(ClientNet.C2S.ReplaceQuest, { index = index })
+	end)
+	local done = Art.image("icon_check", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -196, 0.5, 0),
+		Size = UDim2.fromOffset(52, 52),
+		ZIndex = 5,
+		Parent = row,
+	})
+	return { row = row, icon = icon, title = title, bar = bar, count = count, reward = reward, swap = swap, done = done }
 end
 
-local function fillQuestRows(rows, list, weekly: boolean, canReplace: boolean)
-	for i, row in rows do
+local function buildQuestsPage(pageFrame: Frame)
+	local left = Page.panel(pageFrame, "wood", { Size = UDim2.fromOffset(800, 560) })
+	refs.qKinds = {}
+	for i, kind in { "daily", "weekly" } do
+		local button = Ui.kitButton("wood", {
+			Position = UDim2.fromOffset(16 + (i - 1) * 388, 14),
+			Size = UDim2.fromOffset(380, 60),
+			FontFace = Page.fontHeavy,
+			TextSize = 28,
+			ZIndex = 3,
+			Parent = left,
+		}, 16)
+		Page.fit(button, 28, 12)
+		button.Activated:Connect(function()
+			questKind = kind
+			dirty = true
+		end)
+		refs.qKinds[kind] = button
+	end
+	local sheet = Page.panel(left, "parch", {
+		Position = UDim2.fromOffset(14, 84),
+		Size = UDim2.new(1, -28, 1, -98),
+		ZIndex = 2,
+	})
+	Art.image("icon_hourglass", {
+		Position = UDim2.fromOffset(200, 12),
+		Size = UDim2.fromOffset(40, 40),
+		ZIndex = 3,
+		Parent = sheet,
+	})
+	refs.qTimer = Page.ink(sheet, {
+		Position = UDim2.fromOffset(246, 14),
+		Size = UDim2.fromOffset(360, 36),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 3,
+	}, 24)
+	refs.qRows = {}
+	for i = 1, 3 do
+		refs.qRows[i] = questPageRow(sheet, 60 + (i - 1) * QUEST_ROW_H, i)
+	end
+	refs.qNote = Page.ink(sheet, {
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 20, 1, -8),
+		Size = UDim2.new(1, -40, 0, 26),
+		FontFace = Ui.fontBold,
+		ZIndex = 3,
+	}, 18)
+	-- daily login
+	local right = Page.panel(pageFrame, "wood", {
+		Position = UDim2.fromOffset(816, 0),
+		Size = UDim2.fromOffset(Page.W - 2 * Page.MARGIN - 816, 560),
+	})
+	refs.dTitle = Page.heading(right, {
+		Position = UDim2.fromOffset(16, 16),
+		Size = UDim2.new(1, -32, 0, 44),
+		ZIndex = 3,
+	}, 34)
+	local dayPlaque = Ui.panel("kit_panel_blue", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 66),
+		Size = UDim2.fromOffset(220, 50),
+		ZIndex = 3,
+		Parent = right,
+	}, 14)
+	refs.dDay = Page.heading(dayPlaque, {
+		Position = UDim2.fromOffset(12, 6),
+		Size = UDim2.new(1, -24, 1, -12),
+		ZIndex = 4,
+	}, 28)
+	local stage = Ui.make("Frame", {
+		Position = UDim2.fromOffset(16, 124),
+		Size = UDim2.new(1, -32, 0, 230),
+		BackgroundColor3 = Color3.fromRGB(30, 40, 70),
+		ZIndex = 2,
+		Parent = right,
+	}, { Ui.corner(14) })
+	Ui.make("UIGradient", {
+		Rotation = 90,
+		Color = ColorSequence.new(Color3.fromRGB(60, 80, 140), Color3.fromRGB(24, 28, 48)),
+		Parent = stage,
+	})
+	refs.dChest = Art.image("icon_chest", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(190, 190),
+		ZIndex = 4,
+		Parent = stage,
+	})
+	if refs.dChest then
+		Anim.pulse(refs.dChest, 0.04, 2.2)
+	end
+	refs.dBadges = {}
+	local bw = math.floor((Page.W - 2 * Page.MARGIN - 816 - 32 - 6 * 6) / 7)
+	for d = 1, 7 do
+		local badge = Ui.panel("kit_slot", {
+			Position = UDim2.fromOffset(16 + (d - 1) * (bw + 6), 366),
+			Size = UDim2.fromOffset(bw, 76),
+			ZIndex = 3,
+			Parent = right,
+		}, 12)
+		local num = Page.heading(badge, {
+			Position = UDim2.fromOffset(4, 4),
+			Size = UDim2.new(1, -8, 0, 34),
+			Text = tostring(d),
+			ZIndex = 4,
+		}, 30)
+		local check = Art.image("icon_check", {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 38),
+			Size = UDim2.fromOffset(30, 30),
+			ZIndex = 4,
+			Parent = badge,
+		})
+		refs.dBadges[d] = { badge = badge, num = num, check = check }
+	end
+	refs.dClaim = Ui.kitButton("gold", {
+		Position = UDim2.fromOffset(16, 456),
+		Size = UDim2.new(1, -32, 0, 84),
+		FontFace = Page.fontHeavy,
+		TextSize = 34,
+		ZIndex = 3,
+		Parent = right,
+	}, 18)
+	Page.fit(refs.dClaim, 34, 12)
+	refs.dClaim.Activated:Connect(function()
+		local login = (MatchStore.profile or {}).login
+		if login and login.canClaim then
+			request(ClientNet.C2S.ClaimDaily, {})
+		end
+	end)
+end
+
+local function fillQuestsPage(profile)
+	local quests = profile.quests or {}
+	local left = since()
+	for kind, button in refs.qKinds do
+		local on = kind == questKind
+		local skin = button:FindFirstChild("ArtSkin")
+		if skin then
+			Art.reskin(skin :: any, if on then "kit_tab_on" else "kit_btn_wood")
+		end
+		button.Text = Lang.t(if kind == "daily" then "quests.tabDaily" else "quests.tabWeekly")
+	end
+	local weekly = questKind == "weekly"
+	refs.qTimer.Text =
+		Lang.t("quests.refresh", duration(((if weekly then quests.untilWeek else quests.untilDay) or 0) - left))
+	local list = (if weekly then quests.weekly else quests.daily) or {}
+	local reward = if weekly then Quests.weeklyReward else Quests.dailyReward
+	for i, r in refs.qRows do
 		local q = list[i]
-		row.frame.Visible = q ~= nil
+		r.row.Visible = q ~= nil
 		if q then
-			local reward = if weekly then Quests.weeklyReward else Quests.dailyReward
-			local prize = Lang.t("reward.embers", reward.embers)
-			if weekly and i == 1 then
-				prize ..= " + " .. Lang.t("reward.fieldKey")
+			if not Art.apply(r.icon, QUEST_ICONS[q.id] or "icon_scroll") then
+				Art.apply(r.icon, "icon_scroll")
 			end
-			row.text.Text = (if q.done then "✔ " else "") .. CareerView.questText(q.id, q.goal) .. "   " .. prize
-			row.text.TextColor3 = if q.done then DONE_COLOR else Ui.colors.text
-			row.fill.Size = UDim2.fromScale(math.clamp(q.progress / math.max(1, q.goal), 0, 1), 1)
-			row.fill.BackgroundColor3 = if q.done then DONE_COLOR else Ui.colors.accent
-			row.count.Text = tostring(q.progress) .. " / " .. tostring(q.goal)
-			if row.swap then
-				row.swap.Visible = canReplace and not q.done
-				row.swap.Text = "🔄 " .. Lang.t("quests.replace")
+			r.title.Text = CareerView.questText(q.id, q.goal)
+			r.bar.set(q.progress / math.max(1, q.goal))
+			r.bar.fill.BackgroundColor3 = if q.done then DONE_COLOR else Color3.fromRGB(70, 130, 230)
+			r.count.Text = tostring(math.min(q.progress, q.goal)) .. " / " .. tostring(q.goal)
+			r.reward.Text = tostring(reward.embers) .. (if weekly and i == 1 then " +🗝" else "")
+			r.swap.Visible = not weekly and quests.canReplace == true and not q.done
+			r.swap.Text = if r.swap:GetAttribute("Icon") then "" else "🔄"
+			if r.done then
+				r.done.Visible = q.done == true
 			end
 		end
 	end
-end
-
-local function fillQuests(profile)
-	local quests = profile.quests or {}
-	local left = since()
-	refs.dailyTitle.Text = Lang.t("quests.daily", duration((quests.untilDay or 0) - left))
-	refs.weeklyTitle.Text = Lang.t("quests.weekly", duration((quests.untilWeek or 0) - left))
-	fillQuestRows(refs.dailyRows, quests.daily or {}, false, quests.canReplace == true)
-	fillQuestRows(refs.weeklyRows, quests.weekly or {}, true, false)
-	refs.questNote.Text = message or Lang.t("quests.note")
+	refs.qNote.Text = message or Lang.t("quests.note")
+	-- daily login
+	local login = profile.login or {}
+	refs.dTitle.Text = Lang.t("daily.loginTitle")
+	refs.dDay.Text = Lang.t("daily.day", login.day or 1)
+	for d, b in refs.dBadges do
+		local claimed = d < (login.day or 1) or (d == login.day and not login.canClaim)
+		local current = d == login.day and login.canClaim
+		local skin = b.badge:FindFirstChild("ArtSkin")
+		if skin then
+			Art.reskin(skin :: any, if current then "kit_rar_legendary" else "kit_slot")
+		end
+		if b.check then
+			b.check.Visible = claimed
+		end
+		b.num.TextColor3 = if current then Ui.colors.accent else Ui.colors.text
+	end
+	refs.dClaim.Text = if login.canClaim
+		then Lang.t("daily.claimChest")
+		else Lang.t("daily.next", duration((login.untilNext or 0) - left))
+	refs.dClaim.AutoButtonColor = login.canClaim == true
+	local skin = refs.dClaim:FindFirstChild("ArtSkin")
+	if skin then
+		Art.reskin(skin :: any, if login.canClaim then "kit_btn_gold" else "kit_btn_wood")
+	end
+	refs.dClaim.TextColor3 = if login.canClaim then Ui.colors.ink else Ui.colors.text
 end
 
 -- Daily reward tab ---------------------------------------------------------------------------------
@@ -985,279 +1487,84 @@ local function headshot(image: ImageLabel, userId: number)
 	end)
 end
 
-local function buildRating(page: Frame)
-	local card = Ui.make("Frame", {
-		Size = UDim2.new(1, 0, 0, 132),
-		BackgroundColor3 = Ui.colors.panelLight,
-		BackgroundTransparency = 0.3,
-		Parent = page,
-	}, { Ui.corner(12) })
-	refs.rBadge, refs.rBadgeText = levelBadge(card, 76, UDim2.fromOffset(14, 14))
-	refs.rValue = Ui.label({
-		Position = UDim2.fromOffset(104, 8),
-		Size = UDim2.fromOffset(180, 50),
-		FontFace = Ui.fontBold,
-		TextSize = 44,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = card,
-	})
-	refs.rName = Ui.label({
-		Position = UDim2.fromOffset(104, 56),
-		Size = UDim2.new(1, -116, 0, 22),
-		FontFace = Ui.fontBold,
-		TextSize = 16,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextWrapped = false,
-		TextScaled = true,
-		Parent = card,
-	})
-	Ui.make("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 9, Parent = refs.rName })
-	-- the ten level segments, the current one filled up to the number
-	refs.rSegments = {}
-	local segW = (PANEL_W - 32 - 104 - 14 - 9 * 3) / 10
-	for i = 1, 10 do
-		local seg = Ui.make("Frame", {
-			Position = UDim2.fromOffset(104 + (i - 1) * (segW + 3), 84),
-			Size = UDim2.fromOffset(segW, 10),
-			BackgroundColor3 = Ui.colors.panel,
-			ClipsDescendants = true,
-			Parent = card,
-		}, { Ui.corner(3) })
-		local fill = Ui.make("Frame", {
-			Size = UDim2.fromScale(0, 1),
-			BorderSizePixel = 0,
-			BackgroundColor3 = LEVEL_COLORS[i],
-			Parent = seg,
-		}, { Ui.corner(3) })
-		refs.rSegments[i] = fill
-	end
-	refs.rNext = Ui.label({
-		Position = UDim2.fromOffset(104, 100),
-		Size = UDim2.new(1, -116, 0, 24),
-		TextSize = 13,
-		TextColor3 = Ui.colors.textDim,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextWrapped = false,
-		TextScaled = true,
-		Parent = card,
-	})
-	Ui.make("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 8, Parent = refs.rNext })
-	refs.rSeason = line(page, 138, Ui.colors.text, false, 13)
-	refs.rLast = line(page, 160, Ui.colors.accent, false, 13)
-	refs.rBoardTitle = line(page, 184, Ui.colors.text, true, 14)
-	refs.rBoard = Ui.make("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, 208),
-		Size = UDim2.new(1, 0, 1, -208),
+-- Rating page (stage 8k, concept 04) ------------------------------------------------------------------
+-- Left: the shield of the rating level, its name, the Elo, the bar to the next level and the
+-- ranked button. Right: the leaderboard on parchment (medals for the top three, a head shot
+-- each) and the player's own row in blue at the bottom.
+
+local BOARD_ROW_H = 64
+local MEDAL_KEYS = { "kit_btn_gold", "kit_btn_light", "kit_btn_orange" }
+
+local function boardRow(parent: Instance, row, order: number, mine: boolean): Frame
+	local frame = Ui.make("Frame", {
+		Size = UDim2.new(1, -10, 0, BOARD_ROW_H - 4),
 		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ScrollBarThickness = 6,
-		AutomaticCanvasSize = Enum.AutomaticSize.Y,
-		CanvasSize = UDim2.new(),
-		Parent = page,
-	})
-	Ui.make("UIListLayout", {
-		Padding = UDim.new(0, 3),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-		Parent = refs.rBoard,
-	})
-	refs.rBoardNote = line(page, 212, Ui.colors.textDim, false, 13)
-end
-
-local function fillRating(profile)
-	local r = profile.rating
-	if not r then
-		refs.rValue.Text = "—"
-		return
-	end
-	local level = r.level or (Elo.levelOf(r.value))
-	setBadge(refs.rBadge, refs.rBadgeText, level)
-	-- the shield of the rating level with its number on it (stage 8b)
-	local shield = refs.rBadge:FindFirstChild("ArtLevel") :: ImageLabel?
-	if not shield then
-		shield = Art.image(Art.level(level), {
-			Name = "ArtLevel",
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromScale(0.92, 0.92),
-			ZIndex = 0,
-			Parent = refs.rBadge,
-		})
-	end
-	if shield and Art.apply(shield, Art.level(level)) then
-		refs.rBadge.BackgroundTransparency = 1
-		refs.rBadgeText.TextColor3 = Color3.new(1, 1, 1)
-		refs.rBadgeText.TextStrokeTransparency = 0.2
-	end
-	Looks.applyFrame(refs.rBadge, profile.looks and profile.looks.frame)
-	refs.rValue.Text = tostring(r.value)
-	refs.rValue.TextColor3 = CareerView.levelColor(level)
-	refs.rName.Text = Lang.t("rating.levelName", level, Lang.t("rating.name." .. tostring(r.name)))
-	for i, fill in refs.rSegments do
-		local part = 0
-		if i < level then
-			part = 1
-		elseif i == level then
-			part = if r.levelNext
-				then math.clamp((r.value - r.levelMin) / math.max(1, r.levelNext - r.levelMin), 0.05, 1)
-				else 1
-		end
-		fill.Size = UDim2.fromScale(part, 1)
-	end
-	local note
-	if (r.calibrationLeft or 0) > 0 then
-		note = Lang.t("rating.calibration", r.calibrationLeft)
-	elseif r.levelNext then
-		note = Lang.t("rating.toNext", r.levelNext - r.value, level + 1)
+		LayoutOrder = order,
+		Parent = parent,
+	}) :: Frame
+	if mine then
+		Ui.panel("kit_panel_blue", { Size = UDim2.fromScale(1, 1), ZIndex = 3, Parent = frame }, 14)
 	else
-		note = Lang.t("rating.top")
+		Ui.make("Frame", {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.fromScale(0, 1),
+			Size = UDim2.new(1, 0, 0, 2),
+			BackgroundColor3 = Color3.fromRGB(170, 140, 100),
+			BorderSizePixel = 0,
+			ZIndex = 3,
+			Parent = frame,
+		})
 	end
-	refs.rNext.Text = note
-	local season = Lang.t("rating.season", r.season, duration(math.max(0, (r.seasonLeft or 0) - since())))
-	season ..= "  ·  " .. Lang.t("rating.peak", r.peak) .. "  ·  " .. Lang.t("rating.played", r.played)
-	local pause = (r.pause or 0) - since()
-	if pause > 0 then
-		season = Lang.t("rating.pause", duration(pause)) .. "  ·  " .. season
-	end
-	refs.rSeason.Text = season
-	refs.rSeason.TextColor3 = if pause > 0 then Ui.colors.bad else Ui.colors.text
-	-- the last finished season and its reward
-	local past = r.seasons and r.seasons[#r.seasons]
-	if past then
-		local text = Lang.t("rating.lastSeason", past.season, past.value, past.peak)
-		if past.title then
-			text ..= "  ·  🏅 " .. CareerView.titleText(past.title)
-		else
-			text ..= "  ·  " .. Lang.t("rating.noSeasonReward")
-		end
-		refs.rLast.Text = text
+	local place = row.place or 0
+	local placeLabel
+	if place >= 1 and place <= 3 and not mine then
+		local medal = Ui.panel(MEDAL_KEYS[place], {
+			Position = UDim2.fromOffset(18, 8),
+			Size = UDim2.fromOffset(96, BOARD_ROW_H - 20),
+			ZIndex = 4,
+			Parent = frame,
+		}, 10)
+		placeLabel = Page.ink(medal, { Size = UDim2.fromScale(1, 1), ZIndex = 5 }, 30)
 	else
-		refs.rLast.Text = Lang.t("rating.seasonReward")
+		local make = if mine then Page.heading else Page.ink
+		placeLabel = make(frame, {
+			Position = UDim2.fromOffset(18, 6),
+			Size = UDim2.fromOffset(96, BOARD_ROW_H - 16),
+			ZIndex = 5,
+		}, 32)
 	end
-
-	refs.rBoardTitle.Text = Lang.t("rating.board", board.season or r.season)
-	requestBoard(false)
-	if refs.rBoardFor == board.at then
-		return -- the list is already drawn
-	end
-	refs.rBoardFor = board.at
-	for _, child in refs.rBoard:GetChildren() do
-		if child:IsA("Frame") then
-			child:Destroy()
-		end
-	end
-	local rows = board.rows
-	refs.rBoardNote.Visible = rows == nil or #rows == 0
-	refs.rBoardNote.Text = if board.failed
-		then Lang.t("rating.boardFailed")
-		elseif rows == nil then Lang.t("profile.loading")
-		else Lang.t("rating.boardEmpty")
-	local me = Players.LocalPlayer.UserId
-	-- the Hall of Fame (stage 7n): the season's top 3 with their avatars
-	if rows and #rows > 0 then
-		local hall = Ui.make("Frame", {
-			Size = UDim2.new(1, -8, 0, 108),
-			LayoutOrder = 0,
-			BackgroundTransparency = 1,
-			Parent = refs.rBoard,
-		})
-		local medals = { "🥇", "🥈", "🥉" }
-		for i = 1, math.min(3, #rows) do
-			local row = rows[i]
-			local cell = Ui.make("TextButton", {
-				Position = UDim2.new((i - 1) / 3, if i > 1 then 3 else 0, 0, 0),
-				Size = UDim2.new(1 / 3, -4, 1, 0),
-				BackgroundColor3 = Ui.colors.panelLight,
-				BackgroundTransparency = 0.3,
-				AutoButtonColor = true,
-				Text = "",
-				Parent = hall,
-			}, { Ui.corner(10) }) :: TextButton
-			local avatar = Ui.make("ImageLabel", {
-				AnchorPoint = Vector2.new(0.5, 0),
-				Position = UDim2.new(0.5, 0, 0, 4),
-				Size = UDim2.fromOffset(54, 54),
-				BackgroundColor3 = Ui.colors.panel,
-				Parent = cell,
-			}, { Ui.corner(27) }) :: ImageLabel
-			headshot(avatar, row.userId)
-			Ui.label({
-				Position = UDim2.fromOffset(4, 2),
-				Size = UDim2.fromOffset(28, 24),
-				Text = medals[i],
-				TextSize = 20,
-				Parent = cell,
-			})
-			Ui.label({
-				Position = UDim2.new(0, 4, 0, 60),
-				Size = UDim2.new(1, -8, 0, 20),
-				Text = tostring(row.name),
-				TextSize = 13,
-				FontFace = Ui.fontBold,
-				TextTruncate = Enum.TextTruncate.AtEnd,
-				Parent = cell,
-			})
-			Ui.label({
-				Position = UDim2.new(0, 4, 0, 80),
-				Size = UDim2.new(1, -8, 0, 20),
-				Text = tostring(row.rating),
-				TextSize = 14,
-				FontFace = Ui.fontBold,
-				TextColor3 = CareerView.levelColor(row.level or 1),
-				Parent = cell,
-			})
-			cell.Activated:Connect(function()
-				CareerView.openCard(row.userId)
-			end)
-		end
-	end
-	for i, row in rows or {} do
-		local mine = row.userId == me
-		local frame = Ui.make("Frame", {
-			Size = UDim2.new(1, -8, 0, 26),
-			LayoutOrder = i,
-			BackgroundColor3 = if mine then Ui.colors.accent else Ui.colors.panelLight,
-			BackgroundTransparency = if mine then 0.55 else 0.65,
-			Parent = refs.rBoard,
-		}, { Ui.corner(6) })
-		Ui.label({
-			Position = UDim2.fromOffset(6, 0),
-			Size = UDim2.fromOffset(40, 26),
-			Text = "#" .. tostring(row.place),
-			TextSize = 13,
-			FontFace = Ui.fontBold,
-			TextColor3 = if row.place <= 3 then Ui.colors.accent else Ui.colors.textDim,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			Parent = frame,
-		})
-		local badge, label = levelBadge(frame, 20, UDim2.fromOffset(48, 3))
-		setBadge(badge, label, row.level or 1)
-		Ui.label({
-			Position = UDim2.fromOffset(76, 0),
-			Size = UDim2.new(1, -170, 1, 0),
-			Text = (if row.legend then "👑 " else "") .. tostring(row.name),
-			TextSize = 14,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			TextWrapped = false,
-			Parent = frame,
-		})
-		Ui.label({
-			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.new(1, -8, 0, 0),
-			Size = UDim2.fromOffset(84, 26),
-			Text = tostring(row.rating),
-			TextSize = 15,
-			FontFace = Ui.fontBold,
-			TextColor3 = CareerView.levelColor(row.level or 1),
-			TextXAlignment = Enum.TextXAlignment.Right,
-			Parent = frame,
-		})
-		-- the whole row opens the player's card (stage 7n)
+	placeLabel.Text = if place > 0 then tostring(place) else "—"
+	local face = Page.portrait(frame, {
+		Position = UDim2.fromOffset(140, 3),
+		Size = UDim2.fromOffset(BOARD_ROW_H - 10, BOARD_ROW_H - 10),
+		ZIndex = 4,
+	}, row.userId, tostring(row.name))
+	local _ = face
+	local make = if mine then Page.heading else Page.ink
+	local name = make(frame, {
+		Position = UDim2.fromOffset(214, 8),
+		Size = UDim2.new(1, -420, 0, BOARD_ROW_H - 20),
+		Text = (if row.legend then "👑 " else "") .. tostring(row.name) .. (if mine
+			then "  " .. Lang.t("rating.you")
+			else ""),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 5,
+	}, 30)
+	local _n = name
+	make(frame, {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -24, 0, 8),
+		Size = UDim2.fromOffset(170, BOARD_ROW_H - 20),
+		Text = if row.rating then Page.number(row.rating) else "—",
+		TextXAlignment = Enum.TextXAlignment.Right,
+		ZIndex = 5,
+	}, 32)
+	if row.userId then
 		local open = Ui.make("TextButton", {
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			Text = "",
-			ZIndex = 2,
+			ZIndex = 6,
 			Parent = frame,
 		}) :: TextButton
 		local userId = row.userId
@@ -1265,57 +1572,305 @@ local function fillRating(profile)
 			CareerView.openCard(userId)
 		end)
 	end
+	return frame
+end
+
+local function buildRatingPage(pageFrame: Frame)
+	local W = Page.W - 2 * Page.MARGIN
+	local left = Page.panel(pageFrame, "parch", { Size = UDim2.fromOffset(420, 560) })
+	refs.rpSeason = Page.ink(left, {
+		Position = UDim2.fromOffset(24, 18),
+		Size = UDim2.new(1, -48, 0, 28),
+		FontFace = Ui.fontBold,
+		ZIndex = 2,
+	}, 20)
+	refs.rpShield = Ui.make("ImageLabel", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 48),
+		Size = UDim2.fromOffset(210, 210),
+		BackgroundTransparency = 1,
+		ZIndex = 2,
+		Parent = left,
+	}) :: ImageLabel
+	refs.rpShieldText = Page.heading(refs.rpShield, {
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 3,
+	}, 90, 3)
+	refs.rpName = Page.ink(left, {
+		Position = UDim2.fromOffset(20, 262),
+		Size = UDim2.new(1, -40, 0, 48),
+		ZIndex = 2,
+	}, 38)
+	refs.rpValue = Page.ink(left, {
+		Position = UDim2.fromOffset(20, 312),
+		Size = UDim2.new(1, -40, 0, 64),
+		ZIndex = 2,
+	}, 60)
+	refs.rpBar = Page.bar(left, {
+		Position = UDim2.fromOffset(30, 384),
+		Size = UDim2.new(1, -60, 0, 40),
+		ZIndex = 2,
+	}, Color3.fromRGB(245, 175, 50), "kit_bar_gold")
+	refs.rpBar.caption.Visible = false
+	refs.rpNext = Page.ink(left, {
+		Position = UDim2.fromOffset(20, 428),
+		Size = UDim2.new(1, -40, 0, 28),
+		FontFace = Ui.fontBold,
+		ZIndex = 2,
+	}, 20)
+	refs.rpPlay = Ui.kitButton("gold", {
+		Position = UDim2.fromOffset(22, 466),
+		Size = UDim2.new(1, -44, 0, 76),
+		FontFace = Page.fontHeavy,
+		TextSize = 32,
+		ZIndex = 2,
+		Parent = left,
+	}, 18)
+	Page.fit(refs.rpPlay, 32, 12)
+	refs.rpPlay.Activated:Connect(function()
+		CareerView.playRanked()
+	end)
+	-- leaderboard
+	local right = Page.panel(pageFrame, "parch", {
+		Position = UDim2.fromOffset(436, 0),
+		Size = UDim2.fromOffset(W - 436, 560),
+	})
+	refs.rpBoardTitle = Page.ink(right, {
+		Position = UDim2.fromOffset(20, 14),
+		Size = UDim2.new(1, -40, 0, 46),
+		ZIndex = 2,
+	}, 38)
+	local header = Ui.panel("kit_btn_wood", {
+		Position = UDim2.fromOffset(18, 66),
+		Size = UDim2.new(1, -36, 0, 44),
+		ZIndex = 2,
+		Parent = right,
+	}, 12)
+	refs.rpHead = {}
+	for i, spec in
+		{
+			{ 18, 96, Enum.TextXAlignment.Center },
+			{ 214, 300, Enum.TextXAlignment.Left },
+			{ -194, 170, Enum.TextXAlignment.Right },
+		}
+	do
+		refs.rpHead[i] = Page.heading(header, {
+			AnchorPoint = if spec[1] < 0 then Vector2.new(0, 0) else Vector2.new(0, 0),
+			Position = if spec[1] < 0 then UDim2.new(1, spec[1], 0, 6) else UDim2.fromOffset(spec[1], 6),
+			Size = UDim2.fromOffset(spec[2], 32),
+			TextXAlignment = spec[3],
+			FontFace = Ui.fontBold,
+			ZIndex = 3,
+		}, 22, 1.5)
+	end
+	refs.rpBoard = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(18, 116),
+		Size = UDim2.new(1, -36, 0, 330),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 8,
+		ScrollBarImageColor3 = Color3.fromRGB(120, 80, 40),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		ZIndex = 2,
+		Parent = right,
+	})
+	Ui.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Parent = refs.rpBoard })
+	refs.rpBoardNote = Page.ink(right, {
+		Position = UDim2.fromOffset(20, 140),
+		Size = UDim2.new(1, -40, 0, 30),
+		FontFace = Ui.fontBold,
+		ZIndex = 3,
+	}, 22)
+	refs.rpMine = Ui.make("Frame", {
+		Position = UDim2.fromOffset(18, 458),
+		Size = UDim2.new(1, -26, 0, 84),
+		BackgroundTransparency = 1,
+		ZIndex = 2,
+		Parent = right,
+	})
+end
+
+local function fillRatingPage(profile)
+	local r = profile.rating
+	refs.rpPlay.Text = Lang.t("rating.play")
+	refs.rpHead[1].Text = Lang.t("rating.colPlace")
+	refs.rpHead[2].Text = Lang.t("rating.colPlayer")
+	refs.rpHead[3].Text = Lang.t("rating.colElo")
+	if not r then
+		refs.rpValue.Text = "—"
+		return
+	end
+	local level = r.level or (Elo.levelOf(r.value))
+	Art.apply(refs.rpShield, Art.level(level))
+	refs.rpShieldText.Text = tostring(level)
+	refs.rpName.Text = Lang.t("rating.levelName", level, Lang.t("rating.name." .. tostring(r.name)))
+	refs.rpValue.Text = Lang.t("rating.elo", Page.number(r.value))
+	local share = if r.levelNext
+		then math.clamp((r.value - r.levelMin) / math.max(1, r.levelNext - r.levelMin), 0, 1)
+		else 1
+	refs.rpBar.set(share)
+	refs.rpNext.Text = if (r.calibrationLeft or 0) > 0
+		then Lang.t("rating.calibration", r.calibrationLeft)
+		elseif r.levelNext then Lang.t("rating.toNext", r.levelNext - r.value, level + 1)
+		else Lang.t("rating.top")
+	local season = Lang.t("rating.season", r.season, duration(math.max(0, (r.seasonLeft or 0) - since())))
+	local pause = (r.pause or 0) - since()
+	if pause > 0 then
+		season = Lang.t("rating.pause", duration(pause))
+	end
+	refs.rpSeason.Text = season
+	refs.rpSeason.TextColor3 = if pause > 0 then Color3.fromRGB(170, 40, 30) else Ui.colors.ink
+	refs.rpBoardTitle.Text = Lang.t("rating.boardTitle")
+	requestBoard(false)
+	if refs.rpBoardFor == board.at then
+		return
+	end
+	refs.rpBoardFor = board.at
+	for _, child in refs.rpBoard:GetChildren() do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+	for _, child in refs.rpMine:GetChildren() do
+		child:Destroy()
+	end
+	local rows = board.rows
+	refs.rpBoardNote.Visible = rows == nil or #rows == 0
+	refs.rpBoardNote.Text = if board.failed
+		then Lang.t("rating.boardFailed")
+		elseif rows == nil then Lang.t("profile.loading")
+		else Lang.t("rating.boardEmpty")
+	local me = Players.LocalPlayer.UserId
+	local mine = nil
+	for i, row in rows or {} do
+		boardRow(refs.rpBoard, row, i, false)
+		if row.userId == me then
+			mine = row
+		end
+	end
+	local player = Players.LocalPlayer
+	local own = mine or { place = 0, userId = me, name = player.DisplayName, rating = r.value, level = level }
+	local ownRow = boardRow(refs.rpMine, own, 0, true)
+	ownRow.Size = UDim2.new(1, 0, 1, 0)
 end
 
 -- Panel --------------------------------------------------------------------------------------------
 
 -- Battle pass tab ----------------------------------------------------------------------------------
 
--- "🔶 50  🗝  🎟  💠 20" of one pass reward ("—" for none).
-local function passRewardText(r): string
-	local parts = {}
-	if r.embers > 0 then
-		table.insert(parts, "🔶 " .. r.embers)
+-- Battle pass page (stage 8k, concept 03) ---------------------------------------------------------
+-- Left: the season card (picture, level and bar, premium buttons, the time left). Right: the free
+-- and the premium track side by side in one row that scrolls sideways, the level numbers
+-- between them; the level reached wears the gold frame.
+
+local PASS_COL = 138
+
+local function passIcon(r): (string?, string, string)
+	if r.royalKeys > 0 then
+		return "key_royal", "👑", ""
+	elseif r.fieldKeys > 0 then
+		return "key_field", "🗝", if r.fieldKeys > 1 then "×" .. r.fieldKeys else ""
+	elseif r.items > 0 then
+		return "icon_chest", "🎟", if r.items > 1 then "×" .. r.items else ""
+	elseif r.embers > 0 then
+		return "res_embers", "🔶", tostring(r.embers)
+	elseif r.shards > 0 then
+		return "res_shards", "💠", tostring(r.shards)
 	end
-	for _ = 1, r.fieldKeys do
-		table.insert(parts, "🗝")
-	end
-	for _ = 1, r.royalKeys do
-		table.insert(parts, "👑")
-	end
-	for _ = 1, r.items do
-		table.insert(parts, "🎟")
-	end
-	if r.shards > 0 then
-		table.insert(parts, "💠 " .. r.shards)
-	end
-	return if #parts > 0 then table.concat(parts, "  ") else "—"
+	return nil, "", ""
 end
 
-local function buildPass(page: Frame)
-	refs.pTitle = line(page, 0, Ui.colors.text, true, 16)
-	refs.pLevel = line(page, 24, Ui.colors.accent, true, 15)
-	local bar = Ui.make("Frame", {
-		Position = UDim2.fromOffset(0, 50),
-		Size = UDim2.new(1, 0, 0, 14),
-		BackgroundColor3 = Ui.colors.panelLight,
-		ClipsDescendants = true,
-		Parent = page,
-	}, { Ui.corner(7) })
-	refs.pFill = Ui.make("Frame", {
-		Size = UDim2.fromScale(0, 1),
-		BackgroundColor3 = Color3.fromRGB(180, 130, 240),
-		BorderSizePixel = 0,
-		Parent = bar,
-	}, { Ui.corner(7) })
-	refs.pPremium = line(page, 70, Ui.colors.textDim, false, 14)
-	refs.pBuy = Ui.button({
-		Position = UDim2.fromOffset(0, 94),
-		Size = UDim2.fromOffset(200, 32),
-		TextSize = 14,
-		Parent = page,
+local function passCell(parent: Instance, x: number, y: number, r, premium: boolean)
+	local cell = Ui.panel("kit_slot", {
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(PASS_COL - 12, 136),
+		ZIndex = 3,
+		Parent = parent,
+	}, 14)
+	local key, glyph, amount = passIcon(r)
+	local icon = key
+		and Art.image(key, {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 12),
+			Size = UDim2.fromOffset(80, 80),
+			ZIndex = 4,
+			Parent = cell,
+		})
+	if not icon then
+		Page.heading(cell, {
+			Position = UDim2.fromOffset(0, 16),
+			Size = UDim2.new(1, 0, 0, 70),
+			Text = if glyph ~= "" then glyph else "·",
+			TextTransparency = if glyph ~= "" then 0 else 0.5,
+			ZIndex = 4,
+		}, 54)
+	end
+	local amountLabel = Page.heading(cell, {
+		Position = UDim2.fromOffset(6, 94),
+		Size = UDim2.new(1, -12, 0, 32),
+		Text = amount,
+		ZIndex = 5,
+	}, 26)
+	local badge = Ui.make("ImageLabel", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -6, 0, 6),
+		Size = UDim2.fromOffset(38, 38),
+		BackgroundTransparency = 1,
+		ZIndex = 6,
+		Parent = cell,
+	}) :: ImageLabel
+	local frame = Art.image("kit_rar_legendary", {
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 7,
+		Visible = false,
+		Parent = cell,
 	})
-	refs.pBuy.Activated:Connect(function()
+	return { cell = cell, badge = badge, frame = frame, amount = amountLabel, premium = premium }
+end
+
+local function buildPassPage(pageFrame: Frame)
+	local W = Page.W - 2 * Page.MARGIN
+	local left = Page.panel(pageFrame, "wood", { Size = UDim2.fromOffset(360, 560) })
+	refs.ppSeason = Page.heading(left, {
+		Position = UDim2.fromOffset(18, 16),
+		Size = UDim2.new(1, -36, 0, 44),
+		ZIndex = 2,
+	}, 34)
+	local picture = Ui.panel("kit_panel_blue", {
+		Position = UDim2.fromOffset(18, 68),
+		Size = UDim2.new(1, -36, 0, 220),
+		ZIndex = 2,
+		Parent = left,
+	}, 18)
+	Art.image("shop_pass", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(200, 200),
+		ZIndex = 3,
+		Parent = picture,
+	})
+	refs.ppLevel = Page.heading(left, {
+		Position = UDim2.fromOffset(18, 296),
+		Size = UDim2.new(1, -36, 0, 36),
+		ZIndex = 2,
+	}, 28)
+	refs.ppBar = Page.bar(left, {
+		Position = UDim2.fromOffset(18, 336),
+		Size = UDim2.new(1, -36, 0, 36),
+		ZIndex = 2,
+	})
+	refs.ppBar.caption.Visible = false
+	refs.ppBuy = Ui.kitButton("gold", {
+		Position = UDim2.fromOffset(18, 382),
+		Size = UDim2.new(1, -36, 0, 70),
+		FontFace = Page.fontHeavy,
+		TextSize = 28,
+		ZIndex = 2,
+		Parent = left,
+	}, 18)
+	Page.fit(refs.ppBuy, 28, 10)
+	refs.ppBuy.Activated:Connect(function()
 		local profile = MatchStore.profile
 		local pass = profile and profile.pass
 		if not pass or pass.premium or busy then
@@ -1328,120 +1883,176 @@ local function buildPass(page: Frame)
 		end
 		request(ClientNet.C2S.BuyPass, {})
 	end)
-	refs.pRobux = Ui.button({
-		Position = UDim2.fromOffset(208, 94),
-		Size = UDim2.fromOffset(150, 32),
-		TextSize = 14,
-		Parent = page,
-	})
-	refs.pRobux.Activated:Connect(function()
+	refs.ppRobux = Ui.kitButton("wood", {
+		Position = UDim2.fromOffset(18, 458),
+		Size = UDim2.new(1, -36, 0, 44),
+		FontFace = Page.fontHeavy,
+		TextSize = 20,
+		ZIndex = 2,
+		Parent = left,
+	}, 14)
+	Page.fit(refs.ppRobux, 20, 9)
+	refs.ppRobux.Activated:Connect(function()
 		local pass = MatchStore.profile and MatchStore.profile.pass
 		if pass and not pass.premium and not busy and Products.idOf(Catalog.passProduct.id) then
 			request(ClientNet.C2S.BuyProduct, { key = Catalog.passProduct.id })
 		end
 	end)
-	refs.pMessage = line(page, 130, Ui.colors.textDim, false, 13)
-	local header = Ui.make("Frame", {
-		Position = UDim2.fromOffset(0, 152),
-		Size = UDim2.new(1, 0, 0, 18),
-		BackgroundTransparency = 1,
-		Parent = page,
+	Art.image("icon_hourglass", {
+		Position = UDim2.fromOffset(22, 510),
+		Size = UDim2.fromOffset(36, 36),
+		ZIndex = 2,
+		Parent = left,
 	})
-	refs.pHeadFree = Ui.label({
-		Position = UDim2.new(0.16, 0, 0, 0),
-		Size = UDim2.new(0.42, 0, 1, 0),
-		TextSize = 12,
-		TextColor3 = Ui.colors.textDim,
-		Parent = header,
+	refs.ppLeft = Page.heading(left, {
+		Position = UDim2.fromOffset(62, 512),
+		Size = UDim2.new(1, -80, 0, 32),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		FontFace = Ui.fontBold,
+		ZIndex = 2,
+	}, 22)
+	-- the two tracks
+	local right = Page.panel(pageFrame, "wood", {
+		Position = UDim2.fromOffset(376, 0),
+		Size = UDim2.fromOffset(W - 376, 560),
 	})
-	refs.pHeadPremium = Ui.label({
-		Position = UDim2.new(0.58, 0, 0, 0),
-		Size = UDim2.new(0.42, 0, 1, 0),
-		TextSize = 12,
-		TextColor3 = Ui.colors.textDim,
-		Parent = header,
-	})
-	refs.pList = Ui.make("ScrollingFrame", {
-		Position = UDim2.fromOffset(0, 172),
-		Size = UDim2.new(1, 0, 1, -172),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ScrollBarThickness = 6,
-		AutomaticCanvasSize = Enum.AutomaticSize.Y,
-		CanvasSize = UDim2.new(),
-		Parent = page,
-	})
-	Ui.make("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = refs.pList })
-	refs.pRows = {}
-	for level = 1, Pass.levels do
-		local row = Ui.make("Frame", {
-			Size = UDim2.new(1, -8, 0, 24),
-			BackgroundColor3 = Ui.colors.panelLight,
-			LayoutOrder = level,
-			Parent = refs.pList,
-		}, { Ui.corner(5) })
-		local cells = {}
-		for i, spec in { { 0, 0.16 }, { 0.16, 0.42 }, { 0.58, 0.42 } } do
-			cells[i] = Ui.label({
-				Position = UDim2.new(spec[1], 4, 0, 0),
-				Size = UDim2.new(spec[2], -8, 1, 0),
-				TextSize = 13,
-				TextWrapped = false,
-				TextTruncate = Enum.TextTruncate.AtEnd,
-				Parent = row,
+	local function strip(y: number, crown: boolean): TextLabel
+		local plaque = Ui.panel("kit_btn_wood", {
+			Position = UDim2.fromOffset(14, y),
+			Size = UDim2.new(1, -28, 0, 48),
+			ZIndex = 5,
+			Parent = right,
+		}, 12)
+		if crown then
+			Art.image("icon_crown", {
+				Position = UDim2.fromOffset(14, 6),
+				Size = UDim2.fromOffset(36, 36),
+				ZIndex = 6,
+				Parent = plaque,
 			})
 		end
-		cells[2].Text = passRewardText(Pass.free(level))
-		cells[3].Text = passRewardText(Pass.premium(level))
-		refs.pRows[level] = { frame = row, cells = cells }
+		return Page.heading(plaque, {
+			Position = UDim2.fromOffset(if crown then 58 else 18, 6),
+			Size = UDim2.new(1, -80, 1, -12),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 6,
+		}, 30)
+	end
+	refs.ppFreeHead = strip(12, false)
+	refs.ppPremiumHead = strip(268, true)
+	refs.ppMessage = Page.heading(right, {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -30, 0, 20),
+		Size = UDim2.fromOffset(420, 32),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		FontFace = Ui.fontBold,
+		ZIndex = 7,
+	}, 20, 1.5)
+	local scroll = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(20, 66),
+		Size = UDim2.new(1, -40, 0, 480),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollingDirection = Enum.ScrollingDirection.X,
+		ScrollBarThickness = 12,
+		ScrollBarImageColor3 = Color3.fromRGB(240, 180, 70),
+		CanvasSize = UDim2.fromOffset(Pass.levels * PASS_COL, 0),
+		ZIndex = 3,
+		Parent = right,
+	}) :: ScrollingFrame
+	refs.ppScroll = scroll
+	-- the line with the level numbers between the tracks
+	Ui.make("Frame", {
+		Position = UDim2.fromOffset(0, 162),
+		Size = UDim2.new(0, Pass.levels * PASS_COL, 0, 6),
+		BackgroundColor3 = Color3.fromRGB(220, 170, 70),
+		BorderSizePixel = 0,
+		ZIndex = 3,
+		Parent = scroll,
+	})
+	refs.ppCols = {}
+	for level = 1, Pass.levels do
+		local x = (level - 1) * PASS_COL + 6
+		local free = passCell(scroll, x, 4, Pass.free(level), false)
+		local plate = Ui.panel("kit_btn_wood", {
+			Position = UDim2.fromOffset(x + 14, 144),
+			Size = UDim2.fromOffset(PASS_COL - 40, 42),
+			ZIndex = 4,
+			Parent = scroll,
+		}, 12)
+		local num = Page.heading(plate, {
+			Position = UDim2.fromOffset(6, 5),
+			Size = UDim2.new(1, -12, 1, -10),
+			Text = tostring(level),
+			ZIndex = 5,
+		}, 26)
+		local premium = passCell(scroll, x, 260, Pass.premium(level), true)
+		refs.ppCols[level] = { free = free, premium = premium, plate = plate, num = num }
 	end
 end
 
-local function fillPass(profile)
+local function fillPassPage(profile)
 	local pass = profile.pass
 	if not pass then
-		refs.pTitle.Text = "—"
+		refs.ppSeason.Text = "—"
 		return
 	end
 	local left = math.max(0, (pass.endsIn or 0) - since())
-	refs.pTitle.Text = Lang.t("pass.title", pass.season, duration(left))
-	refs.pLevel.Text = if pass.level >= pass.levels
-		then Lang.t("pass.max", pass.levels)
-		else Lang.t("pass.level", pass.level, pass.levels, pass.into, pass.need)
-	refs.pFill.Size = UDim2.fromScale(if pass.level >= pass.levels then 1 else pass.into / pass.need, 1)
-	refs.pPremium.Text = if pass.premium then Lang.t("pass.premiumActive") else Lang.t("pass.premiumOffer")
-	refs.pPremium.TextColor3 = if pass.premium then Color3.fromRGB(200, 160, 250) else Ui.colors.textDim
-	refs.pBuy.Visible = not pass.premium
-	refs.pBuy.Text = Lang.t("pass.buyEmbers", pass.price)
+	refs.ppSeason.Text = Lang.t("pass.season", pass.season)
+	local done = pass.level >= pass.levels
+	refs.ppLevel.Text = Lang.t("pass.levelOf", pass.level, pass.levels)
+	refs.ppBar.set(if done then 1 else pass.into / math.max(1, pass.need))
+	refs.ppLeft.Text = Lang.t("pass.ends", duration(left))
+	refs.ppBuy.Text = if pass.premium then Lang.t("pass.premiumShort") else Lang.t("pass.buyEmbers", pass.price)
 	local canPay = (profile.embers or 0) >= pass.price
-	refs.pBuy.BackgroundColor3 = if canPay and not busy then Ui.colors.accent else Ui.colors.disabled
-	refs.pBuy.TextColor3 = if canPay then Ui.colors.panel else Ui.colors.textDim
+	refs.ppBuy.AutoButtonColor = not pass.premium and canPay and not busy
+	refs.ppBuy.TextTransparency = if pass.premium or canPay then 0 else 0.3
 	local robuxReady = Products.idOf(Catalog.passProduct.id) ~= nil
-	refs.pRobux.Visible = not pass.premium
-	refs.pRobux.Text = if robuxReady
+	refs.ppRobux.Visible = not pass.premium
+	refs.ppRobux.Text = if robuxReady
 		then Lang.t("shop.robux", Catalog.passProduct.robux)
 		else Lang.t("shop.robuxSoon", Catalog.passProduct.robux)
-	refs.pRobux.BackgroundColor3 = if robuxReady and not busy then Ui.colors.good else Ui.colors.disabled
-	refs.pMessage.Text = message or ""
-	refs.pHeadFree.Text = Lang.t("pass.free")
-	refs.pHeadPremium.Text = Lang.t("pass.premium")
-	for level, row in refs.pRows do
+	refs.ppMessage.Text = message or ""
+	refs.ppFreeHead.Text = Lang.t("pass.free")
+	refs.ppPremiumHead.Text = Page.plain(Lang.t("pass.premium"))
+	for level, col in refs.ppCols do
 		local reached = level <= pass.level
-		row.frame.BackgroundTransparency = if reached then 0.1 else 0.6
-		row.cells[1].Text = (if reached then "✔ " else "") .. Lang.t("pass.levelShort", level)
-		row.cells[1].TextColor3 = if reached then Ui.colors.good else Ui.colors.text
-		row.cells[3].TextTransparency = if pass.premium then 0 else 0.5
+		local current = level == math.max(1, pass.level)
+		for _, c in { col.free, col.premium } do
+			local got = reached and (not c.premium or pass.premium)
+			local locked = c.premium and not pass.premium
+			local key = if got then "icon_check" elseif locked then "icon_lock" else nil
+			c.badge.Visible = key ~= nil
+			if key then
+				Art.apply(c.badge, key)
+			end
+			if c.frame then
+				c.frame.Visible = current
+			end
+		end
+		local skin = col.plate:FindFirstChild("ArtSkin")
+		if skin then
+			Art.reskin(skin :: any, if current then "kit_btn_gold" else "kit_btn_wood")
+		end
+		col.num.Text = if current then Lang.t("pass.levelShort", level) else tostring(level)
+	end
+	-- the reached level in view once per opening
+	if refs.ppScrolledFor ~= pass.level then
+		refs.ppScrolledFor = pass.level
+		refs.ppScroll.CanvasPosition = Vector2.new(math.max(0, (pass.level - 2) * PASS_COL), 0)
 	end
 end
 
 local function rebuild()
 	local profile = MatchStore.profile
-	refs.windowTitle.Text = Lang.t(WINDOW_TITLES[tab] or "menu.career")
+	page.title.Text = Lang.t(WINDOW_TITLES[tab] or "menu.career")
+	page.retext()
+	page.setTab(tab)
+	if profile and profile.loaded then
+		page.setWallet(profile.embers or 0)
+	end
 	for _, id in TABS do
 		pages[id].Visible = id == tab
-		tabButtons[id].Text = Lang.t("tab." .. id)
-		tabButtons[id].BackgroundColor3 = if id == tab then Ui.tabOn else Ui.colors.panelLight
-		tabButtons[id].TextColor3 = Ui.colors.text
 	end
 	local loaded = profile ~= nil and profile.loaded
 	refs.loading.Visible = not loaded
@@ -1453,13 +2064,15 @@ local function rebuild()
 		return
 	end
 	if tab == "career" then
+		fillCareerPage(profile)
+	elseif tab == "history" then
 		fillCareer(profile)
 	elseif tab == "quests" then
-		fillQuests(profile)
+		fillQuestsPage(profile)
 	elseif tab == "rating" then
-		fillRating(profile)
+		fillRatingPage(profile)
 	elseif tab == "pass" then
-		fillPass(profile)
+		fillPassPage(profile)
 	elseif tab == "awards" then
 		fillAwards(profile)
 	else
@@ -1633,87 +2246,55 @@ function CareerView.openCard(userId: number)
 end
 
 function CareerView.start()
-	gui = Ui.screen("FB_Career", 14, Players.LocalPlayer:WaitForChild("PlayerGui"))
-	gui.Enabled = false
-	local shade = Ui.make("TextButton", {
-		Name = "Shade",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Color3.new(0, 0, 0),
-		BackgroundTransparency = 0.5,
-		BorderSizePixel = 0,
-		Text = "",
-		AutoButtonColor = false,
-		Parent = gui,
-	})
-	shade.Activated:Connect(function()
-		CareerView.close()
-	end)
-	local panel = Ui.make("Frame", {
-		Name = "Window",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 0.5, Ui.PLAQUE_OUT // 2),
-		Size = UDim2.fromOffset(PANEL_W, PANEL_H),
-		BackgroundColor3 = Ui.colors.panel,
-		Active = true,
-		Parent = gui,
-	}, { Ui.corner(18), Ui.padding(16) })
-	Art.skin(panel, "kit_wood", 24)
-	refs.windowTitle = Ui.windowPlaque(panel, 16)
-	local scale = Ui.make("UIScale", { Parent = panel }) :: UIScale
-	local function fit()
-		local size = gui.AbsoluteSize
-		if size.X > 0 and size.Y > 0 then
-			scale.Scale =
-				math.clamp(math.min((size.X - 16) / PANEL_W, (size.Y - 16) / (PANEL_H + Ui.PLAQUE_OUT)), 0.5, 1)
-		end
-	end
-	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-	fit()
-
-	for i, id in TABS do
-		local button = Ui.button({
-			Position = UDim2.fromOffset((i - 1) * 81, 0),
-			Size = UDim2.fromOffset(77, 36),
-			TextSize = 15,
-			TextScaled = true,
-			Parent = panel,
-		})
-		Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 9, Parent = button })
-		button.Activated:Connect(function()
+	page = Page.new({
+		name = "FB_Career",
+		order = 14,
+		parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
+		tabs = TABS,
+		tabText = function(id)
+			return Page.plain(Lang.t("tab." .. id))
+		end,
+		onTab = function(id)
 			tab = id
 			message = nil
 			dirty = true
-		end)
-		tabButtons[id] = button
+		end,
+		onBack = function()
+			CareerView.close()
+		end,
+		wallet = true,
+		onEmbers = function()
+			CareerView.close()
+			CareerView.openShop("embers")
+		end,
+	})
+	gui = page.gui
+	local panel = page.content
+	local zoomed = {}
+	for _, id in TABS do
 		pages[id] = Ui.make("Frame", {
 			Name = id,
-			Position = UDim2.fromOffset(0, TOP),
-			Size = UDim2.new(1, 0, 1, -TOP),
+			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			Visible = false,
 			Parent = panel,
 		}) :: Frame
+		zoomed[id] = Page.zoom(pages[id], ZOOM)
 	end
-	local close = Ui.button({
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 0),
-		Size = UDim2.fromOffset(36, 36),
-		Text = "✕",
-		TextSize = 18,
-		Parent = panel,
-	})
-	close.Activated:Connect(function()
-		CareerView.close()
-	end)
-	refs.loading = line(panel, TOP + 10, Ui.colors.textDim)
-	buildCareer(pages.career)
-	buildQuests(pages.quests)
-	buildDaily(pages.daily)
-	buildRating(pages.rating)
-	buildPass(pages.pass)
-	buildAwards(pages.awards)
-	refs.card = buildCard(panel)
-
+	refs.loading = Page.heading(panel, {
+		Position = UDim2.fromOffset(0, 20),
+		Size = UDim2.new(1, 0, 0, 36),
+		FontFace = Ui.fontBold,
+		TextColor3 = Ui.colors.textDim,
+	}, 26, 1.5)
+	buildCareerPage(pages.career)
+	buildCareer(zoomed.history)
+	buildQuestsPage(pages.quests)
+	buildDaily(zoomed.daily)
+	buildRatingPage(pages.rating)
+	buildPassPage(pages.pass)
+	buildAwards(zoomed.awards)
+	refs.card = buildCard(page.root)
 	MatchStore.profileChanged:connect(function()
 		dirty = true
 	end)
@@ -1725,13 +2306,7 @@ end
 
 -- Opens the panel on a tab ("career" | "quests" | "daily" | "rating").
 function CareerView.open(which: string?)
-	if not gui.Enabled then
-		local window, shade = gui:FindFirstChild("Window"), gui:FindFirstChild("Shade")
-		if window and shade then
-			Anim.windowIn(window :: GuiObject, shade :: GuiObject, 0.5) -- stage 8h
-		end
-	end
-	gui.Enabled = true
+	page.show() -- stage 8k: a full-screen page
 	tab = if which and table.find(TABS, which) then which else tab
 	message = nil
 	dirty = true
@@ -1788,6 +2363,70 @@ function CareerView.update(menuVisible: boolean)
 end
 
 -- The reward line of the results screen: (text, color).
+-- What a match gave besides the experience, the Embers and the rating change: the bonuses, a
+-- new level, achievements, event points... (stage 8k: the results screen shows these under its
+-- reward tiles; rewardText puts them on one line).
+function CareerView.rewardExtras(reward): { string }
+	local parts = {}
+	if reward.xpBonus == "double" then
+		table.insert(parts, Lang.t("reward.double"))
+	elseif reward.xpBonus == "starter" then
+		table.insert(parts, Lang.t("reward.starter"))
+	elseif reward.xpBonus == "return" then
+		table.insert(parts, Lang.t("reward.return"))
+	end
+	if (reward.friendXp or 0) > 0 then
+		table.insert(parts, Lang.t("reward.friend", reward.friendXp))
+	end
+	if (reward.premiumEmbers or 0) > 0 then
+		table.insert(parts, Lang.t("reward.premium", reward.premiumEmbers))
+	end
+	if reward.firstWin then
+		table.insert(parts, Lang.t("reward.firstWin"))
+	end
+	if reward.quests and #reward.quests > 0 then
+		table.insert(parts, Lang.t("reward.quests", #reward.quests))
+	end
+	local rating = reward.rating
+	if rating and rating.levelTo ~= rating.levelFrom then
+		table.insert(
+			parts,
+			Lang.t(if rating.levelTo > rating.levelFrom then "rating.up" else "rating.down", rating.levelTo)
+		)
+	end
+	if (reward.levelTo or 0) > (reward.levelFrom or 0) then
+		table.insert(parts, Lang.t("reward.levelUp", reward.levelTo))
+	end
+	local pass = reward.pass
+	if pass and pass.to > pass.from then
+		table.insert(parts, Lang.t("reward.passLevel", pass.to))
+	end
+	for _, id in reward.achievements or {} do
+		table.insert(parts, "🏆 " .. Lang.t("ach." .. id))
+	end
+	for _, up in reward.mastery or {} do
+		table.insert(parts, "◆" .. up.to .. " " .. masteryKindName(up.kind))
+	end
+	if reward.eventKey then
+		table.insert(parts, Lang.t("event.key"))
+	end
+	local trail = reward.trail
+	if trail then
+		table.insert(parts, Lang.t("trail.gain", trail.points, trail.total))
+		for _, step in trail.steps or {} do
+			table.insert(parts, "🎁 " .. CareerView.trailRewardText(step))
+		end
+	end
+	-- weekly event tasks done and shared goals reached (stage 7t)
+	for _, id in reward.eventTasks or {} do
+		table.insert(parts, "✔ " .. Lang.t("eventTask.short." .. tostring(id)))
+	end
+	for _, step in reward.community or {} do
+		table.insert(parts, "🔥 " .. CareerView.trailRewardText(step))
+	end
+	return parts
+end
+
 function CareerView.rewardText(results): (string, Color3)
 	local reward = MatchStore.rewardFor(results.matchId)
 	if reward then
@@ -1805,67 +2444,14 @@ function CareerView.rewardText(results): (string, Color3)
 			return Lang.t("reward.notQualified"), Ui.colors.textDim
 		end
 		local text = Lang.t("reward.line", reward.xp, reward.embers)
-		if reward.xpBonus == "double" then
-			text ..= "  ·  " .. Lang.t("reward.double")
-		elseif reward.xpBonus == "starter" then
-			text ..= "  ·  " .. Lang.t("reward.starter")
-		elseif reward.xpBonus == "return" then
-			text ..= "  ·  " .. Lang.t("reward.return")
-		elseif reward.boosted then
-			text ..= " ⚡"
-		end
-		if (reward.friendXp or 0) > 0 then
-			text ..= "  ·  " .. Lang.t("reward.friend", reward.friendXp)
-		end
-		if (reward.premiumEmbers or 0) > 0 then
-			text ..= "  ·  " .. Lang.t("reward.premium", reward.premiumEmbers)
-		end
-		if reward.firstWin then
-			text ..= "  ·  " .. Lang.t("reward.firstWin")
-		end
-		if reward.quests and #reward.quests > 0 then
-			text ..= "  ·  " .. Lang.t("reward.quests", #reward.quests)
-		end
+			.. (if reward.boosted and not reward.xpBonus then " ⚡" else "")
 		local rating = reward.rating
 		if rating then
 			local sign = if rating.change > 0 then "+" else ""
 			text = Lang.t("rating.result", sign .. rating.change, rating.to) .. "  ·  " .. text
-			if rating.levelTo ~= rating.levelFrom then
-				text ..= "  ·  " .. Lang.t(
-					if rating.levelTo > rating.levelFrom then "rating.up" else "rating.down",
-					rating.levelTo
-				)
-			end
 		end
-		if (reward.levelTo or 0) > (reward.levelFrom or 0) then
-			text ..= "  ·  " .. Lang.t("reward.levelUp", reward.levelTo)
-		end
-		local pass = reward.pass
-		if pass and pass.to > pass.from then
-			text ..= "  ·  " .. Lang.t("reward.passLevel", pass.to)
-		end
-		for _, id in reward.achievements or {} do
-			text ..= "  ·  🏆 " .. Lang.t("ach." .. id)
-		end
-		for _, up in reward.mastery or {} do
-			text ..= "  ·  ◆" .. up.to .. " " .. masteryKindName(up.kind)
-		end
-		if reward.eventKey then
-			text ..= "  ·  " .. Lang.t("event.key")
-		end
-		local trail = reward.trail
-		if trail then
-			text ..= "  ·  " .. Lang.t("trail.gain", trail.points, trail.total)
-			for _, step in trail.steps or {} do
-				text ..= "  ·  🎁 " .. CareerView.trailRewardText(step)
-			end
-		end
-		-- weekly event tasks done and shared goals reached (stage 7t)
-		for _, id in reward.eventTasks or {} do
-			text ..= "  ·  ✔ " .. Lang.t("eventTask.short." .. tostring(id))
-		end
-		for _, step in reward.community or {} do
-			text ..= "  ·  🔥 " .. CareerView.trailRewardText(step)
+		for _, part in CareerView.rewardExtras(reward) do
+			text ..= "  ·  " .. part
 		end
 		return text, Ui.colors.accent
 	end

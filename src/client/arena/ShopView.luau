@@ -28,6 +28,7 @@ local Sfx = require(Common:WaitForChild("Sfx"))
 local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
 local Anim = require(Common:WaitForChild("Anim"))
+local Page = require(Common:WaitForChild("Page"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -38,16 +39,14 @@ local BuildingView = require(script.Parent.BuildingView)
 
 local ShopView = {}
 
-local PANEL_W, PANEL_H = 640, 450
-local TOP = 44
 local TABS = { "showcase", "army", "emblem", "frame", "capture", "title", "boxes", "embers" }
-local TAB_W, TAB_STEP = 66, 70 -- eight tabs and the close button (stage 8i)
-local CONTENT_Y = 52 -- below the wallet and message lines
+local CONTENT_Y = 0 -- stage 8k: the wallet and messages are in the page header
+local ZOOM = 1.5 -- the tabs built for the old window, drawn larger on the full-screen page
 
 local gui: ScreenGui
 local refs: { [string]: any } = {}
 local pages: { [string]: Frame } = {}
-local tabButtons: { [string]: TextButton } = {}
+local page: any = nil -- the full-screen page (stage 8k)
 local tab = "showcase"
 local dirty = true
 local busy = false
@@ -445,6 +444,64 @@ local function rarityFrame(parent: Instance, rarity: string, size: number, posit
 		image.SliceScale = 0.7
 	end
 	return image
+end
+
+-- What the main button of an item does (stage 8k, shared by the cards and the showcase):
+-- its text, its look ("gold", "blue", "wood"), whether it can be pressed, and the action.
+local function actionFor(profile, id: string): (string, string, boolean, (() -> ())?)
+	local item = Catalog.get(id)
+	if not item then
+		return "", "wood", false, nil
+	end
+	local slot = item.slot
+	if owns(profile, id) then
+		local on = (wearing(profile, slot) or Catalog.defaults[slot]) == id
+		if on then
+			return "✔ " .. Lang.t("shop.wearing"), "wood", false, nil
+		end
+		return Lang.t("shop.equip"), "blue", not busy, function()
+			equip(slot, id)
+		end
+	end
+	if item.exclusive then
+		local how = if item.month
+			then "shop.exclusiveMonth"
+			elseif item.trail then "shop.exclusiveTrail"
+			elseif item.source == "gift" then "shop.exclusiveGift"
+			elseif item.source == "community" then "shop.exclusiveCommunity"
+			elseif item.event then "shop.exclusiveEvent"
+			elseif string.sub(id, 1, 10) == "frame_set_" then "shop.exclusiveSet"
+			else "shop.exclusive"
+		return Lang.t(how), "wood", false, nil
+	end
+	if not Catalog.forEmbers(item) then
+		local guide = Catalog.robuxPrices[item.rarity] or 0
+		if Products.idOf(id) then
+			return Lang.t("shop.robux", robuxPrice(id, guide)), "gold", not busy, function()
+				buyRobux(id)
+			end
+		end
+		return Lang.t("shop.robuxSoon", guide), "wood", false, nil
+	end
+	local price = priceOf(profile, id)
+	local list = Catalog.priceOf(item) or price
+	local label = "🔶 " .. Page.number(price)
+	if price < list then
+		label ..= "  (" .. Page.number(list) .. ")"
+	end
+	local canPay = (profile and profile.embers or 0) >= price
+	return label,
+		"gold",
+		not busy,
+		function()
+			if not canPay then
+				messageGood = false
+				message = errorText("embers")
+				dirty = true
+				return
+			end
+			buy(id, false)
+		end
 end
 
 -- One item card: preview, name, rarity, price (deal), and the buttons that apply to it.
@@ -1152,9 +1209,10 @@ local function fillBundle(profile)
 		else Lang.t("bundle.done", name)
 	text(strip, {
 		Position = UDim2.fromOffset(10, 0),
-		Size = UDim2.new(1, -120, 1, 0),
+		Size = UDim2.new(1, -190, 1, 0),
 		Text = (if glyphs ~= "" then glyphs .. "  " else "") .. line,
-		TextSize = 13,
+		TextSize = 17,
+		FontFace = Ui.fontBold,
 		TextWrapped = true,
 		TextXAlignment = Enum.TextXAlignment.Left,
 	})
@@ -1165,8 +1223,8 @@ local function fillBundle(profile)
 			AutoButtonColor = canPay and not busy,
 			AnchorPoint = Vector2.new(1, 0.5),
 			Position = UDim2.new(1, -8, 0.5, 0),
-			Size = UDim2.fromOffset(100, 32),
-			TextSize = 13,
+			Size = UDim2.fromOffset(170, 40),
+			TextSize = 18,
 			BackgroundColor3 = if canPay then Ui.colors.accent else Ui.colors.disabled,
 			TextColor3 = if canPay then Ui.colors.panel else Ui.colors.textDim,
 			Parent = strip,
@@ -1416,42 +1474,254 @@ end
 
 -- Tabs ---------------------------------------------------------------------------------------------
 
-local function buildShowcase(page: Frame)
-	refs.timer = text(page, {
-		Position = UDim2.fromOffset(0, CONTENT_Y),
-		Size = UDim2.new(1, 0, 0, 20),
-		TextSize = 14,
-		TextColor3 = Ui.colors.textDim,
-		TextXAlignment = Enum.TextXAlignment.Left,
+-- The showcase (stage 8k, concept 02): the featured faction set on the left in a gold frame
+-- with its little army turning, the day's offers on the right (the first one wide), and at the
+-- bottom the time to the next showcase and the bundle of the week.
+local FEATURE_W = 560
+local OFFERS_X = 580
+
+-- A framed card of the page: a dark inside, the rarity frame drawn over its edge.
+local function framedCard(parent: Instance, rarity: string, props: { [string]: any }): Frame
+	local frame = Ui.make("Frame", {
+		BackgroundColor3 = Color3.fromRGB(30, 24, 30),
+		BorderSizePixel = 0,
+		Parent = parent,
+	}, { Ui.corner(16) }) :: Frame
+	for k, v in props do
+		(frame :: any)[k] = v
+	end
+	Art.skin(frame, "kit_card", 22)
+	local key = "kit_rar_" .. (if rarity == "free" then "common" else rarity)
+	local border = Art.image(key, {
+		Name = "Border",
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = frame.ZIndex + 3,
+		Parent = frame,
 	})
-	refs.offers = Ui.make("Frame", {
-		Position = UDim2.fromOffset(0, CONTENT_Y + 28),
-		Size = UDim2.new(1, 0, 0, 250),
+	if border then
+		border.SliceScale = 1.1
+	else
+		Ui.make("UIStroke", { Color = Looks.rarityColors[rarity] or Ui.colors.accent, Thickness = 3, Parent = frame })
+	end
+	return frame
+end
+
+local function buildShowcase(pageFrame: Frame)
+	-- featured faction set
+	local feature = framedCard(pageFrame, "legendary", {
+		Name = "Feature",
+		Size = UDim2.fromOffset(FEATURE_W, 496),
+	})
+	local viewport = Ui.make("ViewportFrame", {
+		Position = UDim2.fromOffset(12, 12),
+		Size = UDim2.new(1, -24, 1, -24),
+		BackgroundColor3 = Color3.fromRGB(150, 190, 225),
+		Ambient = Color3.fromRGB(150, 150, 160),
+		LightColor = Color3.fromRGB(255, 244, 225),
+		LightDirection = Vector3.new(-0.5, -1, 0.35),
+		ZIndex = 2,
+		Parent = feature,
+	}, { Ui.corner(12) }) :: ViewportFrame
+	Ui.make("UIGradient", {
+		Color = ColorSequence.new(Color3.fromRGB(120, 160, 210), Color3.fromRGB(240, 222, 190)),
+		Rotation = 90,
+		Parent = viewport,
+	})
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = 40
+	camera.Parent = viewport
+	viewport.CurrentCamera = camera
+	refs.featureViewport, refs.featureCamera = viewport, camera
+	-- a dark band behind the title so it reads over the sky
+	local band = Ui.make("Frame", {
+		Position = UDim2.fromOffset(12, 12),
+		Size = UDim2.new(1, -24, 0, 150),
+		BackgroundColor3 = Color3.fromRGB(20, 14, 10),
+		BorderSizePixel = 0,
+		ZIndex = 3,
+		Parent = feature,
+	}, { Ui.corner(12) })
+	Ui.make("UIGradient", {
+		Rotation = 90,
+		Transparency = NumberSequence.new(0.35, 1),
+		Parent = band,
+	})
+	refs.featureName = Page.heading(feature, {
+		Position = UDim2.fromOffset(24, 22),
+		Size = UDim2.new(1, -48, 0, 58),
+		ZIndex = 5,
+	}, 46, 3)
+	local ribbon = Ui.panel("kit_caption", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 86),
+		Size = UDim2.fromOffset(340, 46),
+		ZIndex = 5,
+		Parent = feature,
+	}, 14)
+	refs.featureKind = Page.ink(ribbon, {
+		Position = UDim2.fromOffset(18, 6),
+		Size = UDim2.new(1, -36, 1, -12),
+		ZIndex = 6,
+	}, 24)
+	refs.featureAction = Ui.make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -22),
+		Size = UDim2.fromOffset(400, 84),
 		BackgroundTransparency = 1,
-		Parent = page,
+		ZIndex = 5,
+		Parent = feature,
 	})
-	Ui.make("UIListLayout", {
-		FillDirection = Enum.FillDirection.Horizontal,
-		HorizontalAlignment = Enum.HorizontalAlignment.Center,
-		Padding = UDim.new(0, 12),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-		Parent = refs.offers,
+	-- offers
+	refs.offers = Ui.make("Frame", {
+		Name = "Offers",
+		Position = UDim2.fromOffset(OFFERS_X, 0),
+		Size = UDim2.new(1, -OFFERS_X, 0, 496),
+		BackgroundTransparency = 1,
+		Parent = pageFrame,
 	})
-	refs.showcaseNote = text(page, {
-		Position = UDim2.fromOffset(0, CONTENT_Y + 282),
-		Size = UDim2.new(1, 0, 0, 18),
-		TextSize = 12,
-		TextColor3 = Ui.colors.textDim,
-	})
-	-- the bundle of the week (stage 7k)
-	refs.bundle = Ui.make("Frame", {
-		Position = UDim2.fromOffset(0, CONTENT_Y + 304),
-		Size = UDim2.new(1, 0, 0, 46),
-		BackgroundColor3 = Ui.colors.panelLight,
-		BackgroundTransparency = 0.2,
+	-- bottom line: the timer on parchment, the bundle of the week
+	local timerStrip = Ui.panel("kit_caption", {
+		Position = UDim2.fromOffset(0, 506),
+		Size = UDim2.fromOffset(FEATURE_W, 50),
+		Parent = pageFrame,
+	}, 14)
+	refs.timer = Page.ink(timerStrip, {
+		Position = UDim2.fromOffset(18, 8),
+		Size = UDim2.new(1, -36, 1, -16),
+		FontFace = Ui.fontBold,
+	}, 20)
+	refs.bundle = Ui.panel("kit_wood", {
+		Position = UDim2.fromOffset(OFFERS_X, 506),
+		Size = UDim2.new(1, -OFFERS_X, 0, 50),
 		Visible = false,
-		Parent = page,
-	}, { Ui.corner(10) })
+		Parent = pageFrame,
+	}, 14)
+	Ui.padding(4).Parent = refs.bundle
+	refs.showcaseNote = Page.heading(pageFrame, {
+		Position = UDim2.fromOffset(OFFERS_X, 506),
+		Size = UDim2.new(1, -OFFERS_X, 0, 50),
+		FontFace = Ui.fontBold,
+		TextColor3 = Ui.colors.textDim,
+	}, 18, 1.5)
+end
+
+-- The main button of a card on the page: gold for a price (with the ember picture), blue to
+-- put on, plain wood when nothing can be done.
+local function actionButton(parent: Instance, profile, id: string, size: UDim2, textSize: number): TextButton
+	local label, kind, enabled, act = actionFor(profile, id)
+	local button = Ui.kitButton(kind, {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = size,
+		Text = label,
+		FontFace = Page.fontHeavy,
+		AutoButtonColor = enabled,
+		ZIndex = 6,
+		Parent = parent,
+	}, 16)
+	Page.fit(button, textSize, 9)
+	Ui.make("UIPadding", {
+		PaddingLeft = UDim.new(0, 10),
+		PaddingRight = UDim.new(0, 10),
+		PaddingTop = UDim.new(0, 6),
+		PaddingBottom = UDim.new(0, 6),
+		Parent = button,
+	})
+	if not enabled then
+		button.TextTransparency = 0.2
+	end
+	button.Activated:Connect(function()
+		if enabled and act and not busy then
+			act()
+		end
+	end)
+	return button
+end
+
+-- One offer of the showcase: the preview, the name and the price button; the deal of the day
+-- wears a red ribbon.
+local function offerCard(parent: Instance, profile, offer, position: UDim2, size: UDim2, wide: boolean)
+	local item = Catalog.get(offer.id)
+	if not item then
+		return
+	end
+	local frame = framedCard(parent, item.rarity, { Position = position, Size = size })
+	local h = size.Y.Offset
+	local w = size.X.Offset
+	local previewSize = if wide then h - 70 else math.min(w - 70, h - 130)
+	local preview = Looks.preview(frame, offer.id, previewSize)
+	preview.ZIndex = 3
+	if wide then
+		preview.AnchorPoint = Vector2.new(0, 0.5)
+		preview.Position = UDim2.new(0, 34, 0.5, 0)
+	else
+		preview.AnchorPoint = Vector2.new(0.5, 0)
+		preview.Position = UDim2.new(0.5, 0, 0, 36)
+	end
+	for _, child in preview:GetDescendants() do
+		if child:IsA("GuiObject") then
+			child.ZIndex = 4
+		end
+	end
+	local nameProps = if wide
+		then {
+			Position = UDim2.fromOffset(previewSize + 60, 40),
+			Size = UDim2.new(1, -(previewSize + 84), 0, 64),
+			ZIndex = 5,
+			Text = Looks.name(offer.id),
+		}
+		else {
+			Position = UDim2.new(0, 14, 1, -96),
+			Size = UDim2.new(1, -28, 0, 32),
+			ZIndex = 5,
+			Text = Looks.name(offer.id),
+		}
+	local nameLabel = Page.heading(frame, nameProps, if wide then 44 else 24, 2.5)
+	-- one line: "Ashen Order" broke into two and ran over the rarity
+	Page.oneLine(nameLabel, w - (if wide then previewSize + 84 else 28), if wide then 44 else 24, 12)
+	local rarity = Page.heading(frame, {
+		Position = if wide then UDim2.fromOffset(previewSize + 60, 104) else UDim2.new(0, 14, 1, -66),
+		Size = if wide then UDim2.new(1, -(previewSize + 84), 0, 26) else UDim2.new(1, -28, 0, 18),
+		Text = Looks.rarityText(item.rarity),
+		TextColor3 = Looks.rarityColors[item.rarity] or Ui.colors.text,
+		FontFace = Ui.fontBold,
+		ZIndex = 5,
+	}, if wide then 22 else 16, 1.5)
+	rarity.TextTransparency = 0
+	local holder = Ui.make("Frame", {
+		BackgroundTransparency = 1,
+		Position = if wide then UDim2.fromOffset(previewSize + 60, h - 96) else UDim2.new(0, 14, 1, -46),
+		Size = if wide then UDim2.new(1, -(previewSize + 84), 0, 66) else UDim2.new(1, -28, 0, 40),
+		ZIndex = 5,
+		Parent = frame,
+	})
+	actionButton(holder, profile, offer.id, UDim2.fromScale(1, 1), if wide then 30 else 18)
+	if offer.deal then
+		local ribbon = Ui.panel("kit_ribbon_red", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0, 4),
+			Size = UDim2.fromOffset(math.min(w - 40, 300), 42),
+			BackgroundColor3 = Color3.fromRGB(190, 40, 40),
+			ZIndex = 7,
+			Parent = frame,
+		}, 12)
+		Page.heading(ribbon, {
+			Position = UDim2.fromOffset(28, 5),
+			Size = UDim2.new(1, -56, 1, -12),
+			Text = Lang.t("shop.dealDay", Catalog.dealPercent),
+			ZIndex = 8,
+		}, 20, 1.5)
+	end
+end
+
+-- The featured faction set: the first set not owned yet (else the one worn).
+local function featuredSet(profile): string?
+	for _, id in Armies.order do
+		if id ~= Catalog.defaults.army and not owns(profile, id) and Catalog.get(id) then
+			return id
+		end
+	end
+	return wearing(profile, "army") or Catalog.defaults.army
 end
 
 local function buildGrid(page: Frame, slot: string)
@@ -1467,7 +1737,8 @@ local function buildGrid(page: Frame, slot: string)
 	})
 	Ui.make("UIGridLayout", {
 		CellSize = UDim2.fromOffset(122, 182),
-		CellPadding = UDim2.fromOffset(6, 6),
+		CellPadding = UDim2.fromOffset(12, 10),
+		HorizontalAlignment = Enum.HorizontalAlignment.Center,
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Parent = scroll,
 	})
@@ -1608,8 +1879,7 @@ local function buildArmy(page: Frame)
 end
 
 -- The scene of a set: rebuilt when another set is picked.
-local function stageArmy(id: string)
-	local viewport = refs.armyViewport :: ViewportFrame
+local function stageScene(viewport: ViewportFrame, id: string)
 	for _, child in viewport:GetChildren() do
 		if child:IsA("Model") or child:IsA("BasePart") then
 			child:Destroy()
@@ -1638,6 +1908,10 @@ local function stageArmy(id: string)
 		figure:PivotTo(CFrame.new(t[2], -1.2, t[3])) -- facing -Z: towards the camera
 		figure.Parent = viewport
 	end
+end
+
+local function stageArmy(id: string)
+	stageScene(refs.armyViewport, id)
 	armyShown = id
 end
 
@@ -1762,26 +2036,25 @@ end
 
 -- The scene turns slowly while the tab is open.
 local function turnArmy(dt: number)
-	local camera = refs.armyCamera :: Camera?
-	if not camera then
-		return
-	end
 	armyAngle += dt * 0.35
 	local yaw = math.sin(armyAngle) * 0.55
 	local focus = Vector3.new(0, 4, 2)
 	local eye = focus + Vector3.new(math.sin(yaw) * 46, 20, -math.cos(yaw) * 46)
-	camera.CFrame = CFrame.lookAt(eye, focus)
+	for _, camera in { refs.armyCamera, refs.featureCamera } do
+		if camera then
+			(camera :: Camera).CFrame = CFrame.lookAt(eye, focus)
+		end
+	end
 end
 
 -- Filling ------------------------------------------------------------------------------------------
 
 local function fill(profile)
-	refs.windowTitle.Text = Lang.t("menu.shopCard")
-	for id, button in tabButtons do
-		button.Text = Lang.t("shop.tab." .. id)
-		button.BackgroundColor3 = if id == tab then Ui.tabOn else Ui.colors.panelLight
-		button.TextColor3 = Ui.colors.text
-		pages[id].Visible = id == tab and profile ~= nil and profile.loaded == true
+	page.title.Text = Lang.t("menu.shopCard")
+	page.retext()
+	page.setTab(tab)
+	for id, frame in pages do
+		frame.Visible = id == tab and profile ~= nil and profile.loaded == true
 	end
 	if not profile or not profile.loaded then
 		refs.wallet.Text = Lang.t(if profile and profile.failed then "profile.failed" else "profile.loading")
@@ -1789,7 +2062,9 @@ local function fill(profile)
 		return
 	end
 	local shop = shopOf(profile)
-	refs.wallet.Text = Lang.t("shop.wallet", profile.embers or 0, shop.tokens or 0)
+	local keys = profile.keys or {}
+	page.setWallet(profile.embers or 0, (keys.field or 0) + (keys.royal or 0) + (keys.event or 0))
+	refs.wallet.Text = if (shop.tokens or 0) > 0 then Lang.t("shop.tokens", shop.tokens) else ""
 	refs.message.Text = message or (if (shop.tokens or 0) > 0 then Lang.t("shop.tokenHint") else "")
 	refs.message.TextColor3 = if message and not messageGood
 		then Ui.colors.bad
@@ -1797,16 +2072,42 @@ local function fill(profile)
 		else Ui.colors.textDim
 	if tab == "showcase" then
 		clear(refs.offers)
-		for i, offer in shop.offers or {} do
-			local cardFrame = card(refs.offers, profile, offer.id, 240, offer)
-			if cardFrame then
-				cardFrame.LayoutOrder = i
+		local offers = shop.offers or {}
+		local width = Page.W - 2 * Page.MARGIN - OFFERS_X
+		if offers[1] then
+			offerCard(refs.offers, profile, offers[1], UDim2.fromOffset(0, 0), UDim2.fromOffset(width, 236), true)
+		end
+		local rest = #offers - 1
+		if rest > 0 then
+			local w = math.floor((width - 12 * (rest - 1)) / rest)
+			for i = 2, #offers do
+				offerCard(
+					refs.offers,
+					profile,
+					offers[i],
+					UDim2.fromOffset((i - 2) * (w + 12), 248),
+					UDim2.fromOffset(w, 248),
+					false
+				)
 			end
+		end
+		local fid = featuredSet(profile)
+		clear(refs.featureAction)
+		if fid then
+			if refs.featureShown ~= fid then
+				stageScene(refs.featureViewport, fid)
+				refs.featureShown = fid
+			end
+			local item = Catalog.get(fid)
+			refs.featureName.Text = Looks.name(fid)
+			refs.featureKind.Text = Lang.t("shop.setKind", Looks.rarityText(item and item.rarity or "epic"))
+			actionButton(refs.featureAction, profile, fid, UDim2.fromScale(1, 1), 40)
 		end
 		refs.showcaseNote.Text = if ((profile.starter or {}).left or 0) - since() > 0
 			then Lang.t("starter.hint")
 			else Lang.t("shop.note")
 		fillBundle(profile)
+		refs.showcaseNote.Visible = not refs.bundle.Visible
 	elseif tab == "emblem" or tab == "frame" or tab == "capture" then
 		local scroll = refs[tab]
 		clear(scroll)
@@ -1885,106 +2186,73 @@ end
 -- Lifecycle ----------------------------------------------------------------------------------------
 
 function ShopView.start()
-	gui = Ui.screen("FB_Shop", 15, Players.LocalPlayer:WaitForChild("PlayerGui"))
-	gui.Enabled = false
-	local shade = Ui.make("TextButton", {
-		Name = "Shade",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Color3.new(0, 0, 0),
-		BackgroundTransparency = 0.5,
-		BorderSizePixel = 0,
-		Text = "",
-		AutoButtonColor = false,
-		Parent = gui,
-	})
-	shade.Activated:Connect(function()
-		ShopView.close()
-	end)
-	local panel = Ui.make("Frame", {
-		Name = "Window",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 0.5, Ui.PLAQUE_OUT // 2),
-		Size = UDim2.fromOffset(PANEL_W, PANEL_H),
-		BackgroundColor3 = Ui.colors.panel,
-		Active = true,
-		Parent = gui,
-	}, { Ui.corner(18), Ui.padding(16) })
-	Art.skin(panel, "kit_wood", 24)
-	refs.windowTitle = Ui.windowPlaque(panel, 16)
-	local scale = Ui.make("UIScale", { Parent = panel }) :: UIScale
-	local function fit()
-		local size = gui.AbsoluteSize
-		if size.X > 0 and size.Y > 0 then
-			scale.Scale =
-				math.clamp(math.min((size.X - 16) / PANEL_W, (size.Y - 16) / (PANEL_H + Ui.PLAQUE_OUT)), 0.5, 1)
-		end
-	end
-	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-	fit()
-	for i, id in TABS do
-		local button = Ui.button({
-			Position = UDim2.fromOffset((i - 1) * TAB_STEP, 0),
-			Size = UDim2.fromOffset(TAB_W, 36),
-			TextSize = 14,
-			TextScaled = true,
-			TextWrapped = true, -- the sign over the word: eight tabs are narrow (stage 8j)
-			LineHeight = 0.9,
-			Parent = panel,
-		})
-		Ui.make("UIPadding", {
-			PaddingLeft = UDim.new(0, 3),
-			PaddingRight = UDim.new(0, 3),
-			PaddingTop = UDim.new(0, 2),
-			PaddingBottom = UDim.new(0, 2),
-			Parent = button,
-		})
-		Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 10, Parent = button })
-		button.Activated:Connect(function()
+	page = Page.new({
+		name = "FB_Shop",
+		order = 15,
+		parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
+		title = Lang.t("menu.shopCard"),
+		tabs = TABS,
+		tabText = function(id)
+			return Page.plain(Lang.t("shop.tab." .. id))
+		end,
+		onTab = function(id)
 			tab = id
 			message = nil
 			dirty = true
-		end)
-		tabButtons[id] = button
-		pages[id] = Ui.make("Frame", {
+		end,
+		onBack = function()
+			ShopView.close()
+		end,
+		wallet = "keys",
+		onEmbers = function()
+			tab = "embers"
+			dirty = true
+		end,
+		onKeys = function()
+			tab = "boxes"
+			dirty = true
+		end,
+	})
+	gui = page.gui
+	local panel = page.content
+	for _, id in TABS do
+		local frame = Ui.make("Frame", {
 			Name = id,
-			Position = UDim2.fromOffset(0, TOP),
-			Size = UDim2.new(1, 0, 1, -TOP),
+			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			Visible = false,
 			Parent = panel,
 		}) :: Frame
+		pages[id] = frame
 	end
-	local close = Ui.button({
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 0),
-		Size = UDim2.fromOffset(36, 36),
-		Text = "✕",
+	-- the item tokens and the last message: in the header between the title and the wallet
+	refs.wallet = text(page.root, {
+		Position = UDim2.fromOffset(540, 10),
+		Size = UDim2.fromOffset(340, 24),
 		TextSize = 18,
-		Parent = panel,
-	})
-	close.Activated:Connect(function()
-		ShopView.close()
-	end)
-	refs.wallet = text(panel, {
-		Position = UDim2.fromOffset(0, TOP + 2),
-		Size = UDim2.new(1, 0, 0, 22),
-		TextSize = 16,
 		FontFace = Ui.fontBold,
 		TextColor3 = Ui.colors.accent,
-		TextXAlignment = Enum.TextXAlignment.Left,
 	})
-	refs.message = text(panel, {
-		Position = UDim2.fromOffset(0, TOP + 26),
-		Size = UDim2.new(1, 0, 0, 18),
-		TextSize = 13,
-		TextXAlignment = Enum.TextXAlignment.Left,
+	Ui.outline(refs.wallet, nil, 1.5)
+	refs.message = text(page.root, {
+		Position = UDim2.fromOffset(540, 38),
+		Size = UDim2.fromOffset(340, 34),
+		TextSize = 17,
+		FontFace = Ui.fontBold,
 	})
+	refs.message.TextWrapped = true
+	Ui.outline(refs.message, nil, 1.5)
+	-- the tabs made for the old window are drawn larger (stage 8k)
+	local zoomed = {}
+	for _, id in { "army", "emblem", "frame", "capture", "title", "boxes", "embers" } do
+		zoomed[id] = Page.zoom(pages[id], ZOOM)
+	end
 	buildShowcase(pages.showcase)
-	buildArmy(pages.army)
-	buildGrid(pages.emblem, "emblem")
-	buildGrid(pages.frame, "frame")
-	buildGrid(pages.capture, "capture")
-	buildGrid(pages.embers, "embers")
+	buildArmy(zoomed.army)
+	buildGrid(zoomed.emblem, "emblem")
+	buildGrid(zoomed.frame, "frame")
+	buildGrid(zoomed.capture, "capture")
+	buildGrid(zoomed.embers, "embers")
 	refs.boxes = Ui.make("ScrollingFrame", {
 		Position = UDim2.fromOffset(0, CONTENT_Y),
 		Size = UDim2.new(1, 0, 1, -CONTENT_Y),
@@ -1993,9 +2261,8 @@ function ShopView.start()
 		ScrollBarThickness = 6,
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		CanvasSize = UDim2.new(),
-		Parent = pages.boxes,
+		Parent = zoomed.boxes,
 	})
-	-- what a box gave: shown over the shop, a press (or 6 s) closes it
 	local revealFrame = Ui.make("TextButton", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.55),
@@ -2007,6 +2274,7 @@ function ShopView.start()
 		ZIndex = 5,
 		Parent = panel,
 	}, { Ui.corner(16) })
+	Ui.make("UIScale", { Scale = 1.4, Parent = revealFrame })
 	Ui.make("UIStroke", { Color = Ui.colors.accent, Thickness = 2, Parent = revealFrame })
 	local revealTitle = text(revealFrame, {
 		Position = UDim2.fromOffset(0, 12),
@@ -2038,7 +2306,7 @@ function ShopView.start()
 	revealFrame.Activated:Connect(function()
 		revealFrame.Visible = false
 	end)
-	buildTitles(pages.title)
+	buildTitles(zoomed.title)
 	buildPresentPicker(panel)
 	MatchStore.profileChanged:connect(function()
 		dirty = true
@@ -2053,13 +2321,7 @@ function ShopView.open(which: string?)
 	if CareerView.isOpen() then
 		CareerView.close()
 	end
-	if not gui.Enabled then
-		local window, shade = gui:FindFirstChild("Window"), gui:FindFirstChild("Shade")
-		if window and shade then
-			Anim.windowIn(window :: GuiObject, shade :: GuiObject, 0.5) -- stage 8h
-		end
-	end
-	gui.Enabled = true
+	page.show() -- stage 8k: a full-screen page
 	tab = if which and table.find(TABS, which) then which else "showcase"
 	message = nil
 	dirty = true
@@ -2119,7 +2381,7 @@ function ShopView.update(menuVisible: boolean)
 	end
 	local profile = MatchStore.profile
 	local clock = os.clock()
-	if tab == "army" then
+	if tab == "army" or tab == "showcase" then
 		turnArmy(math.min(0.1, clock - (refs.armyClock or clock)))
 	end
 	refs.armyClock = clock

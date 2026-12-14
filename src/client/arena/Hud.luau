@@ -35,6 +35,8 @@ local BuildMode = require(script.Parent.BuildMode)
 local Hud = {}
 
 local gui: ScreenGui
+local layer: Frame -- everything of the HUD, drawn larger on big screens (stage 8k)
+local zoom = 1
 local refs = {}
 local lastGold: number?, lastWood: number? = nil, nil -- stage 8h: resource bumps
 local toastUntil = 0
@@ -47,10 +49,11 @@ local lastTowerWarn = -100
 local panelFor: number? = nil -- building id the panel was built for
 local panelType: string? = nil
 
-local CLUSTER_W = 360
+local CLUSTER_W = 400
 local GAP = 6
-local STRIP_H = 30 -- "selected: ..." strip above the order buttons
-local CLUSTER_H = STRIP_H + GAP + 48 + GAP + 60
+local STRIP_H = 32 -- "selected: ..." strip above the order buttons
+local ORDER_H = 66 -- the order buttons (concept 11): a picture over the word
+local CLUSTER_H = STRIP_H + GAP + ORDER_H + GAP + 64
 
 local function showKeys(): boolean
 	return UserInputService.KeyboardEnabled
@@ -91,7 +94,7 @@ local function buildTop()
 		Position = UDim2.new(0.5, 0, 0, 4),
 		Size = UDim2.fromOffset(470, 46),
 		BackgroundTransparency = 1,
-		Parent = gui,
+		Parent = layer,
 	})
 	Ui.make("UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal,
@@ -172,7 +175,7 @@ local function buildTop()
 		Size = UDim2.fromOffset(560, 40),
 		BackgroundColor3 = Ui.colors.panel,
 		BackgroundTransparency = 0.15,
-		Parent = gui,
+		Parent = layer,
 	}, { Ui.corner(10) })
 	Art.skin(eco, "kit_wood", 14)
 	local function value(x: number, w: number)
@@ -246,7 +249,7 @@ local function buildTop()
 		FontFace = Ui.fontBold,
 		TextSize = 15,
 		TextStrokeTransparency = 0.5,
-		Parent = gui,
+		Parent = layer,
 	})
 	refs.toast = Ui.label({
 		Name = "Toast",
@@ -257,7 +260,7 @@ local function buildTop()
 		BackgroundColor3 = Ui.colors.panel,
 		TextSize = 15,
 		Visible = false,
-		Parent = gui,
+		Parent = layer,
 	})
 	Ui.corner(8).Parent = refs.toast
 	refs.hint = Ui.label({
@@ -271,7 +274,7 @@ local function buildTop()
 		FontFace = Ui.fontBold,
 		TextSize = 15,
 		Visible = false,
-		Parent = gui,
+		Parent = layer,
 	})
 	Ui.corner(10).Parent = refs.hint
 	refs.countdown = Ui.label({
@@ -283,22 +286,33 @@ local function buildTop()
 		TextSize = 96,
 		TextStrokeTransparency = 0.3,
 		Visible = false,
-		Parent = gui,
+		Parent = layer,
 	})
 end
 
 -- Leave menu --------------------------------------------------------------------------------
 
 local function buildMenu()
-	local button = Ui.button({
+	-- the gear in the top right corner (concept 11): leave the match, or the settings
+	local button = Ui.kitButton("wood", {
 		Name = "MenuButton",
-		Position = UDim2.fromOffset(8, 8),
-		Size = UDim2.fromOffset(48, 48),
-		Text = "⚙",
-		TextSize = 26,
-		BackgroundColor3 = Ui.colors.panel,
-		Parent = gui,
-	})
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -8, 0, 8),
+		Size = UDim2.fromOffset(54, 54),
+		Text = "",
+		Parent = layer,
+	}, 12)
+	local cog = Ui.make("ImageLabel", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(38, 38),
+		BackgroundTransparency = 1,
+		Parent = button,
+	}) :: ImageLabel
+	if not Art.apply(cog, "kit_gear") then
+		button.Text = "⚙"
+		button.TextSize = 26
+	end
 	local dialog = Ui.make("Frame", {
 		Name = "LeaveDialog",
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -307,7 +321,7 @@ local function buildMenu()
 		BackgroundColor3 = Ui.colors.panel,
 		Visible = false,
 		ZIndex = 20,
-		Parent = gui,
+		Parent = layer,
 	}, { Ui.corner(14), Ui.padding(14) })
 	local text = Ui.label({ Size = UDim2.new(1, -46, 0, 60), TextSize = 17, ZIndex = 21, Parent = dialog })
 	local yes = Ui.button({
@@ -353,22 +367,22 @@ end
 local function buildMapButtons()
 	refs.map = Ui.button({
 		Name = "MapButton",
-		Position = UDim2.fromOffset(8, 64),
+		Position = UDim2.fromOffset(8, 8),
 		Size = UDim2.fromOffset(96, 48),
 		TextSize = 16,
 		BackgroundColor3 = Ui.colors.panel,
-		Parent = gui,
+		Parent = layer,
 	})
 	refs.map.Activated:Connect(function()
 		MapPanel.toggle()
 	end)
 	refs.home = Ui.button({
 		Name = "HomeButton",
-		Position = UDim2.fromOffset(8, 120),
+		Position = UDim2.fromOffset(8, 64),
 		Size = UDim2.fromOffset(96, 48),
 		TextSize = 15,
 		BackgroundColor3 = Ui.colors.panel,
-		Parent = gui,
+		Parent = layer,
 	})
 	refs.home.Activated:Connect(function()
 		local th = MatchStore.myTownHall()
@@ -381,12 +395,12 @@ local function buildMapButtons()
 	-- One button for the hero: take it over, or let it fight on its own.
 	refs.heroMode = Ui.button({
 		Name = "HeroMode",
-		Position = UDim2.fromOffset(8, 176),
+		Position = UDim2.fromOffset(8, 120),
 		Size = UDim2.fromOffset(190, 48),
 		TextSize = 15,
 		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
 		Visible = false,
-		Parent = gui,
+		Parent = layer,
 	})
 	Art.lead(refs.heroMode, "unit_Hero", 36, 6)
 	refs.heroMode.Activated:Connect(function()
@@ -395,36 +409,36 @@ local function buildMapButtons()
 	-- 2 v 2: send the ally 100 gold / 100 wood.
 	refs.giftGold = Ui.button({
 		Name = "GiftGold",
-		Position = UDim2.fromOffset(206, 176),
+		Position = UDim2.fromOffset(206, 120),
 		Size = UDim2.fromOffset(96, 48),
 		TextSize = 14,
 		BackgroundColor3 = Color3.fromRGB(150, 120, 50),
 		Visible = false,
-		Parent = gui,
+		Parent = layer,
 	})
 	refs.giftGold.Activated:Connect(function()
 		Controller.gift("gold")
 	end)
 	refs.giftWood = Ui.button({
 		Name = "GiftWood",
-		Position = UDim2.fromOffset(308, 176),
+		Position = UDim2.fromOffset(308, 120),
 		Size = UDim2.fromOffset(96, 48),
 		TextSize = 14,
 		BackgroundColor3 = Color3.fromRGB(110, 85, 55),
 		Visible = false,
-		Parent = gui,
+		Parent = layer,
 	})
 	refs.giftWood.Activated:Connect(function()
 		Controller.gift("wood")
 	end)
 	refs.toCommander = Ui.button({
 		Name = "ToCommander",
-		Position = UDim2.fromOffset(8, 232),
+		Position = UDim2.fromOffset(8, 176),
 		Size = UDim2.fromOffset(170, 48),
 		TextSize = 15,
 		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
 		Visible = false,
-		Parent = gui,
+		Parent = layer,
 	})
 	refs.toCommander.Activated:Connect(function()
 		CameraController.recenter()
@@ -432,12 +446,12 @@ local function buildMapButtons()
 	-- Appears for a while after an attack on my camp: one tap shows where.
 	refs.alert = Ui.button({
 		Name = "AlertButton",
-		Position = UDim2.fromOffset(112, 120),
+		Position = UDim2.fromOffset(112, 64),
 		Size = UDim2.fromOffset(150, 48),
 		TextSize = 15,
 		BackgroundColor3 = Color3.fromRGB(170, 60, 50),
 		Visible = false,
-		Parent = gui,
+		Parent = layer,
 	})
 	refs.alert.Activated:Connect(function()
 		Hud.goToAlert()
@@ -475,7 +489,7 @@ local function buildCluster()
 		Position = UDim2.new(1, -10, 1, -10),
 		Size = UDim2.fromOffset(CLUSTER_W, CLUSTER_H),
 		BackgroundTransparency = 1,
-		Parent = gui,
+		Parent = layer,
 	})
 	-- What is selected, and a clear button.
 	local strip = Ui.make("Frame", {
@@ -522,24 +536,48 @@ local function buildCluster()
 
 	local orderY = STRIP_H + GAP
 	local orderW = (CLUSTER_W - GAP * 3) / 4
-	local function orderButton(index: number, color: Color3?)
-		return Ui.button({
+	-- a big wood button: the picture over the word, the key in the corner (concept 11)
+	refs.orderParts = {}
+	local function orderButton(index: number, kind: string, icon: string): TextButton
+		local button = Ui.kitButton(kind, {
 			Position = UDim2.fromOffset((index - 1) * (orderW + GAP), orderY),
-			Size = UDim2.fromOffset(orderW, 48),
-			TextSize = 13,
-			TextWrapped = true,
-			BackgroundColor3 = color or Ui.colors.panel,
+			Size = UDim2.fromOffset(orderW, ORDER_H),
+			Text = "",
 			Parent = cluster,
+		}, 14)
+		local picture = Art.image(icon, {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 5),
+			Size = UDim2.fromOffset(32, 32),
+			Parent = button,
 		})
+		local word = Ui.label({
+			Position = UDim2.new(0, 4, 1, -27),
+			Size = UDim2.new(1, -8, 0, 22),
+			FontFace = Ui.fontTitle,
+			TextWrapped = false,
+			Parent = button,
+		})
+		Ui.make("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 8, Parent = word })
+		word.TextScaled = true
+		Ui.outline(word, nil, 1.4)
+		local key = Ui.label({
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -5, 0, 3),
+			Size = UDim2.fromOffset(28, 16),
+			FontFace = Ui.fontBold,
+			TextSize = 12,
+			TextXAlignment = Enum.TextXAlignment.Right,
+			TextColor3 = Color3.fromRGB(255, 220, 150),
+			Parent = button,
+		})
+		refs.orderParts[button] = { word = word, key = key, picture = picture }
+		return button
 	end
-	refs.follow = orderButton(1)
-	refs.hold = orderButton(2)
-	refs.returnBase = orderButton(3)
-	refs.buildButton = orderButton(4, Color3.fromRGB(120, 92, 48))
-	Art.lead(refs.follow, "order_rally", 26, 4)
-	Art.lead(refs.hold, "order_stop", 26, 4)
-	Art.lead(refs.returnBase, "bld_TownHall", 26, 4)
-	Art.lead(refs.buildButton, "order_repair", 26, 4)
+	refs.follow = orderButton(1, "wood", "order_rally")
+	refs.hold = orderButton(2, "wood", "order_stop")
+	refs.returnBase = orderButton(3, "wood", "bld_TownHall")
+	refs.buildButton = orderButton(4, "gold", "order_repair")
 	refs.follow.Activated:Connect(function()
 		Controller.order("Follow")
 	end)
@@ -553,13 +591,13 @@ local function buildCluster()
 		Hud.toggleBuildMenu()
 	end)
 	refs.cards = {}
-	local cardY = orderY + 48 + GAP
+	local cardY = orderY + ORDER_H + GAP
 	local cardW = (CLUSTER_W - GAP * 4) / 5
 	for i, kind in CARD_TYPES do
 		local card = Ui.button({
 			Name = "Card" .. kind,
 			Position = UDim2.fromOffset((i - 1) * (cardW + GAP), cardY),
-			Size = UDim2.fromOffset(cardW, 60),
+			Size = UDim2.fromOffset(cardW, 64),
 			BackgroundColor3 = Ui.colors.panel,
 			Parent = cluster,
 		})
@@ -626,7 +664,7 @@ local function buildPanel()
 		CanvasSize = UDim2.new(),
 		BorderSizePixel = 0,
 		Visible = false,
-		Parent = gui,
+		Parent = layer,
 	}, { Ui.corner(12), Ui.padding(8) })
 	Ui.make("UIListLayout", {
 		Padding = UDim.new(0, 6),
@@ -719,7 +757,7 @@ local function buildTip()
 		TextXAlignment = Enum.TextXAlignment.Left,
 		ZIndex = 20,
 		Visible = false,
-		Parent = gui,
+		Parent = layer,
 	})
 	Ui.corner(8).Parent = refs.tip
 	Ui.padding(8).Parent = refs.tip
@@ -745,8 +783,11 @@ local function updateTip()
 		return
 	end
 	refs.tip.Text = text
-	local origin = gui.AbsolutePosition
-	refs.tip.Position = UDim2.fromOffset(target.AbsolutePosition.X - origin.X - 8, target.AbsolutePosition.Y - origin.Y)
+	local origin = layer.AbsolutePosition
+	refs.tip.Position = UDim2.fromOffset(
+		(target.AbsolutePosition.X - origin.X) / zoom - 8,
+		(target.AbsolutePosition.Y - origin.Y) / zoom
+	)
 	refs.tip.Visible = true
 end
 
@@ -1119,7 +1160,7 @@ local function buildPlaceBar()
 		BackgroundColor3 = Ui.colors.panel,
 		BackgroundTransparency = 0.08,
 		Visible = false,
-		Parent = gui,
+		Parent = layer,
 	}, { Ui.corner(12), Ui.padding(8) })
 	Art.skin(bar, "kit_wood", 18)
 	local text = Ui.label({
@@ -1159,7 +1200,7 @@ local function buildEliminated()
 		BackgroundTransparency = 0.05,
 		Visible = false,
 		ZIndex = 15,
-		Parent = gui,
+		Parent = layer,
 	}, { Ui.corner(14), Ui.padding(12) })
 	Art.skin(frame, "kit_wood", 22)
 	local title = Ui.label({
@@ -1509,17 +1550,25 @@ local function updateCluster()
 	local squads = Controller.selectedSquads()
 	local any = Controller.hasSelection()
 	local canOrder = #squads > 0
-	refs.follow.Text = Art.tag(refs.follow, "🚩") .. Lang.t("order.Follow") .. keyHint("F")
-	refs.hold.Text = Art.tag(refs.hold, "✋") .. Lang.t("order.Hold") .. keyHint("X")
-	refs.returnBase.Text = Art.tag(refs.returnBase, "🏰") .. Lang.t("order.ReturnBase") .. keyHint("R")
-	refs.buildButton.Text = Art.tag(refs.buildButton, "🔨") .. Lang.t("order.build") .. keyHint("B")
+	for button, spec in
+		{
+			[refs.follow] = { "🚩", "order.Follow", "F" },
+			[refs.hold] = { "✋", "order.Hold", "X" },
+			[refs.returnBase] = { "🏰", "order.ReturnBase", "R" },
+			[refs.buildButton] = { "🔨", "order.build", "B" },
+		}
+	do
+		local parts = refs.orderParts[button]
+		parts.word.Text = (if parts.picture then "" else spec[1] .. " ") .. Lang.t(spec[2])
+		parts.key.Text = if showKeys() then spec[3] else ""
+	end
 	-- Orders only while an army is selected; otherwise Build takes the whole row.
 	for _, button in { refs.follow, refs.hold, refs.returnBase } do
 		button.Visible = canOrder
 	end
 	local orderW = (CLUSTER_W - GAP * 3) / 4
 	refs.buildButton.Position = UDim2.fromOffset(if canOrder then 3 * (orderW + GAP) else 0, STRIP_H + GAP)
-	refs.buildButton.Size = UDim2.fromOffset(if canOrder then orderW else CLUSTER_W, 48)
+	refs.buildButton.Size = UDim2.fromOffset(if canOrder then orderW else CLUSTER_W, ORDER_H)
 	local group = Controller.selectionGroup()
 	refs.selText.Text = (if group then "[" .. group .. "] " else "") .. selectionText(squads)
 	refs.selText.TextColor3 = if canOrder then Ui.colors.text else Ui.colors.textDim
@@ -1549,7 +1598,7 @@ local function updateCluster()
 			else RulesConfig.units[kind].icon
 		card.count.Text = tostring(counts[kind]) .. (if showKeys() then " [" .. i .. "]" else "")
 		card.mark.Text = if state == "partial" then "•" else "✔"
-		card.mark.Visible = state ~= nil
+		card.mark.Visible = state ~= nil and counts[kind] > 0
 		if flash and counts[kind] > 0 then
 			card.stroke.Color = Ui.colors.accent
 			card.stroke.Transparency = 0
@@ -1799,6 +1848,25 @@ end
 function Hud.start()
 	gui = Ui.screen("FB_Hud", 5, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	gui.Enabled = false
+	-- stage 8k: on a big screen the whole HUD is drawn larger, as if the screen were 1280 x 720
+	-- (phones keep it at 1: smaller would be too small for fingers)
+	layer = Ui.make("Frame", {
+		Name = "Layer",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Parent = gui,
+	}) :: Frame
+	local scale = Ui.make("UIScale", { Parent = layer }) :: UIScale
+	local function fit()
+		local size = gui.AbsoluteSize
+		if size.X > 0 and size.Y > 0 then
+			zoom = math.clamp(math.min(size.X / 1280, size.Y / 720), 1, 1.6)
+			scale.Scale = zoom
+			layer.Size = UDim2.fromScale(1 / zoom, 1 / zoom)
+		end
+	end
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
 	buildTop()
 	buildMenu()
 	buildMapButtons()

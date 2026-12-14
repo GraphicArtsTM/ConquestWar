@@ -1,0 +1,471 @@
+--!nocheck
+-- Builds one screen of the game's interface headless and dumps what Roblox would draw
+-- (stage 8k): `lune run scripts/ui/preview.luau <screen> <out.json>`, then
+-- `node scripts/ui/render.js <out.json> <out.png>` paints it. Screens: menu, search,
+-- shop[:tab], career[:tab], settings[:tab], party, search, custom, results, hud.
+
+local fs = require("@lune/fs")
+local process = require("@lune/process")
+local serde = require("@lune/serde")
+
+local Sandbox = require("./sandbox")
+
+local screen = process.args[1] or "menu"
+local out = process.args[2] or "preview.json"
+local lang = process.args[3] or "ru"
+
+local root = process.cwd
+Sandbox.mountProject(root)
+local env = Sandbox.env
+local Enum = env.Enum
+
+local now = env.os.time()
+
+-- A player some days into the game: a level, Embers, keys, a pass, a few matches.
+local Profile = Sandbox.require("Shared.Profile")
+local Catalog = Sandbox.require("Shared.Catalog")
+local data = Profile.new(now - 86400 * 20)
+data.xp = 6840
+data.embers = 12450
+data.keys.field = 3
+data.tutorialDone = true
+pcall(function()
+	data.owned = data.owned or {}
+end)
+local view = Profile.view(data, 1309714966, now)
+view.loaded = true
+
+-- A made-up leaderboard and shop answers: requests to the server answer at once.
+local ClientNet = Sandbox.require("Arena.ClientNet")
+local BOARD = {
+	{ place = 1, userId = 1, name = "Amber", rating = 2480, level = 10 },
+	{ place = 2, userId = 2, name = "Falcon", rating = 2360, level = 10 },
+	{ place = 3, userId = 3, name = "Spark", rating = 2290, level = 9 },
+	{ place = 4, userId = 4, name = "Bars", rating = 2210, level = 9 },
+	{ place = 5, userId = 5, name = "Flint", rating = 2180, level = 9 },
+	{ place = 6, userId = 6, name = "Rowan", rating = 2105, level = 8 },
+}
+ClientNet.request = function(name, payload, callback)
+	if callback and name == ClientNet.C2S.RequestLeaderboard then
+		callback({ ok = true, rows = BOARD, season = 1 })
+	end
+end
+
+local MatchStore = Sandbox.require("Arena.MatchStore")
+MatchStore.profile = view
+MatchStore.lobby = {
+	phase = if screen == "search" then "Queue" else "Idle",
+	inQueue = screen == "search",
+	queuedNames = if screen == "search" then { "GraphicArtsTM", "Niksh", "Chloe" } else {},
+	inMatch = false,
+	canRejoin = false,
+	queueMode = "ffa4",
+	teleporting = false,
+	search = if screen == "search" then { found = 3, need = 4, seconds = 12, wait = 40 } else nil,
+	custom = if screen == "custom"
+		then {
+			member = true,
+			isHost = true,
+			host = "GraphicArtsTM",
+			members = { "GraphicArtsTM", "Niksh" },
+			settings = { map = "valley", format = "ffa", fastBuild = true },
+		}
+		else nil,
+}
+
+local Lang = Sandbox.require("Common.Lang")
+pcall(function()
+	Lang.set(lang)
+end)
+
+local started = {}
+local function start(name: string, ...)
+	local module = Sandbox.require("Arena." .. name)
+	module.start(...)
+	started[name] = module
+	return module
+end
+
+local menuVisible = true
+env.game:GetService("RunService").RenderStepped:Connect(function(dt)
+	for name, module in started do
+		if module.update then
+			local ok, err = pcall(module.update, if name == "ShopView" or name == "CareerView" then menuVisible else dt)
+			if not ok then
+				Sandbox.warn(name .. ".update: " .. tostring(err))
+			end
+		end
+	end
+end)
+
+local split = string.split(screen, ":")
+local kind, tab = split[1], split[2]
+
+if kind == "hud" then
+	-- a real match: four seats, a minute of play, so the bars have something to show
+	local MatchSim = Sandbox.require("Shared.Sim.MatchSim")
+	local seats = { { mode = "Human", userId = 1, name = "GraphicArtsTM", side = 1 } }
+	for seatId, name in { "Falcon", "Amber", "Spark" } do
+		table.insert(seats, { mode = "Bot", name = name, side = seatId + 1 })
+	end
+	local sim = MatchSim.new({ matchId = "preview", seed = 1, seats = seats })
+	for _ = 1, 600 do
+		MatchSim.step(sim)
+	end
+	MatchStore.applySnapshot({
+		matchId = sim.matchId,
+		protocol = 2,
+		seed = sim.seed,
+		yourSeat = 1,
+		countdownEndsAt = 0,
+		timeScale = 1,
+		humansAtStart = 1,
+		goneTrees = {},
+		state = MatchSim.toNetState(sim),
+	})
+	start("Hud")
+else
+	start("CareerView")
+	start("ShopView")
+	start("SettingsView")
+	start("PartyView")
+	start("MenuScreen", {
+		training = function() end,
+		needsTraining = function()
+			return false
+		end,
+	})
+	if kind == "results" then
+		MatchStore.results = {
+			matchId = "preview",
+			yourSeat = 1,
+			mode = "quick_2v2",
+			map = "valley",
+			result = {
+				places = {
+					{
+						seatId = 1,
+						side = 1,
+						team = 1,
+						name = "GraphicArtsTM",
+						place = 1,
+						alive = true,
+						score = 100,
+						gathered = 1840,
+						kills = 42,
+						razed = 3,
+						deliveries = 2,
+					},
+					{
+						seatId = 2,
+						side = 2,
+						team = 1,
+						name = "Falcon",
+						place = 1,
+						alive = true,
+						score = 86,
+						gathered = 1500,
+						kills = 30,
+						razed = 2,
+						deliveries = 1,
+					},
+					{
+						seatId = 3,
+						side = 3,
+						team = 2,
+						name = "Amber",
+						place = 2,
+						alive = false,
+						eliminatedTick = 4800,
+						score = 76,
+						gathered = 1320,
+						kills = 25,
+						razed = 1,
+						deliveries = 0,
+					},
+					{
+						seatId = 4,
+						side = 4,
+						team = 2,
+						name = "Spark",
+						place = 2,
+						alive = false,
+						eliminatedTick = 4100,
+						score = 51,
+						gathered = 990,
+						kills = 12,
+						razed = 0,
+						deliveries = 0,
+					},
+				},
+			},
+		}
+		MatchStore.reward = {
+			matchId = "preview",
+			qualified = true,
+			xp = 320,
+			embers = 180,
+			rating = { change = 24, to = 1024, levelFrom = 4, levelTo = 4 },
+			levelFrom = 20,
+			levelTo = 21,
+			firstWin = true,
+		}
+		start("ResultsScreen")
+	end
+end
+MatchStore.profileChanged:fire(view)
+MatchStore.lobbyChanged:fire(MatchStore.lobby)
+Sandbox.advance(0.2)
+if kind == "shop" then
+	started.ShopView.open(tab)
+elseif kind == "career" then
+	started.CareerView.open(tab)
+elseif kind == "settings" then
+	Sandbox.require("Arena.SettingsView").open(tab)
+elseif kind == "party" then
+	started.PartyView.open()
+end
+Sandbox.advance(3)
+
+-- Dump ---------------------------------------------------------------------------------------
+
+local ids = serde.decode("json", fs.readFile("scripts/art/ids.json"))
+local files = {}
+for name, id in ids.atlas do
+	files[tostring(id)] = "art/atlas/atlas_" .. name .. ".png"
+end
+files[tostring(ids.background.menu)] = "art/atlas/bg_menu.png"
+files[tostring(ids.background.loading)] = "art/atlas/bg_loading.png"
+files[tostring(ids.background.logo)] = "art/logo/logo.png"
+
+local function color(c, transparency)
+	return {
+		math.floor(c.R * 255 + 0.5),
+		math.floor(c.G * 255 + 0.5),
+		math.floor(c.B * 255 + 0.5),
+		1 - (transparency or 0),
+	}
+end
+
+local function fontOf(node)
+	local face = node.FontFace
+	local family = string.match(face.Family, "families/([%w_]+)%.json") or "Arial"
+	return { family = family, weight = face.Weight.Value, italic = face.Style == Enum.FontStyle.Italic }
+end
+
+local function imageOf(image: string)
+	if image == nil or image == "" then
+		return nil
+	end
+	local id = string.match(image, "rbxassetid://(%d+)") or string.match(image, "^(%d+)$")
+	if id then
+		return files[id] or ("missing:" .. id)
+	end
+	if string.find(image, "^rbxthumb") then
+		return "thumb"
+	end
+	return "missing:" .. image
+end
+
+local nodes = {}
+local function childOf(node, className)
+	return node:FindFirstChildOfClass(className)
+end
+
+local function walk(node, clip, depth, hidden)
+	if not node.Visible then
+		return
+	end
+	local rect = rawget(node, "__").rect
+	if not rect then
+		return
+	end
+	local k = rect.k
+	local cls = node.ClassName
+	local entry = {
+		cls = cls,
+		name = node.Name,
+		path = node:GetFullName(),
+		x = rect.x,
+		y = rect.y,
+		w = rect.w,
+		h = rect.h,
+		rot = node.Rotation,
+		clip = clip,
+		depth = depth,
+	}
+	local bgT = node.BackgroundTransparency
+	if bgT < 1 then
+		entry.bg = color(node.BackgroundColor3, bgT)
+	end
+	local corner = childOf(node, "UICorner")
+	if corner then
+		local cr = corner.CornerRadius
+		entry.corner = cr.Scale * math.min(rect.w, rect.h) + cr.Offset * k
+	end
+	local gradient = childOf(node, "UIGradient")
+	if gradient and gradient.Enabled then
+		local keys = {}
+		for _, kp in gradient.Color.Keypoints do
+			table.insert(keys, { kp.Time, color(kp.Value) })
+		end
+		local tkeys = {}
+		for _, kp in gradient.Transparency.Keypoints do
+			table.insert(tkeys, { kp.Time, kp.Value })
+		end
+		entry.gradient = {
+			colors = keys,
+			transparency = tkeys,
+			rotation = gradient.Rotation,
+			offset = { gradient.Offset.X, gradient.Offset.Y },
+		}
+	end
+	for _, stroke in node:GetChildren() do
+		if stroke.ClassName == "UIStroke" and stroke.Enabled then
+			local isText = string.find(cls, "^Text") and stroke.ApplyStrokeMode == Enum.ApplyStrokeMode.Contextual
+			local data = { color = color(stroke.Color, stroke.Transparency), thickness = stroke.Thickness * k }
+			if isText then
+				entry.textStroke = data
+			else
+				entry.stroke = data
+			end
+		end
+	end
+	if cls == "ImageLabel" or cls == "ImageButton" then
+		local file = imageOf(node.Image)
+		if file then
+			entry.image = {
+				file = file,
+				offset = { node.ImageRectOffset.X, node.ImageRectOffset.Y },
+				size = { node.ImageRectSize.X, node.ImageRectSize.Y },
+				scaleType = node.ScaleType.Name,
+				slice = {
+					node.SliceCenter.Min.X,
+					node.SliceCenter.Min.Y,
+					node.SliceCenter.Max.X,
+					node.SliceCenter.Max.Y,
+				},
+				sliceScale = node.SliceScale * k,
+				color = color(node.ImageColor3, node.ImageTransparency),
+			}
+		end
+	end
+	if cls == "TextLabel" or cls == "TextButton" or cls == "TextBox" then
+		local text = node.Text
+		if cls == "TextBox" and text == "" then
+			text = node.PlaceholderText
+		end
+		if text ~= "" and node.TextTransparency < 1 then
+			local limit = childOf(node, "UITextSizeConstraint")
+			local pad = childOf(node, "UIPadding")
+			local pl, pr, pt, pb = 0, 0, 0, 0
+			if pad then
+				pl = pad.PaddingLeft.Scale * rect.w + pad.PaddingLeft.Offset * k
+				pr = pad.PaddingRight.Scale * rect.w + pad.PaddingRight.Offset * k
+				pt = pad.PaddingTop.Scale * rect.h + pad.PaddingTop.Offset * k
+				pb = pad.PaddingBottom.Scale * rect.h + pad.PaddingBottom.Offset * k
+			end
+			entry.text = {
+				text = text,
+				rich = node.RichText,
+				color = color(node.TextColor3, node.TextTransparency),
+				size = node.TextSize * k,
+				scaled = node.TextScaled,
+				minSize = if limit then limit.MinTextSize * k else 1,
+				maxSize = if limit then limit.MaxTextSize * k else 100 * k,
+				font = fontOf(node),
+				xa = node.TextXAlignment.Name,
+				ya = node.TextYAlignment.Name,
+				wrap = node.TextWrapped,
+				truncate = node.TextTruncate ~= Enum.TextTruncate.None,
+				lineHeight = node.LineHeight,
+				pad = { pl, pr, pt, pb },
+				legacyStroke = if node.TextStrokeTransparency < 1
+					then color(node.TextStrokeColor3, node.TextStrokeTransparency)
+					else nil,
+			}
+		end
+	end
+	if cls == "ViewportFrame" then
+		entry.viewport = true
+	end
+	if cls == "ScrollingFrame" then
+		entry.scroll = { thickness = node.ScrollBarThickness * k }
+	end
+	table.insert(nodes, entry)
+	local childClip = clip
+	if node.ClipsDescendants then
+		local c = { rect.x, rect.y, rect.w, rect.h }
+		if clip then
+			local x0 = math.max(c[1], clip[1])
+			local y0 = math.max(c[2], clip[2])
+			local x1 = math.min(c[1] + c[3], clip[1] + clip[3])
+			local y1 = math.min(c[2] + c[4], clip[2] + clip[4])
+			c = { x0, y0, math.max(0, x1 - x0), math.max(0, y1 - y0) }
+		end
+		childClip = c
+	end
+	-- Sibling order: by ZIndex, then the order they were added
+	local kids = {}
+	for i, c in node:GetChildren() do
+		if c:IsA("GuiObject") then
+			table.insert(kids, { node = c, i = i })
+		end
+	end
+	table.sort(kids, function(a, b)
+		if a.node.ZIndex ~= b.node.ZIndex then
+			return a.node.ZIndex < b.node.ZIndex
+		end
+		return a.i < b.i
+	end)
+	for _, item in kids do
+		walk(item.node, childClip, depth + 1)
+	end
+end
+
+Sandbox.layoutDirty = true
+Sandbox.layout()
+local guis = {}
+for _, gui in Sandbox.playerGui:GetChildren() do
+	if gui.ClassName == "ScreenGui" and gui.Enabled then
+		table.insert(guis, gui)
+	end
+end
+table.sort(guis, function(a, b)
+	return a.DisplayOrder < b.DisplayOrder
+end)
+for _, gui in guis do
+	local kids = {}
+	for i, c in gui:GetChildren() do
+		if c:IsA("GuiObject") then
+			table.insert(kids, { node = c, i = i })
+		end
+	end
+	table.sort(kids, function(a, b)
+		if a.node.ZIndex ~= b.node.ZIndex then
+			return a.node.ZIndex < b.node.ZIndex
+		end
+		return a.i < b.i
+	end)
+	for _, item in kids do
+		walk(item.node, nil, 1)
+	end
+end
+
+fs.writeFile(
+	out,
+	serde.encode("json", {
+		width = Sandbox.viewport.X,
+		height = Sandbox.viewport.Y,
+		topInset = Sandbox.topInset,
+		nodes = nodes,
+		warnings = Sandbox.warnings,
+	})
+)
+print(string.format("%s: %d nodes, %d warnings -> %s", screen, #nodes, #Sandbox.warnings, out))
+for i, w in Sandbox.warnings do
+	if i > 12 then
+		break
+	end
+	print("  ! " .. string.sub(w, 1, 300))
+end

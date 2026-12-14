@@ -185,7 +185,11 @@ function Looks.preview(parent: Instance, id: string, size: number): Frame
 			TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
 			{ Size = UDim2.fromScale(0.85, 0.85) }
 		)
-		pulse:Play()(label :: GuiObject).Destroying:Connect(function()
+		pulse:Play()
+		-- stage 8k: written on one line, the next statement was read as a call of what Play() returns
+		-- and threw "attempt to call a nil value", so capture previews never built
+		local pulsing = label :: GuiObject
+		pulsing.Destroying:Connect(function()
 			pulse:Cancel()
 		end)
 	elseif item and item.slot == "emblem" and Art.has(Art.item(id)) then

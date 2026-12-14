@@ -5068,8 +5068,11 @@ test("8h: motion: buttons, menu, windows and battle effects use the shared Anim 
 	end
 	-- the status line moves every frame: it must not be in the intro (its slide would fight it)
 	truthy(not string.find(menu, "slide(refs.status", 1, true), "status not slid")
+	-- stage 8k: the full-screen pages come in through Page.show (Anim.windowIn inside)
+	truthy(string.find(fs.readFile("src/client/common/Page.luau"), "Anim.windowIn(", 1, true), "Page")
 	for _, view in { "CareerView", "ShopView", "SettingsView", "PartyView", "ResultsScreen" } do
-		truthy(string.find(fs.readFile("src/client/arena/" .. view .. ".luau"), "Anim.windowIn(", 1, true), view)
+		local source = fs.readFile("src/client/arena/" .. view .. ".luau")
+		truthy(string.find(source, "Anim.windowIn(", 1, true) or string.find(source, "page.show()", 1, true), view)
 	end
 	truthy(string.find(fs.readFile("src/client/arena/ResultsScreen.luau"), "Anim.confetti(", 1, true), "win confetti")
 	local fx = fs.readFile("src/client/arena/Fx.luau")
@@ -5240,6 +5243,98 @@ test("8j: skinned text draws over its skin, and no glyph the Roblox fonts lack",
 	-- the title plaque does not wait for IsLoaded to hide behind the logo
 	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
 	truthy(string.find(menu, "plaque.Visible = false\n\t\ttask.spawn", 1, true), "plaque hidden at once")
+end)
+
+test("8k: the screens are full pages of the concepts, one lettering, nothing broken mid-word", function()
+	local fs = require("@lune/fs")
+	local page = fs.readFile("src/client/common/Page.luau")
+	for _, name in
+		{ "new", "oneLine", "heading", "ink", "panel", "caption", "bar", "portrait", "zoom", "upper", "number" }
+	do
+		truthy(string.find(page, "function Page." .. name .. "(", 1, true), "Page." .. name)
+	end
+	-- the canvas of every page: 1280 x 720, scaled to the screen
+	truthy(string.find(page, "Page.W, Page.H = 1280, 720", 1, true), "page canvas")
+	-- tabs never break a word in two ("Faction sets" did)
+	truthy(string.find(page, "Page.oneLine(button", 1, true), "tabs on one line")
+	-- one heavy sans everywhere: the serif titles mixed two letterings on one screen
+	local ui = fs.readFile("src/client/common/Ui.luau")
+	truthy(string.find(ui, 'Ui.fontTitle = Font.new("rbxasset://fonts/families/GothamSSm.json"', 1, true), "title font")
+	for _, view in { "ShopView", "CareerView", "SettingsView" } do
+		truthy(string.find(fs.readFile("src/client/arena/" .. view .. ".luau"), "Page.new(", 1, true), view .. " page")
+	end
+	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
+	truthy(string.find(menu, 'name = "FB_Custom"', 1, true), "custom game page")
+	truthy(string.find(menu, 'Page.upper(Lang.t("menu.play"))', 1, true), "FIND MATCH in capitals")
+	truthy(string.find(menu, "Page.oneLine(refs.pName", 1, true), "the name on one line")
+	-- the language moved to the settings; the menu has no button for it any more
+	truthy(not string.find(menu, "refs.language", 1, true), "no language button")
+	truthy(string.find(fs.readFile("src/client/arena/SettingsView.luau"), "Lang.toggle()", 1, true), "language row")
+	-- the results and the HUD are drawn on the same 1280 x 720 scale
+	truthy(
+		string.find(
+			fs.readFile("src/client/arena/ResultsScreen.luau"),
+			"Size = UDim2.fromOffset(Page.W, Page.H)",
+			1,
+			true
+		),
+		"results canvas"
+	)
+	local hud = fs.readFile("src/client/arena/Hud.luau")
+	truthy(string.find(hud, "math.clamp(math.min(size.X / 1280, size.Y / 720), 1, 1.6)", 1, true), "HUD zoom")
+	local _, onGui = string.gsub(hud, "Parent = gui,", "")
+	eq(onGui, 1, "every HUD piece in the zoomed layer (only the layer on the screen)")
+	-- a call chained onto Play() made the capture previews throw (stage 8k)
+	truthy(not string.find(fs.readFile("src/client/arena/Looks.luau"), ":Play()(", 1, true), "Looks")
+	-- the new words exist in both languages
+	for _, key in
+		{
+			"settings.tab.graphics",
+			"settings.tab.sound",
+			"settings.tab.controls",
+			"settings.defaults",
+			"settings.languageShort",
+			"controls.select",
+			"controls.signals",
+			"search.format.ffa",
+			"search.players",
+			"custom.settings",
+			"custom.playersShort",
+			"results.victory",
+			"results.defeat",
+			"results.rewards",
+			"results.xpTile",
+			"results.embersTile",
+			"event.title.winter",
+			"event.cardSoon",
+			"menu.giftTitle",
+			"rating.play",
+			"quests.tabDaily",
+			"pass.levelOf",
+			"shop.dealDay",
+			"career.tileMatches",
+		}
+	do
+		truthy(Locale.has("en", key) and Locale.has("ru", key), key)
+	end
+	-- capitals for Cyrillic too (string.upper changes only a-z): the same rule as Page.upper
+	local function upper(text: string): string
+		local out = {}
+		for _, code in utf8.codes(text) do
+			if code >= 0x430 and code <= 0x44F then
+				code -= 0x20
+			elseif code == 0x451 then
+				code = 0x401
+			elseif code >= 97 and code <= 122 then
+				code -= 32
+			end
+			table.insert(out, utf8.char(code))
+		end
+		return table.concat(out)
+	end
+	eq(upper(Locale.get("ru", "menu.play")), "НАЙТИ МАТЧ")
+	eq(upper("Ёлка find"), "ЁЛКА FIND")
+	truthy(string.find(page, "code >= 0x430 and code <= 0x44F", 1, true), "same rule in Page.upper")
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

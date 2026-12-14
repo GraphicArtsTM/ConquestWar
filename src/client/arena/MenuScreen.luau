@@ -24,6 +24,7 @@ local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
 local Sfx = require(Common:WaitForChild("Sfx"))
 local Anim = require(Common:WaitForChild("Anim"))
+local Page = require(Common:WaitForChild("Page"))
 local ArtConfig = require(Shared:WaitForChild("ArtConfig"))
 local Progress = require(Shared:WaitForChild("Progress"))
 
@@ -31,6 +32,9 @@ local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
 local CareerView = require(script.Parent.CareerView)
 local ShopView = require(script.Parent.ShopView)
+CareerView.openShop = function(which: string)
+	ShopView.open(which)
+end
 local SettingsView = require(script.Parent.SettingsView)
 local PartyView = require(script.Parent.PartyView)
 local SquadView = require(script.Parent.SquadView)
@@ -40,12 +44,22 @@ local MenuScreen = {}
 -- "❄ Winter March starts in 6 d 3 h" in the two weeks before an event, "❄ Winter March: 12 d
 -- left · 🌟 23 pts" during it, nil otherwise (stage 7r).
 function MenuScreen.eventLine(): string?
+	local title, text = MenuScreen.eventCard()
+	if not title then
+		return nil
+	end
+	return title .. ": " .. text
+end
+
+-- The event card of the menu (stage 8k): its name in big letters and a line under it, or nil.
+-- A gift that just came (stage 7s) shows first; then the running event with the time left and
+-- the points (and the shared goal, stage 7u); then an event that starts within two weeks.
+function MenuScreen.eventCard(): (string?, string)
 	local now = workspace:GetServerTimeNow()
-	-- a gift of the day that just came (stage 7s) shows first
 	local profile = MatchStore.profile
 	local gift = profile and profile.gift
 	if gift then
-		return Lang.t("gift." .. tostring(gift.id), gift.eventKeys or 0, gift.embers or 0)
+		return Lang.t("menu.giftTitle"), Lang.t("gift." .. tostring(gift.id), gift.eventKeys or 0, gift.embers or 0)
 	end
 	local function days(seconds: number): string
 		local h = math.max(0, math.floor(seconds / 3600))
@@ -56,29 +70,28 @@ function MenuScreen.eventLine(): string?
 	local event = Events.eventAt(now)
 	if event then
 		local trail = profile and profile.event and profile.event.trail
-		local line = Lang.t("event.menu." .. event.id, days(event.to - now), if trail then trail.points or 0 else 0)
-		-- the shared goal (stage 7u): how far everyone is to the next one
+		local line = Lang.t("event.card." .. event.id, days(event.to - now), if trail then trail.points or 0 else 0)
 		local shared = profile and profile.event and profile.event.community
 		local total = profile and profile.event and profile.event.communityTotal
 		if shared and total then
 			local nextStep = (shared.steps or {})[(shared.claimed or 0) + 1]
 			if nextStep then
-				line ..= "  ·  " .. Lang.t("community.menu", math.min(total, nextStep.goal), nextStep.goal)
+				line ..= "\n" .. Lang.t("community.menu", math.min(total, nextStep.goal), nextStep.goal)
 			end
 		end
-		return line
+		return Lang.t("event.title." .. event.id), line
 	end
 	local soon = Events.nextEvent(now, Events.teaserDays)
 	if soon then
-		return Lang.t("event.soon." .. soon.id, days(soon.from - now))
+		return Lang.t("event.title." .. soon.id), Lang.t("event.cardSoon", days(soon.from - now))
 	end
-	return nil
+	return nil, ""
 end
 
 local gui: ScreenGui
-local refs = {}
+local refs: { [string]: any } = {}
 local inviting = false -- the invite window is being opened
-local room = {} -- the custom game panel
+local room: { [string]: any } = {} -- the custom game page
 local busy = false
 local lastError: string? = nil -- the last refused request, shown under the buttons
 local callbacks = {
@@ -141,25 +154,11 @@ local function request(name: string, payload: { [string]: any }?)
 	end)
 end
 
--- Panels are laid out for 440 px; a small phone screen shrinks them to fit.
-local function fitScale(target: GuiObject, width: number, height: number)
-	local scale = Ui.make("UIScale", { Parent = target }) :: UIScale
-	local function fit()
-		local size = gui.AbsoluteSize
-		if size.X <= 0 or size.Y <= 0 then
-			return
-		end
-		scale.Scale = math.clamp(math.min((size.X - 16) / width, (size.Y - 16) / height), 0.5, 1)
-	end
-	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-	fit()
-end
-
 -- Custom game room --------------------------------------------------------------------------
 
-local ROOM_W, ROOM_H = 460, 430
-local LABEL_W = 112
-local ON = Color3.fromRGB(200, 150, 60)
+local ROW_Y, ROW_STEP = 80, 76
+local LABEL_W = 190
+local CHIPS_W = 500
 
 -- The host changes one setting; the server checks it and sends the room back to everyone.
 local function changeSetting(field: string, value: any)
@@ -177,34 +176,28 @@ local function changeSetting(field: string, value: any)
 	request(ClientNet.C2S.CustomSet, { settings = ModeConfig.sanitizeCustom(settings) })
 end
 
--- One row: a caption on the left and up to `count` chips on the right.
-local function makeRow(parent: Instance, y: number, count: number)
+-- One row of the room's parchment (concept 05): a caption on the left and up to `count` chips,
+-- the chosen one blue.
+local function makeRow(parent: Instance, index: number, count: number)
+	local y = ROW_Y + (index - 1) * ROW_STEP
 	local row = { chips = {}, values = {} }
-	row.caption = Ui.label({
-		Position = UDim2.fromOffset(0, y),
-		Size = UDim2.fromOffset(LABEL_W - 6, 36),
-		TextSize = 15,
+	row.caption = Page.ink(parent, {
+		Position = UDim2.fromOffset(30, y + 8),
+		Size = UDim2.fromOffset(LABEL_W - 20, 40),
 		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = Ui.colors.textDim,
-		Parent = parent,
-	})
-	local gap = 4
-	local width = (ROOM_W - 28 - LABEL_W - gap * (count - 1)) / count
+	}, 24)
+	local gap = 8
+	local width = math.floor((CHIPS_W - gap * (count - 1)) / count)
 	for i = 1, count do
-		local chip = Ui.button({
-			Position = UDim2.fromOffset(LABEL_W + (i - 1) * (width + gap), y),
-			Size = UDim2.fromOffset(width, 36),
-			TextSize = 14,
-			TextScaled = true,
-			TextWrapped = true,
+		local chip = Ui.kitButton("light", {
+			Position = UDim2.fromOffset(LABEL_W + 20 + (i - 1) * (width + gap), y),
+			Size = UDim2.fromOffset(width, 56),
+			FontFace = Page.fontHeavy,
+			TextSize = 20,
+			TextColor3 = Ui.colors.ink,
 			Parent = parent,
-		})
-		Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 8, Parent = chip })
-		Ui.make("UIPadding", {
-			PaddingLeft = UDim.new(0, 3),
-			PaddingRight = UDim.new(0, 3),
-			Parent = chip,
-		})
+		}, 16)
+		Page.oneLine(chip :: any, width - 20, 20, 10)
 		chip.Activated:Connect(function()
 			local value = row.values[i]
 			if value ~= nil then
@@ -213,99 +206,161 @@ local function makeRow(parent: Instance, y: number, count: number)
 		end)
 		row.chips[i] = chip
 	end
+	if index > 1 then
+		Ui.make("Frame", {
+			Name = "Line",
+			Position = UDim2.fromOffset(30, y - 8),
+			Size = UDim2.new(1, -60, 0, 2),
+			BackgroundColor3 = Color3.fromRGB(120, 84, 48),
+			BackgroundTransparency = 0.65,
+			BorderSizePixel = 0,
+			Parent = parent,
+		})
+	end
 	return row
 end
 
 -- Fills a row: options[i] = { value, text, on }.
 local function showRow(row, field: string, captionKey: string, options, isHost: boolean)
 	row.field = field
-	row.caption.Text = Lang.t(captionKey)
+	row.caption.Text = Page.plain(Lang.t(captionKey))
 	for i, chip in row.chips do
 		local option = options[i]
 		chip.Visible = option ~= nil
 		row.values[i] = if option then option.value else nil
 		if option then
 			chip.Text = option.text
-			chip.BackgroundColor3 = if option.on then ON else Ui.colors.panelLight
-			chip.AutoButtonColor = isHost
-			chip.TextTransparency = if isHost or option.on then 0 else 0.35
+			local skin = chip:FindFirstChild("ArtSkin")
+			if skin and skin:GetAttribute("On") ~= option.on then
+				skin:SetAttribute("On", option.on)
+				Art.reskin(skin :: ImageLabel, if option.on then "kit_tab_on" else "kit_btn_light")
+			end
+			chip.BackgroundColor3 = if option.on then Color3.fromRGB(60, 100, 190) else Color3.fromRGB(236, 214, 170)
+			chip.TextColor3 = if option.on then Ui.colors.text else Ui.colors.ink
+			chip.AutoButtonColor = false
+			chip.TextTransparency = if isHost or option.on then 0 else 0.4
 		end
 	end
 end
 
+-- The custom game room (concept 05) as a page of its own: the settings on the left, the map,
+-- the players and "Start" on the right. The back arrow leaves the room.
 local function buildRoom()
-	local panel = Ui.make("Frame", {
-		Name = "Room",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(ROOM_W, ROOM_H),
-		BackgroundColor3 = Ui.colors.panel,
-		BackgroundTransparency = 0.05,
-		Visible = false,
-		Parent = gui,
-	}, { Ui.corner(18), Ui.padding(14) })
-	Art.skin(panel, "kit_wood", 24)
-	fitScale(panel, ROOM_W, ROOM_H)
-	room.panel = panel
-	room.title = Ui.label({
-		Size = UDim2.new(1, 0, 0, 32),
-		FontFace = Ui.fontBold,
-		TextSize = 26,
-		Parent = panel,
+	local page = Page.new({
+		name = "FB_Custom",
+		order = 11,
+		parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
+		title = Lang.t("mode.custom"),
+		onBack = function()
+			request(ClientNet.C2S.CustomLeave)
+		end,
+		picture = "menu",
 	})
-	room.people = Ui.label({
-		Position = UDim2.fromOffset(0, 34),
-		Size = UDim2.new(1, 0, 0, 40),
-		TextSize = 14,
-		TextWrapped = true,
-		TextScaled = true,
-		TextColor3 = Ui.colors.textDim,
-		Parent = panel,
+	page.gui.Enabled = false
+	room.page = page
+	local sheet = Page.panel(page.content, "parch", {
+		Name = "Settings",
+		Size = UDim2.fromOffset(760, 620),
 	})
-	Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 9, Parent = room.people })
-	room.map = makeRow(panel, 80, #MapConfig.mapOrder)
-	room.format = makeRow(panel, 120, 2)
-	room.minutes = makeRow(panel, 160, #ModeConfig.customMinutes)
-	room.bots = makeRow(panel, 200, #RulesConfig.botLevelOrder)
-	-- the emblem of the chosen bot level beside the caption (the chips are too narrow for it)
+	room.heading = Page.ink(sheet, {
+		Position = UDim2.fromOffset(30, 18),
+		Size = UDim2.new(1, -60, 0, 42),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, 34)
+	room.map = makeRow(sheet, 1, #MapConfig.mapOrder)
+	room.format = makeRow(sheet, 2, 2)
+	room.minutes = makeRow(sheet, 3, #ModeConfig.customMinutes)
+	room.bots = makeRow(sheet, 4, #RulesConfig.botLevelOrder)
+	-- the emblem of the chosen bot level beside the caption
 	room.botsArt = Art.image(Art.rank(RulesConfig.defaultBotLevel), {
-		Position = UDim2.fromOffset(LABEL_W - 40, 201),
-		Size = UDim2.fromOffset(34, 34),
-		Parent = panel,
+		Position = UDim2.fromOffset(LABEL_W - 34, ROW_Y + 3 * ROW_STEP + 8),
+		Size = UDim2.fromOffset(40, 40),
+		Parent = sheet,
 	})
-	room.options = makeRow(panel, 240, 2)
-	room.note = Ui.label({
-		Position = UDim2.fromOffset(0, 280),
-		Size = UDim2.new(1, 0, 0, 36),
-		TextSize = 13,
+	room.options = makeRow(sheet, 5, 2)
+	-- the players in the room
+	local people = Ui.panel("kit_btn_wood", {
+		Name = "People",
+		Position = UDim2.fromOffset(24, ROW_Y + 5 * ROW_STEP + 4),
+		Size = UDim2.new(1, -48, 0, 128),
+		Parent = sheet,
+	}, 18)
+	room.people = Page.heading(people, {
+		Position = UDim2.fromOffset(20, 10),
+		Size = UDim2.new(1, -40, 0, 34),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, 24)
+	room.members = Page.heading(people, {
+		Position = UDim2.fromOffset(20, 48),
+		Size = UDim2.new(1, -40, 0, 56),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
 		TextWrapped = true,
-		TextScaled = true,
-		TextColor3 = Ui.colors.textDim,
-		Parent = panel,
+		TextColor3 = Color3.fromRGB(255, 226, 170),
+	}, 20, 1.2)
+
+	-- the map: its name, a picture, the note; then start and leave
+	local side = Page.panel(page.content, "wood", {
+		Name = "Map",
+		Position = UDim2.fromOffset(772, 0),
+		Size = UDim2.fromOffset(468, 452),
 	})
-	Ui.make("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 8, Parent = room.note })
-	room.start = Ui.button({
-		Position = UDim2.fromOffset(0, 322),
-		Size = UDim2.new(0.6, -4, 0, 52),
-		BackgroundColor3 = Color3.fromRGB(70, 150, 80),
-		TextSize = 22,
-		Parent = panel,
-	})
-	room.leave = Ui.button({
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 322),
-		Size = UDim2.new(0.4, -4, 0, 52),
-		BackgroundColor3 = Color3.fromRGB(150, 70, 60),
-		TextSize = 18,
-		Parent = panel,
-	})
-	room.status = Ui.label({
-		Position = UDim2.fromOffset(0, 378),
-		Size = UDim2.new(1, 0, 0, 24),
-		TextSize = 14,
-		TextColor3 = Color3.fromRGB(240, 150, 130),
-		Parent = panel,
-	})
+	local strip = Ui.panel("kit_btn_wood", {
+		Position = UDim2.fromOffset(14, 14),
+		Size = UDim2.new(1, -28, 0, 60),
+		Parent = side,
+	}, 16)
+	room.mapName = Page.heading(strip, {
+		Position = UDim2.fromOffset(14, 6),
+		Size = UDim2.new(1, -28, 1, -12),
+	}, 32)
+	room.picture = Ui.make("ImageLabel", {
+		Name = "Picture",
+		Position = UDim2.fromOffset(16, 84),
+		Size = UDim2.new(1, -32, 0, 230),
+		BackgroundColor3 = Color3.fromRGB(70, 110, 150),
+		ScaleType = Enum.ScaleType.Crop,
+		Image = if Art.enabled and ArtConfig.backgrounds.menu then Art.url(ArtConfig.backgrounds.menu) else "",
+		Parent = side,
+	}, { Ui.corner(10) :: Instance }) :: ImageLabel
+	Ui.stroke(Ui.colors.accent, 3, 0.1).Parent = room.picture
+	local noteSheet = Ui.panel("kit_parch", {
+		Position = UDim2.fromOffset(16, 324),
+		Size = UDim2.new(1, -32, 0, 114),
+		Parent = side,
+	}, 16)
+	room.note = Page.ink(noteSheet, {
+		Position = UDim2.fromOffset(16, 10),
+		Size = UDim2.new(1, -32, 1, -20),
+		TextWrapped = true,
+	}, 19)
+	room.start = Ui.kitButton("gold", {
+		Position = UDim2.fromOffset(772, 464),
+		Size = UDim2.fromOffset(468, 84),
+		FontFace = Page.fontHeavy,
+		TextSize = 40,
+		Parent = page.content,
+	}, 28)
+	Page.fit(room.start, 38, 14)
+	room.wait = Page.heading(page.content, {
+		Position = UDim2.fromOffset(772, 464),
+		Size = UDim2.fromOffset(468, 84),
+		TextWrapped = true,
+	}, 22)
+	room.leave = Ui.kitButton("brown", {
+		Position = UDim2.fromOffset(772, 558),
+		Size = UDim2.fromOffset(468, 62),
+		FontFace = Page.fontHeavy,
+		TextSize = 24,
+		Parent = page.content,
+	}, 18)
+	room.status = Page.heading(page.root, {
+		Position = UDim2.fromOffset(560, 18),
+		Size = UDim2.fromOffset(700, 50),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextWrapped = true,
+		TextColor3 = Color3.fromRGB(255, 170, 150),
+	}, 20)
 	room.start.Activated:Connect(function()
 		local lobby = MatchStore.lobby
 		if lobby and lobby.custom and lobby.custom.isHost then
@@ -322,10 +377,20 @@ local function updateRoom(lobby, custom)
 	local mode = ModeConfig.resolve("custom", settings)
 	local isHost = custom.isHost == true
 	local matchRunning = lobby.phase == "Running" or lobby.phase == "Countdown"
-	room.title.Text = Lang.t("mode.custom")
-	room.people.Text = Lang.t("custom.host", custom.host)
-		.. "\n"
-		.. Lang.t("custom.players", #custom.members, mode.seats, table.concat(custom.members, ", "))
+	room.page.title.Text = Lang.t("mode.custom")
+	room.heading.Text = Lang.t("custom.settings")
+	room.people.Text = Lang.t("custom.playersShort", #custom.members, mode.seats)
+	room.members.Text = "👑 "
+		.. tostring(custom.host)
+		.. (function()
+			local others = {}
+			for _, name in custom.members do
+				if name ~= custom.host then
+					table.insert(others, name)
+				end
+			end
+			return if #others > 0 then ",  " .. table.concat(others, ",  ") else ""
+		end)()
 
 	local maps = {}
 	for _, key in MapConfig.mapOrder do
@@ -359,10 +424,13 @@ local function updateRoom(lobby, custom)
 		Art.apply(room.botsArt, Art.rank(settings.botLevel))
 	end
 	showRow(room.options, "toggle", "custom.options", {
-		{ value = "richStart", text = Lang.t("custom.richStart"), on = settings.richStart },
-		{ value = "fastBuild", text = Lang.t("custom.fastBuild"), on = settings.fastBuild },
+		{ value = "richStart", text = Page.plain(Lang.t("custom.richStart")), on = settings.richStart },
+		{ value = "fastBuild", text = Page.plain(Lang.t("custom.fastBuild")), on = settings.fastBuild },
 	}, isHost)
 
+	room.mapName.Text = Lang.t("map." .. settings.map)
+	-- the winter map shows the picture in cold light
+	room.picture.ImageColor3 = if settings.map == "frost" then Color3.fromRGB(190, 215, 255) else Color3.new(1, 1, 1)
 	local note = Lang.t("custom.mapNote." .. settings.map)
 	if #custom.members < mode.seats then
 		note ..= " " .. Lang.t("custom.botsFill", mode.seats - #custom.members)
@@ -371,15 +439,13 @@ local function updateRoom(lobby, custom)
 	room.start.Visible = isHost
 	room.start.Text = Lang.t("custom.start")
 	room.start.AutoButtonColor = not matchRunning
-	room.start.BackgroundColor3 = if matchRunning then Ui.colors.panelLight else Color3.fromRGB(70, 150, 80)
+	room.start.TextTransparency = if matchRunning then 0.4 else 0
 	room.leave.Text = Lang.t("custom.leave")
+	room.wait.Visible = not isHost
+	room.wait.Text = if matchRunning then Lang.t("custom.waitMatch") else Lang.t("custom.waitHost")
 	local status = lastError or ""
-	if status == "" then
-		if matchRunning then
-			status = Lang.t("custom.waitMatch")
-		elseif not isHost then
-			status = Lang.t("custom.waitHost")
-		end
+	if status == "" and matchRunning and isHost then
+		status = Lang.t("custom.waitMatch")
 	end
 	room.status.Text = status
 end
@@ -392,9 +458,11 @@ end
 -- along the bottom edge. While searching, a framed window in the middle shows the timer and
 -- the seats (concept screen 09).
 
-local CANVAS_W, CANVAS_H = 1160, 640
-local LEFT_W, RIGHT_W = 250, 300
-local PATH_H = 64
+local CANVAS_W, CANVAS_H = 1280, 720
+local M = 20 -- the edge margin
+local LEFT_W, RIGHT_W = 260, 320
+local TOP_Y = 152 -- the columns start under the profile card
+local PATH_H = 80
 local PATH_NODES = 5
 
 local function fitText(label: TextLabel | TextButton, maxSize: number, minSize: number?)
@@ -417,17 +485,6 @@ local function heading(parent: Instance, props: { [string]: any }, maxSize: numb
 	fitText(label, maxSize, 9)
 	Ui.outline(label, nil, outline or 1.5)
 	return label
-end
-
--- Dark text with a faint light edge, for parchment (the search window).
-local function ink(label: TextLabel)
-	label.TextColor3 = Ui.colors.ink
-	local stroke = label:FindFirstChildOfClass("UIStroke")
-	if stroke then
-		stroke.Color = Color3.fromRGB(255, 240, 205)
-		stroke.Thickness = 1
-		stroke.Transparency = 0.3
-	end
 end
 
 -- A clickable card: a transparent button with a kit piece behind it.
@@ -564,13 +621,14 @@ end
 local function buildProfile(canvas: Instance)
 	local box = card(canvas, "kit_wood", {
 		Name = "Profile",
-		Size = UDim2.fromOffset(372, 116),
+		Position = UDim2.fromOffset(M, 12),
+		Size = UDim2.fromOffset(440, 128),
 	})
 	box.Activated:Connect(function()
 		CareerView.open("career")
 	end)
 	slide(box, -60, -40)
-	local face = portrait(box, { Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(100, 100) })
+	local face = portrait(box, { Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(110, 110) })
 	local player = Players.LocalPlayer
 	face.letter.Text = string.upper(string.sub(player.DisplayName, 1, 1))
 	headshot(face.face, player.UserId)
@@ -578,51 +636,56 @@ local function buildProfile(canvas: Instance)
 		face.letter.Visible = face.face.Image == ""
 	end)
 	refs.pName = heading(box, {
-		Position = UDim2.fromOffset(118, 10),
-		Size = UDim2.fromOffset(160, 30),
+		Position = UDim2.fromOffset(132, 12),
+		Size = UDim2.fromOffset(200, 36),
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Text = player.DisplayName,
-	}, 24)
+	}, 28)
+	Page.oneLine(refs.pName, 200, 28, 14)
 	local plaque = Ui.panel("kit_plaque", {
-		Position = UDim2.fromOffset(282, 10),
-		Size = UDim2.fromOffset(80, 30),
+		Position = UDim2.fromOffset(340, 12),
+		Size = UDim2.fromOffset(88, 34),
 		Parent = box,
 	}, 12)
-	refs.pLevel = heading(plaque, { Size = UDim2.fromScale(1, 1), FontFace = Ui.fontBold }, 16)
+	refs.pLevel = heading(plaque, {
+		Position = UDim2.fromOffset(6, 3),
+		Size = UDim2.new(1, -12, 1, -6),
+	}, 20)
+	Art.image("icon_shield", { Position = UDim2.fromOffset(132, 52), Size = UDim2.fromOffset(28, 28), Parent = box })
 	refs.pStep = Ui.label({
-		Position = UDim2.fromOffset(118, 44),
-		Size = UDim2.fromOffset(244, 24),
+		Position = UDim2.fromOffset(166, 52),
+		Size = UDim2.fromOffset(262, 28),
 		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = Ui.colors.accent,
-		FontFace = Ui.fontBold,
+		TextColor3 = Color3.fromRGB(255, 214, 120),
+		FontFace = Page.fontHeavy,
 		TextWrapped = false,
 		Parent = box,
 	})
-	fitText(refs.pStep, 17, 9)
-	Ui.outline(refs.pStep, nil, 1.2)
-	refs.pXp = bar(box, UDim2.fromOffset(118, 76), UDim2.fromOffset(244, 26))
+	fitText(refs.pStep, 20, 10)
+	Ui.outline(refs.pStep, nil, 1.4)
+	refs.pXp = bar(box, UDim2.fromOffset(132, 88), UDim2.fromOffset(296, 28))
 end
 
 local function buildTop(canvas: Instance)
 	local plaque = Ui.panel("kit_header", {
 		Name = "Title",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 0),
-		Size = UDim2.fromOffset(400, 78),
+		Position = UDim2.new(0.5, 0, 0, 8),
+		Size = UDim2.fromOffset(420, 84),
 		Parent = canvas,
 	}, 30)
 	refs.title = heading(plaque, {
 		Position = UDim2.fromOffset(30, 10),
 		Size = UDim2.new(1, -60, 1, -20),
-	}, 40, 2.5)
+	}, 42, 2.5)
 	slide(plaque, 0, -100)
 	-- stage 8i: the game's logo over the plaque; the plaque shows only until it loads
 	if Art.enabled and ArtConfig.backgrounds.logo then
 		local logo = Ui.make("ImageLabel", {
 			Name = "Logo",
 			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, 0, 0, -10),
-			Size = UDim2.fromOffset(340, 131),
+			Position = UDim2.new(0.5, 0, 0, -4),
+			Size = UDim2.fromOffset(390, 150),
 			BackgroundTransparency = 1,
 			ScaleType = Enum.ScaleType.Fit,
 			Image = Art.url(ArtConfig.backgrounds.logo),
@@ -653,19 +716,31 @@ local function buildTop(canvas: Instance)
 	refs.daily = card(canvas, "kit_caption", {
 		Name = "Daily",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 122),
-		Size = UDim2.fromOffset(380, 34),
+		Position = UDim2.new(0.5, 0, 0, 148),
+		Size = UDim2.fromOffset(420, 46),
 		BackgroundColor3 = Color3.fromRGB(236, 214, 170),
 		TextColor3 = Ui.colors.ink,
-		FontFace = Ui.fontBold,
+		FontFace = Page.fontHeavy,
 		TextWrapped = false,
-	}, 12)
-	fitText(refs.daily, 17, 9)
+	}, 14)
+	fitText(refs.daily, 20, 10)
+	Ui.make("UIPadding", {
+		PaddingLeft = UDim.new(0, 50),
+		PaddingRight = UDim.new(0, 18),
+		PaddingTop = UDim.new(0, 8),
+		PaddingBottom = UDim.new(0, 8),
+		Parent = refs.daily,
+	})
+	Art.image("icon_chest", {
+		Position = UDim2.new(0, -42, 0.5, -17),
+		Size = UDim2.fromOffset(34, 34),
+		Parent = refs.daily,
+	})
 	-- the red dot while today's reward waits
 	refs.dailyDot = Art.image("icon_dot", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(1, -6, 0, 6),
-		Size = UDim2.fromOffset(22, 22),
+		Position = UDim2.new(1, 12, 0, -2),
+		Size = UDim2.fromOffset(24, 24),
 		ZIndex = 3,
 		Visible = false,
 		Parent = refs.daily,
@@ -678,107 +753,101 @@ local function buildTop(canvas: Instance)
 		CareerView.open("daily")
 	end)
 
-	-- top right: Embers (+ opens the Embers shop), keys, settings
-	local gear = Ui.make("ImageButton", {
+	-- top right (concept 01): Embers with "+", keys, settings
+	local right = CANVAS_W - M
+	local gear = card(canvas, "kit_wood", {
 		Name = "Settings",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 0),
-		Size = UDim2.fromOffset(58, 58),
+		Position = UDim2.fromOffset(right, 12),
+		Size = UDim2.fromOffset(72, 68),
+	}, 16)
+	local cog = Ui.make("ImageLabel", {
+		Name = "Cog",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(48, 48),
 		BackgroundTransparency = 1,
-		Parent = canvas,
-	}) :: ImageButton
-	if not Art.apply(gear, "kit_gear") then
-		gear.BackgroundTransparency = 0
-		gear.BackgroundColor3 = Ui.colors.panelLight
-		Ui.corner(12).Parent = gear
-		heading(gear, { Size = UDim2.fromScale(1, 1), Text = "⚙", FontFace = Ui.fontBold }, 28)
+		Parent = gear,
+	}) :: ImageLabel
+	if not Art.apply(cog, "kit_gear") then
+		heading(cog, { Size = UDim2.fromScale(1, 1), Text = "⚙" }, 30)
 	end
 	gear.Activated:Connect(function()
-		Sfx.play("click")
 		SettingsView.open()
 	end)
-	Anim.hover(gear, 0.08)
 	gear.MouseEnter:Connect(function()
-		Anim.tween(gear, 0.4, { Rotation = 60 }, Enum.EasingStyle.Back)
+		Anim.tween(cog, 0.4, { Rotation = 60 }, Enum.EasingStyle.Back)
 	end)
 	gear.MouseLeave:Connect(function()
-		Anim.tween(gear, 0.4, { Rotation = 0 }, Enum.EasingStyle.Back)
+		Anim.tween(cog, 0.4, { Rotation = 0 }, Enum.EasingStyle.Back)
 	end)
 	slide(gear, 0, -70, 0.05)
+	refs.keys = card(canvas, "kit_wood", {
+		Name = "Keys",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.fromOffset(right - 80, 12),
+		Size = UDim2.fromOffset(120, 68),
+	}, 16)
+	Art.image("icon_key", { Position = UDim2.fromOffset(12, 14), Size = UDim2.fromOffset(40, 40), Parent = refs.keys })
+	refs.keysText = heading(refs.keys, {
+		Position = UDim2.fromOffset(56, 12),
+		Size = UDim2.fromOffset(54, 44),
+	}, 28)
+	refs.keys.Activated:Connect(function()
+		if MatchStore.profile and MatchStore.profile.loaded then
+			ShopView.open("boxes")
+		end
+	end)
 	refs.embers = card(canvas, "kit_wood", {
 		Name = "Embers",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -64, 0, 0),
-		Size = UDim2.fromOffset(180, 58),
+		Position = UDim2.fromOffset(right - 208, 12),
+		Size = UDim2.fromOffset(210, 68),
 	}, 16)
 	Art.image(
 		"res_embers",
-		{ Position = UDim2.fromOffset(10, 11), Size = UDim2.fromOffset(36, 36), Parent = refs.embers }
+		{ Position = UDim2.fromOffset(12, 13), Size = UDim2.fromOffset(42, 42), Parent = refs.embers }
 	)
 	refs.embersText = heading(refs.embers, {
-		Position = UDim2.fromOffset(50, 8),
-		Size = UDim2.fromOffset(80, 42),
-		FontFace = Ui.fontBold,
-	}, 22)
+		Position = UDim2.fromOffset(58, 12),
+		Size = UDim2.fromOffset(98, 44),
+	}, 28)
 	local plus = Ui.make("ImageLabel", {
-		Position = UDim2.fromOffset(132, 9),
-		Size = UDim2.fromOffset(40, 40),
+		Position = UDim2.fromOffset(160, 15),
+		Size = UDim2.fromOffset(38, 38),
 		BackgroundTransparency = 1,
 		Parent = refs.embers,
 	}) :: ImageLabel
 	if not Art.apply(plus, "kit_plus") then
-		heading(plus, { Size = UDim2.fromScale(1, 1), Text = "+", FontFace = Ui.fontBold }, 28)
+		heading(plus, { Size = UDim2.fromScale(1, 1), Text = "+" }, 30)
 	end
 	refs.embers.Activated:Connect(function()
 		if MatchStore.profile and MatchStore.profile.loaded then
 			ShopView.open("embers")
 		end
 	end)
-	refs.keys = card(canvas, "kit_wood", {
-		Name = "Keys",
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -252, 0, 0),
-		Size = UDim2.fromOffset(110, 58),
-	}, 16)
-	Art.image("icon_key", { Position = UDim2.fromOffset(10, 11), Size = UDim2.fromOffset(36, 36), Parent = refs.keys })
-	refs.keysText = heading(refs.keys, {
-		Position = UDim2.fromOffset(50, 8),
-		Size = UDim2.fromOffset(52, 42),
-		FontFace = Ui.fontBold,
-	}, 22)
-	refs.keys.Activated:Connect(function()
-		if MatchStore.profile and MatchStore.profile.loaded then
-			ShopView.open("boxes")
-		end
-	end)
 
-	-- second row: party, invite a friend, language
-	refs.language = Ui.kitButton("wood", {
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 66),
-		Size = UDim2.fromOffset(110, 44),
-		TextSize = 15,
-		Parent = canvas,
-	}, 14)
+	-- under them: invite a friend and the party (the language moved to the settings, 8k)
 	refs.invite = Ui.kitButton("blue", {
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -118, 0, 66),
-		Size = UDim2.fromOffset(176, 44),
-		TextSize = 15,
+		Position = UDim2.fromOffset(right, 88),
+		Size = UDim2.fromOffset(260, 50),
+		FontFace = Page.fontHeavy,
+		TextSize = 19,
 		Parent = canvas,
-	}, 14)
-	fitText(refs.invite, 15, 9)
+	}, 16)
+	fitText(refs.invite, 19, 10)
 	refs.party = Ui.kitButton("wood", {
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -302, 0, 66),
-		Size = UDim2.fromOffset(60, 44),
+		Position = UDim2.fromOffset(right - 268, 88),
+		Size = UDim2.fromOffset(62, 50),
 		Text = "🤝",
-		TextSize = 18,
+		TextSize = 22,
 		Parent = canvas,
-	}, 14)
+	}, 16)
 	slide(refs.embers, 0, -70, 0.08)
 	slide(refs.keys, 0, -70, 0.11)
-	for i, button in { refs.language, refs.invite, refs.party } do
+	for i, button in { refs.invite, refs.party } do
 		slide(button, 0, -80, 0.12 + i * 0.03)
 	end
 end
@@ -788,16 +857,16 @@ local function buildLeft(canvas: Instance)
 	for i, spec in LEFT_BUTTONS do
 		local button = Ui.kitButton("wood", {
 			Name = spec.id,
-			Position = UDim2.fromOffset(0, 128 + (i - 1) * 68),
-			Size = UDim2.fromOffset(LEFT_W, 60),
-			FontFace = Ui.fontTitle,
-			TextSize = 22,
+			Position = UDim2.fromOffset(M, TOP_Y + (i - 1) * 76),
+			Size = UDim2.fromOffset(LEFT_W, 68),
+			FontFace = Page.fontHeavy,
+			TextSize = 26,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextWrapped = false,
 			Parent = canvas,
 		}, 18)
-		fitText(button, 22, 10)
-		Art.lead(button, spec.icon, 40, 12)
+		fitText(button, 26, 12)
+		Art.lead(button, spec.icon, 46, 14)
 		refs.left[spec.id] = button
 		slide(button, -300, 0, 0.1 + i * 0.05)
 	end
@@ -826,142 +895,100 @@ local function buildLeft(canvas: Instance)
 end
 
 local function buildRight(canvas: Instance)
-	local x = CANVAS_W - RIGHT_W
-	-- battle pass
+	local x = CANVAS_W - M - RIGHT_W
+	-- battle pass: "Battle pass" and "Season 1" on two lines, the level and its bar under them
 	local pass = card(canvas, "kit_wood", {
 		Name = "Pass",
-		Position = UDim2.fromOffset(x, 128),
-		Size = UDim2.fromOffset(RIGHT_W, 128),
+		Position = UDim2.fromOffset(x, TOP_Y),
+		Size = UDim2.fromOffset(RIGHT_W, 140),
 	})
 	pass.Activated:Connect(function()
 		CareerView.open("pass")
 	end)
-	heading(pass, {
-		Position = UDim2.fromOffset(16, 10),
-		Size = UDim2.fromOffset(186, 28),
+	local caption = heading(pass, {
+		Position = UDim2.fromOffset(18, 12),
+		Size = UDim2.fromOffset(206, 32),
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Name = "Caption",
-	}, 21)
+	}, 26)
+	Page.oneLine(caption, 206, 26, 14)
 	refs.passSeason = heading(pass, {
-		Position = UDim2.fromOffset(16, 38),
-		Size = UDim2.fromOffset(186, 26),
+		Position = UDim2.fromOffset(18, 44),
+		Size = UDim2.fromOffset(206, 30),
 		TextXAlignment = Enum.TextXAlignment.Left,
-	}, 19)
-	refs.passLevel = Ui.label({
-		Position = UDim2.fromOffset(16, 66),
-		Size = UDim2.fromOffset(186, 20),
+	}, 26)
+	refs.passLevel = heading(pass, {
+		Position = UDim2.fromOffset(18, 78),
+		Size = UDim2.fromOffset(200, 24),
 		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = Ui.colors.textDim,
-		FontFace = Ui.fontBold,
-		TextWrapped = false,
-		Parent = pass,
-	})
-	fitText(refs.passLevel, 15, 8)
-	refs.passBar = bar(pass, UDim2.fromOffset(16, 92), UDim2.fromOffset(180, 20))
-	Art.image("shop_pass", { Position = UDim2.fromOffset(196, 14), Size = UDim2.fromOffset(96, 96), Parent = pass })
+		TextColor3 = Color3.fromRGB(255, 226, 170),
+	}, 20, 1.2)
+	refs.passBar = bar(pass, UDim2.fromOffset(18, 106), UDim2.fromOffset(206, 22))
+	Art.image("shop_pass", { Position = UDim2.fromOffset(224, 18), Size = UDim2.fromOffset(100, 100), Parent = pass })
 	refs.passCard = pass
 	slide(pass, 340, 0, 0.12)
 
 	-- shop
 	local shop = card(canvas, "kit_wood", {
 		Name = "Shop",
-		Position = UDim2.fromOffset(x, 266),
-		Size = UDim2.fromOffset(RIGHT_W, 100),
+		Position = UDim2.fromOffset(x, TOP_Y + 152),
+		Size = UDim2.fromOffset(RIGHT_W, 124),
 	})
 	shop.Activated:Connect(function()
 		if MatchStore.profile and MatchStore.profile.loaded then
 			ShopView.open("showcase")
 		end
 	end)
-	Art.image("icon_shop", { Position = UDim2.fromOffset(12, 12), Size = UDim2.fromOffset(76, 76), Parent = shop })
+	Art.image("icon_shop", { Position = UDim2.fromOffset(14, 16), Size = UDim2.fromOffset(92, 92), Parent = shop })
 	refs.shopTitle = heading(shop, {
-		Position = UDim2.fromOffset(98, 12),
-		Size = UDim2.fromOffset(190, 36),
-		TextXAlignment = Enum.TextXAlignment.Left,
-	}, 28, 2)
+		Position = UDim2.fromOffset(116, 14),
+		Size = UDim2.fromOffset(192, 48),
+	}, 38, 2)
 	local ribbon = Ui.panel("kit_ribbon_red", {
-		Position = UDim2.fromOffset(98, 54),
-		Size = UDim2.fromOffset(180, 32),
+		Position = UDim2.fromOffset(112, 68),
+		Size = UDim2.fromOffset(196, 40),
 		BackgroundColor3 = Color3.fromRGB(170, 50, 40),
 		Parent = shop,
 	}, 12)
 	refs.shopSub = heading(ribbon, {
-		Position = UDim2.fromOffset(12, 3),
-		Size = UDim2.new(1, -24, 1, -6),
-		FontFace = Ui.fontBold,
-	}, 15, 1.2)
+		Position = UDim2.fromOffset(16, 6),
+		Size = UDim2.new(1, -32, 1, -12),
+	}, 19, 1.2)
 	slide(shop, 340, 0, 0.18)
 	Anim.shine(shop, 4.5, 18)
 
-	-- the event (or a gift that just came)
+	-- the event (or a gift that just came): its name in big letters, the time left under it
 	refs.eventCard = Ui.kitButton("blue", {
 		Name = "Event",
-		Position = UDim2.fromOffset(x, 376),
-		Size = UDim2.fromOffset(RIGHT_W, 100),
+		Position = UDim2.fromOffset(x, TOP_Y + 288),
+		Size = UDim2.fromOffset(RIGHT_W, 124),
 		Visible = false,
 		Parent = canvas,
 	}, 20)
 	Art.image(
 		"winter_tower",
-		{ Position = UDim2.fromOffset(10, 12), Size = UDim2.fromOffset(76, 76), Parent = refs.eventCard }
+		{ Position = UDim2.fromOffset(12, 14), Size = UDim2.fromOffset(96, 96), Parent = refs.eventCard }
 	)
+	refs.eventTitle = heading(refs.eventCard, {
+		Position = UDim2.fromOffset(116, 14),
+		Size = UDim2.fromOffset(200, 44),
+	}, 30, 2)
 	refs.eventText = heading(refs.eventCard, {
-		Position = UDim2.fromOffset(92, 10),
-		Size = UDim2.new(1, -102, 1, -20),
+		Position = UDim2.fromOffset(116, 60),
+		Size = UDim2.fromOffset(200, 52),
 		TextWrapped = true,
-		FontFace = Ui.fontBold,
-	}, 17, 1.5)
+		TextColor3 = Color3.fromRGB(220, 232, 255),
+	}, 18, 1.4)
 	refs.eventCard.Activated:Connect(function()
 		if MatchStore.profile and MatchStore.profile.loaded then
 			ShopView.open("boxes")
 		end
 	end)
 	slide(refs.eventCard, 340, 0, 0.24)
-
-	-- faction sets (stage 8i): a soldier in the set the player wears, turning slowly
-	local army = card(canvas, "kit_wood", {
-		Name = "Army",
-		Position = UDim2.fromOffset(x, 376),
-		Size = UDim2.fromOffset(RIGHT_W, 88),
-	})
-	army.Activated:Connect(function()
-		if MatchStore.profile and MatchStore.profile.loaded then
-			ShopView.open("army")
-		end
-	end)
-	local view = Ui.make("ViewportFrame", {
-		Position = UDim2.fromOffset(10, 6),
-		Size = UDim2.fromOffset(76, 76),
-		BackgroundTransparency = 1,
-		Ambient = Color3.fromRGB(160, 160, 170),
-		LightColor = Color3.fromRGB(255, 244, 225),
-		LightDirection = Vector3.new(-0.5, -1, 0.4),
-		ZIndex = 2,
-		Parent = army,
-	}) :: ViewportFrame
-	local camera = Instance.new("Camera")
-	camera.FieldOfView = 30
-	camera.Parent = view
-	view.CurrentCamera = camera
-	refs.armyTitle = heading(army, {
-		Position = UDim2.fromOffset(94, 10),
-		Size = UDim2.fromOffset(196, 34),
-		TextXAlignment = Enum.TextXAlignment.Left,
-	}, 26, 2)
-	refs.armySub = heading(army, {
-		Position = UDim2.fromOffset(94, 46),
-		Size = UDim2.fromOffset(196, 28),
-		TextXAlignment = Enum.TextXAlignment.Left,
-		FontFace = Ui.fontBold,
-		TextColor3 = Color3.fromRGB(255, 220, 140),
-	}, 16, 1.4)
-	refs.armyCard = army
-	refs.armyView = view
-	refs.armyCamera = camera
-	pop(army, 0.3) -- not slid: its place moves with the event card
 end
 
--- The soldier on the faction card: rebuilt when the set worn changes, turning slowly.
+-- The commander in the middle (concept 01): a soldier in the faction set the player wears,
+-- turning slowly; the set's name on a plaque at his feet opens the faction sets.
 local armyFigure: Model? = nil
 local armyFigureId: string? = nil
 local armyFocus = Vector3.new(0, 2.5, 0)
@@ -969,7 +996,6 @@ local armyDistance = 14
 local function updateArmyCard(profile)
 	local looks = profile and profile.looks or {}
 	local id = looks.army or "army_classic"
-	refs.armyTitle.Text = Lang.t("shop.tab.army")
 	refs.armySub.Text = Lang.t("item." .. id)
 	if armyFigureId ~= id then
 		armyFigureId = id
@@ -982,68 +1008,108 @@ local function updateArmyCard(profile)
 		-- frame the whole soldier (stage 8j: it stood small and cut at the edge)
 		local box, size = figure:GetBoundingBox()
 		armyFocus = box.Position
-		armyDistance = math.max(size.Y, size.X, size.Z) * 0.62 / math.tan(math.rad(15)) + size.Z
+		armyDistance = math.max(size.Y, size.X, size.Z) * 0.56 / math.tan(math.rad(15)) + size.Z
 	end
 	-- turning to and fro, his face to the player: a full turn showed his thin side
-	local yaw = math.sin(os.clock() * 0.7) * 0.7
+	local yaw = math.sin(os.clock() * 0.6) * 0.6
 	local eye = armyFocus
-		+ Vector3.new(math.sin(yaw) * armyDistance, armyDistance * 0.18, -math.cos(yaw) * armyDistance)
+		+ Vector3.new(math.sin(yaw) * armyDistance, armyDistance * 0.14, -math.cos(yaw) * armyDistance)
 	refs.armyCamera.CFrame = CFrame.lookAt(eye, armyFocus)
-	-- under the event card when one shows
-	local at = UDim2.fromOffset(CANVAS_W - RIGHT_W, if refs.eventCard.Visible then 486 else 376)
-	if refs.armyCard.Position ~= at then
-		refs.armyCard.Position = at
-	end
 end
 
 local function buildCenter(canvas: Instance)
+	-- the commander: a big soldier between the columns (behind everything else)
+	local view = Ui.make("ViewportFrame", {
+		Name = "Commander",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 186),
+		Size = UDim2.fromOffset(330, 330),
+		BackgroundTransparency = 1,
+		Ambient = Color3.fromRGB(170, 166, 176),
+		LightColor = Color3.fromRGB(255, 240, 215),
+		LightDirection = Vector3.new(-0.5, -1, 0.4),
+		ZIndex = 0,
+		Parent = canvas,
+	}) :: ViewportFrame
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = 30
+	camera.Parent = view
+	view.CurrentCamera = camera
+	refs.armyView = view
+	refs.armyCamera = camera
+	pop(view, 0.3)
+	local set = card(canvas, "kit_caption", {
+		Name = "Set",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 470),
+		Size = UDim2.fromOffset(300, 34),
+		BackgroundColor3 = Color3.fromRGB(236, 214, 170),
+	}, 12)
+	set.Activated:Connect(function()
+		if MatchStore.profile and MatchStore.profile.loaded then
+			ShopView.open("army")
+		end
+	end)
+	refs.armySub = Ui.label({
+		Position = UDim2.fromOffset(16, 5),
+		Size = UDim2.new(1, -32, 1, -10),
+		FontFace = Page.fontHeavy,
+		TextColor3 = Ui.colors.ink,
+		TextWrapped = false,
+		Parent = set,
+	})
+	fitText(refs.armySub, 18, 9)
+	refs.armyCard = set
 	-- messages: errors, a present, the party, a match running on the arena
 	refs.status = Ui.label({
 		Name = "Status",
 		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 0, 416),
-		Size = UDim2.fromOffset(500, 84),
+		Position = UDim2.new(0.5, 0, 0, 462),
+		Size = UDim2.fromOffset(520, 84),
 		BackgroundColor3 = Color3.fromRGB(24, 16, 10),
-		BackgroundTransparency = 0.35,
-		FontFace = Ui.fontBold,
+		BackgroundTransparency = 0.3,
+		FontFace = Page.fontHeavy,
 		TextYAlignment = Enum.TextYAlignment.Center,
+		ZIndex = 4,
 		Parent = canvas,
 	})
 	Ui.corner(12).Parent = refs.status
+	Ui.stroke(Ui.colors.accent, 2, 0.4).Parent = refs.status
 	Ui.make("UIPadding", {
-		PaddingLeft = UDim.new(0, 10),
-		PaddingRight = UDim.new(0, 10),
+		PaddingLeft = UDim.new(0, 12),
+		PaddingRight = UDim.new(0, 12),
 		PaddingTop = UDim.new(0, 6),
 		PaddingBottom = UDim.new(0, 6),
 		Parent = refs.status,
 	})
-	fitText(refs.status, 17, 9)
+	fitText(refs.status, 19, 10)
 	Ui.outline(refs.status, nil, 1.2)
 	-- back to a match after a disconnect
 	refs.rejoin = Ui.kitButton("blue", {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 362),
-		Size = UDim2.fromOffset(320, 54),
-		FontFace = Ui.fontTitle,
-		TextSize = 22,
+		Position = UDim2.new(0.5, 0, 0, 406),
+		Size = UDim2.fromOffset(340, 56),
+		FontFace = Page.fontHeavy,
+		TextSize = 24,
 		Visible = false,
+		ZIndex = 4,
 		Parent = canvas,
 	}, 18)
-	-- modes: blue for the chosen one, wood for the others
+	-- modes: blue for the chosen one, wood for the others (concept 01: plain words, no icons)
 	refs.modes = {}
 	local queueModes = ModeConfig.queueOrder
-	local chipW, gap = 180, 10
+	local chipW, gap = 190, 8
 	for i, modeId in queueModes do
 		local chip = Ui.kitButton("tab", {
 			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, (i - (#queueModes + 1) / 2) * (chipW + gap), 0, 424),
+			Position = UDim2.new(0.5, (i - (#queueModes + 1) / 2) * (chipW + gap), 0, 514),
 			Size = UDim2.fromOffset(chipW, 46),
-			TextSize = 17,
+			FontFace = Page.fontHeavy,
+			TextSize = 20,
 			TextWrapped = false,
 			Parent = canvas,
 		}, 16)
-		Art.lead(chip, Art.mode(modeId), 28, 10)
-		fitText(chip, 17, 9)
+		Page.oneLine(chip :: any, chipW - 24, 20, 11)
 		chip.Activated:Connect(function()
 			local lobby = MatchStore.lobby
 			if lobby and lobby.inQueue then
@@ -1057,36 +1123,41 @@ local function buildCenter(canvas: Instance)
 	end
 	refs.play = Ui.kitButton("gold", {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 480),
-		Size = UDim2.fromOffset(400, 86),
-		FontFace = Ui.fontTitle,
-		TextSize = 36,
+		Position = UDim2.new(0.5, 0, 0, 566),
+		Size = UDim2.fromOffset(470, 70),
+		FontFace = Page.fontHeavy,
+		TextSize = 42,
 		TextWrapped = false,
 		Parent = canvas,
-	}, 34)
-	fitText(refs.play, 36, 14)
+	}, 30)
+	fitText(refs.play, 42, 16)
+	Ui.make("UIPadding", {
+		PaddingTop = UDim.new(0, 8),
+		PaddingBottom = UDim.new(0, 8),
+		Parent = refs.play,
+	})
 	pop(refs.play, 0.45)
-	Anim.pulse(refs.play, 0.035, 1.8)
+	Anim.pulse(refs.play, 0.03, 1.8)
 	Anim.shine(refs.play, 2.6, 30)
 end
 
 local function buildPath(canvas: Instance)
 	local strip = card(canvas, "kit_wood", {
 		Name = "Path",
-		Position = UDim2.fromOffset(0, CANVAS_H - PATH_H),
-		Size = UDim2.fromOffset(CANVAS_W, PATH_H),
+		Position = UDim2.fromOffset(M, CANVAS_H - PATH_H - 4),
+		Size = UDim2.fromOffset(CANVAS_W - 2 * M, PATH_H),
 	}, 18)
 	strip.Activated:Connect(function()
 		CareerView.open("career")
 	end)
 	slide(strip, 0, 110, 0.2)
 	refs.pathTitle = heading(strip, {
-		Position = UDim2.fromOffset(22, 10),
-		Size = UDim2.fromOffset(240, PATH_H - 20),
+		Position = UDim2.fromOffset(26, 14),
+		Size = UDim2.fromOffset(300, PATH_H - 28),
 		TextXAlignment = Enum.TextXAlignment.Left,
-	}, 26, 2)
-	local x0, x1 = 300, CANVAS_W - 50
-	refs.pathBar = bar(strip, UDim2.fromOffset(x0, 26), UDim2.fromOffset(x1 - x0, 12))
+	}, 32, 2)
+	local x0, x1 = 360, CANVAS_W - 2 * M - 70
+	refs.pathBar = bar(strip, UDim2.fromOffset(x0, 58), UDim2.fromOffset(x1 - x0, 12))
 	refs.pathBar.caption.Visible = false
 	refs.pathNodes = {}
 	for i = 1, PATH_NODES do
@@ -1094,131 +1165,198 @@ local function buildPath(canvas: Instance)
 		local node = Ui.make("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0),
 			Position = UDim2.fromOffset(cx, 0),
-			Size = UDim2.fromOffset(64, PATH_H),
+			Size = UDim2.fromOffset(110, PATH_H),
 			BackgroundTransparency = 1,
 			ZIndex = 4,
 			Parent = strip,
 		})
 		local icon = Ui.make("ImageLabel", {
 			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, 0, 0, 2),
-			Size = UDim2.fromOffset(42, 42),
+			Position = UDim2.new(0.5, -16, 0, 4),
+			Size = UDim2.fromOffset(48, 48),
 			BackgroundTransparency = 1,
 			ZIndex = 4,
 			Parent = node,
 		}) :: ImageLabel
 		local glyph = Ui.label({
 			Size = UDim2.fromScale(1, 1),
-			TextSize = 26,
+			TextSize = 28,
 			ZIndex = 5,
 			Parent = icon,
 		})
+		-- the node on the track and the level beside the picture
+		Ui.make("Frame", {
+			Name = "Dot",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0, 64),
+			Size = UDim2.fromOffset(18, 18),
+			BackgroundColor3 = Color3.fromRGB(255, 214, 120),
+			ZIndex = 5,
+			Parent = node,
+		}, { Ui.corner(9) :: Instance, Ui.stroke(Color3.fromRGB(70, 44, 20), 2, 0) :: Instance })
 		local level = Ui.label({
-			Position = UDim2.fromOffset(0, 44),
-			Size = UDim2.new(1, 0, 0, 18),
-			FontFace = Ui.fontBold,
+			Position = UDim2.new(0.5, 12, 0, 14),
+			Size = UDim2.fromOffset(48, 26),
+			FontFace = Page.fontHeavy,
+			TextXAlignment = Enum.TextXAlignment.Left,
 			TextWrapped = false,
 			ZIndex = 5,
 			Parent = node,
 		})
-		fitText(level, 14, 8)
-		Ui.outline(level, nil, 1.2)
+		fitText(level, 18, 9)
+		Ui.outline(level, nil, 1.4)
 		refs.pathNodes[i] = { icon = icon, glyph = glyph, level = level }
 	end
 end
 
--- The search window (concept screen 09): mode plaque, timer, seats, cancel.
+-- The search window (concept screen 09): a wood frame over the darkened menu, the mode and
+-- the format on blue plaques, the timer and the players found, a card per seat, cancel.
+local SLOT_W, SLOT_H, SLOT_GAP = 150, 176, 16
 local function buildSearch(canvas: Instance)
-	local frame = Ui.panel("kit_frame", {
-		Name = "Search",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 140),
-		Size = UDim2.fromOffset(560, 420),
+	local shade = Ui.make("Frame", {
+		Name = "SearchShade",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(3, 3),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 0.45,
+		ZIndex = 6,
 		Visible = false,
 		Parent = canvas,
-	}, 40)
-	local plaque = Ui.panel("kit_header", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, -18),
-		Size = UDim2.fromOffset(360, 58),
-		ZIndex = 2,
-		Parent = frame,
-	}, 22)
-	refs.sMode = heading(plaque, {
-		Position = UDim2.fromOffset(30, 8),
-		Size = UDim2.new(1, -60, 1, -16),
-		ZIndex = 3,
-	}, 24, 2)
+	})
+	refs.searchShade = shade
+	local frame = Ui.panel("kit_wood", {
+		Name = "Search",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(800, 600),
+		Visible = false,
+		ZIndex = 7,
+		Parent = canvas,
+	}, 34)
 	refs.sTitle = heading(frame, {
-		Position = UDim2.fromOffset(30, 48),
-		Size = UDim2.new(1, -60, 0, 34),
-	}, 30, 2)
-	refs.sTimer = heading(frame, {
-		Position = UDim2.fromOffset(30, 84),
-		Size = UDim2.new(1, -60, 0, 46),
-		FontFace = Ui.fontBold,
-		TextColor3 = Ui.colors.accent,
-	}, 44, 2.5)
+		Position = UDim2.fromOffset(40, 14),
+		Size = UDim2.new(1, -80, 0, 70),
+		ZIndex = 8,
+	}, 56, 3)
+	local sheet = Ui.panel("kit_parch", {
+		Name = "Sheet",
+		Position = UDim2.fromOffset(28, 92),
+		Size = UDim2.new(1, -56, 1, -120),
+		ZIndex = 8,
+		Parent = frame,
+	}, 26)
+	-- the mode and the format
+	local modePlate = Ui.panel("kit_panel_blue", {
+		Position = UDim2.fromOffset(92, 22),
+		Size = UDim2.fromOffset(372, 60),
+		ZIndex = 9,
+		Parent = sheet,
+	}, 18)
+	refs.sMode = heading(modePlate, {
+		Position = UDim2.fromOffset(18, 8),
+		Size = UDim2.new(1, -36, 1, -16),
+		ZIndex = 10,
+	}, 28, 2)
+	local formatPlate = Ui.panel("kit_panel_blue", {
+		Position = UDim2.fromOffset(474, 22),
+		Size = UDim2.fromOffset(178, 60),
+		ZIndex = 9,
+		Parent = sheet,
+	}, 18)
+	refs.sFormat = heading(formatPlate, {
+		Position = UDim2.fromOffset(14, 8),
+		Size = UDim2.new(1, -28, 1, -16),
+		ZIndex = 10,
+	}, 28, 2)
+	-- the clock and the players
 	sGlass = Art.image("icon_hourglass", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, -96, 0, 107),
-		Size = UDim2.fromOffset(44, 44),
-		ZIndex = 3,
-		Parent = frame,
+		Position = UDim2.fromOffset(150, 136),
+		Size = UDim2.fromOffset(54, 54),
+		ZIndex = 9,
+		Parent = sheet,
 	})
 	if sGlass then
 		Anim.spin(sGlass, 1.6)
 	end
-	refs.sPlayers = heading(frame, {
-		Position = UDim2.fromOffset(30, 132),
-		Size = UDim2.new(1, -60, 0, 24),
-		FontFace = Ui.fontBold,
-	}, 19)
+	refs.sTimer = Page.ink(sheet, {
+		Position = UDim2.fromOffset(186, 104),
+		Size = UDim2.fromOffset(190, 64),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 9,
+	}, 60)
+	Ui.make("Frame", {
+		Name = "Divider",
+		Position = UDim2.fromOffset(388, 108),
+		Size = UDim2.fromOffset(3, 56),
+		BackgroundColor3 = Color3.fromRGB(120, 84, 48),
+		BackgroundTransparency = 0.3,
+		BorderSizePixel = 0,
+		ZIndex = 9,
+		Parent = sheet,
+	})
+	refs.sPlayers = Page.ink(sheet, {
+		Position = UDim2.fromOffset(410, 110),
+		Size = UDim2.fromOffset(260, 52),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 9,
+	}, 38)
+	Ui.make("Frame", {
+		Name = "Line",
+		Position = UDim2.fromOffset(40, 184),
+		Size = UDim2.new(1, -80, 0, 2),
+		BackgroundColor3 = Color3.fromRGB(120, 84, 48),
+		BackgroundTransparency = 0.6,
+		BorderSizePixel = 0,
+		ZIndex = 9,
+		Parent = sheet,
+	})
+	-- a card per seat: the portrait in its ring and the name
 	refs.sSlots = {}
 	for i = 1, 4 do
-		local slot = Ui.panel("kit_slot", {
+		local slot = Ui.panel("kit_card", {
 			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, 0, 0, 164),
-			Size = UDim2.fromOffset(112, 128),
+			Position = UDim2.new(0.5, 0, 0, 198),
+			Size = UDim2.fromOffset(SLOT_W, SLOT_H),
 			BackgroundColor3 = Ui.colors.panelLight,
-			Parent = frame,
-		}, 14)
+			ZIndex = 9,
+			Parent = sheet,
+		}, 18)
 		local face = portrait(slot, {
 			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, 0, 0, 8),
-			Size = UDim2.fromOffset(82, 82),
+			Position = UDim2.new(0.5, 0, 0, 12),
+			Size = UDim2.fromOffset(112, 112),
 		})
-		local name = Ui.label({
-			Position = UDim2.fromOffset(6, 94),
-			Size = UDim2.new(1, -12, 0, 28),
-			FontFace = Ui.fontBold,
-			TextWrapped = false,
-			Parent = slot,
-		})
-		fitText(name, 15, 8)
-		Ui.outline(name, nil, 1.2)
+		for _, part in face.holder:GetDescendants() do
+			if part:IsA("GuiObject") then
+				part.ZIndex += 9
+			end
+		end
+		local name = heading(slot, {
+			Position = UDim2.fromOffset(10, 130),
+			Size = UDim2.new(1, -20, 0, 32),
+			ZIndex = 12,
+		}, 20)
+		Page.oneLine(name, SLOT_W - 20, 20, 10)
 		refs.sSlots[i] = { frame = slot, face = face, name = name }
 	end
-	refs.sInfo = Ui.label({
-		Position = UDim2.fromOffset(30, 296),
-		Size = UDim2.new(1, -60, 0, 50),
-		TextColor3 = Ui.colors.textDim,
-		FontFace = Ui.fontBold,
-		Parent = frame,
-	})
-	fitText(refs.sInfo, 15, 8)
-	Ui.outline(refs.sInfo, nil, 1.2)
-	for _, label in { refs.sTitle, refs.sPlayers, refs.sInfo } do
-		ink(label)
-	end
-	refs.sCancel = Ui.kitButton("brown", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 352),
-		Size = UDim2.fromOffset(280, 52),
-		FontFace = Ui.fontTitle,
-		TextSize = 21,
-		Parent = frame,
+	refs.sInfo = Page.ink(sheet, {
+		Position = UDim2.fromOffset(40, 378),
+		Size = UDim2.new(1, -80, 0, 26),
+		TextWrapped = true,
+		ZIndex = 9,
 	}, 18)
+	refs.sCancel = Ui.kitButton("brown", {
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -14),
+		Size = UDim2.fromOffset(420, 64),
+		FontFace = Page.fontHeavy,
+		TextSize = 32,
+		ZIndex = 10,
+		Parent = sheet,
+	}, 22)
+	fitText(refs.sCancel, 32, 14)
 	refs.sCancel.Activated:Connect(function()
 		request(ClientNet.C2S.CancelQueue)
 	end)
@@ -1300,7 +1438,7 @@ function MenuScreen.start(options)
 		if size.X <= 0 or size.Y <= 0 then
 			return
 		end
-		scale.Scale = math.clamp(math.min((size.X - 12) / CANVAS_W, (size.Y - 12) / CANVAS_H), 0.3, 1.6)
+		scale.Scale = math.clamp(math.min(size.X / CANVAS_W, size.Y / CANVAS_H), 0.3, 1.6)
 	end
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 	fit()
@@ -1327,9 +1465,19 @@ function MenuScreen.start(options)
 	refs.rejoin.Activated:Connect(function()
 		request(ClientNet.C2S.RequestRejoin)
 	end)
-	refs.language.Activated:Connect(function()
-		Lang.toggle()
-	end)
+	-- the ranked button of the rating page (stage 8k)
+	CareerView.playRanked = function()
+		MatchStore.selectedMode = "ranked_duel"
+		CareerView.close()
+		local lobby = MatchStore.lobby
+		if lobby and lobby.inQueue then
+			return
+		elseif callbacks.needsTraining() then
+			callbacks.training()
+		else
+			request(ClientNet.C2S.RequestQueue, { mode = "ranked_duel" })
+		end
+	end
 	refs.party.Activated:Connect(function()
 		PartyView.open()
 	end)
@@ -1395,7 +1543,7 @@ local function updateProfile(profile)
 		Sfx.play("reward")
 	end
 	embersTarget = embersNow
-	refs.embersText.Text = embersCount.set(embersNow)
+	refs.embersText.Text = Page.number(tonumber(embersCount.set(embersNow)) or embersNow)
 	local keys = profile.keys or {}
 	refs.keysText.Text = keysCount.set((keys.field or 0) + (keys.royal or 0) + (keys.event or 0))
 	-- daily login
@@ -1406,9 +1554,9 @@ local function updateProfile(profile)
 		if refs.dailyDot then
 			refs.dailyDot.Visible = claim
 		end
-		refs.daily.Text = if claim
-			then Lang.t("menu.dailyClaim", login.day or 1)
-			else Lang.t("menu.dailyDay", login.day or 1)
+		refs.daily.Text = Page.plain(
+			if claim then Lang.t("menu.dailyClaim", login.day or 1) else Lang.t("menu.dailyDay", login.day or 1)
+		)
 		local skin = refs.daily:FindFirstChild("ArtSkin")
 		if skin and skin:GetAttribute("Claim") ~= claim then
 			skin:SetAttribute("Claim", claim)
@@ -1450,13 +1598,16 @@ local function updateSearch(lobby, selected: string, matchRunning: boolean, extr
 	local seats = mode.seats
 	local names = lobby.queuedNames or {}
 	refs.sMode.Text = Lang.t(mode.nameKey)
+	refs.sFormat.Text = if mode.teams
+		then Lang.t("search.format.teams", #mode.teams // 2)
+		elseif seats == 2 then Lang.t("search.format.duel")
+		else Lang.t("search.format.ffa", seats)
 	refs.sTitle.Text = Lang.t(if lobby.teleporting then "menu.foundTitle" else "menu.searchTitle")
-		.. (if lobby.teleporting then "" else string.rep(".", math.floor(os.clock() * 2.5) % 4))
 	if sGlass then
 		sGlass.Visible = not lobby.teleporting
 	end
 	local clock = if sGlass then "" else "⏱ "
-	refs.sPlayers.Text = Lang.t("menu.players", math.min(#names, seats), seats)
+	refs.sPlayers.Text = Lang.t("search.players", math.min(#names, seats), seats)
 	local info = {}
 	if extra ~= "" then
 		table.insert(info, extra)
@@ -1498,12 +1649,11 @@ local function updateSearch(lobby, selected: string, matchRunning: boolean, extr
 	refs.sInfo.Text = table.concat(info, "\n")
 	-- the seats: everyone found so far, the rest waiting
 	local shown = math.min(seats, #refs.sSlots)
-	local width, gap = 112, 10
 	local player = Players.LocalPlayer
 	for i, slot in refs.sSlots do
 		slot.frame.Visible = i <= shown
 		if i <= shown then
-			slot.frame.Position = UDim2.new(0.5, (i - (shown + 1) / 2) * (width + gap), 0, 164)
+			slot.frame.Position = UDim2.new(0.5, (i - (shown + 1) / 2) * (SLOT_W + SLOT_GAP), 0, 198)
 			local name = names[i]
 			if name and slotNames[i] ~= name then
 				Anim.bump(slot.frame, 0.12)
@@ -1511,7 +1661,7 @@ local function updateSearch(lobby, selected: string, matchRunning: boolean, extr
 			end
 			slotNames[i] = name
 			slot.name.Text = name or Lang.t("menu.waiting")
-			slot.name.TextColor3 = if name then Ui.colors.text else Ui.colors.textDim
+			slot.name.TextColor3 = if name then Ui.colors.text else Color3.fromRGB(200, 180, 150)
 			local isMe = name ~= nil and (name == player.DisplayName or name == player.Name)
 			slot.face.face.Image = if isMe then refs.myFace or "" else ""
 			slot.face.letter.Text = if name then string.upper(string.sub(name, 1, 1)) else "?"
@@ -1535,6 +1685,7 @@ function MenuScreen.update()
 	gui.Enabled = visible
 	if not visible then
 		shownBefore = false
+		room.page.gui.Enabled = false
 	end
 	CareerView.update(visible and not (lobby.custom and lobby.custom.member))
 	ShopView.update(visible and not (lobby.custom and lobby.custom.member))
@@ -1545,7 +1696,10 @@ function MenuScreen.update()
 	refs.backdrop.BackgroundTransparency = if matchRunning then 0.8 else 0.45
 	local custom = lobby.custom
 	local inRoom = custom ~= nil and custom.member == true
-	room.panel.Visible = inRoom
+	if inRoom and not room.page.gui.Enabled then
+		room.page.show()
+	end
+	room.page.gui.Enabled = inRoom
 	refs.panel.Visible = not inRoom
 	if inRoom then
 		shownBefore = false
@@ -1563,11 +1717,11 @@ function MenuScreen.update()
 	refs.shopTitle.Text = Lang.t("menu.shopCard")
 	refs.shopSub.Text = Lang.t("menu.shopSub")
 	refs.pathTitle.Text = Lang.t("menu.path")
-	local eventLine = MenuScreen.eventLine()
-	refs.eventCard.Visible = eventLine ~= nil
-	refs.eventText.Text = eventLine or ""
+	local eventTitle, eventText = MenuScreen.eventCard()
+	refs.eventCard.Visible = eventTitle ~= nil
+	refs.eventTitle.Text = eventTitle or ""
+	refs.eventText.Text = eventText
 	updateArmyCard(profile)
-	refs.language.Text = Lang.t("menu.language")
 	if not inviting then
 		local invite = (profile or {}).invite
 		refs.invite.Text = "👥 "
@@ -1601,7 +1755,7 @@ function MenuScreen.update()
 		chip.BackgroundColor3 = if on then Color3.fromRGB(60, 100, 190) else Ui.colors.panelLight
 	end
 	refs.play.Visible = not searching
-	refs.play.Text = Lang.t("menu.play")
+	refs.play.Text = Page.upper(Lang.t("menu.play"))
 
 	-- messages: an error, a present, the party, a match on the arena
 	local lines = {}
@@ -1629,6 +1783,8 @@ function MenuScreen.update()
 	refs.party.Text = if party and party.members and #party.members > 1 then "🤝2" else "🤝"
 
 	refs.search.Visible = searching
+	refs.searchShade.Visible = searching
+	refs.armyCard.Visible = not searching
 	if searching and not searchShown then
 		Anim.popIn(refs.search, 0, 0.7)
 		table.clear(slotNames)
@@ -1649,7 +1805,7 @@ function MenuScreen.update()
 	refs.status.Text = status
 	refs.status.Visible = status ~= ""
 	-- the messages sit above the rejoin button while it shows
-	refs.status.Position = UDim2.new(0.5, 0, 0, if refs.rejoin.Visible then 354 else 416)
+	refs.status.Position = UDim2.new(0.5, 0, 0, if refs.rejoin.Visible then 400 else 462)
 end
 
 return MenuScreen
