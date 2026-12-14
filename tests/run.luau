@@ -5876,6 +5876,81 @@ test("8p: a present goes to the friend chosen for that purchase, whatever comes 
 	eq((Profile.presentTarget(filled, key)), 2)
 end)
 
+test("8p: the field reads from afar: minimap, squad tags, a full build panel, captures", function()
+	local process = require("@lune/process")
+	local fs = require("@lune/fs")
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local MatchStore = Sandbox.require("Arena.MatchStore")
+	local MapPanel = Sandbox.require("Arena.MapPanel")
+	-- fights on the minimap: enemies within reach, one mark per place, mine marked
+	local state = {
+		squads = {
+			{ id = 1, seat = 1, x = 0, z = 0 },
+			{ id = 2, seat = 2, x = 10, z = 0 },
+			{ id = 3, seat = 3, x = 14, z = 6 }, -- the same fight
+			{ id = 4, seat = 2, x = 200, z = 200 },
+			{ id = 5, seat = 2, x = 205, z = 200 }, -- one seat: no fight
+			{ id = 6, seat = 3, x = -150, z = 0 },
+			{ id = 7, seat = 4, x = -140, z = 0 },
+		},
+	}
+	local marks = MapPanel.battles(state, 1)
+	eq(#marks, 2, "two fights")
+	truthy(marks[1].mine, "my squad fights in the first")
+	eq(marks[2].mine, false)
+	eq(#MapPanel.battles({ squads = { state.squads[1], state.squads[4] } }, 1), 0, "far apart: no fight")
+	truthy(MapPanel.miniShown, "the closed map stays as the corner minimap")
+	-- a match: the squad tags carry the role chip, the soldier notches, the fight badge and the
+	-- selection chevron
+	local MatchSim = Sandbox.require("Shared.Sim.MatchSim")
+	local seats = { { mode = "Human", userId = 1, name = "Me", side = 1 } }
+	for seatId, name in { "Falcon", "Amber", "Spark" } do
+		table.insert(seats, { mode = "Bot", name = name, side = seatId + 1 })
+	end
+	local sim = MatchSim.new({ matchId = "tags", seed = 1, seats = seats })
+	for _ = 1, 600 do
+		MatchSim.step(sim)
+	end
+	MatchStore.applySnapshot({
+		matchId = sim.matchId,
+		protocol = 2,
+		seed = sim.seed,
+		yourSeat = 1,
+		countdownEndsAt = 0,
+		timeScale = 1,
+		humansAtStart = 1,
+		goneTrees = {},
+		state = MatchSim.toNetState(sim),
+	})
+	local SquadView = Sandbox.require("Arena.SquadView")
+	SquadView.start()
+	SquadView.update(0.1)
+	local squad = MatchStore.state.squads[1]
+	truthy(squad, "a squad on the field")
+	SquadView.setSelection({ [squad.id] = true })
+	SquadView.update(0.1)
+	local visual = SquadView.visual(squad.id)
+	truthy(visual.chevron.Visible, "the selected squad shows the chevron")
+	truthy(visual.ring.Visible, "and its ring")
+	eq(visual.fightBadge.Visible, false, "no fight yet")
+	local notches = 0
+	for _, child in visual.hpBar:GetChildren() do
+		if child.ClassName == "Frame" and child ~= visual.hpFill then
+			notches += 1
+		end
+	end
+	eq(notches, RulesConfig.units[squad.unitType].figures - 1, "a notch between soldiers")
+	for _, unitType in { "Guard", "Ranger", "Rider", "Ram" } do
+		truthy(SquadView.roleColors[unitType], "a role colour for " .. unitType)
+	end
+	-- the panel shows every building at once and puts the level-up first; beacons light up
+	local hud = fs.readFile("src/client/arena/Hud.luau")
+	truthy(string.find(hud, "the panel grows to show every choice", 1, true))
+	truthy(string.find(fs.readFile("src/client/arena/BeaconView.luau"), "entry.pillar", 1, true))
+	truthy(string.find(fs.readFile("src/client/arena/SquadView.luau"), "CHEER_TIME", 1, true))
+end)
+
 test("8l: living frames on the portraits; daily, awards, statistics and the party redrawn", function()
 	local fs = require("@lune/fs")
 	local looks = fs.readFile("src/client/arena/Looks.luau")

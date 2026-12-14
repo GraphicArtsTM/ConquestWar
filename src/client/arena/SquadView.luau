@@ -56,6 +56,7 @@ local LOD_FAR_OFF = 165
 local LOD_FIGURES = 2 -- figures kept by a far squad (the rest are hidden, not fallen)
 local LEASH = 15 -- a figure never strays further than this from its squad centre
 local FIGHT_MEMORY = 2.2 -- seconds a squad keeps fighting after its last attack event
+local CHEER_TIME = 1.6 -- stage 8p: a won fight is cheered this long
 local RUN = { Guard = 14, Ranger = 14, Rider = 22, Ram = 10 }
 local DUEL = { Guard = 2.8, Rider = 3.8 } -- how close a melee figure stands to its foe
 local SWING_TIME = { Guard = 0.55, Rider = 0.5, Ranger = 1.0, Ram = 0.6 }
@@ -874,22 +875,35 @@ local function releaseFigure(figure: Figure)
 	table.insert(pool, figure)
 end
 
+-- Stage 8p: the role colours of the tag's chip: what a squad is, read from the far camera
+-- before its figures are (melee steel, archers green, riders amber, the ram brown).
+local ROLE_COLORS: { [string]: Color3 } = {
+	Guard = Color3.fromRGB(96, 116, 150),
+	Ranger = Color3.fromRGB(62, 140, 76),
+	Rider = Color3.fromRGB(196, 138, 40),
+	Ram = Color3.fromRGB(126, 84, 52),
+}
+SquadView.roleColors = ROLE_COLORS
+local TAG_TOP = 14 -- room above the box for the selection chevron
+local TAG_H = 33 -- the box and the health bar under it
+
 local function makeTag(visual)
 	local mine = visual.seat == MatchStore.mySeat()
 	local color = Ui.sideColor(visual.side)
 	local billboard = Ui.make("BillboardGui", {
 		Name = "Squad" .. visual.id,
 		Adornee = visual.anchor,
-		Size = UDim2.fromOffset(if mine then 46 else 54, 26),
+		Size = UDim2.fromOffset(if mine then 64 else 74, TAG_TOP + TAG_H),
 		StudsOffsetWorldSpace = Vector3.new(0, 0, 0),
 		AlwaysOnTop = true,
 		LightInfluence = 0,
-		MaxDistance = 600,
+		MaxDistance = 900,
 		ResetOnSpawn = false,
 		Parent = tagFolder,
 	})
 	local box = Ui.make("Frame", {
-		Size = UDim2.new(1, 0, 0, 18),
+		Position = UDim2.fromOffset(0, TAG_TOP),
+		Size = UDim2.new(1, 0, 0, 22),
 		BackgroundColor3 = color,
 		BorderSizePixel = 0,
 		Parent = billboard,
@@ -897,32 +911,91 @@ local function makeTag(visual)
 	local stroke = Ui.stroke(Color3.new(1, 1, 1), 2, if mine then 0.2 else 1)
 	stroke.Parent = box
 	local icon = RulesConfig.units[visual.unitType].icon
-	visual.tagText = if mine then icon else Ui.sideSymbol(visual.side) .. " " .. icon
-	visual.tagLabel = Ui.label({
+	-- the role chip: the troop type's icon on its role colour, at the left of the box
+	local chip = Ui.make("Frame", {
+		Size = UDim2.fromOffset(25, 22),
+		BackgroundColor3 = ROLE_COLORS[visual.unitType] or Color3.fromRGB(80, 80, 80),
+		BorderSizePixel = 0,
+		Parent = box,
+	}, { Ui.corner(6) })
+	Ui.label({
 		Size = UDim2.fromScale(1, 1),
+		Text = icon,
+		TextSize = 16,
+		Parent = chip,
+	})
+	visual.tagText = if mine then "" else Ui.sideSymbol(visual.side)
+	visual.tagLabel = Ui.label({
+		Position = UDim2.fromOffset(25, 0),
+		Size = UDim2.new(1, -27, 1, 0),
 		Text = visual.tagText,
 		FontFace = Ui.fontBold,
-		TextSize = 13,
+		TextSize = 15,
 		TextColor3 = Color3.new(1, 1, 1),
 		TextStrokeTransparency = 0.4,
 		Parent = box,
 	})
+	-- health: a thick bar with a dark edge and a notch per soldier, so a half-dead squad is seen
+	-- at once and "3 of 5" can be counted
 	local bar = Ui.make("Frame", {
-		Position = UDim2.new(0, 2, 0, 20),
-		Size = UDim2.new(1, -4, 0, 5),
-		BackgroundColor3 = Color3.fromRGB(30, 30, 30),
+		Position = UDim2.new(0, 1, 0, TAG_TOP + 24),
+		Size = UDim2.new(1, -2, 0, 8),
+		BackgroundColor3 = Color3.fromRGB(24, 22, 20),
 		BorderSizePixel = 0,
 		Parent = billboard,
 	}, { Ui.corner(3) })
+	Ui.stroke(Color3.new(0, 0, 0), 1, 0.2).Parent = bar
 	local fill = Ui.make("Frame", {
 		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = Ui.colors.good,
 		BorderSizePixel = 0,
 		Parent = bar,
 	}, { Ui.corner(3) })
+	local figures = RulesConfig.units[visual.unitType].figures
+	for i = 1, figures - 1 do
+		Ui.make("Frame", {
+			Position = UDim2.new(i / figures, -1, 0, 0),
+			Size = UDim2.new(0, 2, 1, 0),
+			BackgroundColor3 = Color3.fromRGB(24, 22, 20),
+			BackgroundTransparency = 0.25,
+			BorderSizePixel = 0,
+			ZIndex = 2,
+			Parent = bar,
+		})
+	end
+	-- in a fight: crossed swords at the left, pulsing
+	local fight = Ui.label({
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(0, -2, 0, TAG_TOP + 15),
+		Size = UDim2.fromOffset(24, 24),
+		Text = "⚔",
+		TextSize = 17,
+		FontFace = Ui.fontBold,
+		BackgroundColor3 = Color3.fromRGB(170, 40, 30),
+		BackgroundTransparency = 0.1,
+		Visible = false,
+		Parent = billboard,
+	}, { Ui.corner(10) })
+	-- selected: a white chevron over the box
+	local chevron = Ui.label({
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, -2),
+		Size = UDim2.fromOffset(24, 16),
+		Text = "▼",
+		TextSize = 18,
+		FontFace = Ui.fontBold,
+		TextColor3 = Color3.new(1, 1, 1),
+		TextStrokeTransparency = 0.2,
+		Visible = false,
+		Parent = billboard,
+	})
 	visual.billboard = billboard
+	visual.billboard.ClipsDescendants = false
 	visual.hpFill = fill
+	visual.hpBar = bar
 	visual.tagStroke = stroke
+	visual.fightBadge = fight
+	visual.chevron = chevron
 end
 
 local function createVisual(squad)
@@ -966,7 +1039,7 @@ local function createVisual(squad)
 	disc.AlwaysOnTop = true
 	disc.ZIndex = 1
 	disc.Color3 = color
-	disc.Transparency = 0.55
+	disc.Transparency = 0.4 -- stage 8p: whose squad it is, clearer from afar
 	disc.Parent = anchor
 	visual.disc = disc
 	-- Selection ring: drawn over the terrain's grass, hangs under the anchor (8.5 above ground).
@@ -983,6 +1056,7 @@ local function createVisual(squad)
 	ring.Visible = false
 	ring.Parent = anchor
 	visual.ring = ring
+	visual.ringRadius = radius
 	makeTag(visual)
 	visuals[squad.id] = visual
 	return visual
@@ -1290,6 +1364,15 @@ local function animFor(unitType: string, f, now: number, fighting: boolean, lung
 	a.rein = math.sin(p * 2) * 0.18 * walk + math.sin(now * 1.5 + seed) * 0.04
 	a.nod = math.sin(p * 2 + 0.6) * 0.16 * walk + math.sin(now * 0.9 + seed) * 0.05 * idle
 	a.swish = math.sin(now * (2 + walk * 4) + seed) * (0.25 + 0.2 * walk)
+	-- stage 8p: a cheer after a won fight: the weapon goes up and pumps, the guard drops
+	local cheer = f.cheer or 0
+	if cheer > 0 then
+		local pump = math.sin(now * 9 + seed * 3)
+		a.armRest += (2.3 + pump * 0.35 - a.armRest) * cheer
+		a.block *= 1 - cheer
+		a.aim *= 1 - cheer
+		a.nod += 0.25 * cheer * pump
+	end
 	if unitType == "Ranger" and swing >= 0 then
 		a.draw = if swing < 0.6 then ease(swing / 0.6) else -1
 	elseif unitType == "Rider" and swing >= 0 then
@@ -1396,6 +1479,8 @@ function SquadView.update(dt: number)
 		if foeVisual and foeVisual.dyingSince then
 			foeVisual = nil -- the foe squad is gone: the fight is over, nobody swings at the dead
 			fighting = false
+			-- stage 8p: the winners raise their weapons and hop for a moment
+			visual.cheerUntil = now + CHEER_TIME
 		elseif fighting then
 			if foeVisual then
 				foePos = Vector3.new(foeVisual.x, 2, foeVisual.z)
@@ -1614,6 +1699,10 @@ function SquadView.update(dt: number)
 				f.hitDone = false
 				f.nextSwing = now + SWING_PERIOD[unitType] * (0.75 + math.random() * 0.55)
 			end
+			local cheerLeft = if visual.cheerUntil then visual.cheerUntil - now else 0
+			f.cheer = if cheerLeft > 0 and not fighting
+				then math.clamp(math.min(cheerLeft, CHEER_TIME - cheerLeft) / 0.25, 0, 1)
+				else 0
 			local anim, swing = animFor(unitType, f, now, fighting, visual.lunge)
 			if swing > 1 then
 				f.swingAt = -1
@@ -1684,6 +1773,9 @@ function SquadView.update(dt: number)
 			else
 				bob = math.sin(now * 2 + i) * 0.03 -- breathing
 			end
+			if (f.cheer or 0) > 0 and unitType ~= "Ram" then
+				bob += math.abs(math.sin(now * 8 + i * 1.7)) * 0.45 * f.cheer -- a hop of joy
+			end
 			local lean = -0.1 * f.walk
 			if swing >= 0.45 and swing < 0.75 and unitType == "Guard" then
 				lean -= 0.18
@@ -1719,7 +1811,15 @@ function SquadView.update(dt: number)
 		end
 		table.insert(parts, visual.anchor)
 		table.insert(cframes, CFrame.new(x, GroundHeight.at(x, z) + 8.5, z))
-		visual.ring.Visible = selected[squad.id] == true
+		-- stage 8p: the selection ring breathes (wider, thicker) so the chosen army is found at once
+		local chosen = selected[squad.id] == true
+		visual.ring.Visible = chosen
+		if chosen then
+			local pulse = (math.sin(now * 4) + 1) / 2
+			visual.ring.Radius = visual.ringRadius + 0.2 + pulse * 0.7
+			visual.ring.InnerRadius = visual.ringRadius - 0.9
+			visual.ring.Transparency = 0.05 + pulse * 0.25
+		end
 		if visual.tagLabel then
 			local carrying = state.cargo ~= nil and state.cargo.carrier == squad.id
 			-- veteran stars after the icon
@@ -1732,16 +1832,40 @@ function SquadView.update(dt: number)
 				.. string.rep("⭐", rank)
 				.. (if mastery > 0 then " ◆" .. mastery else "")
 			visual.tagLabel.Text = if carrying then "💎 " .. text else text
-			local shown = rank * 100 + mastery
+			local selectedNow = selected[squad.id] == true
+			local shown = rank * 100 + mastery + tier * 10000 + (if selectedNow then 100000 else 0)
 			if visual.shownRank ~= shown then
 				visual.shownRank = shown
-				local width = if squad.seat == MatchStore.mySeat() then 46 else 54
-				local extra = if mastery >= 10 then 30 elseif mastery > 0 then 22 else 0
-				visual.billboard.Size = UDim2.fromOffset(width + rank * 13 + extra, 26)
+				local width = if squad.seat == MatchStore.mySeat() then 64 else 74
+				local extra = (if mastery >= 10 then 34 elseif mastery > 0 then 26 else 0)
+					+ (if tier > 0 then 22 else 0)
+				-- a selected squad's tag is a size larger: the eye finds the chosen ones first
+				local grow = if selectedNow then 1.2 else 1
+				visual.billboard.Size =
+					UDim2.fromOffset(math.floor((width + rank * 15 + extra) * grow), TAG_TOP + TAG_H)
+			end
+			-- stage 8p: in a fight the ⚔ badge pulses; a selected squad shows the chevron
+			local fightingNow = visual.foeUntil ~= nil and now < visual.foeUntil
+			visual.fightBadge.Visible = fightingNow
+			if fightingNow then
+				local beat = (math.sin(now * 9 + squad.id) + 1) / 2
+				visual.fightBadge.TextSize = 15 + beat * 5
+				visual.fightBadge.BackgroundTransparency = 0.05 + beat * 0.3
+			end
+			visual.chevron.Visible = selectedNow
+			if selectedNow then
+				visual.chevron.Position = UDim2.new(0.5, 0, 0, -3 + math.sin(now * 5) * 2)
 			end
 		end
 		if visual.hpFill then
 			local ratio = squad.hp / squad.maxHp
+			-- stage 8p: a blow flashes the bar's edge red for a moment
+			if visual.lastHp and squad.hp < visual.lastHp then
+				visual.hurtAt = now
+			end
+			visual.lastHp = squad.hp
+			local hurt = visual.hurtAt ~= nil and now - visual.hurtAt < 0.35
+			visual.hpBar.BackgroundColor3 = if hurt then Color3.fromRGB(200, 40, 30) else Color3.fromRGB(24, 22, 20)
 			visual.hpFill.Size = UDim2.fromScale(ratio, 1)
 			visual.hpFill.BackgroundColor3 = if ratio > 0.5
 				then Ui.colors.good

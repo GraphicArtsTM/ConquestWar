@@ -415,7 +415,12 @@ local DEFAULTS: { [string]: { [string]: any } } = {
 	},
 	UISizeConstraint = { MinSize = Vector2.new(0, 0), MaxSize = Vector2.new(math.huge, math.huge) },
 	UITextSizeConstraint = { MinTextSize = 1, MaxTextSize = 100 },
-	Camera = { FieldOfView = 70, CFrame = CFrame.new(), CameraType = Enum.CameraType.Custom },
+	Camera = {
+		FieldOfView = 70,
+		CFrame = CFrame.new(0, 90, 60),
+		Focus = CFrame.new(),
+		CameraType = Enum.CameraType.Custom,
+	},
 	NumberValue = { Value = 0 },
 	IntValue = { Value = 0 },
 	StringValue = { Value = "" },
@@ -638,6 +643,9 @@ instanceMeta.__index = function(self, key)
 	local value = r.props[key]
 	if value ~= nil then
 		return value
+	end
+	if key == "Character" and r.className == "Player" then
+		return nil -- no avatar in the preview
 	end
 	local method = methods[key]
 	if method then
@@ -1471,6 +1479,11 @@ methods.GetService = function(self, name)
 	return nil
 end
 methods.FindService = methods.GetService
+methods.BulkMoveTo = function(_self, parts, cframes)
+	for i, part in parts do
+		part.CFrame = cframes[i]
+	end
+end
 methods.BindToClose = function() end
 
 -- Source tree (the Rojo project) ---------------------------------------------------------------

@@ -698,7 +698,9 @@ local function buildPanel()
 	local info = Ui.label({
 		LayoutOrder = 1,
 		Size = UDim2.new(1, 0, 0, 20),
+		AutomaticSize = Enum.AutomaticSize.Y, -- stage 8p: two lines of a description fit
 		TextSize = 14,
+		TextWrapped = true,
 		TextColor3 = Ui.colors.textDim,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = panel,
@@ -723,6 +725,15 @@ local function buildPanel()
 		BackgroundTransparency = 1,
 		Parent = panel,
 	})
+	-- stage 8p: the level-up gets a full-width row of its own above the grid
+	local wide = Ui.make("Frame", {
+		LayoutOrder = 3,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		Parent = panel,
+	})
+	grid.LayoutOrder = 4
 	Ui.make("UIGridLayout", {
 		CellSize = UDim2.new(0.5, -4, 0, 58),
 		CellPadding = UDim2.fromOffset(6, 6),
@@ -736,6 +747,7 @@ local function buildPanel()
 		barBack = barBack,
 		barFill = barFill,
 		grid = grid,
+		wide = wide,
 		buttons = {}, -- { button, name, sub, update = () -> () }
 	}
 end
@@ -806,12 +818,14 @@ local function addPanelButton(
 	onClick: () -> (),
 	update: () -> (string, string, boolean),
 	tip: (() -> string)?,
-	artKey: string?
+	artKey: string?,
+	wide: boolean?
 )
 	local button = Ui.button({
 		LayoutOrder = order,
+		Size = if wide then UDim2.new(1, 0, 0, 64) else nil,
 		BackgroundColor3 = Ui.colors.panelLight,
-		Parent = refs.panel.grid,
+		Parent = if wide then refs.panel.wide else refs.panel.grid,
 	})
 	-- A picture on the left replaces the emoji at the start of the title.
 	local picture = Art.image(artKey, {
@@ -825,17 +839,21 @@ local function addPanelButton(
 		Size = UDim2.new(1, -(textX + 4), 0, 24),
 		FontFace = Ui.fontBold,
 		TextSize = 14,
-		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextScaled = true, -- stage 8p: a long name shrinks a little instead of losing its end
 		TextWrapped = false,
 		Parent = button,
 	})
+	Ui.make("UITextSizeConstraint", { MinTextSize = 10, MaxTextSize = 14, Parent = name })
 	local sub = Ui.label({
 		Position = UDim2.fromOffset(textX, 28),
-		Size = UDim2.new(1, -(textX + 4), 0, 24),
+		Size = UDim2.new(1, -(textX + 4), 0, if wide then 32 else 26),
 		TextSize = 13,
+		TextScaled = true,
+		TextWrapped = true,
 		TextColor3 = Ui.colors.textDim,
 		Parent = button,
 	})
+	Ui.make("UITextSizeConstraint", { MinTextSize = 9, MaxTextSize = 13, Parent = sub })
 	button.Activated:Connect(onClick)
 	if tip then
 		button.MouseEnter:Connect(function()
@@ -1023,13 +1041,20 @@ local function addUpgradeButton(order: number, target: number | string, hintKey:
 		return "⬆ " .. Lang.t("upgrade.button", level + 1), sub, reason ~= nil
 	end, function()
 		return upgradeTip(target)
-	end)
+	end, nil, true)
+	refs.panel.buttons[#refs.panel.buttons].main = true
 end
 
 local function buildBuildingButtons(b)
 	clearPanelButtons()
 	local stats = RulesConfig.buildings[b.btype]
 	local order = 0
+	-- Next level (better model, stronger building / squads): first, the panel's main choice
+	-- (stage 8p), drawn in gold while it can be taken.
+	if RulesConfig.levels[b.btype] then
+		order += 1
+		addUpgradeButton(order, b.id, "upgrade.hint." .. b.btype)
+	end
 	for _, kind in stats.trains do
 		order += 1
 		local gold, wood = RulesConfig.trainCost(kind)
@@ -1094,11 +1119,6 @@ local function buildBuildingButtons(b)
 		end, function()
 			return Lang.t("tip.cancel")
 		end)
-	end
-	-- Next level (better model, stronger building / squads).
-	if RulesConfig.levels[b.btype] then
-		order += 1
-		addUpgradeButton(order, b.id, "upgrade.hint." .. b.btype)
 	end
 	-- Repair: the nearest workers come and mend the building for wood.
 	order += 1
@@ -1712,7 +1732,33 @@ local function updatePanel()
 		entry.sub.Text = sub
 		entry.sub.TextColor3 = if blocked then Color3.fromRGB(240, 140, 130) else Ui.colors.textDim
 		entry.button.BackgroundColor3 = if blocked then Ui.colors.disabled else Ui.colors.panelLight
+		if entry.main then
+			-- the level-up: a gold edge while it can be bought
+			if not entry.edge then
+				entry.edge = Ui.stroke(Color3.fromRGB(255, 205, 90), 3, 0)
+				entry.edge.Parent = entry.button
+			end
+			entry.edge.Enabled = not blocked
+			entry.name.TextColor3 = if blocked then Ui.colors.text else Color3.fromRGB(255, 225, 140)
+		end
 	end
+	-- stage 8p: the panel grows to show every choice at once (scrolling only on short screens)
+	local wideCount = 0
+	for _, entry in panel.buttons do
+		if entry.main then
+			wideCount += 1
+		end
+	end
+	local rows = math.ceil((#panel.buttons - wideCount) / 2) + wideCount
+	local content = 16
+		+ 34
+		+ 6
+		+ panel.info.AbsoluteSize.Y / zoom
+		+ 6
+		+ (if panel.barBack.Visible then 14 else 0)
+		+ rows * 64
+	local room = layer.AbsoluteSize.Y / zoom - (10 + CLUSTER_H + 10) - 190
+	panel.frame.Size = UDim2.fromOffset(CLUSTER_W, math.floor(math.clamp(content, 150, math.max(230, room))))
 end
 
 local function updatePlaceBar()

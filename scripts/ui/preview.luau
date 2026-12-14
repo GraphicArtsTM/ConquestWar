@@ -128,7 +128,7 @@ end)
 local split = string.split(screen, ":")
 local kind, tab = split[1], split[2]
 
-if kind == "hud" then
+if kind == "hud" or kind == "tags" then
 	-- a real match: four seats, a minute of play, so the bars have something to show
 	local MatchSim = Sandbox.require("Shared.Sim.MatchSim")
 	local seats = { { mode = "Human", userId = 1, name = "GraphicArtsTM", side = 1 } }
@@ -151,6 +151,63 @@ if kind == "hud" then
 		state = MatchSim.toNetState(sim),
 	})
 	start("Hud")
+	start("MapPanel") -- stage 8p: the corner minimap
+	if tab == "build" then
+		started.Hud.toggleBuildMenu()
+	elseif tab == "hall" then
+		for _, b in MatchStore.state.buildings do
+			if b.seat == 1 and b.btype == "TownHall" then
+				Sandbox.require("Arena.Controller").selectBuilding(b.id)
+			end
+		end
+	end
+	if kind == "tags" then
+		-- stage 8p: the squad tags laid out flat: plain, selected, fighting, wounded
+		local SquadView = start("SquadView")
+		SquadView.update(0.1)
+		local ids = {}
+		local os = env.os
+		for _, squad in MatchStore.state.squads do
+			table.insert(ids, squad.id)
+		end
+		table.sort(ids)
+		if ids[1] then
+			SquadView.setSelection({ [ids[1]] = true })
+		end
+		if ids[2] then
+			SquadView.visual(ids[2]).foeUntil = os.clock() + 60
+			SquadView.visual(ids[2]).foe = ids[3]
+		end
+		for i, squad in MatchStore.state.squads do
+			if i == 3 or i == 4 then
+				squad.hp = math.floor(squad.maxHp * (if i == 3 then 0.45 else 0.2))
+			end
+		end
+		SquadView.update(0.1)
+		local Ui = Sandbox.require("Common.Ui")
+		local UDim2, Color3 = env.UDim2, env.Color3
+		local sheet = Ui.screen("FB_TagSheet", 20, Sandbox.playerGui)
+		local back = Ui.make("Frame", {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundColor3 = Color3.fromRGB(96, 132, 70),
+			Parent = sheet,
+		})
+		local n = 0
+		for _, billboard in Sandbox.playerGui:GetChildren() do
+			if billboard.ClassName == "BillboardGui" and string.sub(billboard.Name, 1, 5) == "Squad" then
+				local holder = Ui.make("Frame", {
+					Position = UDim2.fromOffset(40 + (n % 6) * 140, 40 + (n // 6) * 70),
+					Size = billboard.Size,
+					BackgroundTransparency = 1,
+					Parent = back,
+				})
+				for _, child in billboard:GetChildren() do
+					child.Parent = holder
+				end
+				n += 1
+			end
+		end
+	end
 else
 	start("CareerView")
 	start("ShopView")

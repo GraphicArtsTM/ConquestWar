@@ -5,6 +5,10 @@
 --   Order:   a tap acts like a tap in the world (move there, attack an enemy building,
 --            capture a beacon, open your building); a tap on your squad selects it.
 --   Inspect: a tap moves the camera there; the HUD then shows "To commander".
+-- Stage 8p: closed, the map stays in the bottom-left corner as a minimap: a click (or tap) moves
+-- the camera there, a right click sends the selected army, the ⤢ corner opens the big map.
+-- Fights flash ⚔ on it and a beacon being taken pulses in the taker's colour, so the whole
+-- field reads at a glance.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -52,6 +56,8 @@ local signalMarks: { TextLabel } = {} -- ally signals (MatchStore.signals)
 local buildingDots: { [number]: Frame } = {}
 local squadDots: { [number]: Frame } = {}
 local mineDots: { [number]: Frame } = {}
+local battleMarks: { TextLabel } = {} -- stage 8p: where squads fight now
+local mini = true -- the layout drawn now (closed: the corner minimap)
 
 -- Set by the bootstrap: a tap on a world point, the same as tapping the world.
 MapPanel.onWorldTap = nil :: ((Vector3) -> ())?
@@ -251,6 +257,37 @@ local function tapAt(px: number, py: number)
 	end
 end
 
+-- Stage 8p: the fights going on now: squads of different teams within reach of each other,
+-- merged into one mark per place. { x, z, mine } (mine: one of my squads is in it).
+function MapPanel.battles(state, mine: number?): { { x: number, z: number, mine: boolean } }
+	local marks = {}
+	local squads = state.squads or {}
+	for i = 1, #squads do
+		local a = squads[i]
+		for j = i + 1, #squads do
+			local b = squads[j]
+			if a.seat ~= b.seat and not MatchStore.isAlly(a.seat, b.seat) then
+				local dx, dz = a.x - b.x, a.z - b.z
+				if dx * dx + dz * dz < 26 * 26 then
+					local x, z = (a.x + b.x) / 2, (a.z + b.z) / 2
+					local merged = false
+					for _, m in marks do
+						if (m.x - x) ^ 2 + (m.z - z) ^ 2 < 30 * 30 then
+							merged = true
+							m.mine = m.mine or a.seat == mine or b.seat == mine
+							break
+						end
+					end
+					if not merged then
+						table.insert(marks, { x = x, z = z, mine = a.seat == mine or b.seat == mine })
+					end
+				end
+			end
+		end
+	end
+	return marks
+end
+
 function MapPanel.start()
 	gui = Ui.screen("FB_Map", 8, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	gui.Enabled = false
@@ -262,7 +299,9 @@ function MapPanel.start()
 		BackgroundColor3 = Ui.colors.panel,
 		BackgroundTransparency = 0.05,
 		Parent = gui,
-	}, { Ui.corner(16), Ui.padding(10) })
+	}, { Ui.corner(16) })
+	refs.pad = Ui.padding(10)
+	refs.pad.Parent = panel
 	Art.skin(panel, "kit_wood", 22)
 	refs.panel = panel
 	refs.title = Ui.label({
@@ -293,6 +332,19 @@ function MapPanel.start()
 		Parent = panel,
 	}, { Ui.corner(10) }) :: TextButton
 	Ui.make("UIAspectRatioConstraint", { AspectRatio = 1, Parent = refs.area })
+	-- the minimap's corner button: the big map
+	refs.expand = Ui.button({
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -2, 0, 2),
+		Size = UDim2.fromOffset(30, 30),
+		Text = "⤢",
+		TextSize = 18,
+		ZIndex = 20,
+		Parent = panel,
+	})
+	refs.expand.Activated:Connect(function()
+		MapPanel.setOpen(true)
+	end)
 	refs.hint = Ui.label({
 		AnchorPoint = Vector2.new(0, 1),
 		Position = UDim2.new(0, 0, 1, 0),
@@ -339,10 +391,23 @@ function MapPanel.start()
 	end)
 	refs.area.InputBegan:Connect(function(input)
 		local t = input.UserInputType
+		local rel = Vector2.new(input.Position.X, input.Position.Y) - refs.area.AbsolutePosition
+		if mini then
+			-- the minimap: look there (left click, tap) or send the army there (right click)
+			if t == Enum.UserInputType.MouseButton2 then
+				if MapPanel.onWorldTap then
+					local x, z = toWorld(rel.X, rel.Y)
+					MapPanel.onWorldTap(Vector3.new(x, 0, z))
+				end
+			elseif t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+				local x, z = toWorld(rel.X, rel.Y)
+				CameraController.inspect(Vector3.new(x, 0, z))
+			end
+			return
+		end
 		if t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then
 			return
 		end
-		local rel = Vector2.new(input.Position.X, input.Position.Y) - refs.area.AbsolutePosition
 		tapAt(rel.X, rel.Y)
 	end)
 	MatchStore.worldChanged:connect(function()
@@ -384,14 +449,39 @@ function MapPanel.update()
 	if not running then
 		open = false
 	end
-	gui.Enabled = open
-	if not open then
+	-- stage 8p: closed, the map is the corner minimap
+	gui.Enabled = running and (open or MapPanel.miniShown)
+	if not gui.Enabled then
 		return
 	end
-	-- Fit the panel into the screen (phones in landscape are short).
+	mini = not open
 	local viewport = Workspace.CurrentCamera.ViewportSize
-	local side = math.clamp(viewport.Y - 150, 220, 520)
-	refs.panel.Size = UDim2.fromOffset(math.max(side, 360), side + 82)
+	refs.title.Visible = not mini
+	refs.orderMode.Visible = not mini
+	refs.inspectMode.Visible = not mini
+	refs.close.Visible = not mini
+	refs.hint.Visible = not mini
+	refs.expand.Visible = mini
+	if mini then
+		local side = math.floor(math.clamp(viewport.Y * 0.28, 140, 270))
+		refs.panel.AnchorPoint = Vector2.new(0, 1)
+		refs.panel.Position = UDim2.new(0, 10, 1, -10)
+		refs.panel.Size = UDim2.fromOffset(side + 12, side + 12)
+		refs.pad.PaddingTop, refs.pad.PaddingBottom = UDim.new(0, 6), UDim.new(0, 6)
+		refs.pad.PaddingLeft, refs.pad.PaddingRight = UDim.new(0, 6), UDim.new(0, 6)
+		refs.area.Position = UDim2.new()
+		refs.area.Size = UDim2.fromScale(1, 1)
+	else
+		-- Fit the panel into the screen (phones in landscape are short).
+		local side = math.clamp(viewport.Y - 150, 220, 520)
+		refs.panel.AnchorPoint = Vector2.new(0.5, 0.5)
+		refs.panel.Position = UDim2.fromScale(0.5, 0.52)
+		refs.panel.Size = UDim2.fromOffset(math.max(side, 360), side + 82)
+		refs.pad.PaddingTop, refs.pad.PaddingBottom = UDim.new(0, 10), UDim.new(0, 10)
+		refs.pad.PaddingLeft, refs.pad.PaddingRight = UDim.new(0, 10), UDim.new(0, 10)
+		refs.area.Position = UDim2.fromOffset(0, 52)
+		refs.area.Size = UDim2.new(1, 0, 1, -82)
+	end
 
 	refs.title.Text = Lang.t("map.button")
 	refs.orderMode.Text = Lang.t("map.order")
@@ -414,18 +504,61 @@ function MapPanel.update()
 	end
 	local scale = size / WORLD
 	local mine = MatchStore.mySeat()
+	-- marks shrink with the minimap, never below what a finger or an eye can find
+	local k = math.clamp(size / 420, 0.5, 1)
 
 	for id, entry in beaconDots do
+		local d = math.floor((if entry.node.kind == "Center" then 26 else 20) * k + 0.5)
+		entry.frame.Size = UDim2.fromOffset(d, d)
+		entry.label.TextSize = math.max(8, math.floor(11 * k + 0.5))
 		placeAt(entry.frame, entry.node.x, entry.node.z)
 		local beacon = MatchStore.beacon(id)
 		local owner = beacon and MatchStore.seat(beacon.owner)
 		entry.frame.BackgroundColor3 = if owner then Ui.sideColor(owner.side) else Color3.fromRGB(230, 225, 210)
 		entry.label.Text = if beacon and beacon.status == "Locked" then "🔒" else "🚩"
 		local contested = beacon and beacon.status == "Contested"
+		local capturing = beacon and beacon.status == "Capturing"
 		entry.stroke.Color = if contested
 			then (if math.sin(os.clock() * 10) > 0 then Ui.colors.contested else Color3.new(1, 1, 1))
-			elseif beacon and beacon.status == "Capturing" then Ui.colors.accent
+			elseif capturing then Ui.colors.accent
 			else Color3.new(0, 0, 0)
+		-- stage 8p: a beacon being taken pulses (bigger, thicker edge): seen on the minimap too
+		if contested or capturing then
+			local grow = 1 + (math.sin(os.clock() * 7) + 1) * 0.18
+			entry.frame.Size = UDim2.fromOffset(math.floor(d * grow), math.floor(d * grow))
+			entry.stroke.Thickness = 3
+		else
+			entry.stroke.Thickness = 2
+		end
+	end
+
+	-- stage 8p: fights going on now: a ⚔ flashing (red where my squads fight)
+	local battles = MapPanel.battles(state, mine)
+	for i, b in battles do
+		local mark = battleMarks[i]
+		if not mark or not mark.Parent then
+			mark = Ui.label({
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Text = "⚔",
+				FontFace = Ui.fontBold,
+				TextStrokeTransparency = 0.2,
+				ZIndex = 12,
+				BackgroundTransparency = 0.25,
+				Parent = refs.area,
+			})
+			Ui.corner(20).Parent = mark
+			battleMarks[i] = mark
+		end
+		local pulse = math.floor((18 + (math.sin(os.clock() * 9 + i) + 1) * 4) * k + 4)
+		mark.Size = UDim2.fromOffset(pulse, pulse)
+		mark.TextSize = math.max(10, math.floor(pulse * 0.7))
+		mark.BackgroundColor3 = if b.mine then Ui.colors.bad else Color3.fromRGB(230, 150, 60)
+		mark.TextColor3 = Color3.new(1, 1, 1)
+		placeAt(mark, b.x, b.z)
+		mark.Visible = true
+	end
+	for i = #battles + 1, #battleMarks do
+		battleMarks[i].Visible = false
 	end
 
 	-- A pulsing ring where my camp was attacked last (for 20 s).
@@ -527,6 +660,8 @@ function MapPanel.update()
 			squadDots[squad.id] = frame
 		end
 		local x, z = MatchStore.squadPose(squad.id)
+		local d = math.max(5, math.floor((if squad.seat == mine then 9 else 7) * math.max(k, 0.7) + 0.5))
+		frame.Size = UDim2.fromOffset(d, d)
 		placeAt(frame, x or squad.x, z or squad.z)
 	end
 	syncDots(squadDots, seenS)
@@ -558,6 +693,10 @@ function MapPanel.update()
 			entry = { frame = frame, label = label, sub = sub }
 			campDots[camp.id] = entry
 		end
+		local cd = math.floor(22 * k + 0.5)
+		entry.frame.Size = UDim2.fromOffset(cd, cd)
+		entry.label.TextSize = math.max(8, math.floor(11 * k + 0.5))
+		entry.sub.Visible = not mini
 		placeAt(entry.frame, camp.x, camp.z)
 		entry.frame.BackgroundTransparency = if camp.alive then 0 else 0.6
 		entry.label.Text = if not camp.alive then "⏳" elseif camp.kind == "Gold" then "💰" else "⭐"
@@ -589,7 +728,9 @@ function MapPanel.update()
 	local camera = Workspace.CurrentCamera
 	local focus = camera.Focus.Position
 	placeAt(refs.view, focus.X, focus.Z)
-	refs.view.Size = UDim2.fromOffset(120 * scale, 80 * scale)
+	-- the camera's ground footprint, wider when zoomed out
+	local height = math.max(20, camera.CFrame.Position.Y - focus.Y)
+	refs.view.Size = UDim2.fromOffset(math.max(10, height * 1.6 * scale), math.max(8, height * 1.05 * scale))
 end
 
 function MapPanel.clear()
@@ -600,8 +741,15 @@ function MapPanel.clear()
 	syncDots(squadDots, {})
 	syncDots(buildingDots, {})
 	syncDots(mineDots, {})
+	for _, mark in battleMarks do
+		mark:Destroy()
+	end
+	battleMarks = {}
 	terrainDirty = true
 	open = false
 end
+
+-- Whether the closed map shows as the corner minimap (the settings may turn it off).
+MapPanel.miniShown = true
 
 return MapPanel

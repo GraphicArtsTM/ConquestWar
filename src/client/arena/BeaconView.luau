@@ -190,6 +190,13 @@ local function buildEntries()
 		entry.inner.CFrame = CFrame.new(node.x, 0.3, node.z) * FLAT
 		entry.inner.Material = Enum.Material.SmoothPlastic
 		entry.progress.CFrame = CFrame.new(node.x, -50, node.z) * FLAT
+		-- stage 8p: a pillar of light in the taker's colour while a beacon is being taken,
+		-- seen across the field
+		local pillar = disc(1.6, 0, 0.6)
+		pillar.Size = Vector3.new(46, 3.2, 3.2)
+		pillar.CFrame = CFrame.new(node.x, -100, node.z)
+		entry.pillar = pillar
+		entry.nextPulse = 0
 		beacons[id] = entry
 	end
 end
@@ -711,7 +718,26 @@ function BeaconView.update(dt: number)
 			marker.barBack.Visible = true
 			marker.barFill.BackgroundColor3 = color
 			marker.barFill.Size = UDim2.fromScale(beacon.progress, 1)
+			-- stage 8p: who takes it and how far, a light pillar and rings rolling out
+			if status == "Capturing" and challenger then
+				marker.status.Text = string.format(
+					"%s %s %d%%",
+					Ui.sideSymbol(challenger.side),
+					Lang.t("ring.Capturing"),
+					math.floor(beacon.progress * 100)
+				)
+				marker.status.TextColor3 = color
+			end
+			local flicker = 0.5 + math.sin(now * 6) * 0.08
+			entry.pillar.Color = color
+			entry.pillar.Transparency = flicker
+			entry.pillar.CFrame = CFrame.new(node.x, 23, node.z) * CFrame.Angles(0, 0, math.rad(90))
+			if now >= entry.nextPulse then
+				entry.nextPulse = now + 1.1
+				BeaconView.pulse(id, color)
+			end
 		else
+			entry.pillar.CFrame = CFrame.new(node.x, -100, node.z)
 			entry.progress.CFrame = CFrame.new(node.x, -50, node.z) * FLAT
 			local upgrade = beacon.upgradeProgress or 0
 			marker.barBack.Visible = upgrade > 0
