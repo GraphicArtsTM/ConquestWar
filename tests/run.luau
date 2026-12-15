@@ -2119,7 +2119,7 @@ test("duel: two seats on the isthmus, the ford slows and takes no buildings", fu
 	eq(#sim.seats, 2)
 	eq(sim.centerOpenTick, 90 * RulesConfig.ticksPerSecond)
 	eq(sim.mode.ranked, true)
-	eq(ModeConfig.get("ranked_duel").maxBots, 0, "no bots in the online duel queue")
+	eq(ModeConfig.get("ranked_duel").maxBots, 1, "8s: a lone duel searcher may meet a bot")
 	truthy(MatchSim.isFoe(sim, 1, 2), "the two are foes")
 	local fordIndex: number? = nil
 	for i = 1, #sim.world.terrain do
@@ -3338,7 +3338,6 @@ test("matchmaking ranked: 4+0, 3+1 after 40 s, 2+2 after 2 min, 1 alone after 90
 	-- someone else searches (too far in rating to join): the lone one waits for people
 	local oneOfTwo = tickets({ { 1, 0, 1000 }, { 9, 0, 2400 } })
 	eq(#(Matchmaking.assemble("ranked_ffa", oneOfTwo, 100)), 0, "1 waits while another searches")
-	eq(#(Matchmaking.assemble("ranked_duel", one, 3600)), 0, "the duel never takes bots")
 	-- far ratings: not at first, any rating after 6 minutes
 	local far = tickets({ { 1, 0, 1000 }, { 2, 0, 1700 }, { 3, 0, 1000 }, { 4, 0, 1000 } })
 	local early = Matchmaking.assemble("ranked_ffa", far, 1)
@@ -3373,7 +3372,10 @@ test("8e: a group that is the whole queue waits less; a thin queue widens window
 	eq(#(Matchmaking.assemble("ranked_duel", pair, 40)), 1, "thin queue: twice as fast")
 	local busy = tickets({ { 1, 0, 1000 }, { 2, 0, 1300 }, { 3, 0, 2400 } })
 	eq(#(Matchmaking.assemble("ranked_duel", busy, 40)), 0, "three searching: the usual speed")
-	eq(#(Matchmaking.assemble("ranked_duel", busy, 80)), 1)
+	local both = Matchmaking.assemble("ranked_duel", busy, 80)
+	eq(#both, 2)
+	eq(both[1].bots, 0, "the two people together")
+	eq(both[2].bots, 1, "the one left alone in the queue plays a bot (8s)")
 end)
 
 test("8e: search preview shows who fits now, the window and when bots step in", function()
@@ -3389,7 +3391,9 @@ test("8e: search preview shows who fits now, the window and when bots step in", 
 	eq(preview.botsIn, Matchmaking.rules.rankedTwoWait - 20, "two together for 20 s")
 	eq(Matchmaking.preview("ranked_ffa", list, 99, 30), nil, "not searching")
 	local duel = Matchmaking.preview("ranked_duel", list, 1, 30) :: Matchmaking.Preview
-	eq(duel.botsIn, nil, "the duel never takes bots")
+	eq(duel.botsIn, nil, "the duel: others search, no bot")
+	local loneDuel = Matchmaking.preview("ranked_duel", tickets({ { 1, 0, 1000 } }), 1, 20) :: Matchmaking.Preview
+	eq(loneDuel.botsIn, Matchmaking.rules.rankedDuelWaitAlone - 20, "the duel alone: a bot after 60 s")
 	local late = Matchmaking.preview("ranked_duel", list, 1, 400) :: Matchmaking.Preview
 	eq(late.window, -1, "any rating after 6 minutes")
 	local lone = Matchmaking.preview("ranked_ffa", tickets({ { 1, 0, 1000 } }), 1, 30) :: Matchmaking.Preview
@@ -3428,8 +3432,16 @@ test("matchmaking ranked: friends are kept apart when another lineup is possible
 	eq(l[1].bots, 0)
 end)
 
-test("matchmaking duel: two people, never a bot", function()
-	eq(#(Matchmaking.assemble("ranked_duel", tickets({ { 1, 0, 1000 } }), 3600)), 0, "alone forever")
+test("matchmaking duel: two people; one alone in the queue meets a bot after 60 s", function()
+	local alone = tickets({ { 1, 0, 1000 } })
+	eq(#(Matchmaking.assemble("ranked_duel", alone, 59)), 0, "alone: not before 60 s")
+	local vsBot = Matchmaking.assemble("ranked_duel", alone, 60)
+	eq(#vsBot, 1, "alone after 60 s: against a bot (8s)")
+	eq(vsBot[1].bots, 1)
+	eq(vsBot[1].seats[1], 1)
+	-- another searcher far in rating: the two wait for each other (windows widen), no bot
+	local apart = tickets({ { 1, 0, 1000 }, { 2, 0, 2400 } })
+	eq(#(Matchmaking.assemble("ranked_duel", apart, 60)), 0, "someone else searches: no bot")
 	local l = Matchmaking.assemble("ranked_duel", tickets({ { 1, 0, 1000 }, { 2, 3, 1040 } }), 5)
 	eq(#l, 1)
 	eq(l[1].bots, 0)

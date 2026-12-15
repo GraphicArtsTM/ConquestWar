@@ -107,7 +107,9 @@ ModeConfig.modes = {
 		ranked = true, -- the rating itself comes with ROADMAP stage 6
 		queueable = true,
 		joinInProgress = false,
-		maxBots = 0,
+		-- stage 8s: a lone searcher nobody else joins plays a bot (few people at the start;
+		-- the bot counts half in the rating, Elo.botWeight)
+		maxBots = 1,
 		map = "isthmus",
 		botAfter = nil,
 	},

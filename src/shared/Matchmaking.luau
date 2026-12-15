@@ -8,12 +8,12 @@
 --     a seat no bot has taken yet). A party (stage 7o) stays whole: one match in FFA, one team
 --     in 2 v 2; a party whose other ticket has not arrived waits for it up to `partyWait`.
 --   * Ranked FFA: four people in each other's rating window start at once; three wait up to 40 s
---     for a fourth, then one bot joins; two start after both waited 2 minutes (two bots); one
---     never starts. When the group is the whole queue (nobody else searches) three wait 25 s and
---     two wait 60 s. Friends are kept apart when another lineup is possible.
+--     for a fourth, then one bot joins; two start after both waited 2 minutes (two bots). When
+--     the group is the whole queue (nobody else searches) three wait 25 s, two 60 s and one
+--     90 s (three bots, stage 8s). Friends are kept apart when another lineup is possible.
 --   * Rating windows widen with the wait, twice as fast in a thin queue (everyone in it fits one
 --     match). The numbers come from the queue lab (stage 8e: tests/queue.luau, scripts/queuelab.py).
---   * Ranked duel: two people, never a bot.
+--   * Ranked duel: two people; one searcher alone in the queue meets a bot after 60 s (8s).
 --   * Join in progress (quick modes): the route to a bot's seat is given until 0:45 of the match,
 --     the arrival is accepted until 1:00.
 -- Times are in seconds; ratings are Elo-like numbers (hidden skill in quick modes).
@@ -61,6 +61,7 @@ Matchmaking.rules = {
 	-- one person and nobody else in the ranked FFA queue: three bots after this long (stage 8s:
 	-- few players yet; bots count half in the rating, Shared/Elo.botWeight)
 	rankedOneWaitAlone = 90,
+	rankedDuelWaitAlone = 60, -- the duel: one searcher alone in the queue meets a bot (8s)
 	-- a thin queue (everyone in it fits one match) widens the windows this many times faster:
 	-- there is nobody closer to wait for; stage 8e
 	ratingWindowThinSpeed = 2,
@@ -307,41 +308,47 @@ local function rankedGroup(anchor: Ticket, list: { Ticket }, now: number, size: 
 	return group
 end
 
--- How many bots a ranked group of this size may start with now (nil = it waits).
-local function rankedBots(mode: ModeConfig.Mode, group: { Ticket }, now: number, alone: boolean): number?
-	local seats = mode.seats
-	local n = #group
-	if n >= seats then
-		return 0
-	end
-	if (mode.maxBots or 0) == 0 then
-		return nil -- the duel never takes bots
-	end
-	local r = Matchmaking.rules
-	if n < 2 then
-		-- one person starts only when nobody else searches, after a longer wait (stage 8s)
-		if
-			n == 1
-			and alone
-			and (mode.maxBots or 0) >= seats - 1
-			and now - group[1].joinedAt >= r.rankedOneWaitAlone
-		then
-			return seats - 1
-		end
+-- How long a ranked group of `n` people waits before bots take the empty seats (nil = never):
+-- in the FFA one seat after 40 s, two after 2 minutes (shorter when the group is the whole
+-- queue); a lone person only when nobody else searches (stage 8s: 90 s in the FFA, 60 s in
+-- the duel).
+local function botWait(mode: ModeConfig.Mode, n: number, alone: boolean): number?
+	local need = mode.seats - n
+	if need < 1 or n < 1 or need > (mode.maxBots or 0) then
 		return nil
 	end
-	-- the youngest search of the group says how long the group has been together
+	local r = Matchmaking.rules
+	if n == 1 then
+		if not alone then
+			return nil
+		end
+		return if mode.seats == 2 then r.rankedDuelWaitAlone else r.rankedOneWaitAlone
+	elseif need == 1 then
+		return if alone then r.rankedThreeWaitAlone else r.rankedThreeWait
+	elseif need == 2 then
+		return if alone then r.rankedTwoWaitAlone else r.rankedTwoWait
+	end
+	return nil
+end
+
+-- the youngest search of the group says how long the group has been together
+local function togetherSince(group: { Ticket }): number
 	local youngest = -math.huge
 	for _, t in group do
 		youngest = math.max(youngest, t.joinedAt)
 	end
-	local need = seats - n
-	local together = now - youngest
-	if need == 1 and together >= (if alone then r.rankedThreeWaitAlone else r.rankedThreeWait) then
-		return 1
+	return youngest
+end
+
+-- How many bots a ranked group of this size may start with now (nil = it waits).
+local function rankedBots(mode: ModeConfig.Mode, group: { Ticket }, now: number, alone: boolean): number?
+	local n = #group
+	if n >= mode.seats then
+		return 0
 	end
-	if need == 2 and together >= (if alone then r.rankedTwoWaitAlone else r.rankedTwoWait) then
-		return 2
+	local wait = botWait(mode, n, alone)
+	if wait and now - togetherSince(group) >= wait then
+		return mode.seats - n
 	end
 	return nil
 end
@@ -383,7 +390,7 @@ export type Preview = {
 	searching: number, -- searches in the mode's queue
 	waited: number, -- seconds this search has waited
 	window: number, -- ranked: the rating window now (+/- points; -1 = any rating), quick: 0
-	botsIn: number?, -- ranked FFA: seconds until bots fill the group if nobody comes; nil = not yet
+	botsIn: number?, -- ranked: seconds until bots fill the group if nobody comes; nil = not yet
 }
 
 -- What the lobby shows a searching player: who would play with them if the lineup started now,
@@ -420,19 +427,9 @@ function Matchmaking.preview(modeId: ModeConfig.ModeId, tickets: { Ticket }, use
 	local window = Matchmaking.ratingWindow(waited * speed)
 	local group = rankedGroup(me, list, now, mode.seats, false)
 	local botsIn = nil
-	local need = mode.seats - #group
-	local alone = #group == #list
-	if (mode.maxBots or 0) > 0 and need >= 1 and (need <= 2 or (alone and need <= (mode.maxBots or 0))) then
-		local youngest = -math.huge
-		for _, t in group do
-			youngest = math.max(youngest, t.joinedAt)
-		end
-		local r = Matchmaking.rules
-		local wait = if need == 1
-			then (if alone then r.rankedThreeWaitAlone else r.rankedThreeWait)
-			elseif need == 2 then (if alone then r.rankedTwoWaitAlone else r.rankedTwoWait)
-			else r.rankedOneWaitAlone
-		botsIn = math.max(0, wait - (now - youngest))
+	local wait = botWait(mode, #group, #group == #list)
+	if wait then
+		botsIn = math.max(0, wait - (now - togetherSince(group)))
 	end
 	return {
 		group = group,
