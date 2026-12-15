@@ -30,6 +30,8 @@ export type Mode = {
 	-- The ranked duel has none online (a duel against a bot would farm rating); Studio
 	-- uses RulesConfig.botFill.studioFirst so the mode can be tried alone.
 	botAfter: number?,
+	-- the bots of this mode play a little softer (RulesConfig.botEase, stage 8s)
+	botEase: boolean?,
 }
 
 -- Settings of a custom game (the host's screen). Sent with the lobby state, the snapshot and
@@ -65,6 +67,7 @@ ModeConfig.modes = {
 		map = "valley",
 		maps = { "valley", "frost" }, -- the Frost Vale comes now and then (stage 7u)
 		botAfter = nil,
+		botEase = true, -- stage 8s: the plain free-for-all is the relaxed mode
 	},
 	quick_2v2 = {
 		id = "quick_2v2",
@@ -87,9 +90,11 @@ ModeConfig.modes = {
 		teams = nil,
 		matchTicks = 12 * MINUTE,
 		ranked = true,
-		queueable = false,
+		-- stage 8s: the main ranked mode, in the menu; bots fill a group that waited (one after
+		-- 40 s, two after 2 minutes; a lone searcher nobody else joins gets three after 90 s)
+		queueable = true,
 		joinInProgress = false,
-		maxBots = 1, -- 2 after a long wait of two players (GDD section 6)
+		maxBots = 3,
 		map = "valley",
 		botAfter = nil,
 	},
@@ -135,7 +140,8 @@ ModeConfig.modes = {
 } :: { [ModeId]: Mode }
 
 ModeConfig.defaultMode = "quick_ffa" :: ModeId
-ModeConfig.queueOrder = { "quick_ffa", "quick_2v2", "ranked_duel" } :: { ModeId }
+-- stage 8s: the 4-player ranked mode is the main one; the duel is the extra
+ModeConfig.queueOrder = { "quick_ffa", "quick_2v2", "ranked_ffa", "ranked_duel" } :: { ModeId }
 
 -- Join in progress: the server routes a player to a bot's seat until 0:45 and accepts the
 -- arrival until 1:00 (in the single place both happen at once, so 0:45 is the limit).

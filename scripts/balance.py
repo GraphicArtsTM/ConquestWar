@@ -129,7 +129,7 @@ def check(test, stats):
     return failures
 
 
-LEVELS = ["Recruit", "Soldier", "Veteran", "Master", "Warlord"]
+LEVELS = ["Recruit", "Soldier*", "Soldier", "Veteran", "Master", "Warlord"]  # Soldier*: eased (8s)
 STYLES = ["Rush", "Boom", "Control"]
 
 

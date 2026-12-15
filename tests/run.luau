@@ -3280,6 +3280,27 @@ test("matchmaking party (7o): one lineup in FFA, waits for its other ticket, no 
 	eq(teamOf[11], teamOf[12], "the party on one team")
 end)
 
+test("8s: the quick free-for-all bots play softer; ranked and 2 v 2 keep their level", function()
+	truthy(ModeConfig.get("quick_ffa").botEase, "quick FFA eases")
+	truthy(not ModeConfig.get("ranked_ffa").botEase, "ranked does not")
+	truthy(not ModeConfig.get("quick_2v2").botEase, "2 v 2 does not")
+	truthy(ModeConfig.get("ranked_ffa").queueable, "ranked FFA is in the queue")
+	eq(ModeConfig.queueOrder[3], "ranked_ffa", "the main ranked mode before the duel")
+	local plain = RulesConfig.botLevels.Soldier
+	eq(RulesConfig.easedLevel(plain, false), plain, "no ease: the very table")
+	local eased = RulesConfig.easedLevel(plain, true)
+	truthy(eased.think > plain.think, "thinks slower")
+	truthy(eased.wave < plain.wave and eased.workers < plain.workers, "smaller waves and economy")
+	truthy(eased.waveShift > plain.waveShift, "first wave later")
+	truthy(eased.counter < plain.counter, "counters less")
+	eq(eased.rating, plain.rating - RulesConfig.botEase.rating)
+	eq(plain.think, 10, "the level table itself is untouched")
+	local brain = BotBrain.new(1, "Boom", 1, 0, "Soldier", true) :: any
+	eq(brain.cfg.think, eased.think)
+	eq(brain.level, "Soldier", "the level name stays")
+	truthy(brain.workerTarget <= (BotBrain.new(1, "Boom", 1, 0, "Soldier") :: any).workerTarget)
+end)
+
 test("matchmaking: join in progress routed until 0:45, accepted at 0:30, refused at 1:05", function()
 	local tps = RulesConfig.ticksPerSecond
 	truthy(Matchmaking.canAccept("quick_ffa", 30 * tps), "0:30 accepted")
@@ -3290,7 +3311,7 @@ test("matchmaking: join in progress routed until 0:45, accepted at 0:30, refused
 	truthy(not Matchmaking.canAccept("ranked_duel", 1), "duel never")
 end)
 
-test("matchmaking ranked: 4+0, 3+1 after 40 s, 2+2 after 2 min, 1 never; windows widen", function()
+test("matchmaking ranked: 4+0, 3+1 after 40 s, 2+2 after 2 min, 1 alone after 90 s; windows widen", function()
 	local four = tickets({ { 1, 0, 1000 }, { 2, 0, 1050 }, { 3, 0, 980 }, { 4, 0, 1020 } })
 	local l = Matchmaking.assemble("ranked_ffa", four, 1)
 	eq(#l, 1, "4+0")
@@ -3301,13 +3322,23 @@ test("matchmaking ranked: 4+0, 3+1 after 40 s, 2+2 after 2 min, 1 never; windows
 	l = Matchmaking.assemble("ranked_ffa", three, 50)
 	eq(#l, 1, "3+1")
 	eq(l[1].bots, 1)
-	local two = tickets({ { 1, 0, 1000 }, { 2, 30, 1000 }, { 9, 0, 2400 } })
+	local two = tickets({ { 1, 0, 1000 }, { 2, 30, 1000 }, { 9, 100, 2400 } })
 	eq(#(Matchmaking.assemble("ranked_ffa", two, 149)), 0, "2: not before 2 minutes")
 	l = Matchmaking.assemble("ranked_ffa", two, 150)
 	eq(#l, 1, "2+2 after both waited 2 minutes")
 	eq(l[1].bots, 2)
+	-- stage 8s: one person with nobody else searching plays three bots after 90 s
 	local one = tickets({ { 1, 0, 1000 } })
-	eq(#(Matchmaking.assemble("ranked_ffa", one, 3600)), 0, "1 never")
+	eq(#(Matchmaking.assemble("ranked_ffa", one, 89)), 0, "1 alone: not before 90 s")
+	l = Matchmaking.assemble("ranked_ffa", one, 90)
+	eq(#l, 1, "1 alone after 90 s")
+	eq(l[1].bots, 3)
+	eq(l[1].seats[1], 1, "the person on the first seat")
+	eq(l[1].seats[2], 0, "bots on the others")
+	-- someone else searches (too far in rating to join): the lone one waits for people
+	local oneOfTwo = tickets({ { 1, 0, 1000 }, { 9, 0, 2400 } })
+	eq(#(Matchmaking.assemble("ranked_ffa", oneOfTwo, 100)), 0, "1 waits while another searches")
+	eq(#(Matchmaking.assemble("ranked_duel", one, 3600)), 0, "the duel never takes bots")
 	-- far ratings: not at first, any rating after 6 minutes
 	local far = tickets({ { 1, 0, 1000 }, { 2, 0, 1700 }, { 3, 0, 1000 }, { 4, 0, 1000 } })
 	local early = Matchmaking.assemble("ranked_ffa", far, 1)
@@ -3361,6 +3392,8 @@ test("8e: search preview shows who fits now, the window and when bots step in", 
 	eq(duel.botsIn, nil, "the duel never takes bots")
 	local late = Matchmaking.preview("ranked_duel", list, 1, 400) :: Matchmaking.Preview
 	eq(late.window, -1, "any rating after 6 minutes")
+	local lone = Matchmaking.preview("ranked_ffa", tickets({ { 1, 0, 1000 } }), 1, 30) :: Matchmaking.Preview
+	eq(lone.botsIn, Matchmaking.rules.rankedOneWaitAlone - 30, "alone: three bots after 90 s (8s)")
 	local quick = Matchmaking.preview("quick_ffa", tickets({ { 1, 0 }, { 2, 1 } }), 2, 5) :: Matchmaking.Preview
 	eq(#quick.group, 2)
 	eq(quick.window, 0)
@@ -5286,7 +5319,10 @@ test("8i: faction sets dress troops, heroes and buildings, cost Embers only and 
 	end
 	truthy(string.find(fs.readFile("src/client/arena/HeroView.luau"), "Armies.style(", 1, true), "heroes wear the set")
 	truthy(string.find(fs.readFile("src/client/arena/ShopView.luau"), '"army"', 1, true), "shop has a factions tab")
-	truthy(string.find(fs.readFile("src/client/arena/MenuScreen.luau"), 'ShopView.open("army")', 1, true), "menu card")
+	-- stage 8s: the menu centre holds the mode picker; the sets live in the shop and collection
+	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
+	truthy(not string.find(menu, "SquadView", 1, true), "no commander model in the menu")
+	truthy(not string.find(menu, "ViewportFrame", 1, true), "no 3D view in the menu")
 end)
 
 test("8j: skinned text draws over its skin, and no glyph the Roblox fonts lack", function()

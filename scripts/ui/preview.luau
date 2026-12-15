@@ -79,10 +79,10 @@ MatchStore.lobby = {
 	inQueue = screen == "search",
 	queuedNames = if screen == "search" then { "GraphicArtsTM", "Niksh", "Chloe" } else {},
 	inMatch = false,
-	canRejoin = false,
-	queueMode = "ffa4",
+	canRejoin = process.env.UI_REJOIN == "1", -- UI_REJOIN=1: the menu with "Return to match"
+	queueMode = "ranked_ffa",
 	teleporting = false,
-	search = if screen == "search" then { found = 3, need = 4, seconds = 12, wait = 40 } else nil,
+	search = if screen == "search" then { searching = 3, waited = 12, window = 150, botsIn = 28 } else nil,
 	party = if screen == "party" or screen == "invite"
 		then {
 			leader = true,

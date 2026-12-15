@@ -633,7 +633,8 @@ end
 
 local function makeBrain(match: Match, seatId: number, styleIndex: number)
 	local style = RulesConfig.botStyles[(styleIndex - 1) % #RulesConfig.botStyles + 1]
-	match.brains[seatId] = BotBrain.new(seatId, style, match.seed, match.sim.tick, match.botLevel)
+	local ease = match.mode.botEase == true and not match.custom
+	match.brains[seatId] = BotBrain.new(seatId, style, match.seed, match.sim.tick, match.botLevel, ease)
 end
 
 -- Rating of the person on a seat: (rating or hidden skill by the mode, level or nil when
@@ -891,7 +892,10 @@ end
 
 local function botRating(match: Match): number
 	local level = RulesConfig.botLevels[match.botLevel]
-	return if level then level.rating else Elo.start
+	if not level then
+		return Elo.start
+	end
+	return RulesConfig.easedLevel(level, match.mode.botEase == true and not match.custom).rating
 end
 
 local function rowsBySeat(result): { [number]: any }

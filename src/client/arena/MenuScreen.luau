@@ -38,7 +38,6 @@ CareerView.openShop = function(which: string)
 end
 local SettingsView = require(script.Parent.SettingsView)
 local PartyView = require(script.Parent.PartyView)
-local SquadView = require(script.Parent.SquadView)
 
 local MenuScreen = {}
 
@@ -977,85 +976,82 @@ local function buildRight(canvas: Instance)
 	slide(refs.eventCard, 340, 0, 0.24)
 end
 
--- The commander in the middle (concept 01): a soldier in the faction set the player wears,
--- turning slowly; the set's name on a plaque at his feet opens the faction sets.
-local armyFigure: Model? = nil
-local armyFigureId: string? = nil
-local armyFocus = Vector3.new(0, 2.5, 0)
-local armyDistance = 14
-local function updateArmyCard(profile)
-	local looks = profile and profile.looks or {}
-	local id = looks.army or "army_classic"
-	refs.armySub.Text = Lang.t("item." .. id)
-	if armyFigureId ~= id then
-		armyFigureId = id
-		if armyFigure then
-			armyFigure:Destroy()
-		end
-		local figure = SquadView.preview("Guard", id, Ui.sideColor(1))
-		figure.Parent = refs.armyView
-		armyFigure = figure
-		-- frame the whole soldier (stage 8j: it stood small and cut at the edge)
-		local box, size = figure:GetBoundingBox()
-		armyFocus = box.Position
-		armyDistance = math.max(size.Y, size.X, size.Z) * 0.56 / math.tan(math.rad(15)) + size.Z
-	end
-	-- turning to and fro, his face to the player: a full turn showed his thin side
-	local yaw = math.sin(os.clock() * 0.6) * 0.6
-	local eye = armyFocus
-		+ Vector3.new(math.sin(yaw) * armyDistance, armyDistance * 0.14, -math.cos(yaw) * armyDistance)
-	refs.armyCamera.CFrame = CFrame.lookAt(eye, armyFocus)
-end
+-- The middle (stage 8s): no model any more — a framed mode picker under the title, the quick
+-- modes in one row and the ranked ones (the 4-player ranked game first: the main one) in the
+-- next, a line about the chosen mode, the big play button under it.
+local MODE_ROWS = {
+	{ label = "menu.modesQuick", modes = { "quick_ffa", "quick_2v2" } },
+	{ label = "menu.modesRanked", modes = { "ranked_ffa", "ranked_duel" } },
+}
+local PICKER_W, PICKER_Y = 572, 244
 
 local function buildCenter(canvas: Instance)
-	-- the commander: a big soldier between the columns (behind everything else)
-	local view = Ui.make("ViewportFrame", {
-		Name = "Commander",
+	local picker = Ui.panel("kit_wood", {
+		Name = "Modes",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 186),
-		Size = UDim2.fromOffset(330, 330),
-		BackgroundTransparency = 1,
-		Ambient = Color3.fromRGB(170, 166, 176),
-		LightColor = Color3.fromRGB(255, 240, 215),
-		LightDirection = Vector3.new(-0.5, -1, 0.4),
-		ZIndex = 0,
+		Position = UDim2.new(0.5, 0, 0, PICKER_Y),
+		Size = UDim2.fromOffset(PICKER_W, 248),
 		Parent = canvas,
-	}) :: ViewportFrame
-	local camera = Instance.new("Camera")
-	camera.FieldOfView = 30
-	camera.Parent = view
-	view.CurrentCamera = camera
-	refs.armyView = view
-	refs.armyCamera = camera
-	pop(view, 0.3)
-	local set = card(canvas, "kit_caption", {
-		Name = "Set",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 470),
-		Size = UDim2.fromOffset(300, 34),
-		BackgroundColor3 = Color3.fromRGB(236, 214, 170),
-	}, 12)
-	set.Activated:Connect(function()
-		if MatchStore.profile and MatchStore.profile.loaded then
-			ShopView.open("army")
+	}, 20)
+	refs.picker = picker
+	pop(picker, 0.2)
+	refs.modes = {}
+	refs.modeLabels = {}
+	local chipW, gap = (PICKER_W - 40 - 12) / 2, 12
+	for r, row in MODE_ROWS do
+		local y = 10 + (r - 1) * 92
+		refs.modeLabels[r] = heading(picker, {
+			Position = UDim2.fromOffset(22, y),
+			Size = UDim2.new(1, -44, 0, 28),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 2,
+		}, 22, 1.5)
+		for i, modeId in row.modes do
+			local chip = Ui.kitButton("tab", {
+				Position = UDim2.fromOffset(20 + (i - 1) * (chipW + gap), y + 30),
+				Size = UDim2.fromOffset(chipW, 52),
+				FontFace = Page.fontHeavy,
+				TextSize = 22,
+				TextWrapped = false,
+				ZIndex = 2,
+				Parent = picker,
+			}, 16)
+			Page.oneLine(chip :: any, chipW - 30, 22, 11)
+			if modeId == "ranked_ffa" then
+				-- the main ranked mode wears a crown
+				Art.image("icon_crown", {
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0, 28, 0.5, 0), -- inside the chip: the main ranked mode
+					Size = UDim2.fromOffset(30, 30),
+					ZIndex = 4,
+					Parent = chip,
+				})
+			end
+			chip.Activated:Connect(function()
+				local lobby = MatchStore.lobby
+				if lobby and lobby.inQueue then
+					return -- cancel the search first
+				end
+				MatchStore.selectedMode = modeId
+				MenuScreen.update()
+			end)
+			refs.modes[modeId] = chip
 		end
-	end)
-	refs.armySub = Ui.label({
-		Position = UDim2.fromOffset(16, 5),
-		Size = UDim2.new(1, -32, 1, -10),
-		FontFace = Page.fontHeavy,
-		TextColor3 = Ui.colors.ink,
-		TextWrapped = false,
-		Parent = set,
-	})
-	fitText(refs.armySub, 18, 9)
-	refs.armyCard = set
+	end
+	-- what the chosen mode is (players, teams, rating)
+	refs.modeInfo = heading(picker, {
+		Position = UDim2.fromOffset(20, 194),
+		Size = UDim2.new(1, -40, 0, 44),
+		TextWrapped = true,
+		TextColor3 = Color3.fromRGB(255, 226, 160),
+		ZIndex = 2,
+	}, 18, 1.2)
 	-- messages: errors, a present, the party, a match running on the arena
 	refs.status = Ui.label({
 		Name = "Status",
-		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 0, 462),
-		Size = UDim2.fromOffset(520, 84),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 200),
+		Size = UDim2.fromOffset(PICKER_W - 40, 52),
 		BackgroundColor3 = Color3.fromRGB(24, 16, 10),
 		BackgroundTransparency = 0.3,
 		FontFace = Page.fontHeavy,
@@ -1077,44 +1073,18 @@ local function buildCenter(canvas: Instance)
 	-- back to a match after a disconnect
 	refs.rejoin = Ui.kitButton("blue", {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 406),
-		Size = UDim2.fromOffset(340, 56),
+		Position = UDim2.new(0.5, 0, 0, PICKER_Y + 190), -- over the line about the mode
+		Size = UDim2.fromOffset(340, 52),
 		FontFace = Page.fontHeavy,
 		TextSize = 24,
 		Visible = false,
 		ZIndex = 4,
 		Parent = canvas,
 	}, 18)
-	-- modes: blue for the chosen one, wood for the others (concept 01: plain words, no icons)
-	refs.modes = {}
-	local queueModes = ModeConfig.queueOrder
-	local chipW, gap = 190, 8
-	for i, modeId in queueModes do
-		local chip = Ui.kitButton("tab", {
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, (i - (#queueModes + 1) / 2) * (chipW + gap), 0, 514),
-			Size = UDim2.fromOffset(chipW, 46),
-			FontFace = Page.fontHeavy,
-			TextSize = 20,
-			TextWrapped = false,
-			Parent = canvas,
-		}, 16)
-		Page.oneLine(chip :: any, chipW - 24, 20, 11)
-		chip.Activated:Connect(function()
-			local lobby = MatchStore.lobby
-			if lobby and lobby.inQueue then
-				return -- cancel the search first
-			end
-			MatchStore.selectedMode = modeId
-			MenuScreen.update()
-		end)
-		refs.modes[modeId] = chip
-		pop(chip, 0.25 + i * 0.06)
-	end
 	refs.play = Ui.kitButton("gold", {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 566),
-		Size = UDim2.fromOffset(470, 70),
+		Position = UDim2.new(0.5, 0, 0, 512),
+		Size = UDim2.fromOffset(470, 74),
 		FontFace = Page.fontHeavy,
 		TextSize = 42,
 		TextWrapped = false,
@@ -1457,7 +1427,7 @@ function MenuScreen.start(options)
 	end)
 	-- the ranked button of the rating page (stage 8k)
 	CareerView.playRanked = function()
-		MatchStore.selectedMode = "ranked_duel"
+		MatchStore.selectedMode = "ranked_ffa" -- the main ranked mode (stage 8s)
 		CareerView.close()
 		local lobby = MatchStore.lobby
 		if lobby and lobby.inQueue then
@@ -1465,7 +1435,7 @@ function MenuScreen.start(options)
 		elseif callbacks.needsTraining() then
 			callbacks.training()
 		else
-			request(ClientNet.C2S.RequestQueue, { mode = "ranked_duel" })
+			request(ClientNet.C2S.RequestQueue, { mode = "ranked_ffa" })
 		end
 	end
 	refs.party.Activated:Connect(function()
@@ -1712,7 +1682,6 @@ function MenuScreen.update()
 	refs.eventCard.Visible = eventTitle ~= nil
 	refs.eventTitle.Text = eventTitle or ""
 	refs.eventText.Text = eventText
-	updateArmyCard(profile)
 	if not inviting then
 		local invite = (profile or {}).invite
 		refs.invite.Text = "👥 "
@@ -1734,10 +1703,13 @@ function MenuScreen.update()
 	if not lobby.inQueue then
 		searchStartMode = nil
 	end
+	refs.picker.Visible = not searching
+	for r, row in MODE_ROWS do
+		refs.modeLabels[r].Text = Lang.t(row.label)
+	end
 	for modeId, chip in refs.modes do
 		local on = modeId == selected
-		chip.Visible = not searching
-		chip.Text = Lang.t(ModeConfig.get(modeId).nameKey)
+		chip.Text = Lang.t("menu.chip." .. modeId)
 		local skin = chip:FindFirstChild("ArtSkin")
 		if skin and skin:GetAttribute("Mode") ~= on then
 			skin:SetAttribute("Mode", on)
@@ -1775,7 +1747,6 @@ function MenuScreen.update()
 
 	refs.search.Visible = searching
 	refs.searchShade.Visible = searching
-	refs.armyCard.Visible = not searching
 	if searching and not searchShown then
 		Anim.popIn(refs.search, 0, 0.7)
 		table.clear(slotNames)
@@ -1792,11 +1763,11 @@ function MenuScreen.update()
 	end
 	refs.rejoin.Visible = lobby.canRejoin == true
 	refs.rejoin.Text = Lang.t("menu.rejoin")
+	refs.modeInfo.Text = Lang.t("menu.modeInfo." .. tostring(selected))
+	refs.modeInfo.Visible = not refs.rejoin.Visible -- the rejoin button takes its place
 	local status = table.concat(lines, "\n")
 	refs.status.Text = status
 	refs.status.Visible = status ~= ""
-	-- the messages sit above the rejoin button while it shows
-	refs.status.Position = UDim2.new(0.5, 0, 0, if refs.rejoin.Visible then 400 else 462)
 end
 
 return MenuScreen

@@ -58,6 +58,9 @@ Matchmaking.rules = {
 	-- to wait for but newcomers); stage 8e
 	rankedThreeWaitAlone = 25,
 	rankedTwoWaitAlone = 60,
+	-- one person and nobody else in the ranked FFA queue: three bots after this long (stage 8s:
+	-- few players yet; bots count half in the rating, Shared/Elo.botWeight)
+	rankedOneWaitAlone = 90,
 	-- a thin queue (everyone in it fits one match) widens the windows this many times faster:
 	-- there is nobody closer to wait for; stage 8e
 	ratingWindowThinSpeed = 2,
@@ -311,8 +314,21 @@ local function rankedBots(mode: ModeConfig.Mode, group: { Ticket }, now: number,
 	if n >= seats then
 		return 0
 	end
-	if (mode.maxBots or 0) == 0 or n < 2 then
-		return nil -- the duel never takes bots; one person never starts
+	if (mode.maxBots or 0) == 0 then
+		return nil -- the duel never takes bots
+	end
+	local r = Matchmaking.rules
+	if n < 2 then
+		-- one person starts only when nobody else searches, after a longer wait (stage 8s)
+		if
+			n == 1
+			and alone
+			and (mode.maxBots or 0) >= seats - 1
+			and now - group[1].joinedAt >= r.rankedOneWaitAlone
+		then
+			return seats - 1
+		end
+		return nil
 	end
 	-- the youngest search of the group says how long the group has been together
 	local youngest = -math.huge
@@ -320,7 +336,6 @@ local function rankedBots(mode: ModeConfig.Mode, group: { Ticket }, now: number,
 		youngest = math.max(youngest, t.joinedAt)
 	end
 	local need = seats - n
-	local r = Matchmaking.rules
 	local together = now - youngest
 	if need == 1 and together >= (if alone then r.rankedThreeWaitAlone else r.rankedThreeWait) then
 		return 1
@@ -406,16 +421,17 @@ function Matchmaking.preview(modeId: ModeConfig.ModeId, tickets: { Ticket }, use
 	local group = rankedGroup(me, list, now, mode.seats, false)
 	local botsIn = nil
 	local need = mode.seats - #group
-	if (mode.maxBots or 0) > 0 and need >= 1 and need <= 2 then
+	local alone = #group == #list
+	if (mode.maxBots or 0) > 0 and need >= 1 and (need <= 2 or (alone and need <= (mode.maxBots or 0))) then
 		local youngest = -math.huge
 		for _, t in group do
 			youngest = math.max(youngest, t.joinedAt)
 		end
 		local r = Matchmaking.rules
-		local alone = #group == #list
 		local wait = if need == 1
 			then (if alone then r.rankedThreeWaitAlone else r.rankedThreeWait)
-			else (if alone then r.rankedTwoWaitAlone else r.rankedTwoWait)
+			elseif need == 2 then (if alone then r.rankedTwoWaitAlone else r.rankedTwoWait)
+			else r.rankedOneWaitAlone
 		botsIn = math.max(0, wait - (now - youngest))
 	end
 	return {

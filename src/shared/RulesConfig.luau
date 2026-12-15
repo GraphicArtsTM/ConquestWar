@@ -279,6 +279,34 @@ RulesConfig.botThinkTicks = 10
 --   to a beacon together; edge: how much stronger than the victim it must be to send a wave
 --   (0 = whenever the wave is gathered; the style may ask more); rating: nominal rating.
 -- The levels were measured with `python3 scripts/balance.py levels` (stage 8c).
+-- Stage 8s: a mode with `botEase` (the quick free-for-all) softens whatever level it got:
+-- slower thinking, a smaller economy and waves, a later first wave, fewer counters. The
+-- nominal rating drops by `rating` so the hidden skill is not inflated by the easier bots.
+RulesConfig.botEase = {
+	think = 1.3, -- multiplier of the ticks between decisions
+	workers = 0.9,
+	wave = 0.9,
+	waveShift = 600, -- ticks added to the first wave
+	counter = 0.8, -- multiplier of the counter chance
+	rating = 100,
+}
+
+-- The level's settings, softened by RulesConfig.botEase when `ease` is set.
+function RulesConfig.easedLevel(cfg: { [string]: any }, ease: boolean?): { [string]: any }
+	if not ease then
+		return cfg
+	end
+	local e = RulesConfig.botEase
+	local copy = table.clone(cfg)
+	copy.think = math.floor(cfg.think * e.think + 0.5)
+	copy.workers = cfg.workers * e.workers
+	copy.wave = cfg.wave * e.wave
+	copy.waveShift = cfg.waveShift + e.waveShift
+	copy.counter = cfg.counter * e.counter
+	copy.rating = cfg.rating - e.rating
+	return copy
+end
+
 RulesConfig.botLevels = {
 	Recruit = {
 		think = 30,

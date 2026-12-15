@@ -79,9 +79,17 @@ local HOME_GUARD: { [Types.BotStyle]: number } = { Rush = 0.25, Boom = 0.25, Con
 -- How much stronger than the victim a bot must be to send a wave (0: whenever it is ready).
 local WAVE_EDGE: { [Types.BotStyle]: number } = { Rush = 1.1, Boom = 0, Control = 1.3 }
 
-function BotBrain.new(seatId: number, style: Types.BotStyle, seed: number, tick: number, level: Types.BotLevel?): Brain
+function BotBrain.new(
+	seatId: number,
+	style: Types.BotStyle,
+	seed: number,
+	tick: number,
+	level: Types.BotLevel?,
+	ease: boolean? -- the mode's bots play softer (RulesConfig.botEase, stage 8s)
+): Brain
 	local lvl: Types.BotLevel = level or RulesConfig.defaultBotLevel
-	local cfg = RulesConfig.botLevels[lvl] or RulesConfig.botLevels[RulesConfig.defaultBotLevel]
+	local cfg =
+		RulesConfig.easedLevel(RulesConfig.botLevels[lvl] or RulesConfig.botLevels[RulesConfig.defaultBotLevel], ease)
 	return {
 		seatId = seatId,
 		style = style,

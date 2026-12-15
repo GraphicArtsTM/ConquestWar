@@ -9,7 +9,8 @@
 --   lune run tests/balance.luau <test> <matches> [part] [parts] [map]
 -- Tests:
 --   styles - four Soldier bots, the three styles rotate over the seats (quick FFA);
---   levels - one bot of each level in turn against three Soldiers, seat and style rotate:
+--   levels - one bot of each level (and the softened "Soldier*" of the quick free-for-all)
+--            in turn against three Soldiers, seat and style rotate:
 --            a Soldier should come out near place 2.5, lower levels behind, higher ahead;
 --   seats  - the same rotation as styles, read by seat: no camp should be better placed;
 --   duel   - two Soldier bots on the isthmus (ranked duel), styles rotate;
@@ -42,7 +43,9 @@ if not mode then
 end
 local seatCount = if test == "duel" then 2 else 4
 local styles = RulesConfig.botStyles
-local levels = RulesConfig.botLevelOrder
+-- "Soldier*" is a Soldier softened as in the quick free-for-all (RulesConfig.botEase, 8s)
+local levels = table.clone(RulesConfig.botLevelOrder)
+table.insert(levels, 2, "Soldier*")
 
 local function json(record: { [string]: any }): string
 	local keys = {}
@@ -77,7 +80,8 @@ for m = part, matches, parts do
 		local level = if test == "levels" and i == testSeat then testLevel else RulesConfig.defaultBotLevel
 		styleOf[i] = style
 		levelOf[i] = level
-		brains[i] = BotBrain.new(i, style :: any, seed, 0, level :: any)
+		local eased = level == "Soldier*"
+		brains[i] = BotBrain.new(i, style :: any, seed, 0, (if eased then "Soldier" else level) :: any, eased)
 	end
 	local firstAttack: { [number]: number } = {}
 	local lost: { [number]: number } = {}
