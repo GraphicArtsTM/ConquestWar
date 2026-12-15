@@ -46,6 +46,7 @@ CareerView.openShop = function(_: string) end
 CareerView.playRanked = function() end
 
 local STAT_MODES = { "quick_ffa", "quick_2v2", "ranked_ffa", "ranked_duel" }
+local STAT_NAMES = { ranked_ffa = "career.statMode.ranked_ffa", ranked_duel = "career.statMode.ranked_duel" }
 local TABS = { "career", "quests", "daily", "rating", "pass", "awards", "history" }
 -- The plaque over the window names the open tab (stage 8f).
 local WINDOW_TITLES = {
@@ -449,6 +450,7 @@ local function buildCareerPage(page: Frame)
 		Size = UDim2.fromOffset(W - 624, 236),
 	})
 	refs.cTiles = {}
+	local tileLabels = {}
 	local tw = math.floor((W - 624 - 24 - 24) / 3)
 	for i, icon in { "icon_banner", "icon_trophy", "icon_castle" } do
 		local tile = Page.panel(tiles, "parch", {
@@ -469,13 +471,14 @@ local function buildCareerPage(page: Frame)
 			ZIndex = 3,
 		}, 52)
 		local label = Page.ink(tile, {
-			Position = UDim2.fromOffset(10, 156),
-			Size = UDim2.new(1, -20, 0, 46),
-			TextWrapped = true,
+			Position = UDim2.fromOffset(10, 158),
+			Size = UDim2.new(1, -20, 0, 32),
 			ZIndex = 3,
-		}, 22)
+		}, 26)
 		refs.cTiles[i] = { value = value, label = label }
+		tileLabels[i] = label
 	end
+	Page.oneLineRow(tileLabels :: any, tw - 20, 26, 14)
 	-- commander's path
 	local path = Page.panel(page, "wood", {
 		Name = "Path",
@@ -683,17 +686,13 @@ local function questPageRow(parent: Instance, y: number, index: number)
 		TextXAlignment = Enum.TextXAlignment.Left,
 		ZIndex = 4,
 	}, 26)
+	-- the count rides inside the bar, at the bar's caption size, so "0 / 1 500" stays readable
 	local bar = Page.bar(row, {
 		Position = UDim2.fromOffset(122, 58),
-		Size = UDim2.fromOffset(296, 36),
+		Size = UDim2.fromOffset(366, 36),
 		ZIndex = 4,
 	})
-	bar.caption.Visible = false
-	local count = Page.ink(row, {
-		Position = UDim2.fromOffset(424, 58),
-		Size = UDim2.fromOffset(70, 36),
-		ZIndex = 4,
-	}, 26)
+	local count = bar.caption
 	local chip = Page.panel(row, "parch", {
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -16, 0.5, 0),
@@ -784,11 +783,12 @@ local function buildQuestsPage(pageFrame: Frame)
 	end
 	refs.qNote = Page.ink(sheet, {
 		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 20, 1, -8),
-		Size = UDim2.new(1, -40, 0, 26),
+		Position = UDim2.new(0, 24, 1, -10),
+		Size = UDim2.new(1, -48, 0, 40),
 		FontFace = Ui.fontBold,
+		TextWrapped = true,
 		ZIndex = 3,
-	}, 18)
+	}, 17)
 	-- daily login
 	local right = Page.panel(pageFrame, "wood", {
 		Position = UDim2.fromOffset(816, 0),
@@ -811,18 +811,13 @@ local function buildQuestsPage(pageFrame: Frame)
 		Size = UDim2.new(1, -24, 1, -12),
 		ZIndex = 4,
 	}, 28)
-	local stage = Ui.make("Frame", {
+	-- the chest stands on the pack's blue panel (was a flat gradient box)
+	local stage = Ui.panel("kit_panel_blue", {
 		Position = UDim2.fromOffset(16, 124),
 		Size = UDim2.new(1, -32, 0, 230),
-		BackgroundColor3 = Color3.fromRGB(30, 40, 70),
 		ZIndex = 2,
 		Parent = right,
-	}, { Ui.corner(14) })
-	Ui.make("UIGradient", {
-		Rotation = 90,
-		Color = ColorSequence.new(Color3.fromRGB(60, 80, 140), Color3.fromRGB(24, 28, 48)),
-		Parent = stage,
-	})
+	}, 18)
 	refs.dChest = Art.image("icon_chest", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -900,7 +895,7 @@ local function fillQuestsPage(profile)
 			r.title.Text = CareerView.questText(q.id, q.goal)
 			r.bar.set(q.progress / math.max(1, q.goal))
 			r.bar.fill.BackgroundColor3 = if q.done then DONE_COLOR else Color3.fromRGB(70, 130, 230)
-			r.count.Text = tostring(math.min(q.progress, q.goal)) .. " / " .. tostring(q.goal)
+			r.count.Text = Page.number(math.min(q.progress, q.goal)) .. " / " .. Page.number(q.goal)
 			r.reward.Text = tostring(reward.embers) .. (if weekly and i == 1 then " +🗝" else "")
 			r.swap.Visible = not weekly and quests.canReplace == true and not q.done
 			r.swap.Text = if r.swap:GetAttribute("Icon") then "" else "🔄"
@@ -1137,8 +1132,8 @@ local function buildDailyPage(pageFrame: Frame)
 		ZIndex = 3,
 	}, 20)
 	refs.dyNote = Page.ink(msheet, {
-		Position = UDim2.fromOffset(14, 96),
-		Size = UDim2.fromOffset(mw - 28, 30),
+		Position = UDim2.fromOffset(26, 96),
+		Size = UDim2.fromOffset(mw - 52, 30),
 		TextXAlignment = Enum.TextXAlignment.Left,
 		FontFace = Ui.fontBold,
 		ZIndex = 3,
@@ -1505,12 +1500,12 @@ end
 
 local STATS_W = 600
 local STAT_COLS = {
-	{ key = "career.mode", width = 196 },
-	{ key = "career.matches", width = 72 },
-	{ key = "career.wins", width = 72 },
-	{ key = "career.avgPlace", width = 76 },
-	{ key = "career.kills", width = 70 },
-	{ key = "career.captures", width = 66 },
+	{ key = "career.mode", width = 182 },
+	{ key = "career.matches", width = 74, icon = "icon_banner", glyph = "🏳" },
+	{ key = "career.wins", width = 74, icon = "icon_trophy", glyph = "🏆" },
+	{ key = "career.avgPlace", width = 74 },
+	{ key = "career.kills", width = 74, icon = "icon_swords", glyph = "⚔" },
+	{ key = "career.captures", width = 74, icon = "icon_castle", glyph = "🏰" },
 }
 local PLACE_COLORS = {
 	Color3.fromRGB(240, 190, 60),
@@ -1522,7 +1517,7 @@ local function buildStatsPage(pageFrame: Frame)
 	local left = Page.panel(pageFrame, "wood", {
 		Name = "Modes",
 		Position = UDim2.fromOffset(0, 24),
-		Size = UDim2.fromOffset(STATS_W, 276),
+		Size = UDim2.fromOffset(STATS_W, 294),
 	})
 	refs.stCaption = Page.caption(left, "", 360)
 	local sheet = Page.panel(left, "parch", {
@@ -1531,8 +1526,8 @@ local function buildStatsPage(pageFrame: Frame)
 		ZIndex = 2,
 	})
 	local band = Ui.panel("kit_panel_blue", {
-		Position = UDim2.fromOffset(10, 14),
-		Size = UDim2.new(1, -20, 0, 42),
+		Position = UDim2.fromOffset(10, 12),
+		Size = UDim2.new(1, -20, 0, 40),
 		ZIndex = 3,
 		Parent = sheet,
 	}, 12)
@@ -1540,20 +1535,31 @@ local function buildStatsPage(pageFrame: Frame)
 	local x = 0
 	for i, col in STAT_COLS do
 		local cell = Page.heading(band, {
-			Position = UDim2.fromOffset(x + 6, 6),
+			Position = UDim2.fromOffset(x + 6, 5),
 			Size = UDim2.fromOffset(col.width - 12, 30),
 			TextXAlignment = if i == 1 then Enum.TextXAlignment.Left else Enum.TextXAlignment.Center,
 			ZIndex = 4,
 		}, 20, 1.5)
-		Page.oneLine(cell, col.width - 12, 20, 10)
 		refs.stHead[i] = cell
+		if col.icon then
+			-- the counted columns wear the same kit pictures as the career tiles
+			local pic = picture(band, {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromOffset(x + col.width / 2, 20),
+				Size = UDim2.fromOffset(32, 32),
+				ZIndex = 4,
+			}, 22)
+			pic.set(col.icon, col.glyph or "")
+		end
 		x += col.width
 	end
+	-- one size for the words left in the header row
+	Page.oneLineRow(refs.stHead, 74 - 12, 20, 11)
 	refs.stRows = {}
 	for r = 1, #STAT_MODES do
 		local row = Ui.make("Frame", {
-			Position = UDim2.fromOffset(10, 62 + (r - 1) * 46),
-			Size = UDim2.new(1, -20, 0, 42),
+			Position = UDim2.fromOffset(10, 58 + (r - 1) * 44),
+			Size = UDim2.new(1, -20, 0, 40),
 			BackgroundColor3 = Color3.fromRGB(196, 160, 110),
 			BackgroundTransparency = if r % 2 == 1 then 0.55 else 0.8,
 			ZIndex = 3,
@@ -1561,7 +1567,7 @@ local function buildStatsPage(pageFrame: Frame)
 		}, { Ui.corner(8) })
 		local icon = picture(row, {
 			Position = UDim2.fromOffset(4, 3),
-			Size = UDim2.fromOffset(36, 36),
+			Size = UDim2.fromOffset(34, 34),
 			ZIndex = 4,
 		}, 24)
 		local cells = {}
@@ -1569,13 +1575,13 @@ local function buildStatsPage(pageFrame: Frame)
 		for i, col in STAT_COLS do
 			local offset = if i == 1 then 44 else 0
 			local cell = Page.ink(row, {
-				Position = UDim2.fromOffset(cx + 6 + offset, 6),
+				Position = UDim2.fromOffset(cx + 6 + offset, 5),
 				Size = UDim2.fromOffset(col.width - 12 - offset, 30),
 				TextXAlignment = if i == 1 then Enum.TextXAlignment.Left else Enum.TextXAlignment.Center,
 				ZIndex = 4,
 			}, 22)
 			if i == 1 then
-				Page.oneLine(cell, col.width - 12 - offset, 20, 10)
+				Page.oneLine(cell, col.width - 12 - offset, 20, 11)
 			end
 			cells[i] = cell
 			cx += col.width
@@ -1585,8 +1591,8 @@ local function buildStatsPage(pageFrame: Frame)
 	-- the treasury
 	local wallet = Page.panel(pageFrame, "wood", {
 		Name = "Treasury",
-		Position = UDim2.fromOffset(0, 316),
-		Size = UDim2.fromOffset(STATS_W, 244),
+		Position = UDim2.fromOffset(0, 332),
+		Size = UDim2.fromOffset(STATS_W, 228),
 	})
 	refs.stWalletTitle = Page.heading(wallet, {
 		Position = UDim2.fromOffset(30, 10),
@@ -1605,24 +1611,24 @@ local function buildStatsPage(pageFrame: Frame)
 	do
 		local column, row = (i - 1) % 2, (i - 1) // 2
 		local chip = Page.panel(wallet, "parch", {
-			Position = UDim2.fromOffset(14 + column * 290, 50 + row * 76),
-			Size = UDim2.fromOffset(282, 72),
+			Position = UDim2.fromOffset(14 + column * 290, 48 + row * 72),
+			Size = UDim2.fromOffset(282, 68),
 			ZIndex = 2,
 		})
 		local pic = picture(chip, {
-			Position = UDim2.fromOffset(12, 12),
+			Position = UDim2.fromOffset(12, 10),
 			Size = UDim2.fromOffset(48, 48),
 			ZIndex = 3,
 		}, 32)
 		pic.set(spec[1], spec[2])
 		local value = Page.ink(chip, {
-			Position = UDim2.fromOffset(70, 12),
+			Position = UDim2.fromOffset(70, 10),
 			Size = UDim2.fromOffset(196, 28),
 			TextXAlignment = Enum.TextXAlignment.Left,
 			ZIndex = 3,
 		}, 26)
 		local label = Page.ink(chip, {
-			Position = UDim2.fromOffset(70, 40),
+			Position = UDim2.fromOffset(70, 38),
 			Size = UDim2.fromOffset(196, 20),
 			TextXAlignment = Enum.TextXAlignment.Left,
 			FontFace = Ui.fontBold,
@@ -1631,8 +1637,8 @@ local function buildStatsPage(pageFrame: Frame)
 		refs.stChips[i] = { value = value, label = label }
 	end
 	refs.stNext = Page.heading(wallet, {
-		Position = UDim2.fromOffset(30, 202),
-		Size = UDim2.new(1, -60, 0, 28),
+		Position = UDim2.fromOffset(30, 190),
+		Size = UDim2.new(1, -60, 0, 26),
 		TextXAlignment = Enum.TextXAlignment.Left,
 		FontFace = Ui.fontBold,
 		ZIndex = 3,
@@ -1766,7 +1772,7 @@ end
 local function fillStatsPage(profile)
 	refs.stCaption.Text = Lang.t("career.statsTitle")
 	for i, col in STAT_COLS do
-		refs.stHead[i].Text = Lang.t(col.key)
+		refs.stHead[i].Text = if col.icon then "" else Lang.t(col.key)
 	end
 	local stats = profile.stats or {}
 	local shown = 0
@@ -1782,7 +1788,8 @@ local function fillStatsPage(profile)
 			r.row.Visible = true
 			r.icon.set("mode_" .. modeId, "⚔")
 			local matches = if s then s.matches else 0
-			r.cells[1].Text = Lang.t(ModeConfig.get(modeId).nameKey)
+			-- the table's short names keep the two ranked rows apart at a readable size
+			r.cells[1].Text = Lang.t(STAT_NAMES[modeId] or ModeConfig.get(modeId).nameKey)
 			r.cells[2].Text = Page.number(matches)
 			r.cells[3].Text = if s then Page.number(s.wins) else "0"
 			r.cells[4].Text = if s and matches > 0 then string.format("%.1f", s.placeSum / matches) else "—"

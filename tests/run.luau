@@ -3301,6 +3301,37 @@ test("8s: the quick free-for-all bots play softer; ranked and 2 v 2 keep their l
 	truthy(brain.workerTarget <= (BotBrain.new(1, "Boom", 1, 0, "Soldier") :: any).workerTarget)
 end)
 
+test("8t: the UI pack polish: set portraits, kit skins kept, readable counters, row sizes", function()
+	local fs = require("@lune/fs")
+	-- a faction set shows its general from the key art, not the player's face
+	local looks = fs.readFile("src/client/arena/Looks.luau")
+	truthy(string.find(looks, 'item.slot == "army"', 1, true), "set preview branch")
+	truthy(string.find(looks, "ArtConfig.factions[id]", 1, true), "set preview art")
+	local shop = fs.readFile("src/client/arena/ShopView.luau")
+	-- clearing a panel keeps its kit skin (the bundle strip lost its parchment)
+	truthy(string.find(shop, 'child.Name ~= "ArtSkin"', 1, true), "clear keeps skins")
+	truthy(string.find(shop, 'refs.bundle = Ui.panel("kit_caption"', 1, true), "bundle on parchment")
+	-- forge cards are kit slot cards spread over the row
+	truthy(string.find(shop, "1 / FORGE_COLUMNS", 1, true), "forge grid fills the row")
+	local career = fs.readFile("src/client/arena/CareerView.luau")
+	truthy(string.find(career, "local count = bar.caption", 1, true), "quest count inside the bar")
+	truthy(string.find(career, 'icon = "icon_trophy"', 1, true), "stats header icons")
+	-- the four statistics rows fit the sheet: 58 + 3 * 44 + 40 must stay under 294 - 48
+	truthy(58 + 3 * 44 + 40 <= 294 - 48, "stats rows fit")
+	truthy(string.find(career, "Position = UDim2.fromOffset(10, 58 + (r - 1) * 44)", 1, true), "stats row pitch")
+	-- rows of chips and tabs share one text size
+	local page = fs.readFile("src/client/common/Page.luau")
+	truthy(string.find(page, "function Page.oneLineRow(", 1, true), "oneLineRow")
+	truthy(
+		string.find(fs.readFile("src/client/arena/MenuScreen.luau"), "Page.oneLineRow(row.chips", 1, true),
+		"custom chips"
+	)
+	-- locale: the new keys exist in both languages
+	for _, key in { "bundle.title", "bundle.detail", "bundle.complete", "career.statMode.ranked_ffa" } do
+		truthy(Locale.has("ru", key) and Locale.has("en", key), key)
+	end
+end)
+
 test("matchmaking: join in progress routed until 0:45, accepted at 0:30, refused at 1:05", function()
 	local tps = RulesConfig.ticksPerSecond
 	truthy(Matchmaking.canAccept("quick_ffa", 30 * tps), "0:30 accepted")
@@ -5384,8 +5415,9 @@ test("8k: the screens are full pages of the concepts, one lettering, nothing bro
 	end
 	-- the canvas of every page: 1280 x 720, scaled to the screen
 	truthy(string.find(page, "Page.W, Page.H = 1280, 720", 1, true), "page canvas")
-	-- tabs never break a word in two ("Faction sets" did)
-	truthy(string.find(page, "Page.oneLine(button", 1, true), "tabs on one line")
+	-- tabs never break a word in two ("Faction sets" did); stage 8t: the whole row shares one size
+	truthy(string.find(page, "Page.oneLineRow(row", 1, true), "tabs on one line")
+	truthy(string.find(page, "function Page.oneLineRow(", 1, true), "Page.oneLineRow")
 	-- one heavy sans everywhere: the serif titles mixed two letterings on one screen
 	local ui = fs.readFile("src/client/common/Ui.luau")
 	truthy(string.find(ui, 'Ui.fontTitle = Font.new("rbxasset://fonts/families/GothamSSm.json"', 1, true), "title font")

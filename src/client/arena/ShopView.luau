@@ -826,6 +826,7 @@ local function clear(container: Instance)
 			and not child:IsA("UIListLayout")
 			and not child:IsA("UIPadding")
 			and not child:IsA("UICorner")
+			and child.Name ~= "ArtSkin" -- stage 8t: a panel's kit skin stays (the bundle strip lost it)
 		then
 			child:Destroy()
 		end
@@ -1197,47 +1198,46 @@ local function fillBundle(profile)
 	if not bundle then
 		return
 	end
+	-- two lines on parchment: the set's name, then what is missing and the price (stage 8t: the
+	-- one long line with emoji shrank to an unreadable size)
 	local name = Lang.t("col." .. tostring(bundle.id))
-	local glyphs = ""
-	for _, id in bundle.items or {} do
-		local item = Catalog.get(id)
-		if item and item.glyph then
-			glyphs ..= item.glyph
-		end
-	end
-	local line = if bundle.missing > 0
-		then Lang.t(
-			"bundle.line",
-			name,
-			bundle.missing,
-			#(bundle.items or {}),
-			bundle.price,
-			bundle.full,
-			Collection.bundlePercent
-		)
-		else Lang.t("bundle.done", name)
-	text(strip, {
-		Position = UDim2.fromOffset(10, 0),
-		Size = UDim2.new(1, -190, 1, 0),
-		Text = (if glyphs ~= "" then glyphs .. "  " else "") .. line,
-		TextSize = 17,
-		FontFace = Ui.fontBold,
-		TextWrapped = true,
-		TextXAlignment = Enum.TextXAlignment.Left,
+	local textW = if bundle.missing > 0 then -222 else -70
+	sign(strip, "icon_chest", {
+		Position = UDim2.fromOffset(6, 2),
+		Size = UDim2.fromOffset(40, 40),
+		Text = "📦",
+		TextSize = 28,
 	})
+	local title = Page.ink(strip, {
+		Position = UDim2.fromOffset(54, 0),
+		Size = UDim2.new(1, textW, 0, 22),
+		Text = Lang.t("bundle.title", name),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, 19)
+	title.TextColor3 = Ui.colors.ink
+	local detail = Page.ink(strip, {
+		Position = UDim2.fromOffset(54, 21),
+		Size = UDim2.new(1, textW, 0, 20),
+		Text = if bundle.missing > 0
+			then Lang.t("bundle.detail", bundle.missing, #(bundle.items or {}), Collection.bundlePercent)
+			else Lang.t("bundle.complete"),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		FontFace = Ui.fontBold,
+	}, 16)
+	detail.TextColor3 = Color3.fromRGB(90, 60, 30)
 	if bundle.missing > 0 then
 		local canPay = (profile.embers or 0) >= bundle.price
-		local button = Ui.button({
-			Text = Lang.t("bundle.buy") .. "  🔶 " .. bundle.price,
+		local button = Ui.kitButton(if canPay then "gold" else "wood", {
+			Text = Lang.t("bundle.buy") .. "  🔶 " .. Page.number(bundle.price),
 			AutoButtonColor = canPay and not busy,
 			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -8, 0.5, 0),
-			Size = UDim2.fromOffset(170, 40),
-			TextSize = 18,
-			BackgroundColor3 = if canPay then Ui.colors.accent else Ui.colors.disabled,
-			TextColor3 = if canPay then Ui.colors.panel else Ui.colors.textDim,
+			Position = UDim2.new(1, -2, 0.5, 0),
+			Size = UDim2.fromOffset(160, 42),
+			FontFace = Page.fontHeavy,
+			TextSize = 20,
 			Parent = strip,
-		})
+		}, 12)
+		Page.fit(button, 20, 12)
 		button.Activated:Connect(function()
 			if busy then
 				return
@@ -1339,27 +1339,35 @@ local function boxCard(parent: Instance, profile, kind: string, position: UDim2)
 	end)
 end
 
+local FORGE_COLUMNS = 6
+
 local function forgeCard(parent: Instance, profile, id: string, order: number)
 	local item = Catalog.get(id) :: any
 	local price = Boxes.forgePrice(id, workspace:GetServerTimeNow()) or 0
+	-- stage 8t: the same slot card as the other tabs (it was a flat brown box)
 	local frame = Ui.make("Frame", {
 		BackgroundColor3 = Ui.colors.panelLight,
 		BackgroundTransparency = 0.2,
 		LayoutOrder = order,
 		Parent = parent,
 	}, { Ui.corner(10) })
-	local preview = Looks.preview(frame, id, 56)
+	Art.skin(frame, "kit_slot", 14, { textStroke = true })
+	local isFrame = item.slot == "frame"
+	local preview = Looks.preview(frame, id, if isFrame then 60 else 52)
 	preview.AnchorPoint = Vector2.new(0.5, 0)
-	preview.Position = UDim2.new(0.5, 0, 0, 8)
+	preview.Position = UDim2.new(0.5, 0, 0, if isFrame then 8 else 14)
+	if not isFrame then
+		rarityFrame(frame, item.rarity, 66, UDim2.new(0.5, 0, 0, 7))
+	end
 	text(frame, {
-		Position = UDim2.new(0, 4, 0, 70),
+		Position = UDim2.new(0, 4, 0, 74),
 		Size = UDim2.new(1, -8, 0, 18),
 		Text = Looks.name(id),
 		TextSize = 14,
 		FontFace = Ui.fontBold,
 	})
 	text(frame, {
-		Position = UDim2.new(0, 4, 0, 88),
+		Position = UDim2.new(0, 4, 0, 92),
 		Size = UDim2.new(1, -8, 0, 15),
 		Text = if item.month then Lang.t("forge.month") else Looks.rarityText(item.rarity),
 		TextSize = 12,
@@ -1455,9 +1463,11 @@ local function fillBoxes(profile)
 		BackgroundTransparency = 1,
 		Parent = scroll,
 	})
+	-- the cards share the row's width (six of them left a strip empty on the right)
 	Ui.make("UIGridLayout", {
-		CellSize = UDim2.fromOffset(122, 150),
+		CellSize = UDim2.new(1 / FORGE_COLUMNS, -6, 0, 150),
 		CellPadding = UDim2.fromOffset(6, 6),
+		HorizontalAlignment = Enum.HorizontalAlignment.Center,
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Parent = grid,
 	})
@@ -1623,7 +1633,7 @@ local function buildShowcase(pageFrame: Frame)
 		Size = UDim2.new(1, -36, 1, -16),
 		FontFace = Ui.fontBold,
 	}, 20)
-	refs.bundle = Ui.panel("kit_wood", {
+	refs.bundle = Ui.panel("kit_caption", {
 		Position = UDim2.fromOffset(OFFERS_X, 506),
 		Size = UDim2.new(1, -OFFERS_X, 0, 50),
 		Visible = false,

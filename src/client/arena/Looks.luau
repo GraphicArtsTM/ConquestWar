@@ -11,6 +11,7 @@ local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Catalog = require(Shared:WaitForChild("Catalog"))
+local ArtConfig = require(Shared:WaitForChild("ArtConfig"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Lang = require(Common:WaitForChild("Lang"))
@@ -475,6 +476,38 @@ function Looks.preview(parent: Instance, id: string, size: number): Frame
 		label.TextColor3 = Color3.fromRGB(250, 240, 210)
 		label.Text = item.glyph or ""
 		label.Parent = holder
+	elseif item and item.slot == "army" then
+		-- a faction set (stage 8t): the general from the set's key art, cropped square around
+		-- the hero part (it fell through to the frame branch and showed the player's face)
+		local art = ArtConfig.factions[id]
+		if art then
+			local hero = (art :: any).hero or { 0, 0, art.w, art.h }
+			local side = math.min(art.h, math.max(hero[4], 260))
+			local x = math.clamp(hero[1] + hero[3] / 2 - side / 2, 0, art.w - side)
+			local y = math.clamp(hero[2] + hero[4] / 2 - side / 2, 0, art.h - side)
+			local image = Instance.new("ImageLabel")
+			image.Name = "Art"
+			image.BackgroundTransparency = 1
+			image.Size = UDim2.fromScale(1, 1)
+			image.Image = "rbxassetid://" .. art.image
+			image.ImageRectOffset = Vector2.new(x, y)
+			image.ImageRectSize = Vector2.new(side, side)
+			image.ScaleType = Enum.ScaleType.Crop
+			local round = Instance.new("UICorner")
+			round.CornerRadius = UDim.new(0.5, 0)
+			round.Parent = image
+			image.Parent = holder
+		else
+			local label = Instance.new("TextLabel")
+			label.BackgroundTransparency = 1
+			label.Size = UDim2.fromScale(0.8, 0.8)
+			label.Position = UDim2.fromScale(0.1, 0.1)
+			label.TextScaled = true
+			label.Font = Enum.Font.GothamBold
+			label.TextColor3 = Color3.fromRGB(250, 240, 210)
+			label.Text = item.glyph or ""
+			label.Parent = holder
+		end
 	else
 		-- a frame (stage 8j): the player's own face in the ring, as on the profile badge (it
 		-- was a gold disc with a "7" on it)

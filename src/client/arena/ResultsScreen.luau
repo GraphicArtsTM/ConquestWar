@@ -43,6 +43,15 @@ local COLUMNS = {
 }
 local TABLE_X, TABLE_W = 24, 716
 local ROW_H = 58
+local NUMBER_SIZE, HEADER_SIZE = 21, 13
+
+-- a number that fits its column at NUMBER_SIZE: 12 400 -> "12k"
+local function short(n: number): string
+	if n >= 10000 then
+		return string.format("%dk", math.floor(n / 1000))
+	end
+	return tostring(n)
+end
 
 local function row(parent: Instance, y: number, height: number, header: boolean)
 	local frame = Ui.make("Frame", {
@@ -64,11 +73,19 @@ local function row(parent: Instance, y: number, height: number, header: boolean)
 			cells[i].TextColor3 = Color3.fromRGB(110, 78, 46)
 		end
 	end
+	-- stage 8t: one text size per kind of cell (each number used to shrink on its own, so a
+	-- four-digit gold looked half the size of its neighbours)
 	if not header then
-		Page.oneLine(cells[1], 112, 24, 11)
+		Page.oneLine(cells[1], 168, 24, 13)
+		Page.oneLine(cells[2], COLUMNS[2].width - 6, 20, 13)
+		for i = 3, #cells do
+			cells[i].TextScaled = false
+			cells[i].TextSize = NUMBER_SIZE
+		end
 	else
-		for i, cell in cells do
-			Page.oneLine(cell, COLUMNS[i].width - 6, 16, 8)
+		for _, cell in cells do
+			cell.TextScaled = false
+			cell.TextSize = HEADER_SIZE
 		end
 	end
 	local out = { frame = frame, cells = cells }
@@ -88,21 +105,22 @@ local function row(parent: Instance, y: number, height: number, header: boolean)
 			Parent = out.band,
 		}) :: ImageLabel
 		out.place = Page.heading(frame, {
-			Position = UDim2.fromOffset(64, 8),
-			Size = UDim2.fromOffset(50, height - 16),
-		}, 28)
+			Position = UDim2.fromOffset(64, 6),
+			Size = UDim2.fromOffset(50, 28),
+		}, 24)
+		-- stage 8t: "You" under the place, so the name keeps the whole column
 		out.you = Ui.panel("kit_panel_blue", {
 			Name = "You",
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(0, COLUMNS[2].x - 8, 0.5, 0),
-			Size = UDim2.fromOffset(56, 30),
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 62, 1, -3),
+			Size = UDim2.fromOffset(52, 20),
 			Visible = false,
 			Parent = frame,
-		}, 10)
+		}, 8)
 		out.youText = Page.heading(out.you, {
-			Position = UDim2.fromOffset(6, 3),
-			Size = UDim2.new(1, -12, 1, -6),
-		}, 16)
+			Position = UDim2.fromOffset(4, 1),
+			Size = UDim2.new(1, -8, 1, -2),
+		}, 12)
 		Ui.make("Frame", {
 			Name = "Line",
 			Position = UDim2.new(0, 0, 1, 2),
@@ -547,7 +565,7 @@ local function fillRewards(results)
 		end
 		table.insert(shown, { "icon_star", Lang.t("results.xpTile", reward.xp or 0) })
 		table.insert(shown, { "res_embers", Lang.t("results.embersTile", reward.embers or 0) })
-		refs.note.Text = table.concat(CareerView.rewardExtras(reward), "  ·  ")
+		refs.note.Text = table.concat(CareerView.rewardExtras(reward), "\n") -- one line each (8t)
 		refs.note.TextColor3 = Color3.fromRGB(255, 220, 150)
 	else
 		local text, color = CareerView.rewardText(results)
@@ -655,6 +673,8 @@ function ResultsScreen.update()
 		r.sign.Visible = Art.apply(r.sign, Art.side(entry.side))
 		r.cells[1].Text = name
 		r.you.Visible = isMe
+		-- the place sits in the middle of the row, above the "You" chip on my own row
+		r.place.Position = UDim2.fromOffset(64, if isMe then 4 else math.floor((ROW_H - 28) / 2))
 		r.youText.Text = Lang.t("rating.you")
 		if entry.alive then
 			r.cells[2].Text = Lang.t("results.alive")
@@ -664,11 +684,11 @@ function ResultsScreen.update()
 			r.cells[2].Text = "✖ " .. Lang.formatTime(survived)
 			r.cells[2].TextColor3 = Color3.fromRGB(160, 50, 40)
 		end
-		r.cells[3].Text = tostring(entry.score)
-		r.cells[4].Text = tostring(entry.gathered or 0)
-		r.cells[5].Text = tostring(entry.kills or 0)
-		r.cells[6].Text = tostring(entry.razed or 0)
-		r.cells[7].Text = tostring(entry.deliveries or 0)
+		r.cells[3].Text = short(entry.score)
+		r.cells[4].Text = short(entry.gathered or 0)
+		r.cells[5].Text = short(entry.kills or 0)
+		r.cells[6].Text = short(entry.razed or 0)
+		r.cells[7].Text = short(entry.deliveries or 0)
 		-- my side's rows tinted blue, the others warm (concept 12)
 		local mineSide = mine and (entry.seatId == mine.seatId or (mode.teams and entry.team == mine.team))
 		r.frame.BackgroundColor3 = if mineSide then Color3.fromRGB(205, 220, 245) else Color3.fromRGB(250, 228, 190)

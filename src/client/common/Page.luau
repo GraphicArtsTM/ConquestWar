@@ -32,31 +32,62 @@ Page.fit = fit
 -- A label that never breaks its text over two lines (TextScaled breaks a long name like
 -- "GraphicArtsTM" in the middle): the size shrinks by the text's length instead. `width` is
 -- the label's width in its own units.
-function Page.oneLine(label: TextLabel, width: number, maxSize: number, minSize: number?)
+-- The text size at which `text` fits `width` on one line, between minSize and maxSize.
+function Page.lineSize(text: string, width: number, maxSize: number, minSize: number?): number
+	-- stage 8l: capitals are wider than small letters (a long nickname overflowed)
+	local ems = 0
+	for _, code in utf8.codes(text) do
+		if code == 32 then
+			ems += 0.3
+		elseif (code >= 65 and code <= 90) or (code >= 0x410 and code <= 0x42F) or code == 0x401 then
+			ems += 0.76
+		elseif (code >= 48 and code <= 57) or (code >= 0x430 and code <= 0x44F) or code == 0x451 then
+			ems += 0.66 -- digits and small Cyrillic letters are wide in the heavy font
+		else
+			ems += 0.6
+		end
+	end
+	local size = math.floor(width / math.max(0.6, ems))
+	return math.clamp(size, minSize or 10, maxSize)
+end
+
+local function plainLabel(label: TextLabel)
 	label.TextScaled = false
 	label.TextWrapped = false
 	local constraint = label:FindFirstChildOfClass("UITextSizeConstraint")
 	if constraint then
 		constraint:Destroy()
 	end
+end
+
+function Page.oneLine(label: TextLabel, width: number, maxSize: number, minSize: number?)
+	plainLabel(label)
 	local function refit()
-		-- stage 8l: capitals are wider than small letters (a long nickname overflowed)
-		local ems = 0
-		for _, code in utf8.codes(label.Text) do
-			if code == 32 then
-				ems += 0.3
-			elseif (code >= 65 and code <= 90) or (code >= 0x410 and code <= 0x42F) or code == 0x401 then
-				ems += 0.76
-			elseif (code >= 48 and code <= 57) or (code >= 0x430 and code <= 0x44F) or code == 0x451 then
-				ems += 0.66 -- digits and small Cyrillic letters are wide in the heavy font
-			else
-				ems += 0.6
-			end
-		end
-		local size = math.floor(width / math.max(0.6, ems))
-		label.TextSize = math.clamp(size, minSize or 10, maxSize)
+		label.TextSize = Page.lineSize(label.Text, width, maxSize, minSize)
 	end
 	label:GetPropertyChangedSignal("Text"):Connect(refit)
+	refit()
+end
+
+-- Stage 8t: a row of labels of one width (chips, tabs) shares one text size, the one the
+-- longest visible text needs, so the row does not mix big and tiny words.
+function Page.oneLineRow(labels: { TextLabel }, width: number, maxSize: number, minSize: number?)
+	local function refit()
+		local size = maxSize
+		for _, label in labels do
+			if label.Visible and label.Text ~= "" then
+				size = math.min(size, Page.lineSize(label.Text, width, maxSize, minSize))
+			end
+		end
+		for _, label in labels do
+			label.TextSize = size
+		end
+	end
+	for _, label in labels do
+		plainLabel(label)
+		label:GetPropertyChangedSignal("Text"):Connect(refit)
+		label:GetPropertyChangedSignal("Visible"):Connect(refit)
+	end
 	refit()
 end
 
@@ -385,6 +416,7 @@ function Page.new(opts: { [string]: any }): Page
 		local n = #ids
 		local gap = 8
 		local w = (tabsBar.Size.X.Offset - gap * (n - 1)) / math.max(n, 1)
+		local row = {}
 		for i, id in ids do
 			local button = tabButton(tabsBar, {
 				Name = id,
@@ -392,15 +424,17 @@ function Page.new(opts: { [string]: any }): Page
 				Size = UDim2.fromOffset(math.floor(w), Page.TABS_H),
 				Text = if opts.tabText then opts.tabText(id) else id,
 			})
-			-- one line, never broken in the middle of a word ("Faction sets")
-			Page.oneLine(button :: any, math.floor(w) - 20, 24, 10)
 			button.Activated:Connect(function()
 				if opts.onTab then
 					opts.onTab(id)
 				end
 			end)
 			page.tabs[id] = button
+			row[i] = button
 		end
+		-- one line, never broken in the middle of a word ("Faction sets"); stage 8t: one size for
+		-- the whole row
+		Page.oneLineRow(row :: any, math.floor(w) - 20, 24, 10)
 		paint()
 	end
 	function page.setTab(id: string)

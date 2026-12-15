@@ -92,7 +92,7 @@ local function buildTop()
 		Name = "Top",
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 4),
-		Size = UDim2.fromOffset(470, 46),
+		Size = UDim2.fromOffset(520, 52),
 		BackgroundTransparency = 1,
 		Parent = layer,
 	})
@@ -110,7 +110,7 @@ local function buildTop()
 			local timer = Ui.make("Frame", {
 				Name = "Timer",
 				LayoutOrder = 25,
-				Size = UDim2.fromOffset(78, 44),
+				Size = UDim2.fromOffset(80, 48),
 				BackgroundColor3 = Ui.colors.panel,
 				BackgroundTransparency = 0.15,
 				Parent = top,
@@ -128,7 +128,7 @@ local function buildTop()
 		local badge = Ui.make("Frame", {
 			Name = "Seat" .. seatId,
 			LayoutOrder = seatId * 10,
-			Size = UDim2.fromOffset(92, 42),
+			Size = UDim2.fromOffset(102, 50),
 			BackgroundColor3 = Ui.colors.panel,
 			BackgroundTransparency = 0.15,
 			Parent = top,
@@ -137,8 +137,9 @@ local function buildTop()
 		stroke.Parent = badge
 		-- wood under the badge (stage 8f); the stroke stays as the side colour ring
 		Art.skin(badge, "kit_wood", 12, { textStroke = true })
+		-- stage 8t: everything sits inside the wood border (the name used to cross its top edge)
 		local symbol = Ui.label({
-			Position = UDim2.fromOffset(4, 5),
+			Position = UDim2.fromOffset(8, 9),
 			Size = UDim2.fromOffset(32, 32),
 			BackgroundTransparency = 0,
 			FontFace = Ui.fontBold,
@@ -147,8 +148,8 @@ local function buildTop()
 		})
 		Ui.corner(16).Parent = symbol
 		local name = Ui.label({
-			Position = UDim2.fromOffset(40, 2),
-			Size = UDim2.new(1, -42, 0, 15),
+			Position = UDim2.fromOffset(44, 8),
+			Size = UDim2.new(1, -52, 0, 13),
 			TextSize = 11,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
@@ -157,8 +158,8 @@ local function buildTop()
 			Parent = badge,
 		})
 		local score = Ui.label({
-			Position = UDim2.fromOffset(40, 16),
-			Size = UDim2.new(1, -42, 0, 24),
+			Position = UDim2.fromOffset(44, 20),
+			Size = UDim2.new(1, -52, 0, 22),
 			TextSize = 19,
 			FontFace = Ui.fontBold,
 			TextXAlignment = Enum.TextXAlignment.Left,
@@ -171,7 +172,7 @@ local function buildTop()
 	local eco = Ui.make("Frame", {
 		Name = "Economy",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 54),
+		Position = UDim2.new(0.5, 0, 0, 60),
 		Size = UDim2.fromOffset(560, 40),
 		BackgroundColor3 = Ui.colors.panel,
 		BackgroundTransparency = 0.15,
@@ -244,7 +245,7 @@ local function buildTop()
 	refs.notice = Ui.label({
 		Name = "Notice",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 98),
+		Position = UDim2.new(0.5, 0, 0, 104),
 		Size = UDim2.fromOffset(520, 22),
 		FontFace = Ui.fontBold,
 		TextSize = 15,
@@ -254,7 +255,7 @@ local function buildTop()
 	refs.toast = Ui.label({
 		Name = "Toast",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 122),
+		Position = UDim2.new(0.5, 0, 0, 128),
 		Size = UDim2.fromOffset(460, 30),
 		BackgroundTransparency = 0.25,
 		BackgroundColor3 = Ui.colors.panel,
@@ -266,17 +267,18 @@ local function buildTop()
 	refs.hint = Ui.label({
 		Name = "Hint",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 156),
-		Size = UDim2.fromOffset(440, 36),
+		Position = UDim2.new(0.5, 0, 0, 162),
+		Size = UDim2.fromOffset(460, 42),
 		BackgroundTransparency = 0.1,
 		BackgroundColor3 = Ui.colors.accent,
-		TextColor3 = Color3.new(0, 0, 0),
+		TextColor3 = Color3.fromRGB(60, 36, 18),
 		FontFace = Ui.fontBold,
 		TextSize = 15,
 		Visible = false,
 		Parent = layer,
 	})
 	Ui.corner(10).Parent = refs.hint
+	Art.skin(refs.hint, "kit_caption", 14) -- stage 8t: the parchment caption of the kit
 	refs.countdown = Ui.label({
 		Name = "Countdown",
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -368,7 +370,7 @@ local function buildMapButtons()
 	refs.map = Ui.button({
 		Name = "MapButton",
 		Position = UDim2.fromOffset(8, 8),
-		Size = UDim2.fromOffset(96, 48),
+		Size = UDim2.fromOffset(132, 48),
 		TextSize = 16,
 		BackgroundColor3 = Ui.colors.panel,
 		Parent = layer,
@@ -396,7 +398,7 @@ local function buildMapButtons()
 	refs.heroMode = Ui.button({
 		Name = "HeroMode",
 		Position = UDim2.fromOffset(8, 120),
-		Size = UDim2.fromOffset(190, 48),
+		Size = UDim2.fromOffset(236, 48),
 		TextSize = 15,
 		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
 		Visible = false,
@@ -409,7 +411,7 @@ local function buildMapButtons()
 	-- 2 v 2: send the ally 100 gold / 100 wood.
 	refs.giftGold = Ui.button({
 		Name = "GiftGold",
-		Position = UDim2.fromOffset(206, 120),
+		Position = UDim2.fromOffset(252, 120),
 		Size = UDim2.fromOffset(96, 48),
 		TextSize = 14,
 		BackgroundColor3 = Color3.fromRGB(150, 120, 50),
@@ -421,7 +423,7 @@ local function buildMapButtons()
 	end)
 	refs.giftWood = Ui.button({
 		Name = "GiftWood",
-		Position = UDim2.fromOffset(308, 120),
+		Position = UDim2.fromOffset(354, 120),
 		Size = UDim2.fromOffset(96, 48),
 		TextSize = 14,
 		BackgroundColor3 = Color3.fromRGB(110, 85, 55),
@@ -547,13 +549,13 @@ local function buildCluster()
 		}, 14)
 		local picture = Art.image(icon, {
 			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, 0, 0, 5),
-			Size = UDim2.fromOffset(32, 32),
+			Position = UDim2.new(0.5, 0, 0, 8),
+			Size = UDim2.fromOffset(30, 30),
 			Parent = button,
 		})
 		local word = Ui.label({
-			Position = UDim2.new(0, 4, 1, -27),
-			Size = UDim2.new(1, -8, 0, 22),
+			Position = UDim2.new(0, 8, 1, -29),
+			Size = UDim2.new(1, -16, 0, 22),
 			FontFace = Ui.fontTitle,
 			TextWrapped = false,
 			Parent = button,
@@ -563,8 +565,8 @@ local function buildCluster()
 		Ui.outline(word, nil, 1.4)
 		local key = Ui.label({
 			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.new(1, -5, 0, 3),
-			Size = UDim2.fromOffset(28, 16),
+			Position = UDim2.new(1, -11, 0, 9), -- stage 8t: inside the border, not on its corner
+			Size = UDim2.fromOffset(22, 14),
 			FontFace = Ui.fontBold,
 			TextSize = 12,
 			TextXAlignment = Enum.TextXAlignment.Right,
@@ -616,15 +618,24 @@ local function buildCluster()
 			TextColor3 = Ui.colors.textDim,
 			Parent = card,
 		})
-		-- a check mark in the corner of a selected card
-		local mark = Ui.label({
-			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.new(1, -3, 0, 1),
-			Size = UDim2.fromOffset(16, 16),
+		-- a check mark on the corner of a selected card: the pack's tick, sitting on the border
+		-- so it never covers the word or the picture (8t)
+		local mark: GuiObject = Art.image("icon_check", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(1, -4, 0, 4),
+			Size = UDim2.fromOffset(22, 22),
+			ZIndex = card.ZIndex + 3,
+			Visible = false,
+			Parent = card,
+		}) or Ui.label({
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(1, -4, 0, 4),
+			Size = UDim2.fromOffset(18, 18),
 			Text = "✔",
-			TextSize = 13,
+			TextSize = 15,
 			FontFace = Ui.fontBold,
 			TextColor3 = Ui.colors.accent,
+			ZIndex = card.ZIndex + 3,
 			Visible = false,
 			Parent = card,
 		})
@@ -1853,7 +1864,7 @@ function Hud.update(_dt: number)
 	refs.alert.Visible = visible and MatchStore.alertAt ~= nil and os.clock() - MatchStore.alertTime <= ALERT_SECONDS
 	refs.alert.Text = "⚠ " .. Lang.t("hud.toAlert") .. keyHint("G")
 	-- The training card sits under the top bar: move toasts below it.
-	refs.toast.Position = UDim2.new(0.5, 0, 0, if tutorial then 196 else 122)
+	refs.toast.Position = UDim2.new(0.5, 0, 0, if tutorial then 202 else 128)
 	if not state then
 		return
 	end

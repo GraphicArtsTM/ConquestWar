@@ -197,7 +197,6 @@ local function makeRow(parent: Instance, index: number, count: number)
 			TextColor3 = Ui.colors.ink,
 			Parent = parent,
 		}, 16)
-		Page.oneLine(chip :: any, width - 20, 20, 10)
 		chip.Activated:Connect(function()
 			local value = row.values[i]
 			if value ~= nil then
@@ -206,6 +205,7 @@ local function makeRow(parent: Instance, index: number, count: number)
 		end)
 		row.chips[i] = chip
 	end
+	Page.oneLineRow(row.chips :: any, width - 20, 20, 11) -- one size per row (8t)
 	if index > 1 then
 		Ui.make("Frame", {
 			Name = "Line",
