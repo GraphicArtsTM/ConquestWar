@@ -676,7 +676,19 @@ instanceMeta.__index = function(self, key)
 	if key == "AbsoluteCanvasSize" or key == "AbsoluteWindowSize" then
 		Sandbox.layout()
 		local rect = r.rect
-		return if rect then Vector2.new(rect.w, rect.h) else Vector2.new(0, 0)
+		if not rect then
+			return Vector2.new(0, 0)
+		end
+		local canvas = r.props.CanvasSize
+		if key == "AbsoluteCanvasSize" and canvas then
+			-- the canvas in screen pixels (never smaller than the window)
+			local k = rect.k or 1
+			return Vector2.new(
+				math.max(rect.w, canvas.X.Scale * rect.w + canvas.X.Offset * k),
+				math.max(rect.h, canvas.Y.Scale * rect.h + canvas.Y.Offset * k)
+			)
+		end
+		return Vector2.new(rect.w, rect.h)
 	end
 	-- a child by name
 	for _, child in r.children do
@@ -2008,7 +2020,10 @@ layoutSolve = function(node, x: number, y: number, w: number, h: number, k: numb
 		local canvasW = udim(canvas.X, w, k)
 		local canvasH = udim(canvas.Y, h, k)
 		local pos = prop(node, "CanvasPosition")
-		cx, cy = cx - pos.X, cy - pos.Y
+		-- Roblox keeps the position within the canvas, in the scaled units of the screen
+		local px = math.clamp(pos.X * k, 0, math.max(0, canvasW - cw))
+		local py = math.clamp(pos.Y * k, 0, math.max(0, canvasH - ch))
+		cx, cy = cx - px, cy - py
 		local auto = prop(node, "AutomaticCanvasSize")
 		cw = math.max(cw, canvasW)
 		ch = math.max(ch, canvasH)
@@ -2189,5 +2204,54 @@ function Sandbox.layout()
 	Sandbox.inLayout = false
 end
 Sandbox.topInset = 58
+
+-- PlayerGui:GetGuiObjectsAtPosition: the shown objects whose box holds the point, the topmost
+-- first (screens by DisplayOrder, siblings by ZIndex then order, children over parents).
+methods.GetGuiObjectsAtPosition = function(self, x: number, y: number)
+	Sandbox.layout()
+	local drawn = {}
+	local function walk(node)
+		if not prop(node, "Visible") then
+			return
+		end
+		local rect = raw(node).rect
+		if rect and x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h then
+			table.insert(drawn, node)
+		end
+		local kids = {}
+		for i, c in guiChildren(node) do
+			table.insert(kids, { node = c, i = i })
+		end
+		table.sort(kids, function(a, b)
+			local za, zb = prop(a.node, "ZIndex") or 1, prop(b.node, "ZIndex") or 1
+			if za ~= zb then
+				return za < zb
+			end
+			return a.i < b.i
+		end)
+		for _, item in kids do
+			walk(item.node)
+		end
+	end
+	local guis = {}
+	for _, gui in raw(self).children do
+		if raw(gui).className == "ScreenGui" and prop(gui, "Enabled") ~= false then
+			table.insert(guis, gui)
+		end
+	end
+	table.sort(guis, function(a, b)
+		return (prop(a, "DisplayOrder") or 0) < (prop(b, "DisplayOrder") or 0)
+	end)
+	for _, gui in guis do
+		for _, c in guiChildren(gui) do
+			walk(c)
+		end
+	end
+	local out = {}
+	for i = #drawn, 1, -1 do
+		table.insert(out, drawn[i])
+	end
+	return out
+end
 
 return Sandbox

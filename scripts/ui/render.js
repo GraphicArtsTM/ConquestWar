@@ -264,7 +264,8 @@ const sources = ${JSON.stringify(images)};
       let lo = Math.max(1, tx.minSize),
         hi = Math.min(100, tx.maxSize);
       if (hi < lo) hi = lo;
-      span.style.whiteSpace = "pre-wrap";
+      // Roblox: scaled text with TextWrapped off shrinks to stay on one line
+      span.style.whiteSpace = tx.wrap ? "pre-wrap" : "pre";
       span.style.maxWidth = w + "px";
       const fits = (size) => {
         span.style.fontSize = size + "px";

@@ -233,6 +233,33 @@
    128
   ]
  },
+ "capture_pass_banner": {
+  "atlas": "icons3",
+  "rect": [
+   384,
+   0,
+   128,
+   128
+  ]
+ },
+ "capture_pass_blast": {
+  "atlas": "icons3",
+  "rect": [
+   0,
+   128,
+   128,
+   128
+  ]
+ },
+ "capture_pass_storm": {
+  "atlas": "icons3",
+  "rect": [
+   128,
+   128,
+   128,
+   128
+  ]
+ },
  "capture_petals": {
   "atlas": "icons1",
   "rect": [
@@ -526,6 +553,33 @@
   "rect": [
    0,
    384,
+   128,
+   128
+  ]
+ },
+ "emblem_pass_boar": {
+  "atlas": "icons3",
+  "rect": [
+   0,
+   0,
+   128,
+   128
+  ]
+ },
+ "emblem_pass_scorpion": {
+  "atlas": "icons3",
+  "rect": [
+   256,
+   0,
+   128,
+   128
+  ]
+ },
+ "emblem_pass_serpent": {
+  "atlas": "icons3",
+  "rect": [
+   128,
+   0,
    128,
    128
   ]

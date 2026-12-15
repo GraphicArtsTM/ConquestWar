@@ -38,6 +38,13 @@ if frameId and frameId ~= "" then
 	table.insert(data.owned, frameId)
 	data.equipped.frame = frameId
 end
+-- UI_PASS_XP=62000 shows the battle pass that far (premium on): its end and the bonus chests (8r)
+local passXp = tonumber(process.env.UI_PASS_XP)
+if passXp then
+	Profile.syncPass(data, now)
+	data.pass.premium = true
+	Profile.passProgress(data, now, passXp)
+end
 local view = Profile.view(data, 1309714966, now)
 view.loaded = true
 -- a few finished matches for the statistics page

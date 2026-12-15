@@ -9,6 +9,7 @@ local RulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChil
 local Sfx = require(script.Parent:WaitForChild("Sfx"))
 local Art = require(script.Parent:WaitForChild("Art"))
 local Anim = require(script.Parent:WaitForChild("Anim"))
+local TouchScroll = require(script.Parent:WaitForChild("TouchScroll"))
 
 local Ui = {}
 
@@ -66,6 +67,9 @@ function Ui.make(className: string, props: { [string]: any }, children: { Instan
 	end
 	if props.Parent then
 		instance.Parent = props.Parent
+	end
+	if className == "ScrollingFrame" then
+		TouchScroll.add(instance :: ScrollingFrame) -- swipes on phones (stage 8r)
 	end
 	return instance
 end

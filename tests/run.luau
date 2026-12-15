@@ -2338,7 +2338,7 @@ test("7v: capture effects: a slot to buy, wear and show; a set; per-map wins and
 			truthy(item.fx and item.glyph, item.id)
 			truthy(item.rarity ~= "legendary", "no Robux-only capture effects: " .. item.id)
 			truthy(Locale.has("en", "item." .. item.id) and Locale.has("ru", "item." .. item.id), item.id)
-			if item.rarity ~= "free" then
+			if item.rarity ~= "free" and not item.exclusive then
 				truthy(table.find(Boxes.itemsOf(item.rarity), item.id), "in the boxes: " .. item.id)
 			end
 		end
@@ -3960,7 +3960,8 @@ test("profile: the pass fills from matches, quests and login; premium gives back
 	local bought = Profile.buyPass(data, now, "pp1") :: any
 	eq(bought.price, Pass.premiumEmbers)
 	eq(data.embers, 1000 - 800 + 60, "level 3 premium: 60 Embers")
-	eq(data.shards, 40, "levels 1 and 2: shards")
+	eq(data.shards, 10 + 10 + 25, "free levels 1 and 2, premium level 2: shards")
+	eq(data.boostUntil, now + 60 * 60, "premium level 1: an hour of +50% xp (8r)")
 	eq(select(2, Profile.buyPass(data, now, "pp2")), "owned")
 	eq(select(2, Profile.buyPass(data, now, "pp1")), "done")
 	-- next levels give both tracks
@@ -4000,6 +4001,84 @@ test("profile: the pass fills from matches, quests and login; premium gives back
 	eq(g.embers, Pass.premiumEmbers)
 	-- old profiles get a pass
 	eq(Profile.migrate({ schemaVersion = 3 }, now).pass.xp, 0)
+end)
+
+test("8r: the pass gives its own looks and boosts, every level something, bonus chests after 60", function()
+	local DAY = 86400
+	-- the pass's own looks: exclusive, never sold, rolled or forged, never a faction set
+	local seen = {}
+	for level = 1, Pass.levels do
+		for _, track in { "free", "premium" } do
+			local r = if track == "free" then Pass.free(level) else Pass.premium(level)
+			local total = r.embers + r.fieldKeys + r.royalKeys + r.items + r.shards + r.boostMinutes + #r.looks
+			truthy(total > 0, "something on " .. track .. " level " .. level)
+			if track == "premium" then
+				eq(r.fieldKeys + r.royalKeys, 0, "no keys for money")
+			end
+			for _, id in r.looks do
+				local item = Catalog.get(id) :: any
+				truthy(item, id)
+				eq(item.source, "pass", id)
+				truthy(item.exclusive, id)
+				truthy(item.slot ~= "army", "no faction set in the pass: " .. id)
+				truthy(not Catalog.forRobux(item) and not Catalog.forEmbers(item), "never sold: " .. id)
+				eq(Boxes.forgePrice(id, Elo.seasonStart), nil, "never forged: " .. id)
+				truthy(not table.find(Boxes.itemsOf(item.rarity), id), "never rolled: " .. id)
+				truthy(Locale.has("en", "item." .. id) and Locale.has("ru", "item." .. id), id)
+				truthy(not seen[id], "once: " .. id)
+				seen[id] = track
+			end
+		end
+	end
+	local free = Pass.between("free", 0, Pass.levels)
+	local premium = Pass.between("premium", 0, Pass.levels)
+	eq(#free.looks, 3)
+	eq(#premium.looks, 6)
+	eq(Pass.premium(Pass.levels).looks[1], "frame_pass_conqueror", "the legendary frame tops the premium track")
+	eq(Pass.premium(Pass.levels).embers, 360)
+	truthy(free.boostMinutes > 0 and premium.boostMinutes > free.boostMinutes)
+	-- the whole season with premium: every look owned, the boosts add up
+	local now = Elo.seasonStart + 3 * DAY
+	local data = Profile.new(now)
+	data.embers = 1000
+	truthy(Profile.buyPass(data, now, "p8r"))
+	eq(data.boostUntil, 0, "level 0: nothing yet")
+	local gain = Profile.passProgress(data, now, Pass.levels * Pass.xpPerLevel) :: any
+	eq(gain.to, Pass.levels)
+	eq(gain.bonus, nil, "no bonus chest yet")
+	eq(#gain.reward.looks, 9)
+	for id in seen do
+		truthy(Profile.owns(data, id), "owned: " .. id)
+	end
+	eq(data.boostUntil, now + (free.boostMinutes + premium.boostMinutes) * 60)
+	truthy(Profile.equip(data, "frame", "frame_pass_conqueror"))
+	-- bonus chests: every 2000 pass xp after the last level; the third holds a field key
+	local keys = data.keys.field
+	local shards = data.shards
+	gain = Profile.passProgress(data, now, 2 * Pass.bonusXp + 500) :: any
+	eq(gain.bonus, 2)
+	eq(data.pass.bonus, 2)
+	eq(data.shards, shards + 50)
+	eq(data.keys.field, keys)
+	gain = Profile.passProgress(data, now, 1500) :: any
+	eq(gain.bonus, 1)
+	eq(data.keys.field, keys + 1)
+	truthy(Profile.passProgress(data, now, 100))
+	local view = Profile.view(data, 1, now) :: any
+	eq(view.pass.bonus, 3)
+	eq(view.pass.bonusNeed, Pass.bonusXp)
+	eq(view.pass.bonusInto, 100)
+	-- the next season: a new pass; a look owned already turns into shards
+	local later = now + Elo.seasonSeconds
+	Profile.syncPass(data, later)
+	eq(data.pass.bonus, 0)
+	shards = data.shards
+	local owned = #data.owned
+	Profile.passProgress(data, later, 14 * Pass.xpPerLevel)
+	eq(#data.owned, owned, "no second copy")
+	truthy(data.shards >= shards + Pass.ownedShards)
+	-- an old save gets the bonus count
+	eq(Profile.migrate({ schemaVersion = 3, pass = { season = 1, xp = 0 } }, now).pass.bonus, 0)
 end)
 
 test("events: the double xp weekend, codes, the Premium bonus", function()
@@ -5369,7 +5448,7 @@ test("8o: sets sorted by rarity, a viking clan, painted key art in the faction w
 	eq(Armies.style("army_viking").theme, "vikings")
 	truthy(table.find(Armies.themes, "vikings") ~= nil, "a vikings theme")
 	for _, lang in { "en", "ru" } do
-		for _, key in { "item.army_viking", "army.desc.army_viking", "shop.show3d", "shop.showArt" } do
+		for _, key in { "item.army_viking", "army.desc.army_viking" } do
 			truthy(Locale.has(lang, key), lang .. " " .. key)
 		end
 	end
@@ -5386,7 +5465,7 @@ test("8o: sets sorted by rarity, a viking clan, painted key art in the faction w
 		end
 		truthy(fs.isFile("art/factions/" .. id .. ".jpg"), id .. " art file")
 	end
-	eq(arts, 6)
+	eq(arts, #Armies.order, "stage 8r: every set has its key art")
 	truthy(ArtConfig.factions.army_viking ~= nil, "the vikings have their art")
 
 	local Sandbox = require("../scripts/ui/sandbox")
@@ -5398,11 +5477,13 @@ test("8o: sets sorted by rarity, a viking clan, painted key art in the faction w
 	eq(image.Image, "rbxassetid://" .. ArtConfig.factions.army_viking.image)
 	eq(image.ImageRectSize.X, ArtConfig.factions.army_viking.hero[3])
 	eq(image.Visible, true)
-	eq(ArmyStage.showArt(image, "army_iron", "scene"), false)
+	eq(ArmyStage.showArt(image, "army_nothing", "scene"), false)
 	eq(image.Visible, false, "no art: the 3D stage stays")
 	local shop = fs.readFile("src/client/arena/ShopView.luau")
-	for _, word in { 'ArmyStage.showArt(refs.armyArt, id, "scene")', '"shop.show3d"', "armyArt = not armyArt" } do
-		truthy(string.find(shop, word, 1, true), "shop " .. word)
+	truthy(string.find(shop, 'ArmyStage.showArt(refs.armyArt, id, "scene")', 1, true), "the scene shows the art")
+	-- stage 8r: the 3D switch is gone
+	for _, word in { '"shop.show3d"', "armyArt = not armyArt", "ArtSwitch" } do
+		eq(string.find(shop, word, 1, true), nil, "no " .. word)
 	end
 	truthy(string.find(fs.readFile("src/client/arena/BuildingView.luau"), "YARD.vikings", 1, true), "viking yards")
 end)
@@ -6143,6 +6224,95 @@ test("8l: living frames on the portraits; daily, awards, statistics and the part
 	do
 		truthy(Locale.has("en", key) and Locale.has("ru", key), key)
 	end
+end)
+
+test("8r: a finger swipes the lists on phones; a button on top keeps its touch", function()
+	local fs = require("@lune/fs")
+	local process = require("@lune/process")
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local env = Sandbox.env
+	local Ui = Sandbox.require("Common.Ui")
+	local UDim2, Vector3 = env.UDim2, env.Vector3
+	local gui = Ui.screen("T_Swipe", 50, Sandbox.playerGui)
+	-- a window scaled to half size, like the pages on a phone
+	local root = Ui.make("Frame", {
+		Size = UDim2.fromOffset(1280, 720),
+		BackgroundTransparency = 1,
+		Active = true,
+		Parent = gui,
+	})
+	Ui.make("UIScale", { Scale = 0.5, Parent = root })
+	local scroll = Ui.make("ScrollingFrame", {
+		Position = UDim2.fromOffset(100, 100),
+		Size = UDim2.fromOffset(600, 300),
+		CanvasSize = UDim2.fromOffset(3000, 0),
+		ScrollingDirection = env.Enum.ScrollingDirection.X,
+		Parent = root,
+	}) :: any
+	for i = 0, 19 do
+		Ui.panel("kit_slot", {
+			Position = UDim2.fromOffset(i * 150, 10),
+			Size = UDim2.fromOffset(140, 280),
+			ZIndex = 3,
+			Parent = scroll,
+		}, 14)
+	end
+	local button = Ui.make("TextButton", {
+		Position = UDim2.fromOffset(100, 100),
+		Size = UDim2.fromOffset(60, 60),
+		ZIndex = 5,
+		Parent = root,
+	}) :: any
+	local UIS = Sandbox.services.UserInputService
+	local function swipe(x: number, y: number, dx: number, steps: number): any
+		local input = { Position = Vector3.new(x, y, 0), UserInputType = env.Enum.UserInputType.Touch }
+		UIS.TouchStarted:Fire(input, false)
+		for step = 1, steps do
+			Sandbox.advance(1 / 60)
+			input.Position = Vector3.new(x + dx * step / steps, y, 0)
+			UIS.TouchMoved:Fire(input, false)
+		end
+		return input
+	end
+	local mid = scroll.AbsolutePosition + scroll.AbsoluteSize / 2
+	-- 200 screen pixels at half scale: 400 canvas units to the right
+	local input = swipe(mid.X, mid.Y, -200, 10)
+	truthy(math.abs(scroll.CanvasPosition.X - 400) < 1, "dragged: " .. tostring(scroll.CanvasPosition.X))
+	eq(scroll.CanvasPosition.Y, 0, "a sideways list never moves down")
+	eq(scroll.Interactable, false, "a swipe presses no button in the list")
+	UIS.TouchEnded:Fire(input, false)
+	Sandbox.advance(0.2)
+	eq(scroll.Interactable, true, "the buttons work again after the swipe")
+	local glided = scroll.CanvasPosition.X
+	truthy(glided > 420, "it glides on after the finger: " .. tostring(glided))
+	Sandbox.advance(3)
+	local rest = scroll.CanvasPosition.X
+	Sandbox.advance(1)
+	eq(scroll.CanvasPosition.X, rest, "and stops")
+	-- never past the end of the canvas
+	UIS.TouchEnded:Fire(swipe(mid.X, mid.Y, -3000, 10), false)
+	Sandbox.advance(3)
+	truthy(scroll.CanvasPosition.X <= 3000 - 600 + 0.5, "at most the end: " .. tostring(scroll.CanvasPosition.X))
+	-- a touch on a button above the list stays the button's
+	local before = scroll.CanvasPosition.X
+	local at = button.AbsolutePosition
+	UIS.TouchEnded:Fire(swipe(at.X + 5, at.Y + 5, 150, 10), false)
+	eq(scroll.CanvasPosition.X, before, "the button keeps its touch")
+	-- when the engine scrolls the frame itself the swipe steps aside (never twice as far)
+	scroll.CanvasPosition = env.Vector2.new(500, 0)
+	input = { Position = Vector3.new(mid.X, mid.Y, 0), UserInputType = env.Enum.UserInputType.Touch }
+	UIS.TouchStarted:Fire(input, false)
+	scroll.CanvasPosition = env.Vector2.new(540, 0) -- the engine's own move
+	input.Position = Vector3.new(mid.X - 100, mid.Y, 0)
+	UIS.TouchMoved:Fire(input, false)
+	eq(scroll.CanvasPosition.X, 540, "the engine's scroll is left alone")
+	UIS.TouchEnded:Fire(input, false)
+	-- every list of the game is made by Ui.make: all of them get swipes
+	for _, path in { "src/client/arena/CareerView.luau", "src/client/arena/ShopView.luau" } do
+		truthy(not string.find(fs.readFile(path), 'Instance.new("ScrollingFrame")', 1, true), path)
+	end
+	gui:Destroy()
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

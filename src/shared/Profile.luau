@@ -161,8 +161,17 @@ export type Data = {
 	shards: number, -- from repeats in boxes; the Forge turns them into chosen items
 	pity: { [string]: number }, -- boxes of each kind opened since its last legendary
 	-- the battle pass of the current season: xp, the levels whose rewards were given on each
-	-- track, premium; `seen` is the lifetime quest/login pass xp already counted into it
-	pass: { season: number, xp: number, seen: number, free: number, premiumLevel: number, premium: boolean },
+	-- track, premium; `seen` is the lifetime quest/login pass xp already counted into it;
+	-- `bonus`: the bonus chests after the last level given (stage 8r)
+	pass: {
+		season: number,
+		xp: number,
+		seen: number,
+		free: number,
+		premiumLevel: number,
+		premium: boolean,
+		bonus: number,
+	},
 }
 
 -- What the arena reports for one player of a finished match.
@@ -237,7 +246,7 @@ export type Applied = {
 }
 
 -- Battle pass levels reached by one change (their rewards are already in the profile).
-export type PassGain = { from: number, to: number, xp: number, reward: Pass.Reward }
+export type PassGain = { from: number, to: number, xp: number, reward: Pass.Reward, bonus: number? }
 
 export type LoginClaim = {
 	day: number,
@@ -315,7 +324,15 @@ function Profile.new(now: number): Data
 		packsBought = {},
 		shards = 0,
 		pity = { field = 0, royal = 0, event = 0 },
-		pass = { season = (Elo.seasonOf(now)), xp = 0, seen = 0, free = 0, premiumLevel = 0, premium = false },
+		pass = {
+			season = (Elo.seasonOf(now)),
+			xp = 0,
+			seen = 0,
+			free = 0,
+			premiumLevel = 0,
+			premium = false,
+			bonus = 0,
+		},
 	}
 end
 
@@ -563,20 +580,24 @@ end
 
 -- Battle pass (stage 7d) ---------------------------------------------------------------------------
 
-local function give(data: Data, r: Pass.Reward)
+local function give(data: Data, r: Pass.Reward, now: number)
 	data.embers += r.embers
 	data.keys.field += r.fieldKeys
 	data.keys.royal += r.royalKeys
 	data.unclaimedItems += r.items
 	data.shards += r.shards
-end
-
-local function addRewards(a: Pass.Reward, b: Pass.Reward)
-	a.embers += b.embers
-	a.fieldKeys += b.fieldKeys
-	a.royalKeys += b.royalKeys
-	a.items += b.items
-	a.shards += b.shards
+	-- stage 8r: the pass's own looks (one owned from an earlier season turns into shards) and
+	-- +50% xp boosts that add up
+	for _, id in r.looks do
+		if Profile.owns(data, id) then
+			data.shards += Pass.ownedShards
+		elseif Catalog.get(id) then
+			table.insert(data.owned, id)
+		end
+	end
+	if r.boostMinutes > 0 then
+		data.boostUntil = math.max(data.boostUntil, now) + r.boostMinutes * 60
+	end
 end
 
 -- A new season starts a new pass (xp, levels and premium of the old one end with it).
@@ -584,7 +605,7 @@ function Profile.syncPass(data: Data, now: number)
 	local season = (Elo.seasonOf(now))
 	local p = data.pass
 	if season > p.season then
-		p.season, p.xp, p.free, p.premiumLevel, p.premium = season, 0, 0, 0, false
+		p.season, p.xp, p.free, p.premiumLevel, p.premium, p.bonus = season, 0, 0, 0, false, 0
 	end
 end
 
@@ -606,11 +627,19 @@ function Profile.passProgress(data: Data, now: number, extra: number?): PassGain
 	local reward = Pass.between("free", p.free, to)
 	p.free = math.max(p.free, to)
 	if p.premium then
-		addRewards(reward, Pass.between("premium", p.premiumLevel, to))
+		Pass.add(reward, Pass.between("premium", p.premiumLevel, to))
 		p.premiumLevel = math.max(p.premiumLevel, to)
 	end
-	give(data, reward)
-	return { from = from, to = to, xp = xp, reward = reward }
+	-- the bonus chests after the last level (stage 8r)
+	local chests = Pass.bonusCount(p.xp)
+	local bonus = 0
+	while p.bonus < chests do
+		p.bonus += 1
+		bonus += 1
+		Pass.add(reward, Pass.bonus(p.bonus))
+	end
+	give(data, reward, now)
+	return { from = from, to = to, xp = xp, reward = reward, bonus = if bonus > 0 then bonus else nil }
 end
 
 -- Turns the premium track on for the current season and gives every premium reward already
@@ -625,7 +654,7 @@ local function premiumOn(data: Data, now: number): Pass.Reward?
 	local level = (Pass.levelOf(p.xp))
 	local reward = Pass.between("premium", p.premiumLevel, level)
 	p.premiumLevel = math.max(p.premiumLevel, level)
-	give(data, reward)
+	give(data, reward, now)
 	return reward
 end
 
@@ -2012,6 +2041,10 @@ local function passView(data: Data, now: number?)
 		levels = Pass.levels,
 		premium = current and p.premium,
 		price = Pass.premiumEmbers,
+		-- the bonus chests after the last level (stage 8r): opened, and xp into the next one
+		bonus = if current then p.bonus else 0,
+		bonusInto = math.max(0, xp - Pass.levels * Pass.xpPerLevel) % Pass.bonusXp,
+		bonusNeed = Pass.bonusXp,
 		endsIn = if now then math.max(0, ends - now) else nil,
 	}
 end

@@ -421,6 +421,7 @@ local function smallButton(parent: Instance, y: number, label: string, color: Co
 		Text = label,
 		TextSize = 13,
 		TextScaled = true,
+		TextWrapped = false, -- stage 8r: one line, shrunk ("Full set" broke over the plate)
 		AutoButtonColor = enabled,
 		BackgroundColor3 = if enabled then color or Ui.colors.panelLight else Ui.colors.disabled,
 		Parent = parent,
@@ -468,6 +469,7 @@ local function actionFor(profile, id: string): (string, string, boolean, (() -> 
 			elseif item.trail then "shop.exclusiveTrail"
 			elseif item.source == "gift" then "shop.exclusiveGift"
 			elseif item.source == "community" then "shop.exclusiveCommunity"
+			elseif item.source == "pass" then "shop.exclusivePass"
 			elseif item.event then "shop.exclusiveEvent"
 			elseif string.sub(id, 1, 10) == "frame_set_" then "shop.exclusiveSet"
 			else "shop.exclusive"
@@ -527,10 +529,14 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 		})
 	end
 	Art.skin(frame, "kit_slot", 14, { textStroke = true })
-	local preview = Looks.preview(frame, id, 56)
+	-- stage 8r: a frame is its own border: no rarity octagon around it (two frames sat on the face)
+	local isFrame = item.slot == "frame"
+	local preview = Looks.preview(frame, id, if isFrame then 66 else 56)
 	preview.AnchorPoint = Vector2.new(0.5, 0)
-	preview.Position = UDim2.new(0.5, 0, 0, 20)
-	rarityFrame(frame, item.rarity, 72, UDim2.new(0.5, 0, 0, 12))
+	preview.Position = UDim2.new(0.5, 0, 0, if isFrame then 12 else 20)
+	if not isFrame then
+		rarityFrame(frame, item.rarity, 72, UDim2.new(0.5, 0, 0, 12))
+	end
 	text(frame, {
 		Position = UDim2.new(0, 4, 0, 82),
 		Size = UDim2.new(1, -8, 0, 18),
@@ -570,6 +576,7 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 			elseif item.trail then "shop.exclusiveTrail"
 			elseif item.source == "gift" then "shop.exclusiveGift"
 			elseif item.source == "community" then "shop.exclusiveCommunity"
+			elseif item.source == "pass" then "shop.exclusivePass"
 			elseif item.event then "shop.exclusiveEvent"
 			elseif string.sub(id, 1, 10) == "frame_set_" then "shop.exclusiveSet"
 			else "shop.exclusive"
@@ -1119,10 +1126,13 @@ local function showReveal(opened)
 		}, { Ui.corner(12) })
 		Ui.make("UIStroke", { Color = Looks.rarityColors[pick.rarity] or Ui.colors.text, Thickness = 3, Parent = cell })
 		Art.skin(cell, "kit_slot", 16, { textStroke = true })
-		local preview = Looks.preview(cell, pick.id, 72)
+		local pickFrame = (Catalog.get(pick.id) or {}).slot == "frame"
+		local preview = Looks.preview(cell, pick.id, if pickFrame then 82 else 72)
 		preview.AnchorPoint = Vector2.new(0.5, 0)
-		preview.Position = UDim2.new(0.5, 0, 0, 14)
-		rarityFrame(cell, pick.rarity, 90, UDim2.new(0.5, 0, 0, 5))
+		preview.Position = UDim2.new(0.5, 0, 0, if pickFrame then 8 else 14)
+		if not pickFrame then
+			rarityFrame(cell, pick.rarity, 90, UDim2.new(0.5, 0, 0, 5))
+		end
 		text(cell, {
 			Position = UDim2.new(0, 6, 0, 94),
 			Size = UDim2.new(1, -12, 0, 22),
@@ -1826,7 +1836,8 @@ end
 
 local armyPick: string? = nil
 local armyShown: string? = nil
-local armyArt = true -- sets with key art show it; the button turns to the 3D stage and back
+-- stage 8r: every set has its key art now; the 3D stage stays only for a set without one
+local armyArt = true
 local armyScene3d: string? = nil -- the set whose 3D stage is built in the scene
 local armyTiles3d: string? = nil -- and in the tiles
 local armyAngle = 0
@@ -1962,40 +1973,6 @@ local function buildArmy(pageFrame: Frame)
 	}, 12)
 	refs.armyViewport, refs.armySky, refs.armyCamera = viewport, sky, camera
 	refs.armyArt = artOver(sky, 12)
-	-- the art / 3D switch at the scene's lower right corner
-	local switch = Ui.make("TextButton", {
-		Name = "ArtSwitch",
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -24, 0, 322),
-		Size = UDim2.fromOffset(170, 38),
-		BackgroundColor3 = Color3.fromRGB(20, 16, 14),
-		BackgroundTransparency = 0.2,
-		AutoButtonColor = false,
-		Text = "",
-		ZIndex = 7,
-		Parent = panel,
-	}, { Ui.corner(10) })
-	Ui.make("UIStroke", {
-		Color = Ui.colors.accent,
-		Thickness = 2,
-		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-		Parent = switch,
-	})
-	refs.armySwitchText = text(switch, {
-		Size = UDim2.fromScale(1, 1),
-		TextSize = 18,
-		FontFace = Ui.fontBold,
-		TextColor3 = Ui.colors.accent,
-		ZIndex = 8,
-	})
-	Anim.hover(switch, 0.04)
-	switch.Activated:Connect(function()
-		Sfx.play("click")
-		armyArt = not armyArt
-		armyShown = nil
-		dirty = true
-	end)
-	refs.armySwitch = switch
 	-- the plaque with the name, with laurel twigs, and the rarity ribbon under it
 	local plaque = Ui.panel("kit_plaque", {
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -2137,8 +2114,6 @@ local function stageArmy(id: string)
 	if not painted then
 		armyTiles3d = id
 	end
-	refs.armySwitch.Visible = hasArt
-	refs.armySwitchText.Text = Lang.t(if painted then "shop.show3d" else "shop.showArt")
 	armyShown = id
 end
 

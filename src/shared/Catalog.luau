@@ -31,7 +31,7 @@ export type Item = {
 	exclusive: boolean?, -- only from an offer (the starter pack): never sold, in boxes or forged
 	trail: boolean?, -- an event trail reward (stages 7r, 7s): never in the event box
 	after: number?, -- an event item's second wave (stage 7s): in the event box from this time
-	source: string?, -- "gift" | "community" (stage 7t): given, never in the event box
+	source: string?, -- "gift" | "community" (stage 7t): given, never in the event box; "pass" (8r)
 	month: number?, -- an item of the month (1..12, stage 7k): the month calendar's reward
 	event: string?, -- an event item (Events.events id, stage 7l): only from that event's box
 	-- a capture effect (stage 7v): the burst over a beacon its wearer captures. `style`:
@@ -357,6 +357,76 @@ Catalog.items = {
 		rarity = "epic",
 		exclusive = true,
 		colors = { rgb(255, 215, 90), rgb(150, 210, 90), rgb(255, 150, 190) },
+	},
+	-- the battle pass's own looks (stage 8r): only from its levels (Shared/Pass), never sold, in
+	-- boxes or forged; the legendary frame tops the premium track
+	{ id = "emblem_pass_boar", slot = "emblem", rarity = "rare", glyph = "🐗", exclusive = true, source = "pass" },
+	{
+		id = "emblem_pass_serpent",
+		slot = "emblem",
+		rarity = "epic",
+		glyph = "🐍",
+		exclusive = true,
+		source = "pass",
+	},
+	{
+		id = "emblem_pass_scorpion",
+		slot = "emblem",
+		rarity = "epic",
+		glyph = "🦂",
+		exclusive = true,
+		source = "pass",
+	},
+	{
+		id = "frame_pass_field",
+		slot = "frame",
+		rarity = "rare",
+		exclusive = true,
+		source = "pass",
+		colors = { rgb(150, 200, 90), rgb(240, 215, 120) },
+	},
+	{
+		id = "frame_pass_war",
+		slot = "frame",
+		rarity = "epic",
+		exclusive = true,
+		source = "pass",
+		colors = { rgb(230, 60, 50), rgb(60, 40, 40), rgb(250, 170, 60) },
+	},
+	{
+		id = "frame_pass_conqueror",
+		slot = "frame",
+		rarity = "legendary",
+		exclusive = true,
+		source = "pass",
+		colors = { rgb(255, 225, 110), rgb(170, 80, 230), rgb(230, 50, 70), rgb(255, 225, 110) },
+	},
+	{
+		id = "capture_pass_banner",
+		slot = "capture",
+		rarity = "rare",
+		glyph = "🚩",
+		exclusive = true,
+		source = "pass",
+		fx = { style = "burst", colors = { rgb(255, 110, 90), rgb(255, 230, 200) } },
+	},
+	{
+		id = "capture_pass_blast",
+		slot = "capture",
+		rarity = "epic",
+		glyph = "💥",
+		exclusive = true,
+		source = "pass",
+		fx = { style = "ring", colors = { rgb(255, 230, 110), rgb(255, 120, 40), rgb(220, 40, 40) } },
+	},
+	{
+		id = "capture_pass_storm",
+		slot = "capture",
+		rarity = "epic",
+		glyph = "🌪",
+		exclusive = true,
+		source = "pass",
+		fx = { style = "rise", colors = { rgb(235, 245, 255), rgb(140, 180, 255), rgb(90, 110, 200) } },
 	},
 } :: { Item }
 

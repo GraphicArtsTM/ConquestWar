@@ -2152,6 +2152,8 @@ local function passIcon(r): (string?, string, string)
 		return "key_field", "🗝", if r.fieldKeys > 1 then "×" .. r.fieldKeys else ""
 	elseif r.items > 0 then
 		return "icon_chest", "🎟", if r.items > 1 then "×" .. r.items else ""
+	elseif (r.boostMinutes or 0) > 0 then
+		return nil, "⚡", Lang.t("pass.boostCell", r.boostMinutes)
 	elseif r.embers > 0 then
 		return "res_embers", "🔶", tostring(r.embers)
 	elseif r.shards > 0 then
@@ -2167,45 +2169,144 @@ local function passCell(parent: Instance, x: number, y: number, r, premium: bool
 		ZIndex = 3,
 		Parent = parent,
 	}, 14)
-	local key, glyph, amount = passIcon(r)
-	local icon = key
-		and Art.image(key, {
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, 0, 0, 12),
-			Size = UDim2.fromOffset(80, 80),
-			ZIndex = 4,
-			Parent = cell,
-		})
-	if not icon then
-		Page.heading(cell, {
-			Position = UDim2.fromOffset(0, 16),
-			Size = UDim2.new(1, 0, 0, 70),
-			Text = if glyph ~= "" then glyph else "·",
-			TextTransparency = if glyph ~= "" then 0 else 0.5,
-			ZIndex = 4,
-		}, 54)
+	-- stage 8r: the pass's own look (emblem, frame, capture effect) shows itself, named in its
+	-- rarity's colour; a level with Embers as well (the last one) says so in the corner
+	local look = r.looks and r.looks[1]
+	local item = look and Catalog.get(look)
+	local amountLabel
+	if item then
+		local preview = Looks.preview(cell, look, 70)
+		preview.AnchorPoint = Vector2.new(0.5, 0)
+		preview.Position = UDim2.new(0.5, 0, 0, 10)
+		preview.ZIndex = 4
+		for _, child in preview:GetDescendants() do
+			if child:IsA("GuiObject") then
+				child.ZIndex = 5
+			end
+		end
+		if item.slot ~= "frame" then -- a frame is its own ring
+			Ui.make("UIStroke", {
+				Color = Looks.rarityColors[item.rarity] or Color3.new(1, 1, 1),
+				Thickness = 3,
+				Parent = preview,
+			})
+		end
+		-- above the gold frame of the level reached (ZIndex 8)
+		amountLabel = Page.heading(cell, {
+			Position = UDim2.fromOffset(8, 92),
+			Size = UDim2.new(1, -16, 0, 30),
+			Text = Looks.name(look),
+			TextColor3 = Looks.rarityColors[item.rarity],
+			ZIndex = 9,
+		}, 17)
+		if r.embers > 0 then
+			Page.heading(cell, {
+				Position = UDim2.fromOffset(6, 6),
+				Size = UDim2.fromOffset(60, 22),
+				Text = "🔶" .. r.embers,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				ZIndex = 9,
+			}, 18)
+		end
+	else
+		local key, glyph, amount = passIcon(r)
+		local icon = key
+			and Art.image(key, {
+				AnchorPoint = Vector2.new(0.5, 0),
+				Position = UDim2.new(0.5, 0, 0, 12),
+				Size = UDim2.fromOffset(80, 80),
+				ZIndex = 4,
+				Parent = cell,
+			})
+		if not icon then
+			Page.heading(cell, {
+				Position = UDim2.fromOffset(0, 16),
+				Size = UDim2.new(1, 0, 0, 70),
+				Text = if glyph ~= "" then glyph else "·",
+				TextTransparency = if glyph ~= "" then 0 else 0.5,
+				ZIndex = 4,
+			}, 54)
+		end
+		amountLabel = Page.heading(cell, {
+			Position = UDim2.fromOffset(6, 94),
+			Size = UDim2.new(1, -12, 0, 32),
+			Text = amount,
+			ZIndex = 5,
+		}, 26)
 	end
-	local amountLabel = Page.heading(cell, {
-		Position = UDim2.fromOffset(6, 94),
-		Size = UDim2.new(1, -12, 0, 32),
-		Text = amount,
-		ZIndex = 5,
-	}, 26)
 	local badge = Ui.make("ImageLabel", {
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -6, 0, 6),
 		Size = UDim2.fromOffset(38, 38),
 		BackgroundTransparency = 1,
-		ZIndex = 6,
+		ZIndex = 7,
 		Parent = cell,
 	}) :: ImageLabel
 	local frame = Art.image("kit_rar_legendary", {
 		Size = UDim2.fromScale(1, 1),
-		ZIndex = 7,
+		ZIndex = 8,
 		Visible = false,
 		Parent = cell,
 	})
 	return { cell = cell, badge = badge, frame = frame, amount = amountLabel, premium = premium }
+end
+
+-- The column after the last level (stage 8r): bonus chests every 2000 pass xp to the season's
+-- end, for everyone.
+local function bonusColumn(parent: Instance, x: number)
+	-- two plates: the chest over the free track, the progress over the premium one (the
+	-- premium heading runs between them)
+	local top = Ui.panel("kit_panel_blue", {
+		Position = UDim2.fromOffset(x, 4),
+		Size = UDim2.fromOffset(PASS_COL * 2 - 12, 186),
+		ZIndex = 3,
+		Parent = parent,
+	}, 16)
+	Page.heading(top, {
+		Position = UDim2.fromOffset(10, 8),
+		Size = UDim2.new(1, -20, 0, 30),
+		Text = Lang.t("pass.bonusTitle"),
+		ZIndex = 4,
+	}, 24)
+	local icon = Art.image("icon_chest", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 42),
+		Size = UDim2.fromOffset(110, 110),
+		ZIndex = 4,
+		Parent = top,
+	})
+	if not icon then
+		Page.heading(top, {
+			Position = UDim2.fromOffset(0, 46),
+			Size = UDim2.new(1, 0, 0, 100),
+			Text = "🎁",
+			ZIndex = 4,
+		}, 80)
+	end
+	local bottom = Ui.panel("kit_panel_blue", {
+		Position = UDim2.fromOffset(x, 260),
+		Size = UDim2.fromOffset(PASS_COL * 2 - 12, 136),
+		ZIndex = 3,
+		Parent = parent,
+	}, 16)
+	Page.heading(bottom, {
+		Position = UDim2.fromOffset(12, 10),
+		Size = UDim2.new(1, -24, 0, 26),
+		Text = Lang.t("pass.bonusText", Pass.bonusXp),
+		ZIndex = 4,
+	}, 18)
+	local bar = Page.bar(bottom, {
+		Position = UDim2.fromOffset(14, 46),
+		Size = UDim2.new(1, -28, 0, 26),
+		ZIndex = 4,
+	})
+	bar.caption.Visible = false
+	local got = Page.heading(bottom, {
+		Position = UDim2.fromOffset(10, 84),
+		Size = UDim2.new(1, -20, 0, 40),
+		ZIndex = 4,
+	}, 24)
+	return { cell = top, bar = bar, got = got }
 end
 
 local function buildPassPage(pageFrame: Frame)
@@ -2335,7 +2436,7 @@ local function buildPassPage(pageFrame: Frame)
 		ScrollingDirection = Enum.ScrollingDirection.X,
 		ScrollBarThickness = 12,
 		ScrollBarImageColor3 = Color3.fromRGB(240, 180, 70),
-		CanvasSize = UDim2.fromOffset(Pass.levels * PASS_COL, 0),
+		CanvasSize = UDim2.fromOffset((Pass.levels + 2) * PASS_COL, 0),
 		ZIndex = 3,
 		Parent = right,
 	}) :: ScrollingFrame
@@ -2368,6 +2469,7 @@ local function buildPassPage(pageFrame: Frame)
 		local premium = passCell(scroll, x, 260, Pass.premium(level), true)
 		refs.ppCols[level] = { free = free, premium = premium, plate = plate, num = num }
 	end
+	refs.ppBonus = bonusColumn(scroll, Pass.levels * PASS_COL + 6)
 end
 
 local function fillPassPage(profile)
@@ -2416,9 +2518,20 @@ local function fillPassPage(profile)
 		col.num.Text = if current then Lang.t("pass.levelShort", level) else tostring(level)
 	end
 	-- the reached level in view once per opening
+	-- the bonus chests after the last level (stage 8r)
+	local bonus = refs.ppBonus
+	if bonus then
+		bonus.bar.set(if done then (pass.bonusInto or 0) / math.max(1, pass.bonusNeed or Pass.bonusXp) else 0)
+		bonus.got.Text = if done
+			then Lang.t("pass.bonusGot", pass.bonus or 0)
+			else Lang.t("pass.bonusLocked", pass.levels)
+	end
 	if refs.ppScrolledFor ~= pass.level then
 		refs.ppScrolledFor = pass.level
-		refs.ppScroll.CanvasPosition = Vector2.new(math.max(0, (pass.level - 2) * PASS_COL), 0)
+		-- the whole pass done: the bonus chests at the end in view (stage 8r)
+		-- (Roblox keeps the canvas position within the canvas)
+		local column = if done then Pass.levels + 2 else pass.level - 2
+		refs.ppScroll.CanvasPosition = Vector2.new(math.max(0, column * PASS_COL), 0)
 	end
 end
 
@@ -2777,6 +2890,13 @@ function CareerView.rewardExtras(reward): { string }
 	local pass = reward.pass
 	if pass and pass.to > pass.from then
 		table.insert(parts, Lang.t("reward.passLevel", pass.to))
+	end
+	-- the pass's own looks reached and the bonus chests after the last level (stage 8r)
+	for _, id in (pass and pass.reward and pass.reward.looks) or {} do
+		table.insert(parts, Lang.t("reward.passLook", Lang.t("item." .. id)))
+	end
+	if pass and (pass.bonus or 0) > 0 then
+		table.insert(parts, Lang.t("reward.passBonus", pass.bonus))
 	end
 	for _, id in reward.achievements or {} do
 		table.insert(parts, "🏆 " .. Lang.t("ach." .. id))
