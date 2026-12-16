@@ -224,31 +224,32 @@ function SocialView.closeAll(): boolean
 	return any
 end
 
-local function topButton(name: string, text: string, order: number, onTap: () -> ()): TextButton
-	local button = Ui.button({
-		Name = name,
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -8 - (order - 1) * 58, 0, 8),
-		Size = UDim2.fromOffset(52, 48),
-		Text = text,
-		TextSize = 22,
-		BackgroundColor3 = Ui.colors.panel,
-		Parent = gui,
-	})
-	button.Activated:Connect(onTap)
-	return button
+-- Stage 8u: the buttons for phrases, signals and the scoreboard live in the HUD (its social row
+-- and the player plates); the menus open in the middle of the screen, the feed under the toast.
+SocialView.canTalk = canTalk
+SocialView.canSignal = canSignal
+
+function SocialView.phrasesShown(): boolean
+	return phrasesOpen
+end
+
+function SocialView.signalsShown(): boolean
+	return signalsOpen
+end
+
+-- The HUD's zoom: the feed keeps to the right edge under the HUD's toast.
+function SocialView.place(zoom: number)
+	if refs.feedFrame then
+		refs.feedFrame.Position = UDim2.new(1, -math.floor(16 * zoom), 0, math.floor(126 * zoom))
+	end
 end
 
 local function buildMenus()
-	refs.boardButton = topButton("ScoreButton", "📊", 1, SocialView.toggleBoard)
-	refs.phraseButton = topButton("PhraseButton", "💬", 2, SocialView.togglePhrases)
-	refs.signalButton = topButton("SignalButton", "📍", 3, SocialView.toggleSignals)
-
-	-- Phrases: two columns under the buttons.
+	-- Phrases: two columns in the middle of the screen (the kit's quick chat wheel).
 	local phrases = Ui.make("Frame", {
 		Name = "Phrases",
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -8, 0, 62),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.45),
 		Size = UDim2.fromOffset(2 * 132 + 4, math.ceil(#RulesConfig.talk.phrases / 2) * 48 + 4),
 		BackgroundTransparency = 1,
 		Visible = false,
@@ -276,8 +277,8 @@ local function buildMenus()
 	-- Signals: one column, then a tap on the field or the map.
 	local signals = Ui.make("Frame", {
 		Name = "Signals",
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -8, 0, 62),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.45),
 		Size = UDim2.fromOffset(200, #RulesConfig.talk.signals * 48),
 		BackgroundTransparency = 1,
 		Visible = false,
@@ -301,11 +302,11 @@ local function buildMenus()
 		refs.signalButtons[kind] = button
 	end
 
-	-- Feed: the last few phrases and signals, right side under the buttons.
+	-- Feed: the last few phrases and signals, right side under the HUD's toast.
 	local feedFrame = Ui.make("Frame", {
 		Name = "Feed",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -8, 0, 62),
+		Position = UDim2.new(1, -16, 0, 126),
 		Size = UDim2.fromOffset(280, FEED_LINES * 22),
 		BackgroundTransparency = 1,
 		Parent = gui,
@@ -670,11 +671,6 @@ function SocialView.update(_dt: number)
 			Controller.pickSignal(nil)
 		end
 	end
-	local tutorial = MatchStore.isTutorial()
-	refs.boardButton.Visible = not tutorial
-	refs.phraseButton.Visible = talk
-	refs.signalButton.Visible = signal
-	refs.signalButton.BackgroundColor3 = if Controller.signalPick then Ui.colors.accent else Ui.colors.panel
 	refs.phrases.Visible = phrasesOpen
 	refs.signals.Visible = signalsOpen
 	for id, button in refs.phraseButtons do

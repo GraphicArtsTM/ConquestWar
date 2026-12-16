@@ -248,14 +248,18 @@ local KINDS = {
 	orange = "kit_btn_orange",
 	brown = "kit_btn_brown",
 	light = "kit_btn_light",
+	build = "hud_build", -- stage 8u: the HUD kit's big gold Build button
+	plate = "hud_plate",
 }
 function Ui.kitButton(kind: string, props: { [string]: any }, corner: number?): TextButton
 	local defaults = {
-		BackgroundColor3 = if kind == "gold" or kind == "orange"
+		BackgroundColor3 = if kind == "gold"
+				or kind == "orange"
+				or kind == "build"
 			then Ui.colors.accent
 			elseif kind == "blue" then Color3.fromRGB(60, 100, 190)
 			else Ui.colors.panelLight,
-		TextColor3 = if kind == "gold" then Ui.colors.ink else Ui.colors.text,
+		TextColor3 = if kind == "gold" or kind == "build" then Ui.colors.ink else Ui.colors.text,
 		FontFace = Ui.fontBold,
 		TextSize = 18,
 		AutoButtonColor = false,

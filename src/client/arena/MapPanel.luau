@@ -58,6 +58,7 @@ local squadDots: { [number]: Frame } = {}
 local mineDots: { [number]: Frame } = {}
 local battleMarks: { TextLabel } = {} -- stage 8p: where squads fight now
 local mini = true -- the layout drawn now (closed: the corner minimap)
+local miniPlace: { x: number, bottom: number, side: number }? = nil
 
 -- Set by the bootstrap: a tap on a world point, the same as tapping the world.
 MapPanel.onWorldTap = nil :: ((Vector3) -> ())?
@@ -332,6 +333,20 @@ function MapPanel.start()
 		Parent = panel,
 	}, { Ui.corner(10) }) :: TextButton
 	Ui.make("UIAspectRatioConstraint", { AspectRatio = 1, Parent = refs.area })
+	-- stage 8u: the kit's gold frame around the corner minimap
+	refs.frame = Ui.make("ImageLabel", {
+		Name = "MiniFrame",
+		Position = UDim2.fromOffset(-3, -3),
+		Size = UDim2.new(1, 6, 1, 6),
+		BackgroundTransparency = 1,
+		ZIndex = 15,
+		Active = false,
+		Parent = panel,
+	}) :: ImageLabel
+	local framePiece = Art.piece("hud_minimap_frame")
+	if framePiece and Art.apply(refs.frame, "hud_minimap_frame") then
+		Art.sliceScale(refs.frame, framePiece, 14)
+	end
 	-- the minimap's corner button: the big map
 	refs.expand = Ui.button({
 		AnchorPoint = Vector2.new(1, 0),
@@ -462,13 +477,17 @@ function MapPanel.update()
 	refs.close.Visible = not mini
 	refs.hint.Visible = not mini
 	refs.expand.Visible = mini
+	refs.frame.Visible = mini
 	if mini then
-		local side = math.floor(math.clamp(viewport.Y * 0.28, 140, 270))
+		-- stage 8u: the HUD tells where its corner is (the kit's layout, scaled with the HUD)
+		local place = miniPlace
+		local side = if place then place.side else math.floor(math.clamp(viewport.Y * 0.28, 140, 270)) + 12
+		local pad = math.max(4, math.floor(side * 0.045))
 		refs.panel.AnchorPoint = Vector2.new(0, 1)
-		refs.panel.Position = UDim2.new(0, 10, 1, -10)
-		refs.panel.Size = UDim2.fromOffset(side + 12, side + 12)
-		refs.pad.PaddingTop, refs.pad.PaddingBottom = UDim.new(0, 6), UDim.new(0, 6)
-		refs.pad.PaddingLeft, refs.pad.PaddingRight = UDim.new(0, 6), UDim.new(0, 6)
+		refs.panel.Position = if place then UDim2.new(0, place.x, 1, -place.bottom) else UDim2.new(0, 10, 1, -10)
+		refs.panel.Size = UDim2.fromOffset(side, side)
+		refs.pad.PaddingTop, refs.pad.PaddingBottom = UDim.new(0, pad), UDim.new(0, pad)
+		refs.pad.PaddingLeft, refs.pad.PaddingRight = UDim.new(0, pad), UDim.new(0, pad)
 		refs.area.Position = UDim2.new()
 		refs.area.Size = UDim2.fromScale(1, 1)
 	else
@@ -751,5 +770,10 @@ end
 
 -- Whether the closed map shows as the corner minimap (the settings may turn it off).
 MapPanel.miniShown = true
+
+-- Where the corner minimap sits, in pixels from the bottom left corner (the HUD, stage 8u).
+function MapPanel.placeMini(x: number, bottom: number, side: number)
+	miniPlace = { x = math.floor(x), bottom = math.floor(bottom), side = math.floor(side) }
+end
 
 return MapPanel

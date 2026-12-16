@@ -3301,6 +3301,84 @@ test("8s: the quick free-for-all bots play softer; ranked and 2 v 2 keep their l
 	truthy(brain.workerTarget <= (BotBrain.new(1, "Boom", 1, 0, "Soldier") :: any).workerTarget)
 end)
 
+test("8u: the match HUD on the HUD kit: layout edges, kit pieces, plates, panel kinds", function()
+	local fs = require("@lune/fs")
+	local ArtConfig = require("../src/shared/ArtConfig")
+	local RulesConfig = require("../src/shared/RulesConfig")
+	-- the kit's pieces are packed, uploaded and stretch where they should
+	truthy(ArtConfig.atlases.hud1 and ArtConfig.atlases.hud1 > 0, "hud atlas id")
+	for _, key in { "hud_plate", "hud_toast", "hud_general", "hud_card", "hud_build", "hud_minimap_frame" } do
+		local piece = ArtConfig.pieces[key]
+		truthy(piece and piece.atlas == "hud1" and piece.slice, key .. " slices")
+	end
+	for _, kind in { "Worker", "Guard", "Ranger", "Rider", "Ram" } do
+		truthy(ArtConfig.pieces["ub_" .. kind], "troop picture " .. kind)
+	end
+	for _, btype in RulesConfig.buildingOrder do
+		truthy(ArtConfig.pieces["ub_" .. btype], "building picture " .. btype)
+	end
+	for _, side in RulesConfig.sides do
+		truthy(ArtConfig.pieces["team_" .. side.id], "team banner " .. side.id)
+	end
+	for _, key in { "act_follow", "act_stop", "act_return", "act_home", "act_general", "act_battle", "act_queue" } do
+		truthy(ArtConfig.pieces[key], key)
+	end
+	local hud = fs.readFile("src/client/arena/Hud.luau")
+	-- blocks keep to their edges of the kit's canvas
+	truthy(string.find(hud, "return UDim2.new(ax, x - ax * W, ay, y - ay * H)", 1, true), "edge placement")
+	for _, block in
+		{
+			"at(0, 0, 16, 12)",
+			"at(0.5, 0, 565, 8)",
+			"at(0.5, 0, 348, 74)",
+			"at(1, 0, 1001, 12)",
+			"at(1, 0, 1215, 12)",
+			"at(0, 1, 292, 517)",
+			"at(1, 1, 826, 517)",
+			"at(0, 1, 454, 517)",
+		}
+	do
+		truthy(string.find(hud, block, 1, true), "block " .. block)
+	end
+	-- the minimap sits where the HUD says, and the social buttons moved into the HUD
+	truthy(string.find(hud, "MapPanel.placeMini(", 1, true), "minimap corner")
+	truthy(string.find(fs.readFile("src/client/arena/MapPanel.luau"), "function MapPanel.placeMini(", 1, true))
+	local social = fs.readFile("src/client/arena/SocialView.luau")
+	truthy(not string.find(social, "topButton(", 1, true), "no top buttons over the general")
+	truthy(string.find(hud, "SocialView.togglePhrases()", 1, true), "chat button")
+	truthy(string.find(hud, "SocialView.toggleBoard()", 1, true), "plates open the board")
+	-- the panel: cards, the gold level-up and small actions; explicit heights in the list
+	truthy(string.find(hud, 'end, "act_repair", "action")', 1, true), "repair action")
+	truthy(string.find(hud, 'end, "ub_Veteran", "main")', 1, true), "gold level-up")
+	truthy(
+		not string.find(
+			hud,
+			"AutomaticSize = Enum.AutomaticSize.Y,\n\t\tBackgroundTransparency = 1,\n\t\tParent = body"
+		)
+	)
+	-- bots stay unmarked on the plates
+	truthy(not string.find(hud, '"hud.bot"', 1, true), "no bot tag")
+	-- the new words exist in both languages
+	for _, key in
+		{
+			"hud.influence",
+			"hud.ally",
+			"hud.workers",
+			"hud.home",
+			"hud.toGeneral",
+			"hud.noAlert",
+			"hud.generalFight",
+			"hud.generalAuto",
+			"hud.generalDown",
+			"hud.groupHint",
+			"panel.training",
+			"panel.researchTitle",
+		}
+	do
+		truthy(Locale.has("en", key) and Locale.has("ru", key), "locale " .. key)
+	end
+end)
+
 test("8t: the UI pack polish: set portraits, kit skins kept, readable counters, row sizes", function()
 	local fs = require("@lune/fs")
 	-- a faction set shows its general from the key art, not the player's face
@@ -5442,7 +5520,8 @@ test("8k: the screens are full pages of the concepts, one lettering, nothing bro
 		"results canvas"
 	)
 	local hud = fs.readFile("src/client/arena/Hud.luau")
-	truthy(string.find(hud, "math.clamp(math.min(size.X / 1280, size.Y / 720), 1, 1.6)", 1, true), "HUD zoom")
+	-- stage 8u: the kit's 1280 x 720 canvas fits the screen, phones draw it smaller
+	truthy(string.find(hud, "math.clamp(math.min(size.X / W, size.Y / 540), 0.5, 1.6)", 1, true), "HUD zoom")
 	local _, onGui = string.gsub(hud, "Parent = gui,", "")
 	eq(onGui, 1, "every HUD piece in the zoomed layer (only the layer on the screen)")
 	-- a call chained onto Play() made the capture previews throw (stage 8k)
@@ -6250,7 +6329,7 @@ test("8p: the field reads from afar: minimap, squad tags, a full build panel, ca
 	end
 	-- the panel shows every building at once and puts the level-up first; beacons light up
 	local hud = fs.readFile("src/client/arena/Hud.luau")
-	truthy(string.find(hud, "the panel grows to show every choice", 1, true))
+	truthy(string.find(hud, "the level-up: a gold row of its own above the cards", 1, true))
 	truthy(string.find(fs.readFile("src/client/arena/BeaconView.luau"), "entry.pillar", 1, true))
 	truthy(string.find(fs.readFile("src/client/arena/SquadView.luau"), "CHEER_TIME", 1, true))
 end)

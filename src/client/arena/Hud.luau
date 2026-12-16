@@ -1,14 +1,17 @@
 --!nonstrict
--- Match HUD.
---   Top: four side badges with influence and the timer; under them the economy bar
---        (gold, wood, population, workers on gold / wood with - and + buttons).
---   Left: menu, map, home, the hero button (🎮 drive the hero / 🤖 let it act on its own),
---         "To commander" (while looking around with a driven hero).
---   Bottom right (clear of the movement stick): order buttons (Follow / Hold / Return, only
---        while an army is selected) and Build, and army cards: All and one card per unit type.
---   Above the cluster: the build panel or the panel of the selected building (training
---        queue, research, construction progress).
--- Also: placement bar, toasts, countdown, notices, hints and the eliminated overlay.
+-- Match HUD (stage 8u: the Generals Conquest HUD kit, its 1280 x 720 layout; each block keeps
+-- its distance to the nearest edge of the screen).
+--   Top left: gold, wood, population; under them the workers on gold / wood with - and +.
+--   Top centre: the timer, "Influence" and the player plates (a tap opens the scoreboard).
+--   Top right: the general (portrait, health, fallen / back in N s), the menu, the toast.
+--   Centre: announcements (centre opens, last minute, the crystal), hints, the countdown.
+--   Bottom left: the minimap (MapPanel) and the camera: home, to the general, to the attack.
+--   Bottom centre: troop groups, troop cards (All and one per unit type), what is selected.
+--     A driven general on a phone leaves room for the stick: the cards get narrower.
+--   Bottom right: the general's mode, chat / ally mark / ally gift, the orders (follow, stop,
+--     home), the queue toggle and the big Build button.
+--   Right: the construction panel or the panel of the selected building or beacon.
+-- Also: the placement buttons, toasts, the eliminated overlay and the leave menu.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -30,12 +33,13 @@ local CameraController = require(script.Parent.CameraController)
 local HeroControl = require(script.Parent.HeroControl)
 local MapPanel = require(script.Parent.MapPanel)
 local SettingsView = require(script.Parent.SettingsView)
+local SocialView = require(script.Parent.SocialView)
 local BuildMode = require(script.Parent.BuildMode)
 
 local Hud = {}
 
 local gui: ScreenGui
-local layer: Frame -- everything of the HUD, drawn larger on big screens (stage 8k)
+local layer: Frame -- everything of the HUD, scaled so the kit's 1280 x 720 canvas fits
 local zoom = 1
 local refs = {}
 local lastGold: number?, lastWood: number? = nil, nil -- stage 8h: resource bumps
@@ -44,16 +48,26 @@ local ALERT_SECONDS = 20
 
 local buildOpen = false
 local leaveOpen = false
+local giftOpen = false
 local lastAlarm = 0
 local lastTowerWarn = -100
 local panelFor: number? = nil -- building id the panel was built for
 local panelType: string? = nil
 
-local CLUSTER_W = 400
-local GAP = 6
-local STRIP_H = 32 -- "selected: ..." strip above the order buttons
-local ORDER_H = 66 -- the order buttons (concept 11): a picture over the word
-local CLUSTER_H = STRIP_H + GAP + ORDER_H + GAP + 64
+-- The kit's canvas (HUD_Layout.json, mobile landscape). A block is placed by its rectangle on
+-- the canvas and the edges it keeps to: ax 0 / 0.5 / 1 = left / centre / right, ay 0 / 1 = top
+-- / bottom. On a wider or taller screen the blocks move apart, never closer.
+local W, H = 1280, 720
+local INK = Color3.fromRGB(58, 34, 16)
+local CREAM = Color3.fromRGB(255, 236, 196)
+local GOLD_TEXT = Color3.fromRGB(255, 214, 110)
+
+local CARD_TYPES = { "All", "Guard", "Ranger", "Rider", "Ram" }
+local cardsFlashUntil = 0
+
+local function at(ax: number, ay: number, x: number, y: number): UDim2
+	return UDim2.new(ax, x - ax * W, ay, y - ay * H)
+end
 
 local function showKeys(): boolean
 	return UserInputService.KeyboardEnabled
@@ -85,193 +99,301 @@ local function seatLabel(seatId: number?): string
 	return Ui.sideSymbol(seat.side) .. " " .. seat.name
 end
 
--- Top bar ---------------------------------------------------------------------------------
+-- A plain block with a kit piece behind it.
+local function plate(props: { [string]: any }, key: string, corner: number): Frame
+	props.BackgroundColor3 = props.BackgroundColor3 or Ui.colors.panel
+	props.BackgroundTransparency = props.BackgroundTransparency or 0.1
+	props.BorderSizePixel = 0
+	local class = props.ClassName or "Frame"
+	props.ClassName = nil
+	local frame = Ui.make(class, props) :: Frame
+	Ui.corner(8).Parent = frame
+	Art.skin(frame, key, corner)
+	return frame
+end
 
-local function buildTop()
-	local top = Ui.make("Frame", {
-		Name = "Top",
+local function text(props: { [string]: any }, outline: number?): TextLabel
+	props.TextWrapped = if props.TextWrapped == nil then false else props.TextWrapped
+	local label = Ui.label(props)
+	if outline then
+		Ui.outline(label, nil, outline)
+	end
+	return label
+end
+
+-- Text that shrinks to fit its box (long words in other languages).
+local function fitText(label: TextLabel | TextButton, maxSize: number, minSize: number?)
+	label.TextScaled = true
+	Ui.make("UITextSizeConstraint", { MaxTextSize = maxSize, MinTextSize = minSize or 8, Parent = label })
+end
+
+-- A kit button with a picture over a word, the key in the corner (orders, camera).
+local function iconButton(
+	kind: string,
+	props: { [string]: any },
+	icon: string,
+	iconSize: number,
+	wordHeight: number
+): (TextButton, { [string]: any })
+	props.Text = ""
+	local button = Ui.kitButton(kind, props, 12)
+	local picture = Art.image(icon, {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 4),
-		Size = UDim2.fromOffset(520, 52),
+		Position = UDim2.new(0.5, 0, 0, 5),
+		Size = UDim2.fromOffset(iconSize, iconSize),
+		Parent = button,
+	})
+	local word = text({
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -5),
+		Size = UDim2.new(1, -8, 0, wordHeight),
+		FontFace = Ui.fontTitle,
+		TextColor3 = if kind == "gold" or kind == "build" then INK else CREAM,
+		Parent = button,
+	}, if kind == "gold" or kind == "build" then nil else 1.2)
+	fitText(word, 14)
+	local key = text({
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -7, 0, 5),
+		Size = UDim2.fromOffset(26, 13),
+		FontFace = Ui.fontBold,
+		TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextColor3 = if kind == "gold" or kind == "build" then INK else GOLD_TEXT,
+		Parent = button,
+	})
+	return button, { word = word, key = key, picture = picture }
+end
+
+-- Top left: resources and workers ------------------------------------------------------------
+
+local function buildResources()
+	local row = Ui.make("Frame", {
+		Name = "Resources",
+		Position = at(0, 0, 16, 12),
+		Size = UDim2.fromOffset(318, 44),
 		BackgroundTransparency = 1,
 		Parent = layer,
 	})
-	Ui.make("UIListLayout", {
-		FillDirection = Enum.FillDirection.Horizontal,
-		HorizontalAlignment = Enum.HorizontalAlignment.Center,
-		VerticalAlignment = Enum.VerticalAlignment.Center,
-		Padding = UDim.new(0, 5),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-		Parent = top,
-	})
-	refs.badges = {}
-	for seatId = 1, 4 do
-		if seatId == 3 then
-			local timer = Ui.make("Frame", {
-				Name = "Timer",
-				LayoutOrder = 25,
-				Size = UDim2.fromOffset(80, 48),
-				BackgroundColor3 = Ui.colors.panel,
-				BackgroundTransparency = 0.15,
-				Parent = top,
-			}, { Ui.corner(10) })
-			Art.skin(timer, "kit_plaque", 12)
-			refs.timer = Ui.label({
-				Size = UDim2.fromScale(1, 1),
-				FontFace = Ui.fontBold,
-				TextSize = 22,
-				Text = "12:00",
-				Parent = timer,
-			})
-			Ui.outline(refs.timer, nil, 1.5)
-		end
-		local badge = Ui.make("Frame", {
-			Name = "Seat" .. seatId,
-			LayoutOrder = seatId * 10,
-			Size = UDim2.fromOffset(102, 50),
-			BackgroundColor3 = Ui.colors.panel,
-			BackgroundTransparency = 0.15,
-			Parent = top,
-		}, { Ui.corner(10) })
-		local stroke = Ui.stroke(Color3.new(1, 1, 1), 2, 1)
-		stroke.Parent = badge
-		-- wood under the badge (stage 8f); the stroke stays as the side colour ring
-		Art.skin(badge, "kit_wood", 12, { textStroke = true })
-		-- stage 8t: everything sits inside the wood border (the name used to cross its top edge)
-		local symbol = Ui.label({
-			Position = UDim2.fromOffset(8, 9),
-			Size = UDim2.fromOffset(32, 32),
-			BackgroundTransparency = 0,
+	local function slot(i: number, icon: string): TextLabel
+		local box = plate({
+			Name = "Slot" .. i,
+			Position = UDim2.fromOffset((i - 1) * 107, 0),
+			Size = UDim2.fromOffset(104, 44),
+			Parent = row,
+		}, "hud_plate", 14)
+		Art.image(icon, {
+			Position = UDim2.fromOffset(9, 7),
+			Size = UDim2.fromOffset(30, 30),
+			Parent = box,
+		})
+		return text({
+			Position = UDim2.fromOffset(42, 0),
+			Size = UDim2.new(1, -48, 1, 0),
 			FontFace = Ui.fontBold,
 			TextSize = 18,
-			Parent = badge,
-		})
-		Ui.corner(16).Parent = symbol
-		local name = Ui.label({
-			Position = UDim2.fromOffset(44, 8),
-			Size = UDim2.new(1, -52, 0, 13),
-			TextSize = 11,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			TextWrapped = false,
-			TextColor3 = Ui.colors.textDim,
-			Parent = badge,
-		})
-		local score = Ui.label({
-			Position = UDim2.fromOffset(44, 20),
-			Size = UDim2.new(1, -52, 0, 22),
-			TextSize = 19,
-			FontFace = Ui.fontBold,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			Parent = badge,
-		})
-		refs.badges[seatId] = { frame = badge, stroke = stroke, symbol = symbol, name = name, score = score }
+			TextColor3 = CREAM,
+			Parent = box,
+		}, 1.3)
 	end
+	refs.gold = slot(1, "res_gold")
+	refs.wood = slot(2, "res_wood")
+	refs.pop = slot(3, "hud_pop")
+	refs.resources = row
 
-	-- Economy bar
-	local eco = Ui.make("Frame", {
-		Name = "Economy",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 60),
-		Size = UDim2.fromOffset(560, 40),
-		BackgroundColor3 = Ui.colors.panel,
-		BackgroundTransparency = 0.15,
+	-- "Workers: [-] gold N [+]  wood M": - sends a worker from gold to wood, + back to gold
+	local workers = plate({
+		Name = "Workers",
+		Position = at(0, 0, 16, 62),
+		Size = UDim2.fromOffset(318, 34),
 		Parent = layer,
-	}, { Ui.corner(10) })
-	Art.skin(eco, "kit_wood", 14)
-	local function value(x: number, w: number)
-		return Ui.label({
-			Position = UDim2.fromOffset(x, 0),
-			Size = UDim2.fromOffset(w, 40),
-			FontFace = Ui.fontBold,
-			TextSize = 17,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextWrapped = false,
-			Parent = eco,
-		})
+	}, "hud_plate", 12)
+	Art.image("ub_Worker", {
+		Position = UDim2.fromOffset(7, 3),
+		Size = UDim2.fromOffset(28, 28),
+		Parent = workers,
+	})
+	refs.workersLabel = text({
+		Position = UDim2.fromOffset(38, 0),
+		Size = UDim2.fromOffset(70, 34),
+		TextSize = 14,
+		FontFace = Ui.fontBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = CREAM,
+		Parent = workers,
+	}, 1)
+	fitText(refs.workersLabel, 14)
+	local function small(x: number, word: string): TextButton
+		return Ui.kitButton("wood", {
+			Position = UDim2.fromOffset(x, 4),
+			Size = UDim2.fromOffset(30, 26),
+			Text = word,
+			TextSize = 18,
+			Parent = workers,
+		}, 8)
 	end
-	refs.gold = value(10, 80)
-	refs.wood = value(92, 80)
-	refs.pop = value(174, 84)
-	Art.lead(refs.gold, "res_gold", 26)
-	Art.lead(refs.wood, "res_wood", 26)
-	Art.lead(refs.pop, "res_pop", 26)
-	local minus = Ui.button({
-		Position = UDim2.fromOffset(262, 3),
-		Size = UDim2.fromOffset(34, 34),
-		Text = "-",
-		TextSize = 20,
-		Parent = eco,
-	})
-	refs.goldWorkers = Ui.label({
-		Position = UDim2.fromOffset(298, 0),
-		Size = UDim2.fromOffset(62, 40),
+	local minus = small(110, "-")
+	Art.image("res_gold", { Position = UDim2.fromOffset(145, 7), Size = UDim2.fromOffset(20, 20), Parent = workers })
+	refs.goldWorkers = text({
+		Position = UDim2.fromOffset(166, 0),
+		Size = UDim2.fromOffset(28, 34),
 		FontFace = Ui.fontBold,
-		TextSize = 15,
-		Parent = eco,
-	})
-	local plus = Ui.button({
-		Position = UDim2.fromOffset(362, 3),
-		Size = UDim2.fromOffset(34, 34),
-		Text = "+",
-		TextSize = 20,
-		Parent = eco,
-	})
-	refs.woodWorkers = Ui.label({
-		Position = UDim2.fromOffset(400, 0),
-		Size = UDim2.fromOffset(64, 40),
+		TextSize = 16,
+		TextColor3 = CREAM,
+		Parent = workers,
+	}, 1)
+	local plus = small(196, "+")
+	Art.image("res_wood", { Position = UDim2.fromOffset(238, 7), Size = UDim2.fromOffset(20, 20), Parent = workers })
+	refs.woodWorkers = text({
+		Position = UDim2.fromOffset(260, 0),
+		Size = UDim2.fromOffset(50, 34),
 		FontFace = Ui.fontBold,
-		TextSize = 15,
-		Parent = eco,
-	})
-	-- "-" moves a worker from gold to wood, "+" from wood to gold.
+		TextSize = 16,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = CREAM,
+		Parent = workers,
+	}, 1)
 	minus.Activated:Connect(function()
 		Controller.setGoldWorkers(Controller.goldWorkers() - 1)
 	end)
 	plus.Activated:Connect(function()
 		Controller.setGoldWorkers(Controller.goldWorkers() + 1)
 	end)
-	refs.hero = Ui.label({
-		Position = UDim2.fromOffset(468, 0),
-		Size = UDim2.fromOffset(88, 40),
-		FontFace = Ui.fontBold,
-		TextSize = 15,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextWrapped = false,
-		Parent = eco,
-	})
-	refs.eco = eco
+	refs.workers = workers
+end
 
-	refs.notice = Ui.label({
-		Name = "Notice",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 104),
-		Size = UDim2.fromOffset(520, 22),
-		FontFace = Ui.fontBold,
-		TextSize = 15,
-		TextStrokeTransparency = 0.5,
+-- Top centre: timer, influence, players, announcements ----------------------------------------
+
+local function buildCentreTop()
+	local timer = plate({
+		Name = "Timer",
+		Position = at(0.5, 0, 565, 8),
+		Size = UDim2.fromOffset(150, 44),
 		Parent = layer,
-	})
-	refs.toast = Ui.label({
-		Name = "Toast",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 128),
-		Size = UDim2.fromOffset(460, 30),
-		BackgroundTransparency = 0.25,
-		BackgroundColor3 = Ui.colors.panel,
-		TextSize = 15,
+	}, "hud_plaque", 16)
+	refs.timer = text({
+		Size = UDim2.fromScale(1, 1),
+		FontFace = Ui.fontTitle,
+		TextSize = 26,
+		Text = "12:00",
+		TextColor3 = CREAM,
+		Parent = timer,
+	}, 1.6)
+	refs.timerBox = timer
+	refs.influence = text({
+		Name = "Influence",
+		Position = at(0.5, 0, 565, 53),
+		Size = UDim2.fromOffset(150, 18),
+		FontFace = Ui.fontBold,
+		TextSize = 14,
+		TextColor3 = CREAM,
+		Parent = layer,
+	}, 1.2)
+
+	-- the player plates: a tap shows the scoreboard
+	local players = Ui.make("TextButton", {
+		Name = "Players",
+		Position = at(0.5, 0, 348, 74),
+		Size = UDim2.fromOffset(584, 58),
+		BackgroundTransparency = 1,
+		AutoButtonColor = false,
+		Text = "",
+		Parent = layer,
+	}) :: TextButton
+	players.Activated:Connect(function()
+		SocialView.toggleBoard()
+	end)
+	refs.players = players
+	refs.badges = {}
+	for seatId = 1, 4 do
+		local badge = plate({
+			Name = "Seat" .. seatId,
+			Size = UDim2.fromOffset(140, 58),
+			Parent = players,
+		}, "hud_plate", 16)
+		local banner = Ui.make("ImageLabel", {
+			Position = UDim2.fromOffset(7, 6),
+			Size = UDim2.fromOffset(38, 46),
+			BackgroundTransparency = 1,
+			ScaleType = Enum.ScaleType.Fit,
+			Parent = badge,
+		}) :: ImageLabel
+		local symbol = text({
+			Position = UDim2.fromOffset(7, 6),
+			Size = UDim2.fromOffset(38, 46),
+			FontFace = Ui.fontBold,
+			TextSize = 22,
+			Parent = badge,
+		}, 1.2)
+		local name = text({
+			Position = UDim2.fromOffset(48, 6),
+			Size = UDim2.new(1, -56, 0, 18),
+			TextSize = 14,
+			FontFace = Ui.fontBold,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			TextColor3 = CREAM,
+			Parent = badge,
+		}, 1)
+		local score = text({
+			Position = UDim2.fromOffset(48, 25),
+			Size = UDim2.new(1, -56, 0, 24),
+			TextSize = 21,
+			FontFace = Ui.fontTitle,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Parent = badge,
+		}, 1.4)
+		local tag = text({
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -9, 0, 29),
+			Size = UDim2.fromOffset(70, 16),
+			TextSize = 12,
+			FontFace = Ui.fontBold,
+			TextXAlignment = Enum.TextXAlignment.Right,
+			Parent = badge,
+		}, 1)
+		local line = Ui.make("Frame", {
+			AnchorPoint = Vector2.new(0.5, 1),
+			Position = UDim2.new(0.5, 0, 1, -4),
+			Size = UDim2.new(1, -24, 0, 3),
+			BorderSizePixel = 0,
+			Parent = badge,
+		}, { Ui.corner(2) })
+		refs.badges[seatId] = {
+			frame = badge,
+			banner = banner,
+			symbol = symbol,
+			name = name,
+			score = score,
+			tag = tag,
+			line = line,
+		}
+	end
+
+	local notice = plate({
+		Name = "Announcement",
+		Position = at(0.5, 0, 400, 142),
+		Size = UDim2.fromOffset(480, 44),
 		Visible = false,
 		Parent = layer,
-	})
-	Ui.corner(8).Parent = refs.toast
+	}, "hud_toast", 16)
+	refs.notice = text({
+		Position = UDim2.fromOffset(20, 0),
+		Size = UDim2.new(1, -40, 1, 0),
+		FontFace = Ui.fontBold,
+		TextColor3 = CREAM,
+		Parent = notice,
+	}, 1.3)
+	fitText(refs.notice, 17, 10)
+	refs.noticeBox = notice
 	refs.hint = Ui.label({
 		Name = "Hint",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 162),
-		Size = UDim2.fromOffset(460, 42),
+		Position = at(0.5, 0, 410, 194),
+		Size = UDim2.fromOffset(460, 44),
 		BackgroundTransparency = 0.1,
 		BackgroundColor3 = Ui.colors.accent,
-		TextColor3 = Color3.fromRGB(60, 36, 18),
+		TextColor3 = INK,
 		FontFace = Ui.fontBold,
 		TextSize = 15,
 		Visible = false,
@@ -284,61 +406,162 @@ local function buildTop()
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.42),
 		Size = UDim2.fromOffset(300, 120),
-		FontFace = Ui.fontBold,
+		FontFace = Ui.fontTitle,
 		TextSize = 96,
-		TextStrokeTransparency = 0.3,
+		TextColor3 = CREAM,
 		Visible = false,
 		Parent = layer,
 	})
+	Ui.outline(refs.countdown, nil, 4)
 end
 
--- Leave menu --------------------------------------------------------------------------------
+-- Top right: the general, the menu, the toast ----------------------------------------------------
+
+local function heroPoint(): Vector3?
+	local seat = MatchStore.mySeatInfo()
+	local hero = seat and seat.hero
+	if hero and hero.alive and hero.x and hero.z then
+		return Vector3.new(hero.x, 0, hero.z)
+	end
+	return nil
+end
+
+-- The camera to the general: back behind a driven general, or a look at one acting alone.
+local function toGeneral()
+	if not HeroControl.isAuto() then
+		CameraController.recenter()
+		return
+	end
+	local point = heroPoint()
+	if point then
+		CameraController.inspect(point)
+	end
+end
+
+local function buildGeneral()
+	local box = plate({
+		ClassName = "TextButton",
+		Name = "General",
+		Position = at(1, 0, 1001, 12),
+		Size = UDim2.fromOffset(202, 52),
+		Text = "",
+		AutoButtonColor = false,
+		Visible = false,
+		Parent = layer,
+	}, "hud_general", 52)
+	box.Activated:Connect(toGeneral)
+	refs.heroFace = Art.image("unit_Hero", {
+		Position = UDim2.fromOffset(7, 7),
+		Size = UDim2.fromOffset(38, 38),
+		Parent = box,
+	})
+	refs.heroState = text({
+		Position = UDim2.fromOffset(58, 5),
+		Size = UDim2.fromOffset(136, 18),
+		FontFace = Ui.fontBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = CREAM,
+		Parent = box,
+	}, 1)
+	fitText(refs.heroState, 14)
+	local track = plate({
+		Position = UDim2.fromOffset(58, 27),
+		Size = UDim2.fromOffset(134, 17),
+		BackgroundColor3 = Color3.fromRGB(30, 22, 16),
+		Parent = box,
+	}, "kit_bar_track", 8)
+	local fill = plate({
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Ui.colors.good,
+		BackgroundTransparency = 0,
+		Parent = track,
+	}, "kit_bar_green", 8)
+	refs.heroHp = text({
+		Size = UDim2.fromScale(1, 1),
+		FontFace = Ui.fontBold,
+		TextSize = 12,
+		TextColor3 = CREAM,
+		ZIndex = 3,
+		Parent = track,
+	}, 1)
+	refs.heroFill = fill
+	refs.heroBox = box
+
+	-- the toast: under the general, growing down for a long line
+	refs.toastBox = plate({
+		Name = "Toast",
+		Position = at(1, 0, 944, 72),
+		Size = UDim2.fromOffset(320, 44),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		Visible = false,
+		Parent = layer,
+	}, "hud_toast", 16)
+	Ui.padding(10).Parent = refs.toastBox
+	refs.toastBox:FindFirstChildOfClass("UIPadding").PaddingLeft = UDim.new(0, 18)
+	refs.toastBox:FindFirstChildOfClass("UIPadding").PaddingRight = UDim.new(0, 18)
+	refs.toast = text({
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		TextSize = 15,
+		FontFace = Ui.fontBold,
+		TextWrapped = true,
+		TextColor3 = CREAM,
+		Parent = refs.toastBox,
+	}, 1)
+end
 
 local function buildMenu()
-	-- the gear in the top right corner (concept 11): leave the match, or the settings
+	-- the gear in the top right corner: leave the match, or the settings
 	local button = Ui.kitButton("wood", {
 		Name = "MenuButton",
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -8, 0, 8),
-		Size = UDim2.fromOffset(54, 54),
+		Position = at(1, 0, 1215, 12),
+		Size = UDim2.fromOffset(49, 49),
 		Text = "",
 		Parent = layer,
 	}, 12)
 	local cog = Ui.make("ImageLabel", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(38, 38),
+		Size = UDim2.fromOffset(34, 34),
 		BackgroundTransparency = 1,
 		Parent = button,
 	}) :: ImageLabel
 	if not Art.apply(cog, "kit_gear") then
 		button.Text = "⚙"
-		button.TextSize = 26
+		button.TextSize = 24
 	end
-	local dialog = Ui.make("Frame", {
+	local dialog = Ui.panel("kit_wood", {
 		Name = "LeaveDialog",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(340, 150),
-		BackgroundColor3 = Ui.colors.panel,
+		Size = UDim2.fromOffset(420, 190),
 		Visible = false,
 		ZIndex = 20,
 		Parent = layer,
-	}, { Ui.corner(14), Ui.padding(14) })
-	local text = Ui.label({ Size = UDim2.new(1, -46, 0, 60), TextSize = 17, ZIndex = 21, Parent = dialog })
-	local yes = Ui.button({
-		Position = UDim2.new(0, 0, 1, -52),
-		Size = UDim2.new(0.5, -6, 0, 52),
-		BackgroundColor3 = Ui.colors.bad,
+	}, 22)
+	Ui.padding(18).Parent = dialog
+	local words = text({
+		Size = UDim2.new(1, -56, 0, 70),
+		TextSize = 18,
+		FontFace = Ui.fontBold,
+		TextWrapped = true,
+		TextColor3 = CREAM,
 		ZIndex = 21,
 		Parent = dialog,
-	})
-	local no = Ui.button({
-		Position = UDim2.new(0.5, 6, 1, -52),
-		Size = UDim2.new(0.5, -6, 0, 52),
+	}, 1.2)
+	local yes = Ui.kitButton("wood", {
+		Position = UDim2.new(0, 0, 1, -54),
+		Size = UDim2.new(0.5, -6, 0, 54),
+		TextColor3 = Color3.fromRGB(255, 170, 150),
 		ZIndex = 21,
 		Parent = dialog,
-	})
+	}, 14)
+	local no = Ui.kitButton("gold", {
+		Position = UDim2.new(0.5, 6, 1, -54),
+		Size = UDim2.new(0.5, -6, 0, 54),
+		ZIndex = 21,
+		Parent = dialog,
+	}, 14)
 	button.Activated:Connect(function()
 		leaveOpen = not leaveOpen
 	end)
@@ -350,43 +573,68 @@ local function buildMenu()
 		leaveOpen = false
 	end)
 	-- the settings in a match (stage 7n): sound, snow, classic looks
-	local settings = Ui.button({
+	local settings = Ui.kitButton("wood", {
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 0),
-		Size = UDim2.fromOffset(40, 36),
-		Text = "⚙",
-		TextSize = 18,
+		Size = UDim2.fromOffset(46, 46),
 		ZIndex = 21,
 		Parent = dialog,
-	})
+	}, 10)
+	if
+		not Art.image("kit_gear", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(30, 30),
+			ZIndex = 22,
+			Parent = settings,
+		})
+	then
+		settings.Text = "⚙"
+	end
 	settings.Activated:Connect(function()
 		leaveOpen = false
 		SettingsView.open()
 	end)
-	refs.leave = { button = button, dialog = dialog, text = text, yes = yes, no = no }
+	refs.leave = { button = button, dialog = dialog, text = words, yes = yes, no = no }
 end
 
-local function buildMapButtons()
-	refs.map = Ui.button({
+-- Bottom left: camera buttons by the minimap ------------------------------------------------------
+
+local MINI = { x = 16, bottom = 16, side = 180 } -- the corner minimap, drawn by MapPanel
+
+local function buildCamera()
+	-- without the corner minimap (settings) a button opens the big map
+	refs.map = Ui.kitButton("wood", {
 		Name = "MapButton",
-		Position = UDim2.fromOffset(8, 8),
-		Size = UDim2.fromOffset(132, 48),
+		Position = at(0, 1, MINI.x, H - MINI.bottom - 48),
+		Size = UDim2.fromOffset(MINI.side, 48),
 		TextSize = 16,
-		BackgroundColor3 = Ui.colors.panel,
+		Visible = false,
 		Parent = layer,
-	})
+	}, 12)
 	refs.map.Activated:Connect(function()
 		MapPanel.toggle()
 	end)
-	refs.home = Ui.button({
-		Name = "HomeButton",
-		Position = UDim2.fromOffset(8, 64),
-		Size = UDim2.fromOffset(96, 48),
-		TextSize = 15,
-		BackgroundColor3 = Ui.colors.panel,
+	local column = Ui.make("Frame", {
+		Name = "Camera",
+		Position = at(0, 1, 204, 524),
+		Size = UDim2.fromOffset(70, 180),
+		BackgroundTransparency = 1,
 		Parent = layer,
 	})
-	refs.home.Activated:Connect(function()
+	refs.camera = column
+	refs.cameraParts = {}
+	local function cam(i: number, icon: string, onTap: () -> ()): TextButton
+		local button, parts = iconButton("wood", {
+			Position = UDim2.fromOffset(0, (i - 1) * 61),
+			Size = UDim2.fromOffset(70, 57),
+			Parent = column,
+		}, icon, 28, 15)
+		button.Activated:Connect(onTap)
+		refs.cameraParts[button] = parts
+		return button
+	end
+	refs.home = cam(1, "act_home", function()
 		local th = MatchStore.myTownHall()
 		if th then
 			Controller.selectBuilding(th.id)
@@ -394,73 +642,15 @@ local function buildMapButtons()
 			CameraController.inspect(Vector3.new(x, 0, z))
 		end
 	end)
-	-- One button for the hero: take it over, or let it fight on its own.
-	refs.heroMode = Ui.button({
-		Name = "HeroMode",
-		Position = UDim2.fromOffset(8, 120),
-		Size = UDim2.fromOffset(236, 48),
-		TextSize = 15,
-		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
-		Visible = false,
-		Parent = layer,
-	})
-	Art.lead(refs.heroMode, "unit_Hero", 36, 6)
-	refs.heroMode.Activated:Connect(function()
-		Hud.toggleHero()
-	end)
-	-- 2 v 2: send the ally 100 gold / 100 wood.
-	refs.giftGold = Ui.button({
-		Name = "GiftGold",
-		Position = UDim2.fromOffset(252, 120),
-		Size = UDim2.fromOffset(96, 48),
-		TextSize = 14,
-		BackgroundColor3 = Color3.fromRGB(150, 120, 50),
-		Visible = false,
-		Parent = layer,
-	})
-	refs.giftGold.Activated:Connect(function()
-		Controller.gift("gold")
-	end)
-	refs.giftWood = Ui.button({
-		Name = "GiftWood",
-		Position = UDim2.fromOffset(354, 120),
-		Size = UDim2.fromOffset(96, 48),
-		TextSize = 14,
-		BackgroundColor3 = Color3.fromRGB(110, 85, 55),
-		Visible = false,
-		Parent = layer,
-	})
-	refs.giftWood.Activated:Connect(function()
-		Controller.gift("wood")
-	end)
-	refs.toCommander = Ui.button({
-		Name = "ToCommander",
-		Position = UDim2.fromOffset(8, 176),
-		Size = UDim2.fromOffset(170, 48),
-		TextSize = 15,
-		BackgroundColor3 = Color3.fromRGB(70, 110, 170),
-		Visible = false,
-		Parent = layer,
-	})
-	refs.toCommander.Activated:Connect(function()
-		CameraController.recenter()
-	end)
-	-- Appears for a while after an attack on my camp: one tap shows where.
-	refs.alert = Ui.button({
-		Name = "AlertButton",
-		Position = UDim2.fromOffset(112, 64),
-		Size = UDim2.fromOffset(150, 48),
-		TextSize = 15,
-		BackgroundColor3 = Color3.fromRGB(170, 60, 50),
-		Visible = false,
-		Parent = layer,
-	})
-	refs.alert.Activated:Connect(function()
-		Hud.goToAlert()
+	refs.toGeneral = cam(2, "act_general", toGeneral)
+	refs.alert = cam(3, "act_battle", function()
+		if not Hud.goToAlert() then
+			Controller.toast:fire(Lang.t("hud.noAlert"), "info")
+		end
 	end)
 end
 
--- Q / the hero button: drive the hero or let it act on its own.
+-- Q / the general's button: drive the general or let it act on its own.
 function Hud.toggleHero()
 	if not HeroControl.hasHero() then
 		return
@@ -470,7 +660,7 @@ function Hud.toggleHero()
 	Hud.toast(if auto then "🤖 " .. Lang.t("hero.autoOn") else "🎮 " .. Lang.t("hero.manualOn"), "good")
 end
 
--- The camera jumps to the last attack on my camp (G / the alert button).
+-- The camera jumps to the last attack on my camp (G / the attack button).
 function Hud.goToAlert(): boolean
 	if MatchStore.alertAt and os.clock() - MatchStore.alertTime <= ALERT_SECONDS then
 		CameraController.inspect(MatchStore.alertAt)
@@ -479,288 +669,547 @@ function Hud.goToAlert(): boolean
 	return false
 end
 
--- Bottom cluster: orders and army cards ---------------------------------------------------------
+-- Bottom centre: groups, troop cards, the selection -------------------------------------------------
 
-local CARD_TYPES = { "All", "Guard", "Ranger", "Rider", "Ram" }
-local cardsFlashUntil = 0
+local GROUPS = 5
+local HOLD_TO_SAVE = 0.6
 
-local function buildCluster()
-	local cluster = Ui.make("Frame", {
-		Name = "Cluster",
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -10, 1, -10),
-		Size = UDim2.fromOffset(CLUSTER_W, CLUSTER_H),
+local function buildTroops()
+	local centre = Ui.make("Frame", {
+		Name = "Troops",
+		Position = at(0, 1, 292, 517),
+		Size = UDim2.fromOffset(518, 187),
 		BackgroundTransparency = 1,
 		Parent = layer,
 	})
-	-- What is selected, and a clear button.
-	local strip = Ui.make("Frame", {
-		Name = "Selection",
-		Size = UDim2.fromOffset(CLUSTER_W, STRIP_H),
-		BackgroundColor3 = Ui.colors.panel,
-		BackgroundTransparency = 0.15,
-		Parent = cluster,
-	}, { Ui.corner(8) })
-	Art.skin(strip, "kit_wood", 10)
-	refs.selText = Ui.label({
-		Position = UDim2.fromOffset(10, 0),
-		Size = UDim2.new(1, -120, 1, 0),
-		TextSize = 14,
-		TextWrapped = false,
-		TextTruncate = Enum.TextTruncate.AtEnd,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = strip,
-	})
-	refs.selClear = Ui.button({
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -3, 0.5, 0),
-		Size = UDim2.fromOffset(108, STRIP_H - 6),
-		TextSize = 13,
-		BackgroundColor3 = Color3.fromRGB(96, 52, 48),
-		Parent = strip,
-	})
-	refs.selClear.Activated:Connect(function()
-		Controller.clearSelection()
-	end)
-	-- Phones have no Shift: this toggle makes taps on the ground / beacons queue up instead.
-	refs.queueToggle = Ui.button({
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -114, 0.5, 0),
-		Size = UDim2.fromOffset(92, STRIP_H - 6),
-		TextSize = 13,
-		Visible = false,
-		Parent = strip,
-	})
-	refs.queueToggle.Activated:Connect(function()
-		Controller.queueMode = not Controller.queueMode
-	end)
-	refs.selStrip = strip
+	refs.troops = centre
 
-	local orderY = STRIP_H + GAP
-	local orderW = (CLUSTER_W - GAP * 3) / 4
-	-- a big wood button: the picture over the word, the key in the corner (concept 11)
-	refs.orderParts = {}
-	local function orderButton(index: number, kind: string, icon: string): TextButton
-		local button = Ui.kitButton(kind, {
-			Position = UDim2.fromOffset((index - 1) * (orderW + GAP), orderY),
-			Size = UDim2.fromOffset(orderW, ORDER_H),
-			Text = "",
-			Parent = cluster,
-		}, 14)
-		local picture = Art.image(icon, {
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, 0, 0, 8),
-			Size = UDim2.fromOffset(30, 30),
-			Parent = button,
-		})
-		local word = Ui.label({
-			Position = UDim2.new(0, 8, 1, -29),
-			Size = UDim2.new(1, -16, 0, 22),
-			FontFace = Ui.fontTitle,
-			TextWrapped = false,
-			Parent = button,
-		})
-		Ui.make("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 8, Parent = word })
-		word.TextScaled = true
-		Ui.outline(word, nil, 1.4)
-		local key = Ui.label({
-			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.new(1, -11, 0, 9), -- stage 8t: inside the border, not on its corner
-			Size = UDim2.fromOffset(22, 14),
-			FontFace = Ui.fontBold,
-			TextSize = 12,
-			TextXAlignment = Enum.TextXAlignment.Right,
-			TextColor3 = Color3.fromRGB(255, 220, 150),
-			Parent = button,
-		})
-		refs.orderParts[button] = { word = word, key = key, picture = picture }
-		return button
+	-- groups: a tap selects a saved group (or saves the selection into an empty one), a long
+	-- press saves the selection over it; Ctrl+1..5 / 1..5 on a keyboard
+	local groups = plate({
+		Name = "Groups",
+		Size = UDim2.new(1, 0, 0, 44),
+		Parent = centre,
+	}, "hud_plate", 14)
+	Art.image("act_group", { Position = UDim2.fromOffset(6, 3), Size = UDim2.fromOffset(46, 38), Parent = groups })
+	local slots = Ui.make("Frame", {
+		Position = UDim2.fromOffset(56, 4),
+		Size = UDim2.new(1, -62, 1, -8),
+		BackgroundTransparency = 1,
+		Parent = groups,
+	})
+	refs.groupButtons = {}
+	for n = 1, GROUPS do
+		local button = Ui.kitButton("wood", {
+			Name = "Group" .. n,
+			Position = UDim2.new((n - 1) / GROUPS, 2, 0, 0),
+			Size = UDim2.new(1 / GROUPS, -4, 1, 0),
+			TextSize = 15,
+			Parent = slots,
+		}, 8)
+		fitText(button, 15)
+		local pressedAt = 0
+		button.InputBegan:Connect(function(input)
+			if
+				input.UserInputType == Enum.UserInputType.MouseButton1
+				or input.UserInputType == Enum.UserInputType.Touch
+			then
+				pressedAt = os.clock()
+			end
+		end)
+		button.Activated:Connect(function()
+			local held = pressedAt > 0 and os.clock() - pressedAt >= HOLD_TO_SAVE
+			pressedAt = 0
+			if held or not Controller.groups[n] then
+				if Controller.hasSelection() and #Controller.selectedSquads() > 0 then
+					Controller.saveGroup(n)
+				else
+					Controller.toast:fire(Lang.t("hud.groupHint"), "info")
+				end
+			else
+				Controller.recallGroup(n)
+			end
+		end)
+		refs.groupButtons[n] = button
 	end
-	refs.follow = orderButton(1, "wood", "order_rally")
-	refs.hold = orderButton(2, "wood", "order_stop")
-	refs.returnBase = orderButton(3, "wood", "bld_TownHall")
-	refs.buildButton = orderButton(4, "gold", "order_repair")
-	refs.follow.Activated:Connect(function()
-		Controller.order("Follow")
-	end)
-	refs.hold.Activated:Connect(function()
-		Controller.order("Hold")
-	end)
-	refs.returnBase.Activated:Connect(function()
-		Controller.order("ReturnBase")
-	end)
-	refs.buildButton.Activated:Connect(function()
-		Hud.toggleBuildMenu()
-	end)
+	refs.groups = groups
+
 	refs.cards = {}
-	local cardY = orderY + ORDER_H + GAP
-	local cardW = (CLUSTER_W - GAP * 4) / 5
 	for i, kind in CARD_TYPES do
-		local card = Ui.button({
+		local card = Ui.make("TextButton", {
 			Name = "Card" .. kind,
-			Position = UDim2.fromOffset((i - 1) * (cardW + GAP), cardY),
-			Size = UDim2.fromOffset(cardW, 64),
+			Position = UDim2.new((i - 1) / #CARD_TYPES, 2, 0, 53),
+			Size = UDim2.new(1 / #CARD_TYPES, -4, 0, 77),
 			BackgroundColor3 = Ui.colors.panel,
-			Parent = cluster,
+			BackgroundTransparency = 0.1,
+			AutoButtonColor = false,
+			Text = "",
+			Parent = centre,
+		}) :: TextButton
+		Ui.corner(8).Parent = card
+		local skin = Art.skin(card, "kit_slot", 14)
+		Anim.hover(card)
+		local picture = Art.image(if kind == "All" then "act_group" else "ub_" .. kind, {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 5),
+			Size = UDim2.fromOffset(if kind == "All" then 50 else 42, 42),
+			Parent = card,
 		})
-		local stroke = card:FindFirstChildOfClass("UIStroke")
-		local title = Ui.label({
-			Position = UDim2.fromOffset(0, 4),
-			Size = UDim2.new(1, 0, 0, 26),
-			TextSize = if kind == "All" then 15 else 22,
+		local title = text({
+			AnchorPoint = Vector2.new(0.5, 1),
+			Position = UDim2.new(0.5, 0, 1, -6),
+			Size = UDim2.new(1, -10, 0, 18),
 			FontFace = Ui.fontBold,
+			TextColor3 = CREAM,
 			Parent = card,
-		})
-		local count = Ui.label({
-			Position = UDim2.fromOffset(0, 30),
-			Size = UDim2.new(1, 0, 0, 24),
-			TextSize = 15,
-			TextColor3 = Ui.colors.textDim,
+		}, 1.2)
+		fitText(title, 14)
+		local count = text({
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -9, 0, 7),
+			Size = UDim2.fromOffset(34, 20),
+			FontFace = Ui.fontTitle,
+			TextSize = 18,
+			TextXAlignment = Enum.TextXAlignment.Right,
+			TextColor3 = CREAM,
+			ZIndex = 3,
 			Parent = card,
-		})
-		-- a check mark on the corner of a selected card: the pack's tick, sitting on the border
-		-- so it never covers the word or the picture (8t)
-		local mark: GuiObject = Art.image("icon_check", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.new(1, -4, 0, 4),
-			Size = UDim2.fromOffset(22, 22),
-			ZIndex = card.ZIndex + 3,
-			Visible = false,
-			Parent = card,
-		}) or Ui.label({
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.new(1, -4, 0, 4),
-			Size = UDim2.fromOffset(18, 18),
-			Text = "✔",
-			TextSize = 15,
+		}, 1.4)
+		local key = text({
+			Position = UDim2.fromOffset(10, 7),
+			Size = UDim2.fromOffset(20, 14),
 			FontFace = Ui.fontBold,
-			TextColor3 = Ui.colors.accent,
-			ZIndex = card.ZIndex + 3,
-			Visible = false,
+			TextSize = 11,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = GOLD_TEXT,
+			ZIndex = 3,
 			Parent = card,
-		})
+		}, 1)
 		card.Activated:Connect(function()
 			Controller.toggleCard(kind)
 		end)
-		local picture = if kind == "All"
-			then nil
-			else Art.image(Art.unit(kind), {
-				AnchorPoint = Vector2.new(0.5, 0),
-				Position = UDim2.new(0.5, 0, 0, 2),
-				Size = UDim2.fromOffset(28, 28),
-				Parent = card,
-			})
 		refs.cards[kind] =
-			{ card = card, stroke = stroke, title = title, count = count, mark = mark, picture = picture }
+			{ card = card, skin = skin, title = title, count = count, key = key, picture = picture, shown = "" }
 	end
-	refs.cluster = cluster
-	-- An order with nothing selected: the cards blink to show where to choose.
+
+	-- what is selected, and a button to drop it
+	local strip = plate({
+		Name = "Selection",
+		Position = UDim2.fromOffset(0, 137),
+		Size = UDim2.new(1, 0, 0, 50),
+		Parent = centre,
+	}, "hud_plate", 16)
+	refs.selText = text({
+		Position = UDim2.fromOffset(16, 0),
+		Size = UDim2.new(1, -140, 1, 0),
+		TextSize = 15,
+		FontFace = Ui.fontBold,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = CREAM,
+		Parent = strip,
+	}, 1)
+	refs.selClear = Ui.kitButton("wood", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -6, 0.5, 0),
+		Size = UDim2.fromOffset(112, 38),
+		TextSize = 14,
+		Parent = strip,
+	}, 10)
+	fitText(refs.selClear, 14)
+	refs.selClear.Activated:Connect(function()
+		Controller.clearSelection()
+	end)
+	refs.selStrip = strip
+
+	-- a driven general on a phone: the stick's place on the left of the cards
+	refs.stick = Ui.make("ImageLabel", {
+		Name = "StickHint",
+		Position = at(0, 1, 292, 553),
+		Size = UDim2.fromOffset(150, 150),
+		BackgroundTransparency = 1,
+		ImageTransparency = 0.45,
+		Active = false,
+		Visible = false,
+		Parent = layer,
+	}) :: ImageLabel
+	Art.apply(refs.stick, "hud_joy_base")
+	local thumb = Art.image("hud_joy_thumb", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(66, 66),
+		ImageTransparency = 0.45,
+		Parent = refs.stick,
+	})
+	if thumb then
+		thumb.Active = false
+	end
+
+	-- an order with nothing selected: the cards blink to show where to choose
 	Controller.needSelection:connect(function()
 		cardsFlashUntil = os.clock() + 1.2
 	end)
 end
 
--- Side panel (build menu / selected building) -------------------------------------------------
+-- Bottom right: the general's mode, social, orders, queue, Build ------------------------------------
 
-local function buildPanel()
-	local panel = Ui.make("ScrollingFrame", {
-		Name = "SidePanel",
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -10, 1, -(10 + CLUSTER_H + 10)),
-		Size = UDim2.fromOffset(CLUSTER_W, 230),
-		BackgroundColor3 = Ui.colors.panel,
-		BackgroundTransparency = 0.08,
-		ScrollBarThickness = 6,
-		AutomaticCanvasSize = Enum.AutomaticSize.Y,
-		CanvasSize = UDim2.new(),
-		BorderSizePixel = 0,
+local function buildCommand()
+	local group = Ui.make("Frame", {
+		Name = "Command",
+		Position = at(1, 1, 826, 517),
+		Size = UDim2.fromOffset(438, 187),
+		BackgroundTransparency = 1,
+		Parent = layer,
+	})
+	refs.command = group
+
+	refs.heroMode = Ui.kitButton("wood", {
+		Name = "HeroMode",
+		Size = UDim2.fromOffset(226, 44),
+		TextSize = 15,
+		Visible = false,
+		Parent = group,
+	}, 12)
+	Art.lead(refs.heroMode, "act_manual", 32, 6)
+	fitText(refs.heroMode, 15)
+	refs.heroMode.Activated:Connect(function()
+		Hud.toggleHero()
+	end)
+
+	-- chat, a mark for the ally, a gift to the ally
+	local function social(i: number, icon: string, onTap: () -> ()): TextButton
+		local button = Ui.kitButton("wood", {
+			Position = UDim2.fromOffset(240 + (i - 1) * 68, 0),
+			Size = UDim2.fromOffset(62, 44),
+			Parent = group,
+		}, 10)
+		Art.image(icon, {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(34, 34),
+			Parent = button,
+		})
+		button.Activated:Connect(onTap)
+		return button
+	end
+	refs.chat = social(1, "act_chat", function()
+		giftOpen = false
+		SocialView.togglePhrases()
+	end)
+	refs.ping = social(2, "act_ping", function()
+		giftOpen = false
+		SocialView.toggleSignals()
+	end)
+	refs.gift = social(3, "act_gift", function()
+		giftOpen = not giftOpen
+	end)
+
+	-- the gift: 100 gold or 100 wood to the ally (2 v 2)
+	local giftMenu = plate({
+		Name = "GiftMenu",
+		Position = at(1, 1, 1066, 453),
+		Size = UDim2.fromOffset(198, 58),
 		Visible = false,
 		Parent = layer,
-	}, { Ui.corner(12), Ui.padding(8) })
-	Ui.make("UIListLayout", {
-		Padding = UDim.new(0, 6),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-		Parent = panel,
-	})
-	local header = Ui.make("Frame", {
-		LayoutOrder = 0,
-		Size = UDim2.new(1, 0, 0, 34),
-		BackgroundTransparency = 1,
-		Parent = panel,
-	})
-	local title = Ui.label({
-		Size = UDim2.new(1, -44, 1, 0),
+	}, "hud_plate", 14)
+	local function giftButton(i: number, resource: string, icon: string): TextButton
+		local button = Ui.kitButton("gold", {
+			Position = UDim2.new((i - 1) / 2, 4, 0, 7),
+			Size = UDim2.new(0.5, -8, 1, -14),
+			Text = "+" .. RulesConfig.gift.amount,
+			TextSize = 15,
+			Parent = giftMenu,
+		}, 10)
+		Art.lead(button, icon, 22, 4)
+		button.Activated:Connect(function()
+			giftOpen = false
+			Controller.gift(resource)
+		end)
+		return button
+	end
+	giftButton(1, "gold", "res_gold")
+	giftButton(2, "wood", "res_wood")
+	refs.giftMenu = giftMenu
+
+	-- the orders: a picture over the word, the key in the corner
+	refs.orderParts = {}
+	local function order(i: number, icon: string, kind: string): TextButton
+		local button, parts = iconButton("wood", {
+			Position = UDim2.fromOffset((i - 1) * 78, 53),
+			Size = UDim2.fromOffset(70, 75),
+			Parent = group,
+		}, icon, 36, 17)
+		button.Activated:Connect(function()
+			Controller.order(kind)
+		end)
+		refs.orderParts[button] = parts
+		return button
+	end
+	refs.follow = order(1, "act_follow", "Follow")
+	refs.hold = order(2, "act_stop", "Hold")
+	refs.returnBase = order(3, "act_return", "ReturnBase")
+
+	-- the queue (Shift on a keyboard): taps on the ground and beacons line up
+	refs.queueToggle = Ui.kitButton("wood", {
+		Name = "Queue",
+		Position = UDim2.fromOffset(0, 137),
+		Size = UDim2.fromOffset(226, 50),
+		Parent = group,
+	}, 12)
+	Art.image(
+		"act_queue",
+		{ Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(34, 34), Parent = refs.queueToggle }
+	)
+	refs.queueWord = text({
+		Position = UDim2.fromOffset(50, 0),
+		Size = UDim2.new(1, -124, 1, 0),
 		FontFace = Ui.fontBold,
-		TextSize = 17,
 		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = header,
-	})
-	local close = Ui.button({
+		TextColor3 = CREAM,
+		Parent = refs.queueToggle,
+	}, 1.2)
+	fitText(refs.queueWord, 16)
+	refs.queueSwitch = Ui.make("ImageLabel", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -10, 0.5, 0),
+		Size = UDim2.fromOffset(62, 28),
+		BackgroundTransparency = 1,
+		Parent = refs.queueToggle,
+	}) :: ImageLabel
+	refs.queueToggle.Activated:Connect(function()
+		Controller.queueMode = not Controller.queueMode
+	end)
+
+	-- Build: the big gold button with the hammer
+	local build, parts = iconButton("build", {
+		Name = "BuildButton",
+		Position = UDim2.fromOffset(240, 53),
+		Size = UDim2.fromOffset(198, 134),
+		Parent = group,
+	}, "hud_hammer", 58, 34)
+	parts.picture.Position = UDim2.new(0.5, 0, 0, 14)
+	parts.word.Position = UDim2.new(0.5, 0, 1, -14)
+	local limit = parts.word:FindFirstChildOfClass("UITextSizeConstraint")
+	if limit then
+		limit.MaxTextSize = 26
+		limit.MinTextSize = 12
+	end
+	refs.orderParts[build] = parts
+	build.Activated:Connect(function()
+		Hud.toggleBuildMenu()
+	end)
+	refs.buildButton = build
+end
+
+-- Right: the construction panel / the selected building or beacon (mockups 02 and 03) -----------
+
+local PANEL_W = 440
+
+local function buildPanel()
+	local frame = Ui.panel("kit_wood", {
+		Name = "SidePanel",
+		Position = at(1, 0, W - 16 - PANEL_W, 142),
+		Size = UDim2.new(0, PANEL_W, 1, -(142 + 16)),
+		Visible = false,
+		Parent = layer,
+	}, 24)
+	-- the header: a picture, the name, the level plaque, health; the close button
+	local picture = Ui.make("ImageLabel", {
+		Position = UDim2.fromOffset(16, 14),
+		Size = UDim2.fromOffset(68, 68),
+		BackgroundTransparency = 1,
+		ScaleType = Enum.ScaleType.Fit,
+		Parent = frame,
+	}) :: ImageLabel
+	local title = text({
+		Position = UDim2.fromOffset(92, 14),
+		Size = UDim2.new(1, -150, 0, 28),
+		FontFace = Ui.fontTitle,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = CREAM,
+		Parent = frame,
+	}, 1.5)
+	fitText(title, 22, 12)
+	local level = plate({
+		Position = UDim2.fromOffset(92, 46),
+		Size = UDim2.fromOffset(72, 28),
+		Parent = frame,
+	}, "kit_header", 12)
+	local levelText = text({
+		Size = UDim2.fromScale(1, 1),
+		FontFace = Ui.fontBold,
+		TextSize = 14,
+		TextColor3 = CREAM,
+		Parent = level,
+	}, 1)
+	local hpBack = plate({
+		Position = UDim2.fromOffset(172, 50),
+		Size = UDim2.new(1, -188, 0, 20),
+		BackgroundColor3 = Color3.fromRGB(30, 22, 16),
+		Parent = frame,
+	}, "kit_bar_track", 9)
+	local hpFill = plate({
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Ui.colors.good,
+		BackgroundTransparency = 0,
+		Parent = hpBack,
+	}, "kit_bar_green", 9)
+	local hpText = text({
+		Size = UDim2.fromScale(1, 1),
+		FontFace = Ui.fontBold,
+		TextSize = 13,
+		TextColor3 = CREAM,
+		ZIndex = 3,
+		Parent = hpBack,
+	}, 1)
+	local close = Ui.kitButton("wood", {
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 0),
-		Size = UDim2.fromOffset(40, 34),
-		Text = "✕",
-		TextSize = 16,
-		Parent = header,
-	})
+		Position = UDim2.new(1, -12, 0, 12),
+		Size = UDim2.fromOffset(42, 42),
+		Parent = frame,
+	}, 10)
+	if
+		not Art.image("kit_close", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(28, 28),
+			Parent = close,
+		})
+	then
+		close.Text = "✕"
+	end
 	close.Activated:Connect(function()
 		Hud.closePanels()
 	end)
-	local info = Ui.label({
+
+	-- the body scrolls on a short screen
+	local body = Ui.make("ScrollingFrame", {
+		Name = "Body",
+		Position = UDim2.fromOffset(22, 94),
+		Size = UDim2.new(1, -40, 1, -114),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 6,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(),
+		Parent = frame,
+	})
+	Ui.make("UIListLayout", {
+		Padding = UDim.new(0, 8),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = body,
+	})
+	Ui.make("UIPadding", { PaddingRight = UDim.new(0, 8), Parent = body })
+	local info = text({
 		LayoutOrder = 1,
 		Size = UDim2.new(1, 0, 0, 20),
-		AutomaticSize = Enum.AutomaticSize.Y, -- stage 8p: two lines of a description fit
-		TextSize = 14,
+		AutomaticSize = Enum.AutomaticSize.Y,
+		TextSize = 15,
 		TextWrapped = true,
-		TextColor3 = Ui.colors.textDim,
 		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = panel,
-	})
-	local barBack = Ui.make("Frame", {
+		TextColor3 = CREAM,
+		Parent = body,
+	}, 1)
+	local barBack = plate({
 		LayoutOrder = 2,
-		Size = UDim2.new(1, 0, 0, 8),
-		BackgroundColor3 = Color3.fromRGB(20, 20, 20),
-		BorderSizePixel = 0,
-		Parent = panel,
-	}, { Ui.corner(4) })
-	local barFill = Ui.make("Frame", {
+		Size = UDim2.new(1, 0, 0, 22),
+		BackgroundColor3 = Color3.fromRGB(30, 22, 16),
+		Parent = body,
+	}, "kit_bar_track", 9)
+	local barFill = plate({
 		Size = UDim2.fromScale(0, 1),
 		BackgroundColor3 = Ui.colors.good,
-		BorderSizePixel = 0,
+		BackgroundTransparency = 0,
 		Parent = barBack,
-	}, { Ui.corner(4) })
-	local grid = Ui.make("Frame", {
-		LayoutOrder = 3,
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundTransparency = 1,
-		Parent = panel,
-	})
-	-- stage 8p: the level-up gets a full-width row of its own above the grid
+	}, "kit_bar_green", 9)
+	local barText = text({
+		Size = UDim2.fromScale(1, 1),
+		FontFace = Ui.fontBold,
+		TextSize = 13,
+		TextColor3 = CREAM,
+		ZIndex = 3,
+		Parent = barBack,
+	}, 1)
+	-- the level-up: a gold row of its own above the cards (stage 8p)
+	-- (the three blocks get their heights from updatePanel: no automatic sizes inside a list)
 	local wide = Ui.make("Frame", {
 		LayoutOrder = 3,
 		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundTransparency = 1,
-		Parent = panel,
+		Parent = body,
 	})
-	grid.LayoutOrder = 4
+	Ui.make("UIListLayout", { Padding = UDim.new(0, 6), Parent = wide })
+	local section = text({
+		LayoutOrder = 4,
+		Size = UDim2.new(1, 0, 0, 22),
+		FontFace = Ui.fontTitle,
+		TextSize = 18,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = GOLD_TEXT,
+		Parent = body,
+	}, 1.3)
+	local grid = Ui.make("Frame", {
+		LayoutOrder = 5,
+		Size = UDim2.new(1, 0, 0, 0),
+		BackgroundTransparency = 1,
+		Parent = body,
+	})
 	Ui.make("UIGridLayout", {
-		CellSize = UDim2.new(0.5, -4, 0, 58),
-		CellPadding = UDim2.fromOffset(6, 6),
+		CellSize = UDim2.new(0.5, -4, 0, 78),
+		CellPadding = UDim2.fromOffset(8, 8),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Parent = grid,
 	})
+	local actions = Ui.make("Frame", {
+		LayoutOrder = 6,
+		Size = UDim2.new(1, 0, 0, 0),
+		BackgroundTransparency = 1,
+		Parent = body,
+	})
+	Ui.make("UIGridLayout", {
+		CellSize = UDim2.new(1 / 3, -6, 0, 58),
+		CellPadding = UDim2.fromOffset(8, 8),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Parent = actions,
+	})
 	refs.panel = {
-		frame = panel,
+		frame = frame,
+		picture = picture,
 		title = title,
+		level = level,
+		levelText = levelText,
+		hpBack = hpBack,
+		hpFill = hpFill,
+		hpText = hpText,
+		body = body,
 		info = info,
 		barBack = barBack,
 		barFill = barFill,
-		grid = grid,
+		barText = barText,
 		wide = wide,
-		buttons = {}, -- { button, name, sub, update = () -> () }
+		section = section,
+		grid = grid,
+		actions = actions,
+		buttons = {}, -- { button, name, sub, update = () -> (), kind }
 	}
+end
+
+-- A bar of the kit: its fill piece follows the colour of the job.
+local BAR_KEYS = { good = "kit_bar_green", bad = "kit_bar_red", gold = "kit_bar_gold", blue = "kit_bar_fill" }
+
+local function setBar(fill: Frame, share: number, tone: string)
+	fill.Size = UDim2.fromScale(math.clamp(share, 0, 1), 1)
+	fill.Visible = share > 0.005
+	local skin = fill:FindFirstChild("ArtSkin")
+	if skin and skin:GetAttribute("SkinKey") ~= BAR_KEYS[tone] then
+		Art.reskin(skin :: ImageLabel, BAR_KEYS[tone])
+	end
+	fill.BackgroundColor3 = if tone == "bad"
+		then Ui.colors.bad
+		elseif tone == "gold" then Color3.fromRGB(255, 205, 90)
+		elseif tone == "blue" then Color3.fromRGB(110, 150, 240)
+		else Ui.colors.good
 end
 
 -- Hover tooltip (PC): numbers behind a panel button, shown to the left of the panel.
@@ -800,12 +1249,12 @@ local function updateTip()
 		end
 		return
 	end
-	local text = tipText()
-	if text == "" then
+	local words = tipText()
+	if words == "" then
 		refs.tip.Visible = false
 		return
 	end
-	refs.tip.Text = text
+	refs.tip.Text = words
 	local origin = layer.AbsolutePosition
 	refs.tip.Position = UDim2.fromOffset(
 		(target.AbsolutePosition.X - origin.X) / zoom - 8,
@@ -822,49 +1271,92 @@ local function clearPanelButtons()
 	hideTip()
 end
 
--- A two-line action button in the panel grid. `update()` returns (title, subtitle, blocked?).
--- `tip()` (optional) gives the hover text: health, damage, what a level or research does.
+-- A button of the panel. `update()` returns (title, subtitle, blocked?); `tip()` (optional)
+-- gives the hover text: health, damage, what a level or research does. Kinds (stage 8u):
+--   "card"   a parchment card with the picture on the left (buildings, troops, research);
+--   "main"   the gold row of the level-up;
+--   "action" a small wood button under the cards (cancel, rally point, repair).
 local function addPanelButton(
 	order: number,
 	onClick: () -> (),
 	update: () -> (string, string, boolean),
 	tip: (() -> string)?,
 	artKey: string?,
-	wide: boolean?
+	kind: string?
 )
-	local button = Ui.button({
-		LayoutOrder = order,
-		Size = if wide then UDim2.new(1, 0, 0, 64) else nil,
-		BackgroundColor3 = Ui.colors.panelLight,
-		Parent = if wide then refs.panel.wide else refs.panel.grid,
-	})
-	-- A picture on the left replaces the emoji at the start of the title.
-	local picture = Art.image(artKey, {
-		Position = UDim2.fromOffset(4, 7),
-		Size = UDim2.fromOffset(44, 44),
-		Parent = button,
-	})
-	local textX = if picture then 52 else 4
-	local name = Ui.label({
-		Position = UDim2.fromOffset(textX, 4),
-		Size = UDim2.new(1, -(textX + 4), 0, 24),
-		FontFace = Ui.fontBold,
-		TextSize = 14,
-		TextScaled = true, -- stage 8p: a long name shrinks a little instead of losing its end
-		TextWrapped = false,
-		Parent = button,
-	})
-	Ui.make("UITextSizeConstraint", { MinTextSize = 10, MaxTextSize = 14, Parent = name })
-	local sub = Ui.label({
-		Position = UDim2.fromOffset(textX, 28),
-		Size = UDim2.new(1, -(textX + 4), 0, if wide then 32 else 26),
-		TextSize = 13,
-		TextScaled = true,
-		TextWrapped = true,
-		TextColor3 = Ui.colors.textDim,
-		Parent = button,
-	})
-	Ui.make("UITextSizeConstraint", { MinTextSize = 9, MaxTextSize = 13, Parent = sub })
+	kind = kind or "card"
+	local button: TextButton
+	local picture: ImageLabel? = nil
+	local name: TextLabel
+	local sub: TextLabel
+	if kind == "card" then
+		button = Ui.make("TextButton", {
+			LayoutOrder = order,
+			BackgroundColor3 = Color3.fromRGB(236, 214, 170),
+			AutoButtonColor = false,
+			Text = "",
+			Parent = refs.panel.grid,
+		}) :: TextButton
+		Ui.corner(8).Parent = button
+		Art.skin(button, "hud_card", 14)
+		Anim.hover(button, 0.03)
+		picture = Art.image(artKey, {
+			Position = UDim2.fromOffset(8, 9),
+			Size = UDim2.fromOffset(60, 60),
+			Parent = button,
+		})
+		local x = if picture then 72 else 12
+		name = text({
+			Position = UDim2.fromOffset(x, 9),
+			Size = UDim2.new(1, -(x + 10), 0, 22),
+			FontFace = Ui.fontBold,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = INK,
+			Parent = button,
+		})
+		fitText(name, 16, 10)
+		sub = text({
+			Position = UDim2.fromOffset(x, 33),
+			Size = UDim2.new(1, -(x + 10), 0, 36),
+			TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			TextColor3 = Color3.fromRGB(96, 66, 40),
+			Parent = button,
+		})
+		fitText(sub, 14, 9)
+	else
+		button = Ui.kitButton(if kind == "main" then "gold" else "wood", {
+			LayoutOrder = order,
+			Size = if kind == "main" then UDim2.new(1, 0, 0, 72) else nil,
+			Parent = if kind == "main" then refs.panel.wide else refs.panel.actions,
+		}, 14)
+		picture = Art.image(artKey, {
+			Position = UDim2.fromOffset(if kind == "main" then 14 else 6, if kind == "main" then 15 else 12),
+			Size = UDim2.fromOffset(if kind == "main" then 40 else 32, if kind == "main" then 40 else 32),
+			Parent = button,
+		})
+		local x = if picture then (if kind == "main" then 62 else 42) else 8
+		local dark = kind == "main"
+		name = text({
+			Position = UDim2.fromOffset(x, 7),
+			Size = UDim2.new(1, -(x + 6), 0, if kind == "main" then 26 else 22),
+			FontFace = Ui.fontBold,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = if dark then INK else CREAM,
+			Parent = button,
+		}, if dark then nil else 1)
+		fitText(name, if kind == "main" then 19 else 14, 9)
+		sub = text({
+			Position = UDim2.fromOffset(x, if kind == "main" then 33 else 30),
+			Size = UDim2.new(1, -(x + 10), 0, if kind == "main" then 32 else 20),
+			TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = if dark then Color3.fromRGB(90, 56, 24) else Color3.fromRGB(230, 205, 160),
+			Parent = button,
+		})
+		fitText(sub, if kind == "main" then 14 else 12, 8)
+	end
 	button.Activated:Connect(onClick)
 	if tip then
 		button.MouseEnter:Connect(function()
@@ -887,7 +1379,15 @@ local function addPanelButton(
 			end
 		end)
 	end
-	table.insert(refs.panel.buttons, { button = button, name = name, sub = sub, update = update, picture = picture })
+	table.insert(refs.panel.buttons, {
+		button = button,
+		name = name,
+		sub = sub,
+		update = update,
+		picture = picture,
+		kind = kind,
+		main = kind == "main",
+	})
 end
 
 -- Tooltip texts -----------------------------------------------------------------------------
@@ -998,6 +1498,15 @@ local function upgradeTip(target: number | string): string
 	return table.concat(lines, "\n")
 end
 
+-- The kit's picture of a building or a troop, else the older one.
+local function unitArt(kind: string): string
+	return if Art.has("ub_" .. kind) then "ub_" .. kind else Art.unit(kind)
+end
+
+local function buildingArt(btype: string): string
+	return if Art.has("ub_" .. btype) then "ub_" .. btype else Art.building(btype)
+end
+
 local function buildMenuButtons()
 	clearPanelButtons()
 	for i, btype in RulesConfig.buildingOrder do
@@ -1021,7 +1530,7 @@ local function buildMenuButtons()
 			return stats.icon .. " " .. Lang.t("building." .. btype), sub, reason ~= nil
 		end, function()
 			return Lang.t("buildingDesc." .. btype) .. "\n" .. buildingTip(btype)
-		end, Art.building(btype))
+		end, buildingArt(btype))
 	end
 end
 
@@ -1052,8 +1561,7 @@ local function addUpgradeButton(order: number, target: number | string, hintKey:
 		return "⬆ " .. Lang.t("upgrade.button", level + 1), sub, reason ~= nil
 	end, function()
 		return upgradeTip(target)
-	end, nil, true)
-	refs.panel.buttons[#refs.panel.buttons].main = true
+	end, "ub_Veteran", "main")
 end
 
 local function buildBuildingButtons(b)
@@ -1082,7 +1590,7 @@ local function buildBuildingButtons(b)
 		end, function()
 			local current = MatchStore.building(b.id)
 			return unitTip(kind, (current and current.level) or 1)
-		end, Art.unit(kind))
+		end, unitArt(kind))
 	end
 	for _, rid in stats.research do
 		order += 1
@@ -1104,20 +1612,6 @@ local function buildBuildingButtons(b)
 			return researchTip(rid)
 		end, Art.research(rid))
 	end
-	-- Rally point: the next tap on the ground sets where new squads gather.
-	if #stats.trains > 0 and b.btype ~= "TownHall" then
-		order += 1
-		addPanelButton(order, function()
-			Controller.beginRally(b.id)
-		end, function()
-			local picking = Controller.rallyPick == b.id
-			return "🚩 " .. Lang.t("rally.button"),
-				if picking then Lang.t("rally.picking") else Lang.t("rally.sub"),
-				false
-		end, function()
-			return Lang.t("tip.rally")
-		end, "order_rally")
-	end
 	-- Cancel the last queued item (refund).
 	if #stats.trains > 0 then
 		order += 1
@@ -1129,7 +1623,7 @@ local function buildBuildingButtons(b)
 			return "✖ " .. Lang.t("panel.cancel"), Lang.t("panel.refund"), empty
 		end, function()
 			return Lang.t("tip.cancel")
-		end)
+		end, "kit_close", "action")
 	end
 	-- Repair: the nearest workers come and mend the building for wood.
 	order += 1
@@ -1152,7 +1646,21 @@ local function buildBuildingButtons(b)
 		return Lang.t("repair.on"), if full then Lang.t("repair.full") else Lang.t("repair.sub"), full
 	end, function()
 		return Lang.t("repair.tip", RulesConfig.repair.workers)
-	end, "order_repair")
+	end, "act_repair", "action")
+	-- Rally point: the next tap on the ground sets where new squads gather.
+	if #stats.trains > 0 and b.btype ~= "TownHall" then
+		order += 1
+		addPanelButton(order, function()
+			Controller.beginRally(b.id)
+		end, function()
+			local picking = Controller.rallyPick == b.id
+			return "🚩 " .. Lang.t("rally.button"),
+				if picking then Lang.t("rally.picking") else Lang.t("rally.sub"),
+				false
+		end, function()
+			return Lang.t("tip.rally")
+		end, "act_rally", "action")
+	end
 end
 
 local function beaconGold(beacon): number
@@ -1173,6 +1681,7 @@ end
 
 function Hud.closePanels()
 	buildOpen = false
+	giftOpen = false
 	Controller.selectBeacon(nil)
 end
 
@@ -1180,109 +1689,124 @@ function Hud.panelsOpen(): boolean
 	return buildOpen or Controller.selectedBuildingId ~= nil or Controller.selectedBeaconId ~= nil
 end
 
--- Placement bar (while BuildMode is active) ----------------------------------------------------
+-- Placement (while BuildMode is active): what is placed, then Place / Cancel ------------------------
 
 local function buildPlaceBar()
 	local bar = Ui.make("Frame", {
 		Name = "PlaceBar",
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -10, 1, -(10 + CLUSTER_H + 10)),
-		Size = UDim2.fromOffset(CLUSTER_W, 96),
-		BackgroundColor3 = Ui.colors.panel,
-		BackgroundTransparency = 0.08,
+		Position = at(0, 1, 297, 560),
+		Size = UDim2.fromOffset(384, 144),
+		BackgroundTransparency = 1,
 		Visible = false,
 		Parent = layer,
-	}, { Ui.corner(12), Ui.padding(8) })
-	Art.skin(bar, "kit_wood", 18)
-	local text = Ui.label({
-		Size = UDim2.new(1, 0, 0, 30),
-		TextSize = 14,
-		Parent = bar,
 	})
-	local place = Ui.button({
-		Position = UDim2.new(0, 0, 1, -48),
-		Size = UDim2.new(0.5, -4, 0, 48),
-		BackgroundColor3 = Color3.fromRGB(60, 130, 70),
+	local status = plate({
+		Size = UDim2.new(1, 0, 0, 54),
 		Parent = bar,
-	})
-	local cancel = Ui.button({
-		Position = UDim2.new(0.5, 4, 1, -48),
-		Size = UDim2.new(0.5, -4, 0, 48),
+	}, "hud_plate", 16)
+	local picture = Ui.make("ImageLabel", {
+		Position = UDim2.fromOffset(10, 5),
+		Size = UDim2.fromOffset(44, 44),
+		BackgroundTransparency = 1,
+		ScaleType = Enum.ScaleType.Fit,
+		Parent = status,
+	}) :: ImageLabel
+	local words = text({
+		Position = UDim2.fromOffset(60, 0),
+		Size = UDim2.new(1, -72, 1, 0),
+		FontFace = Ui.fontBold,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = CREAM,
+		Parent = status,
+	}, 1)
+	fitText(words, 15, 9)
+	local place = Ui.kitButton("gold", {
+		Position = UDim2.fromOffset(0, 64),
+		Size = UDim2.fromOffset(201, 80),
+		TextSize = 22,
+		FontFace = Ui.fontTitle,
 		Parent = bar,
-	})
+	}, 16)
+	local cancel = Ui.kitButton("wood", {
+		Position = UDim2.fromOffset(217, 64),
+		Size = UDim2.fromOffset(167, 80),
+		TextSize = 20,
+		FontFace = Ui.fontTitle,
+		Parent = bar,
+	}, 16)
+	fitText(cancel, 20, 10)
 	place.Activated:Connect(function()
 		BuildMode.confirm()
 	end)
 	cancel.Activated:Connect(function()
 		BuildMode.cancel()
 	end)
-	refs.placeBar = { frame = bar, text = text, place = place, cancel = cancel }
+	refs.placeBar = { frame = bar, text = words, picture = picture, place = place, cancel = cancel }
 end
 
 -- Eliminated overlay ------------------------------------------------------------------------------
 
 local function buildEliminated()
-	local frame = Ui.make("Frame", {
+	local frame = Ui.panel("kit_wood", {
 		Name = "Eliminated",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.45),
-		Size = UDim2.fromOffset(380, 150),
-		BackgroundColor3 = Ui.colors.panel,
-		BackgroundTransparency = 0.05,
+		Size = UDim2.fromOffset(440, 190),
 		Visible = false,
 		ZIndex = 15,
 		Parent = layer,
-	}, { Ui.corner(14), Ui.padding(12) })
-	Art.skin(frame, "kit_wood", 22)
-	local title = Ui.label({
-		Size = UDim2.new(1, 0, 0, 30),
-		FontFace = Ui.fontBold,
-		TextSize = 22,
-		TextColor3 = Ui.colors.bad,
+	}, 22)
+	Ui.padding(16).Parent = frame
+	local title = text({
+		Size = UDim2.new(1, 0, 0, 34),
+		FontFace = Ui.fontTitle,
+		TextSize = 26,
+		TextColor3 = Color3.fromRGB(255, 150, 130),
 		ZIndex = 16,
 		Parent = frame,
-	})
-	local text = Ui.label({
-		Position = UDim2.fromOffset(0, 32),
-		Size = UDim2.new(1, 0, 0, 40),
-		TextSize = 15,
-		TextColor3 = Ui.colors.textDim,
+	}, 1.6)
+	local words = text({
+		Position = UDim2.fromOffset(0, 38),
+		Size = UDim2.new(1, 0, 0, 44),
+		TextSize = 16,
+		TextWrapped = true,
+		TextColor3 = CREAM,
 		ZIndex = 16,
 		Parent = frame,
-	})
-	local leave = Ui.button({
-		Position = UDim2.new(0, 0, 1, -48),
-		Size = UDim2.new(0.5, -4, 0, 48),
-		BackgroundColor3 = Ui.colors.bad,
+	}, 1)
+	local leave = Ui.kitButton("wood", {
+		Position = UDim2.new(0, 0, 1, -54),
+		Size = UDim2.new(0.5, -6, 0, 54),
 		ZIndex = 16,
 		Parent = frame,
-	})
-	local watch = Ui.button({
-		Position = UDim2.new(0.5, 4, 1, -48),
-		Size = UDim2.new(0.5, -4, 0, 48),
+	}, 14)
+	local watch = Ui.kitButton("gold", {
+		Position = UDim2.new(0.5, 6, 1, -54),
+		Size = UDim2.new(0.5, -6, 0, 54),
 		ZIndex = 16,
 		Parent = frame,
-	})
+	}, 14)
 	leave.Activated:Connect(function()
 		Controller.leaveMatch()
 	end)
 	watch.Activated:Connect(function()
 		refs.elim.dismissed = true
 	end)
-	refs.elim = { frame = frame, title = title, text = text, leave = leave, watch = watch, dismissed = false }
+	refs.elim = { frame = frame, title = title, text = words, leave = leave, watch = watch, dismissed = false }
 end
 
 -- Toasts and events ----------------------------------------------------------------------------------
 
 local shownMapFor: string? = nil -- the match whose map was announced (stage 7u)
 
-function Hud.toast(text: string, kind: string?)
-	refs.toast.Text = text
+function Hud.toast(words: string, kind: string?)
+	refs.toast.Text = words
 	refs.toast.TextColor3 = if kind == "error"
-		then Color3.fromRGB(255, 160, 150)
-		elseif kind == "good" then Color3.fromRGB(170, 240, 170)
-		else Ui.colors.text
-	refs.toast.Visible = true
+		then Color3.fromRGB(255, 170, 155)
+		elseif kind == "good" then Color3.fromRGB(180, 245, 170)
+		else CREAM
+	refs.toastBox.Visible = true
 	toastUntil = os.clock() + 2.5
 end
 
@@ -1436,42 +1960,113 @@ end
 
 -- Per frame -----------------------------------------------------------------------------------------
 
+-- The plates side by side: four alone, two pairs of allies, or two in a duel (the kit's widths).
+local function seatOrder(state, mySeatId: number?): { number }
+	local ids = {}
+	for seatId in state.seats do
+		table.insert(ids, seatId)
+	end
+	table.sort(ids)
+	if #ids == 4 and mySeatId and MatchStore.mode().teams then
+		-- 2 v 2: my pair first, then the other pair
+		local first = { mySeatId }
+		for _, id in ids do
+			if id ~= mySeatId and MatchStore.isAlly(mySeatId, id) then
+				table.insert(first, id)
+			end
+		end
+		if #first == 2 then
+			for _, id in ids do
+				if not table.find(first, id) then
+					table.insert(first, id)
+				end
+			end
+			return first
+		end
+	end
+	return ids
+end
+
+local function layoutPlates(order: { number }, pairs: boolean)
+	local slots
+	if #order <= 2 then
+		slots = { { 0, 288 }, { 296, 288 } }
+	elseif pairs then
+		slots = { { 0, 136 }, { 144, 136 }, { 304, 136 }, { 448, 136 } }
+	else
+		slots = { { 0, 140 }, { 148, 140 }, { 296, 140 }, { 444, 140 } }
+	end
+	local used = {}
+	for i, seatId in order do
+		local badge = refs.badges[seatId]
+		local slot = slots[i]
+		if badge and slot then
+			used[seatId] = true
+			badge.frame.Position = UDim2.fromOffset(slot[1], 0)
+			badge.frame.Size = UDim2.fromOffset(slot[2], 58)
+		end
+	end
+	return used
+end
+
 local function updateTop(state, mySeatId: number?, tutorial: boolean, now: number, tick: number)
 	local left = MatchStore.secondsLeft()
 	refs.timer.Text = if tutorial then Lang.t("tutorial.title") else Lang.formatTime(left)
-	refs.timer.TextSize = if tutorial then 14 else 22
+	refs.timer.TextSize = if tutorial then 15 else 26
 	refs.timer.TextColor3 = if tick >= MatchStore.lastMinuteTick()
-		then (if math.sin(now * 6) > 0 then Ui.colors.bad else Ui.colors.text)
-		else Ui.colors.text
+		then (if math.sin(now * 6) > 0 then Color3.fromRGB(255, 120, 100) else CREAM)
+		else CREAM
+	refs.influence.Text = Lang.t("hud.influence")
+	refs.influence.Visible = not tutorial
 	local best = -1
 	for _, seat in state.seats do
 		if seat.alive then
 			best = math.max(best, seat.score)
 		end
 	end
+	local order = seatOrder(state, mySeatId)
+	local used = layoutPlates(order, #order == 4 and MatchStore.mode().teams ~= nil)
 	for seatId, badge in refs.badges do
 		local seat = state.seats[seatId]
-		badge.frame.Visible = seat ~= nil -- a duel has two seats
+		badge.frame.Visible = seat ~= nil and used[seatId] == true
 		if seat then
 			local ally = mySeatId ~= nil and seatId ~= mySeatId and MatchStore.isAlly(mySeatId, seatId)
+			local info = RulesConfig.sides[seat.side]
 			local color = Ui.sideColor(seat.side)
-			badge.symbol.BackgroundColor3 = if seat.alive then color else Ui.colors.disabled
+			local banner = info and Art.apply(badge.banner, "team_" .. info.id)
+			badge.banner.Visible = banner == true
+			badge.banner.ImageTransparency = if seat.alive then 0 else 0.6
+			badge.symbol.Visible = not banner or not seat.alive
 			badge.symbol.Text = if seat.alive then Ui.sideSymbol(seat.side) else "✖"
-			local label = if seatId == mySeatId then Lang.t("hud.you") else seat.name
+			badge.symbol.TextColor3 = if seat.alive then color else Color3.fromRGB(255, 120, 100)
+			badge.name.Text = seat.name
+			badge.name.TextColor3 = if seat.alive then CREAM else Ui.colors.textDim
 			-- Bots are not marked (they play as ordinary rivals); a player who lost the
 			-- connection is ("TakeoverBot" while the return window is open).
-			if seat.mode == "TakeoverBot" then
-				label ..= " · " .. Lang.t("hud.offline")
+			if seatId == mySeatId then
+				badge.tag.Text = Lang.t("hud.you")
+				badge.tag.TextColor3 = GOLD_TEXT
+			elseif seat.mode == "TakeoverBot" then
+				badge.tag.Text = Lang.t("hud.offline")
+				badge.tag.TextColor3 = Ui.colors.textDim
+			elseif ally then
+				badge.tag.Text = Lang.t("hud.ally")
+				badge.tag.TextColor3 = Color3.fromRGB(150, 230, 140)
+			else
+				badge.tag.Text = ""
 			end
-			if ally then
-				label = "🤝 " .. label
-			end
-			badge.name.Text = label
-			badge.score.Text = (if seat.alive and seat.score == best and best > 0 then "⭐ " else "")
+			badge.score.Text = (if seat.alive and seat.score == best and best > 0 then "⭐" else "")
 				.. tostring(seat.score)
-			badge.score.TextColor3 = if seat.alive then Ui.colors.text else Ui.colors.textDim
-			badge.stroke.Color = color
-			badge.stroke.Transparency = if seatId == mySeatId then 0 else 0.7
+			badge.score.TextColor3 = if seat.alive then CREAM else Ui.colors.textDim
+			badge.line.BackgroundColor3 = color
+			badge.line.BackgroundTransparency = if seat.alive then 0 else 0.6
+			local skin = badge.frame:FindFirstChild("ArtSkin")
+			if skin then
+				skin.ImageColor3 = if seatId == mySeatId
+					then Color3.fromRGB(255, 240, 200)
+					elseif seat.alive then Color3.new(1, 1, 1)
+					else Color3.fromRGB(150, 150, 150)
+			end
 		end
 	end
 
@@ -1515,25 +2110,34 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 		notice = Lang.t("hud.centerOpen")
 	end
 	refs.notice.Text = notice
+	refs.noticeBox.Visible = notice ~= ""
 end
 
 local function updateHero(seat)
 	local hero = seat.hero
+	refs.heroBox.Visible = hero ~= nil
 	if not hero then
-		refs.hero.Text = ""
 		return
 	end
 	if hero.alive then
-		refs.hero.Text = string.format("⚔ %d", hero.hp)
 		local share = hero.hp / math.max(1, hero.maxHp)
-		refs.hero.TextColor3 = if share < 0.35
-			then Ui.colors.bad
-			elseif share < 0.7 then Color3.fromRGB(240, 200, 90)
-			else Ui.colors.text
+		refs.heroState.Text = Lang.t(if HeroControl.isAuto() then "hud.generalAuto" else "hud.generalFight")
+		refs.heroState.TextColor3 = CREAM
+		refs.heroHp.Text = string.format("%d / %d", hero.hp, hero.maxHp)
+		setBar(refs.heroFill, share, if share < 0.35 then "bad" elseif share < 0.7 then "gold" else "good")
+		if refs.heroFace then
+			refs.heroFace.ImageTransparency = 0
+		end
 	else
 		local left = math.max(0, math.ceil((hero.respawnTick - MatchStore.estimateTick()) / RulesConfig.ticksPerSecond))
-		refs.hero.Text = "💀 " .. left
-		refs.hero.TextColor3 = Ui.colors.bad
+		refs.heroState.Text = Lang.t("hud.generalDown", left)
+		refs.heroState.TextColor3 = Color3.fromRGB(255, 150, 130)
+		refs.heroHp.Text = ""
+		local total = RulesConfig.hero.respawnTicks / RulesConfig.ticksPerSecond
+		setBar(refs.heroFill, 1 - left / math.max(1, total), "blue")
+		if refs.heroFace then
+			refs.heroFace.ImageTransparency = 0.6
+		end
 	end
 end
 
@@ -1547,13 +2151,14 @@ local function updateEconomy(seat)
 		Anim.bump(refs.wood, 0.12)
 	end
 	lastGold, lastWood = seat.gold, seat.wood
-	refs.gold.Text = Art.tag(refs.gold, "💰") .. seat.gold
-	refs.wood.Text = Art.tag(refs.wood, "🌲") .. seat.wood
-	refs.pop.Text = Art.tag(refs.pop, "👥") .. string.format("%d/%d", seat.pop, seat.popCap)
-	refs.pop.TextColor3 = if seat.pop >= seat.popCap then Ui.colors.bad else Ui.colors.text
+	refs.gold.Text = tostring(seat.gold)
+	refs.wood.Text = tostring(seat.wood)
+	refs.pop.Text = string.format("%d/%d", seat.pop, seat.popCap)
+	refs.pop.TextColor3 = if seat.pop >= seat.popCap then Color3.fromRGB(255, 140, 120) else CREAM
 	local gold = math.min(Controller.goldWorkers(), seat.workers)
-	refs.goldWorkers.Text = "⛏ " .. gold
-	refs.woodWorkers.Text = "👷🌲 " .. math.max(0, seat.workers - gold)
+	refs.workersLabel.Text = Lang.t("hud.workers")
+	refs.goldWorkers.Text = tostring(gold)
+	refs.woodWorkers.Text = tostring(math.max(0, seat.workers - gold))
 end
 
 -- "Selected: 🛡 3 · 🏹 2" or a prompt to choose.
@@ -1577,42 +2182,41 @@ local function selectionText(squads): string
 	return Lang.t("select.some", table.concat(parts, " · "))
 end
 
-local function updateCluster()
+-- A driven general on a phone: the stick on the left of the cards (the kit's touch layout).
+local function stickLayout(): boolean
+	return UserInputService.TouchEnabled and HeroControl.hasHero() and not HeroControl.isAuto()
+end
+
+local function updateTroops()
 	local squads = Controller.selectedSquads()
 	local any = Controller.hasSelection()
-	local canOrder = #squads > 0
-	for button, spec in
-		{
-			[refs.follow] = { "🚩", "order.Follow", "F" },
-			[refs.hold] = { "✋", "order.Hold", "X" },
-			[refs.returnBase] = { "🏰", "order.ReturnBase", "R" },
-			[refs.buildButton] = { "🔨", "order.build", "B" },
-		}
-	do
-		local parts = refs.orderParts[button]
-		parts.word.Text = (if parts.picture then "" else spec[1] .. " ") .. Lang.t(spec[2])
-		parts.key.Text = if showKeys() then spec[3] else ""
-	end
-	-- Orders only while an army is selected; otherwise Build takes the whole row.
-	for _, button in { refs.follow, refs.hold, refs.returnBase } do
-		button.Visible = canOrder
-	end
-	local orderW = (CLUSTER_W - GAP * 3) / 4
-	refs.buildButton.Position = UDim2.fromOffset(if canOrder then 3 * (orderW + GAP) else 0, STRIP_H + GAP)
-	refs.buildButton.Size = UDim2.fromOffset(if canOrder then orderW else CLUSTER_W, ORDER_H)
+	local stick = stickLayout()
+	refs.troops.Position = if stick then at(0, 1, 454, 517) else at(0, 1, 292, 517)
+	refs.troops.Size = UDim2.fromOffset(if stick then 356 else 518, 187)
+	refs.stick.Visible = stick
 	local group = Controller.selectionGroup()
 	refs.selText.Text = (if group then "[" .. group .. "] " else "") .. selectionText(squads)
-	refs.selText.TextColor3 = if canOrder then Ui.colors.text else Ui.colors.textDim
-	local touch = UserInputService.TouchEnabled
-	refs.queueToggle.Visible = touch and any
-	if not any then
-		Controller.queueMode = false
-	end
-	refs.queueToggle.Text = (if Controller.queueMode then "✔ " else "➕ ") .. Lang.t("queue.toggle")
-	refs.queueToggle.BackgroundColor3 = if Controller.queueMode then Color3.fromRGB(70, 110, 60) else Ui.colors.panel
-	refs.selText.Size = UDim2.new(1, if refs.queueToggle.Visible then -214 else -120, 1, 0)
+	refs.selText.TextColor3 = if #squads > 0 then CREAM else Color3.fromRGB(215, 195, 160)
 	refs.selClear.Visible = any
-	refs.selClear.Text = "✖ " .. Lang.t("select.clear") .. keyHint("Esc")
+	refs.selClear.Text = Lang.t("select.clear") .. keyHint("Esc")
+	refs.selText.Size = UDim2.new(1, if any then -140 else -24, 1, 0)
+
+	for n, button in refs.groupButtons do
+		local ids = Controller.groups[n]
+		local alive = 0
+		for _, id in ids or {} do
+			if MatchStore.squad(id) then
+				alive += 1
+			end
+		end
+		button.Text = if alive > 0 then n .. " · " .. alive else tostring(n)
+		button.TextTransparency = if alive > 0 then 0 else 0.45
+		local skin = button:FindFirstChild("ArtSkin")
+		local key = if group == n then "kit_tab_on" else "kit_btn_wood"
+		if skin and skin:GetAttribute("SkinKey") ~= key then
+			Art.reskin(skin :: ImageLabel, key)
+		end
+	end
 
 	local counts = { All = 0, Guard = 0, Ranger = 0, Rider = 0, Ram = 0 }
 	for _, squad in MatchStore.mySquads() do
@@ -1623,27 +2227,79 @@ local function updateCluster()
 	for i, kind in CARD_TYPES do
 		local card = refs.cards[kind]
 		local state = Controller.cardState(if kind == "All" then nil else kind)
-		card.title.Text = if kind == "All"
-			then Lang.t("hud.all")
-			elseif card.picture then ""
-			else RulesConfig.units[kind].icon
-		card.count.Text = tostring(counts[kind]) .. (if showKeys() then " [" .. i .. "]" else "")
-		card.mark.Text = if state == "partial" then "•" else "✔"
-		card.mark.Visible = state ~= nil and counts[kind] > 0
-		if flash and counts[kind] > 0 then
-			card.stroke.Color = Ui.colors.accent
-			card.stroke.Transparency = 0
-			card.stroke.Thickness = 3
-		else
-			card.stroke.Color = if state then Ui.colors.accent else Ui.colors.stroke
-			card.stroke.Transparency = if state == "full" then 0 elseif state == "partial" then 0.35 else 0.75
-			card.stroke.Thickness = if state == "full" then 3 elseif state == "partial" then 2 else 1
+		card.title.Text = if kind == "All" then Lang.t("hud.all") else Lang.t("unit." .. kind)
+		card.count.Text = tostring(counts[kind])
+		card.key.Text = if showKeys() then tostring(i) else ""
+		local empty = counts[kind] == 0
+		if card.picture then
+			card.picture.ImageTransparency = if empty then 0.5 else 0
 		end
-		card.card.BackgroundColor3 = if state == "full"
-			then Ui.colors.panelLight
-			elseif counts[kind] > 0 then Ui.colors.panel
-			else Ui.colors.disabled
+		card.title.TextColor3 = if empty then Color3.fromRGB(190, 170, 140) else CREAM
+		-- selected: the kit's blue card (a part of the type: a paler blue)
+		local key = if state ~= nil and not empty then "hud_troop_sel" else "kit_slot"
+		local tint = if flash and not empty
+			then Color3.fromRGB(255, 220, 120)
+			elseif state == "partial" then Color3.fromRGB(190, 205, 235)
+			elseif empty then Color3.fromRGB(170, 160, 150)
+			else Color3.new(1, 1, 1)
+		if card.skin and (card.shown ~= key or card.skin.ImageColor3 ~= tint) then
+			card.shown = key
+			Art.reskin(card.skin, key, tint)
+		end
 	end
+end
+
+local function updateCommand(visible: boolean, tutorial: boolean)
+	local squads = Controller.selectedSquads()
+	local canOrder = #squads > 0
+	for button, spec in
+		{
+			[refs.follow] = { "order.Follow", "F" },
+			[refs.hold] = { "order.Hold", "X" },
+			[refs.returnBase] = { "order.ReturnBase", "R" },
+			[refs.buildButton] = { "order.build", "B" },
+		}
+	do
+		local parts = refs.orderParts[button]
+		parts.word.Text = Lang.t(spec[1])
+		parts.key.Text = if showKeys() then spec[2] else ""
+		if button ~= refs.buildButton then
+			-- orders wait for a selection: dimmed, a tap makes the cards blink
+			parts.word.TextTransparency = if canOrder then 0 else 0.35
+			if parts.picture then
+				parts.picture.ImageTransparency = if canOrder then 0 else 0.45
+			end
+		end
+	end
+	local hasHero = visible and HeroControl.hasHero()
+	local auto = HeroControl.isAuto()
+	refs.heroMode.Visible = hasHero
+	refs.heroMode.Text = Lang.t(if auto then "hero.take" else "hero.release") .. keyHint("Q")
+	local ally = MatchStore.seat(MatchStore.allySeat())
+	local canGift = visible and not tutorial and ally ~= nil and ally.alive
+	refs.chat.Visible = SocialView.canTalk()
+	refs.ping.Visible = SocialView.canSignal()
+	refs.gift.Visible = canGift
+	if not canGift then
+		giftOpen = false
+	end
+	local function lit(button: TextButton, on: boolean)
+		local skin = button:FindFirstChild("ArtSkin")
+		local key = if on then "kit_tab_on" else "kit_btn_wood"
+		if skin and skin:GetAttribute("SkinKey") ~= key then
+			Art.reskin(skin :: ImageLabel, key)
+		end
+	end
+	lit(refs.chat, SocialView.phrasesShown())
+	lit(refs.ping, SocialView.signalsShown() or Controller.signalPick ~= nil)
+	lit(refs.gift, giftOpen)
+	refs.giftMenu.Visible = giftOpen and visible
+	if not Controller.hasSelection() then
+		Controller.queueMode = false
+	end
+	refs.queueWord.Text = Lang.t("queue.toggle") .. keyHint("Shift")
+	Art.apply(refs.queueSwitch, if Controller.queueMode then "kit_toggle_on" else "kit_toggle_off")
+	lit(refs.queueToggle, Controller.queueMode)
 end
 
 local function updatePanel()
@@ -1662,8 +2318,11 @@ local function updatePanel()
 	if not open then
 		panelFor = nil
 		panelType = nil
-		return
+		return false
 	end
+	local hp: number?, maxHp: number? = nil, nil
+	local level: number? = nil
+	local section = ""
 	if beacon and not b and not buildOpen then
 		local key = "beacon:" .. beacon.id
 		if panelType ~= key then
@@ -1672,9 +2331,10 @@ local function updatePanel()
 			clearPanelButtons()
 			addUpgradeButton(1, beacon.id, nil)
 		end
-		local level = beacon.level or 1
+		level = beacon.level or 1
 		local nodeDef = MapConfig.node(beacon.id)
-		panel.title.Text = string.format("🗼 %s · %s", Lang.t(nodeDef.nameKey), Lang.t("upgrade.level", level))
+		Art.apply(panel.picture, "beacon_mine")
+		panel.title.Text = Lang.t(nodeDef.nameKey)
 		local attack = RulesConfig.beaconAttack[level]
 		panel.info.Text = if attack
 			then Lang.t("upgrade.beaconShoots", attack.damage, beaconGold(beacon))
@@ -1682,9 +2342,8 @@ local function updatePanel()
 		local progress = beacon.upgradeProgress or 0
 		panel.barBack.Visible = progress > 0
 		if progress > 0 then
-			panel.info.Text = Lang.t("upgrade.progress", level + 1, math.floor(progress * 100))
-			panel.barFill.Size = UDim2.fromScale(progress, 1)
-			panel.barFill.BackgroundColor3 = Color3.fromRGB(255, 205, 90)
+			panel.barText.Text = Lang.t("upgrade.progress", level + 1, math.floor(progress * 100))
+			setBar(panel.barFill, progress, "gold")
 		end
 	elseif buildOpen and not b then
 		if panelType ~= "build" then
@@ -1692,7 +2351,8 @@ local function updatePanel()
 			panelFor = nil
 			buildMenuButtons()
 		end
-		panel.title.Text = "🔨 " .. Lang.t("build.title")
+		Art.apply(panel.picture, "act_repair")
+		panel.title.Text = Lang.t("build.title")
 		panel.info.Text = Lang.t("build.info")
 		panel.barBack.Visible = false
 	else
@@ -1707,31 +2367,60 @@ local function updatePanel()
 			end
 		end
 		local stats = RulesConfig.buildings[b.btype]
-		local levelText = if RulesConfig.levels[b.btype] then " · " .. Lang.t("upgrade.level", b.level or 1) else ""
-		panel.title.Text =
-			string.format("%s %s%s  ❤ %d/%d", stats.icon, Lang.t("building." .. b.btype), levelText, b.hp, b.maxHp)
+		if not Art.apply(panel.picture, buildingArt(b.btype)) then
+			panel.picture.Image = ""
+		end
+		panel.title.Text = Lang.t("building." .. b.btype)
+		if RulesConfig.levels[b.btype] then
+			level = b.level or 1
+		end
+		hp, maxHp = b.hp, b.maxHp
 		panel.barBack.Visible = true
 		if not b.built then
-			panel.info.Text = Lang.t("panel.constructing", math.floor(b.progress * 100))
-			panel.barFill.Size = UDim2.fromScale(b.progress, 1)
-			panel.barFill.BackgroundColor3 = Ui.colors.accent
+			panel.info.Text = Lang.t("buildingDesc." .. b.btype)
+			panel.barText.Text = Lang.t("panel.constructing", math.floor(b.progress * 100))
+			setBar(panel.barFill, b.progress, "gold")
 		elseif (b.upgradeProgress or 0) > 0 then
-			panel.info.Text = Lang.t("upgrade.progress", (b.level or 1) + 1, math.floor(b.upgradeProgress * 100))
-			panel.barFill.Size = UDim2.fromScale(b.upgradeProgress, 1)
-			panel.barFill.BackgroundColor3 = Color3.fromRGB(255, 205, 90)
+			panel.info.Text = Lang.t("buildingDesc." .. b.btype)
+			panel.barText.Text = Lang.t("upgrade.progress", (b.level or 1) + 1, math.floor(b.upgradeProgress * 100))
+			setBar(panel.barFill, b.upgradeProgress, "gold")
 		elseif b.research then
-			panel.info.Text = Lang.t("panel.researching", Lang.t("research." .. b.research))
-			panel.barFill.Size = UDim2.fromScale(b.researchProgress, 1)
-			panel.barFill.BackgroundColor3 = Color3.fromRGB(130, 170, 255)
+			panel.info.Text = Lang.t("buildingDesc." .. b.btype)
+			panel.barText.Text = Lang.t("panel.researching", Lang.t("research." .. b.research))
+			setBar(panel.barFill, b.researchProgress, "blue")
 		elseif b.queueKind then
-			panel.info.Text = Lang.t("panel.queue", Lang.t("unit." .. b.queueKind), b.queueLength)
-			panel.barFill.Size = UDim2.fromScale(b.queueProgress, 1)
-			panel.barFill.BackgroundColor3 = Ui.colors.good
+			panel.info.Text = Lang.t("buildingDesc." .. b.btype)
+			panel.barText.Text = Lang.t("panel.queue", Lang.t("unit." .. b.queueKind), b.queueLength)
+			setBar(panel.barFill, b.queueProgress, "good")
 		else
 			panel.info.Text = Lang.t("buildingDesc." .. b.btype)
 			panel.barBack.Visible = false
 		end
+		if b.built and #stats.trains > 0 then
+			section = Lang.t("panel.training")
+		elseif b.built and #stats.research > 0 then
+			section = Lang.t("panel.researchTitle")
+		end
 	end
+	panel.level.Visible = level ~= nil
+	panel.levelText.Text = if level then Lang.t("upgrade.level", level) else ""
+	panel.hpBack.Visible = hp ~= nil
+	panel.hpBack.Position = UDim2.fromOffset(if level then 172 else 92, 50)
+	panel.hpBack.Size = UDim2.new(1, if level then -188 else -108, 0, 20)
+	if hp and maxHp then
+		local share = hp / math.max(1, maxHp)
+		panel.hpText.Text = string.format("❤ %d / %d", hp, maxHp)
+		setBar(panel.hpFill, share, if share < 0.35 then "bad" elseif share < 0.7 then "gold" else "good")
+	end
+	panel.section.Text = section
+	panel.section.Visible = section ~= ""
+	local counts = { card = 0, main = 0, action = 0 }
+	for _, entry in panel.buttons do
+		counts[entry.kind] += 1
+	end
+	panel.wide.Size = UDim2.new(1, 0, 0, math.max(0, counts.main * 78 - 6))
+	panel.grid.Size = UDim2.new(1, 0, 0, math.max(0, math.ceil(counts.card / 2) * 86 - 8))
+	panel.actions.Size = UDim2.new(1, 0, 0, math.max(0, math.ceil(counts.action / 3) * 66 - 8))
 	for _, entry in panel.buttons do
 		local title, sub, blocked = entry.update()
 		if entry.picture then
@@ -1741,45 +2430,36 @@ local function updatePanel()
 		end
 		entry.name.Text = title
 		entry.sub.Text = sub
-		entry.sub.TextColor3 = if blocked then Color3.fromRGB(240, 140, 130) else Ui.colors.textDim
-		entry.button.BackgroundColor3 = if blocked then Ui.colors.disabled else Ui.colors.panelLight
-		if entry.main then
-			-- the level-up: a gold edge while it can be bought
-			if not entry.edge then
-				entry.edge = Ui.stroke(Color3.fromRGB(255, 205, 90), 3, 0)
-				entry.edge.Parent = entry.button
+		local skin = entry.button:FindFirstChild("ArtSkin")
+		if entry.kind == "card" then
+			entry.sub.TextColor3 = if blocked then Color3.fromRGB(170, 50, 36) else Color3.fromRGB(96, 66, 40)
+			if skin then
+				skin.ImageColor3 = if blocked then Color3.fromRGB(190, 180, 165) else Color3.new(1, 1, 1)
 			end
-			entry.edge.Enabled = not blocked
-			entry.name.TextColor3 = if blocked then Ui.colors.text else Color3.fromRGB(255, 225, 140)
+		elseif entry.kind == "main" then
+			-- the level-up: gold while it can be bought, wood when not
+			local key = if blocked then "kit_btn_wood" else "kit_btn_gold"
+			if skin and skin:GetAttribute("SkinKey") ~= key then
+				Art.reskin(skin :: ImageLabel, key)
+			end
+			entry.name.TextColor3 = if blocked then CREAM else INK
+			entry.sub.TextColor3 = if blocked then Color3.fromRGB(230, 205, 160) else Color3.fromRGB(90, 56, 24)
+		else
+			entry.name.TextTransparency = if blocked then 0.4 else 0
+			entry.sub.TextTransparency = if blocked then 0.4 else 0
 		end
 	end
-	-- stage 8p: the panel grows to show every choice at once (scrolling only on short screens)
-	local wideCount = 0
-	for _, entry in panel.buttons do
-		if entry.main then
-			wideCount += 1
-		end
-	end
-	local rows = math.ceil((#panel.buttons - wideCount) / 2) + wideCount
-	local content = 16
-		+ 34
-		+ 6
-		+ panel.info.AbsoluteSize.Y / zoom
-		+ 6
-		+ (if panel.barBack.Visible then 14 else 0)
-		+ rows * 64
-	local room = layer.AbsoluteSize.Y / zoom - (10 + CLUSTER_H + 10) - 190
-	panel.frame.Size = UDim2.fromOffset(CLUSTER_W, math.floor(math.clamp(content, 150, math.max(230, room))))
+	return true
 end
 
-local function updatePlaceBar()
+local function updatePlaceBar(): boolean
 	local bar = refs.placeBar
 	local btype = BuildMode.btype
 	bar.frame.Visible = btype ~= nil
 	if not btype then
-		return
+		return false
 	end
-	local name = RulesConfig.buildings[btype].icon .. " " .. Lang.t("building." .. btype)
+	local name = Lang.t("building." .. btype)
 	local status
 	if not BuildMode.hasSpot then
 		status = Lang.t(if BuildMode.usesConfirm() then "build.hintTouch" else "build.hintPc")
@@ -1788,15 +2468,18 @@ local function updatePlaceBar()
 	else
 		status = "✖ " .. Controller.errorText(BuildMode.reason)
 	end
+	if not Art.apply(bar.picture, buildingArt(btype)) then
+		bar.picture.Image = ""
+	end
 	bar.text.Text = name .. " — " .. status
-	bar.text.TextColor3 = if BuildMode.hasSpot and not BuildMode.valid
-		then Color3.fromRGB(255, 150, 140)
-		else Ui.colors.text
-	bar.place.Visible = BuildMode.usesConfirm()
+	bar.text.TextColor3 = if BuildMode.hasSpot and not BuildMode.valid then Color3.fromRGB(255, 160, 145) else CREAM
+	local confirm = BuildMode.usesConfirm()
+	bar.place.Visible = confirm
 	bar.place.Text = Lang.t("build.place")
 	bar.cancel.Text = Lang.t("build.cancel") .. keyHint("Esc")
-	bar.cancel.Position = if BuildMode.usesConfirm() then UDim2.new(0.5, 4, 1, -48) else UDim2.new(0, 0, 1, -48)
-	bar.cancel.Size = if BuildMode.usesConfirm() then UDim2.new(0.5, -4, 0, 48) else UDim2.new(1, 0, 0, 48)
+	bar.cancel.Position = UDim2.fromOffset(if confirm then 217 else 0, 64)
+	bar.cancel.Size = UDim2.fromOffset(if confirm then 167 else 384, 80)
+	return true
 end
 
 -- Each hint shows for a short while and then stays quiet, so a banner never sits on top
@@ -1837,42 +2520,43 @@ function Hud.update(_dt: number)
 	local visible = running and alive
 	gui.Enabled = running
 	local tutorial = MatchStore.isTutorial()
-	refs.cluster.Visible = visible
-	refs.eco.Visible = visible
+	refs.resources.Visible = visible
+	refs.workers.Visible = visible
 	refs.leave.button.Visible = running and mySeatId ~= nil and not tutorial
-	refs.map.Visible = running
+	refs.map.Visible = visible and not MapPanel.miniShown
 	refs.map.Text = "🗺 " .. Lang.t("map.button") .. keyHint("M")
-	refs.home.Visible = visible
-	refs.home.Text = "🏰" .. keyHint("H")
-	local hasHero = visible and HeroControl.hasHero()
-	local auto = HeroControl.isAuto()
-	refs.heroMode.Visible = hasHero
-	refs.heroMode.Text = (
-		if auto
-			then Art.tag(refs.heroMode, "🎮") .. Lang.t("hero.take")
-			else Art.tag(refs.heroMode, "🤖") .. Lang.t("hero.release")
-	) .. keyHint("Q")
-	refs.heroMode.BackgroundColor3 = if auto then Color3.fromRGB(70, 110, 170) else Color3.fromRGB(70, 130, 70)
-	local ally = MatchStore.seat(MatchStore.allySeat())
-	local canGift = visible and not tutorial and ally ~= nil and ally.alive
-	refs.giftGold.Visible = canGift
-	refs.giftWood.Visible = canGift
-	refs.giftGold.Text = "🤝 +" .. RulesConfig.gift.amount .. " 💰"
-	refs.giftWood.Text = "🤝 +" .. RulesConfig.gift.amount .. " 🪵"
-	refs.toCommander.Visible = running and not auto and CameraController.isInspecting()
-	refs.toCommander.Text = Lang.t("hud.toCommander") .. keyHint("Space")
-	refs.alert.Visible = visible and MatchStore.alertAt ~= nil and os.clock() - MatchStore.alertTime <= ALERT_SECONDS
-	refs.alert.Text = "⚠ " .. Lang.t("hud.toAlert") .. keyHint("G")
-	-- The training card sits under the top bar: move toasts below it.
-	refs.toast.Position = UDim2.new(0.5, 0, 0, if tutorial then 202 else 128)
+	refs.camera.Visible = visible
+	local alerting = MatchStore.alertAt ~= nil and os.clock() - MatchStore.alertTime <= ALERT_SECONDS
+	for button, spec in
+		{
+			[refs.home] = { "hud.home", "H" },
+			[refs.toGeneral] = { "hud.toGeneral", "Space" },
+			[refs.alert] = { "hud.toAlert", "G" },
+		}
+	do
+		local parts = refs.cameraParts[button]
+		parts.word.Text = Lang.t(spec[1])
+		parts.key.Text = if showKeys() and #spec[2] == 1 then spec[2] else ""
+	end
+	refs.toGeneral.Visible = HeroControl.hasHero()
+	-- the attack button glows red while an attack on the camp is fresh
+	local alertSkin = refs.alert:FindFirstChild("ArtSkin")
+	if alertSkin then
+		alertSkin.ImageColor3 = if alerting and math.floor(os.clock() * 3) % 2 == 0
+			then Color3.fromRGB(255, 120, 100)
+			else Color3.new(1, 1, 1)
+	end
+	refs.cameraParts[refs.alert].picture.ImageTransparency = if alerting then 0 else 0.45
 	if not state then
 		return
 	end
 	local now = os.clock()
 	local tick = MatchStore.estimateTick()
 	updateTop(state, mySeatId, tutorial, now, tick)
-	if refs.toast.Visible and now > toastUntil then
-		refs.toast.Visible = false
+	-- the training card sits under the top bar: toasts go below it
+	refs.toastBox.Position = at(1, 0, 944, if tutorial then 202 else 72)
+	if refs.toastBox.Visible and now > toastUntil then
+		refs.toastBox.Visible = false
 	end
 	refs.leave.dialog.Visible = running and leaveOpen
 	refs.leave.text.Text = Lang.t("hud.leaveConfirm")
@@ -1889,24 +2573,39 @@ function Hud.update(_dt: number)
 
 	if not visible then
 		refs.hint.Visible = false
+		refs.heroBox.Visible = false
+		refs.troops.Visible = false
+		refs.command.Visible = false
+		refs.giftMenu.Visible = false
+		refs.stick.Visible = false
 		refs.panel.frame.Visible = false
 		refs.placeBar.frame.Visible = false
 		hideTip()
 		return
 	end
 	updateEconomy(seat)
-	updateCluster()
-	updatePanel()
+	local placing = updatePlaceBar()
+	local panelOpen = updatePanel()
+	-- an open panel covers the right side; placing a building takes the troops' place
+	refs.troops.Visible = not placing
+	refs.command.Visible = not panelOpen and not placing
+	updateTroops()
+	if placing then
+		refs.stick.Visible = false
+	end
+	updateCommand(visible and not panelOpen and not placing, tutorial)
 	updateTip()
-	updatePlaceBar()
 	updateHint(seat, tick)
+	if panelOpen then
+		refs.hint.Visible = false -- the hint would sit across the open panel
+	end
 end
 
 function Hud.start()
 	gui = Ui.screen("FB_Hud", 5, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	gui.Enabled = false
-	-- stage 8k: on a big screen the whole HUD is drawn larger, as if the screen were 1280 x 720
-	-- (phones keep it at 1: smaller would be too small for fingers)
+	-- stage 8u: the kit's 1280 x 720 canvas, scaled to fit the screen (phones in landscape draw
+	-- it smaller, a big monitor larger); the blocks keep to their edges on other shapes
 	layer = Ui.make("Frame", {
 		Name = "Layer",
 		Size = UDim2.fromScale(1, 1),
@@ -1917,21 +2616,26 @@ function Hud.start()
 	local function fit()
 		local size = gui.AbsoluteSize
 		if size.X > 0 and size.Y > 0 then
-			zoom = math.clamp(math.min(size.X / 1280, size.Y / 720), 1, 1.6)
+			zoom = math.clamp(math.min(size.X / W, size.Y / 540), 0.5, 1.6)
 			scale.Scale = zoom
 			layer.Size = UDim2.fromScale(1 / zoom, 1 / zoom)
+			MapPanel.placeMini(MINI.x * zoom, MINI.bottom * zoom, MINI.side * zoom)
+			SocialView.place(zoom)
 		end
 	end
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-	fit()
-	buildTop()
+	buildResources()
+	buildCentreTop()
+	buildGeneral()
 	buildMenu()
-	buildMapButtons()
-	buildCluster()
+	buildCamera()
+	buildTroops()
+	buildCommand()
 	buildPanel()
 	buildPlaceBar()
 	buildEliminated()
 	buildTip()
+	fit()
 	Controller.toast:connect(Hud.toast)
 	Controller.buildingSelected:connect(function(id)
 		if id then
@@ -1948,9 +2652,10 @@ end
 function Hud.reset()
 	buildOpen = false
 	leaveOpen = false
+	giftOpen = false
 	panelFor = nil
 	panelType = nil
-	refs.toast.Visible = false
+	refs.toastBox.Visible = false
 	MatchStore.alertAt = nil
 	refs.elim.dismissed = false
 	BuildMode.cancel()

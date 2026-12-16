@@ -107,6 +107,168 @@
    128
   ]
  },
+ "act_battle": {
+  "atlas": "hud1",
+  "rect": [
+   603,
+   201,
+   110,
+   112
+  ]
+ },
+ "act_chat": {
+  "atlas": "hud1",
+  "rect": [
+   242,
+   571,
+   112,
+   97
+  ]
+ },
+ "act_follow": {
+  "atlas": "hud1",
+  "rect": [
+   716,
+   201,
+   108,
+   112
+  ]
+ },
+ "act_general": {
+  "atlas": "hud1",
+  "rect": [
+   827,
+   201,
+   110,
+   112
+  ]
+ },
+ "act_gift": {
+  "atlas": "hud1",
+  "rect": [
+   3,
+   335,
+   112,
+   112
+  ]
+ },
+ "act_group": {
+  "atlas": "hud1",
+  "rect": [
+   827,
+   676,
+   112,
+   71
+  ]
+ },
+ "act_home": {
+  "atlas": "hud1",
+  "rect": [
+   741,
+   453,
+   112,
+   103
+  ]
+ },
+ "act_manual": {
+  "atlas": "hud1",
+  "rect": [
+   118,
+   335,
+   105,
+   112
+  ]
+ },
+ "act_ping": {
+  "atlas": "hud1",
+  "rect": [
+   226,
+   335,
+   87,
+   112
+  ]
+ },
+ "act_queue": {
+  "atlas": "hud1",
+  "rect": [
+   495,
+   453,
+   112,
+   106
+  ]
+ },
+ "act_rally": {
+  "atlas": "hud1",
+  "rect": [
+   316,
+   335,
+   84,
+   112
+  ]
+ },
+ "act_repair": {
+  "atlas": "hud1",
+  "rect": [
+   856,
+   453,
+   112,
+   100
+  ]
+ },
+ "act_return": {
+  "atlas": "hud1",
+  "rect": [
+   403,
+   335,
+   105,
+   112
+  ]
+ },
+ "act_stop": {
+  "atlas": "hud1",
+  "rect": [
+   511,
+   335,
+   94,
+   112
+  ]
+ },
+ "act_warning": {
+  "atlas": "hud1",
+  "rect": [
+   608,
+   335,
+   96,
+   112
+  ]
+ },
+ "beacon_enemy": {
+  "atlas": "hud1",
+  "rect": [
+   357,
+   571,
+   61,
+   96
+  ]
+ },
+ "beacon_free": {
+  "atlas": "hud1",
+  "rect": [
+   421,
+   571,
+   61,
+   96
+  ]
+ },
+ "beacon_mine": {
+  "atlas": "hud1",
+  "rect": [
+   485,
+   571,
+   61,
+   96
+  ]
+ },
  "bld_Barracks": {
   "atlas": "icons1",
   "rect": [
@@ -753,6 +915,234 @@
    0,
    204,
    204
+  ]
+ },
+ "hud_build": {
+  "atlas": "hud1",
+  "rect": [
+   393,
+   3,
+   165,
+   142
+  ],
+  "slice": [
+   22,
+   22,
+   22,
+   22
+  ]
+ },
+ "hud_build_hover": {
+  "atlas": "hud1",
+  "rect": [
+   561,
+   3,
+   164,
+   142
+  ],
+  "slice": [
+   22,
+   22,
+   22,
+   22
+  ]
+ },
+ "hud_build_pressed": {
+  "atlas": "hud1",
+  "rect": [
+   728,
+   3,
+   165,
+   142
+  ],
+  "slice": [
+   22,
+   22,
+   22,
+   22
+  ]
+ },
+ "hud_card": {
+  "atlas": "hud1",
+  "rect": [
+   530,
+   676,
+   294,
+   76
+  ],
+  "slice": [
+   16,
+   16,
+   16,
+   16
+  ]
+ },
+ "hud_flag": {
+  "atlas": "hud1",
+  "rect": [
+   549,
+   571,
+   82,
+   96
+  ]
+ },
+ "hud_general": {
+  "atlas": "hud1",
+  "rect": [
+   556,
+   776,
+   201,
+   57
+  ],
+  "slice": [
+   60,
+   15,
+   14,
+   15
+  ]
+ },
+ "hud_hammer": {
+  "atlas": "hud1",
+  "rect": [
+   896,
+   3,
+   128,
+   128
+  ]
+ },
+ "hud_joy_base": {
+  "atlas": "hud1",
+  "rect": [
+   3,
+   3,
+   188,
+   192
+  ]
+ },
+ "hud_joy_thumb": {
+  "atlas": "hud1",
+  "rect": [
+   707,
+   335,
+   110,
+   112
+  ]
+ },
+ "hud_minimap_frame": {
+  "atlas": "hud1",
+  "rect": [
+   194,
+   3,
+   196,
+   181
+  ],
+  "slice": [
+   22,
+   22,
+   22,
+   22
+  ]
+ },
+ "hud_plaque": {
+  "atlas": "hud1",
+  "rect": [
+   760,
+   776,
+   182,
+   50
+  ],
+  "slice": [
+   26,
+   18,
+   26,
+   18
+  ]
+ },
+ "hud_plate": {
+  "atlas": "hud1",
+  "rect": [
+   241,
+   853,
+   232,
+   45
+  ],
+  "slice": [
+   18,
+   18,
+   18,
+   18
+  ]
+ },
+ "hud_pop": {
+  "atlas": "hud1",
+  "rect": [
+   118,
+   676,
+   96,
+   92
+  ]
+ },
+ "hud_res_bar": {
+  "atlas": "hud1",
+  "rect": [
+   224,
+   776,
+   329,
+   62
+  ]
+ },
+ "hud_squad": {
+  "atlas": "hud1",
+  "rect": [
+   3,
+   776,
+   218,
+   71
+  ],
+  "slice": [
+   72,
+   20,
+   18,
+   20
+  ]
+ },
+ "hud_toast": {
+  "atlas": "hud1",
+  "rect": [
+   3,
+   853,
+   235,
+   48
+  ],
+  "slice": [
+   26,
+   18,
+   26,
+   18
+  ]
+ },
+ "hud_tower": {
+  "atlas": "hud1",
+  "rect": [
+   316,
+   676,
+   96,
+   91
+  ]
+ },
+ "hud_troop_sel": {
+  "atlas": "hud1",
+  "rect": [
+   3,
+   571,
+   105,
+   99
+  ],
+  "slice": [
+   21,
+   21,
+   21,
+   21
   ]
  },
  "icon_banner": {
@@ -2193,6 +2583,186 @@
    640,
    128,
    128
+  ]
+ },
+ "team_Amber": {
+  "atlas": "hud1",
+  "rect": [
+   634,
+   571,
+   79,
+   96
+  ]
+ },
+ "team_Blue": {
+  "atlas": "hud1",
+  "rect": [
+   716,
+   571,
+   79,
+   96
+  ]
+ },
+ "team_Green": {
+  "atlas": "hud1",
+  "rect": [
+   798,
+   571,
+   79,
+   96
+  ]
+ },
+ "team_Purple": {
+  "atlas": "hud1",
+  "rect": [
+   880,
+   571,
+   79,
+   96
+  ]
+ },
+ "ub_Bandits": {
+  "atlas": "hud1",
+  "rect": [
+   3,
+   676,
+   112,
+   94
+  ]
+ },
+ "ub_Barracks": {
+  "atlas": "hud1",
+  "rect": [
+   210,
+   201,
+   128,
+   122
+  ]
+ },
+ "ub_Crystal": {
+  "atlas": "hud1",
+  "rect": [
+   820,
+   335,
+   112,
+   112
+  ]
+ },
+ "ub_Forge": {
+  "atlas": "hud1",
+  "rect": [
+   341,
+   201,
+   128,
+   117
+  ]
+ },
+ "ub_Guard": {
+  "atlas": "hud1",
+  "rect": [
+   3,
+   453,
+   90,
+   112
+  ]
+ },
+ "ub_House": {
+  "atlas": "hud1",
+  "rect": [
+   472,
+   201,
+   128,
+   114
+  ]
+ },
+ "ub_Palisade": {
+  "atlas": "hud1",
+  "rect": [
+   96,
+   453,
+   128,
+   112
+  ]
+ },
+ "ub_Ram": {
+  "atlas": "hud1",
+  "rect": [
+   415,
+   676,
+   112,
+   88
+  ]
+ },
+ "ub_Ranger": {
+  "atlas": "hud1",
+  "rect": [
+   227,
+   453,
+   91,
+   112
+  ]
+ },
+ "ub_Rider": {
+  "atlas": "hud1",
+  "rect": [
+   321,
+   453,
+   74,
+   112
+  ]
+ },
+ "ub_Stable": {
+  "atlas": "hud1",
+  "rect": [
+   610,
+   453,
+   128,
+   106
+  ]
+ },
+ "ub_Storehouse": {
+  "atlas": "hud1",
+  "rect": [
+   111,
+   571,
+   128,
+   99
+  ]
+ },
+ "ub_Tower": {
+  "atlas": "hud1",
+  "rect": [
+   3,
+   201,
+   77,
+   128
+  ]
+ },
+ "ub_TownHall": {
+  "atlas": "hud1",
+  "rect": [
+   83,
+   201,
+   124,
+   128
+  ]
+ },
+ "ub_Veteran": {
+  "atlas": "hud1",
+  "rect": [
+   217,
+   676,
+   96,
+   92
+  ]
+ },
+ "ub_Worker": {
+  "atlas": "hud1",
+  "rect": [
+   398,
+   453,
+   94,
+   112
   ]
  },
  "ui_badge": {

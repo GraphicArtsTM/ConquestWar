@@ -17,6 +17,14 @@ local Enum, Font, Rect = roblox.Enum, roblox.Font, roblox.Rect
 local ColorSequence, NumberSequence = roblox.ColorSequence, roblox.NumberSequence
 
 Sandbox.viewport = Vector2.new(1672, 941)
+-- UI_VIEW=844x390 draws the screen the size of a phone in landscape (stage 8u)
+do
+	local view = require("@lune/process").env.UI_VIEW
+	local w, h = string.match(view or "", "^(%d+)x(%d+)$")
+	if w and h then
+		Sandbox.viewport = Vector2.new(tonumber(w), tonumber(h))
+	end
+end
 
 -- Signals ------------------------------------------------------------------------------------
 
@@ -2203,7 +2211,7 @@ function Sandbox.layout()
 	end
 	Sandbox.inLayout = false
 end
-Sandbox.topInset = 58
+Sandbox.topInset = if Sandbox.viewport.Y < 600 then 36 else 58
 
 -- PlayerGui:GetGuiObjectsAtPosition: the shown objects whose box holds the point, the topmost
 -- first (screens by DisplayOrder, siblings by ZIndex then order, children over parents).
