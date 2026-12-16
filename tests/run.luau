@@ -3301,6 +3301,28 @@ test("8s: the quick free-for-all bots play softer; ranked and 2 v 2 keep their l
 	truthy(brain.workerTarget <= (BotBrain.new(1, "Boom", 1, 0, "Soldier") :: any).workerTarget)
 end)
 
+test("8v: a card tap adds one squad; a short-lived Selected line and ✕; no groups row", function()
+	local fs = require("@lune/fs")
+	local hud = fs.readFile("src/client/arena/Hud.luau")
+	local controller = fs.readFile("src/client/arena/Controller.luau")
+	-- a card adds the next squad of its type; past the last one the type is let go
+	truthy(string.find(controller, "function Controller.addCard(kind: string)", 1, true), "addCard")
+	truthy(string.find(hud, "Controller.addCard(kind)", 1, true), "cards add")
+	-- the groups row and the always-on selection strip are gone from the screen
+	truthy(not string.find(hud, "HOLD_TO_SAVE", 1, true), "no groups row")
+	truthy(not string.find(hud, "recallGroup", 1, true), "groups stay on the keyboard only")
+	-- "Selected: ..." shows for a moment after the player's own change, not when squads fall
+	truthy(string.find(hud, "SELECTION_SECONDS", 1, true), "short-lived selection line")
+	truthy(string.find(hud, "if not quiet then", 1, true), "quiet changes stay hidden")
+	truthy(string.find(controller, 'setSelection({ mode = "none" }, true)', 1, true), "falls are quiet")
+	-- ✕ only for a hand-picked selection
+	truthy(string.find(hud, '(mode == "types" or mode == "ids") and #squads > 0', 1, true), "✕ rule")
+	for _, lang in { "en", "ru" } do
+		truthy(Locale.has(lang, "select.noneOfType"), lang .. " select.noneOfType")
+		truthy(not Locale.has(lang, "hud.groupHint"), lang .. " no group hint")
+	end
+end)
+
 test("8u: the match HUD on the HUD kit: layout edges, kit pieces, plates, panel kinds", function()
 	local fs = require("@lune/fs")
 	local ArtConfig = require("../src/shared/ArtConfig")
@@ -3329,13 +3351,13 @@ test("8u: the match HUD on the HUD kit: layout edges, kit pieces, plates, panel 
 	for _, block in
 		{
 			"at(0, 0, 16, 12)",
-			"at(0.5, 0, 565, 8)",
-			"at(0.5, 0, 348, 74)",
+			"at(0.5, 0, 336, 10)",
+			"at(0.5, 0, 400, 70)",
 			"at(1, 0, 1001, 12)",
 			"at(1, 0, 1215, 12)",
-			"at(0, 1, 292, 517)",
+			"at(0, 1, 292, 579)",
 			"at(1, 1, 826, 517)",
-			"at(0, 1, 454, 517)",
+			"at(0, 1, 454, 579)",
 		}
 	do
 		truthy(string.find(hud, block, 1, true), "block " .. block)
@@ -3361,7 +3383,6 @@ test("8u: the match HUD on the HUD kit: layout edges, kit pieces, plates, panel 
 	-- the new words exist in both languages
 	for _, key in
 		{
-			"hud.influence",
 			"hud.ally",
 			"hud.workers",
 			"hud.home",
@@ -3370,7 +3391,7 @@ test("8u: the match HUD on the HUD kit: layout edges, kit pieces, plates, panel 
 			"hud.generalFight",
 			"hud.generalAuto",
 			"hud.generalDown",
-			"hud.groupHint",
+			"select.noneOfType",
 			"panel.training",
 			"panel.researchTitle",
 		}

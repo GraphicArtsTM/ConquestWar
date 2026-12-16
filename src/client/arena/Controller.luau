@@ -111,14 +111,16 @@ function Controller.hasSelection(): boolean
 	return Controller.selection.mode ~= "none"
 end
 
-local function setSelection(selection)
+-- quiet: a change the player did not make (squads fell, a new match); the HUD shows no
+-- "Selected: ..." for it
+local function setSelection(selection, quiet: boolean?)
 	Controller.selection = selection
 	local ids = {}
 	for _, squad in Controller.selectedSquads() do
 		ids[squad.id] = true
 	end
 	SquadView.setSelection(ids)
-	Controller.selectionChanged:fire(selection)
+	Controller.selectionChanged:fire(selection, quiet == true)
 end
 
 -- Keep the highlight in sync when squads spawn or fall; hand-picked squads that all fell
@@ -135,9 +137,9 @@ local function syncSelection()
 			end
 		end
 		if next(alive) == nil then
-			setSelection({ mode = "none" })
+			setSelection({ mode = "none" }, true)
 		elseif lost then
-			setSelection({ mode = "ids", ids = alive })
+			setSelection({ mode = "ids", ids = alive }, true)
 		end
 	end
 	local ids = {}
@@ -186,6 +188,55 @@ function Controller.toggleCard(kind: string)
 		end
 	else
 		Controller.selectType(kind)
+	end
+end
+
+-- A troop card on the HUD (stage 8u): each tap adds one more squad of the type to what is
+-- selected (1 guard, 2 guards, then an archer joins them); once every squad of the type is in,
+-- the next tap lets them all go. "All" switches between everything and nothing. Number keys
+-- keep toggling whole types (toggleCard).
+function Controller.addCard(kind: string)
+	if kind == "All" then
+		Controller.toggleCard("All")
+		return
+	end
+	local selection = Controller.selection
+	local ids = {}
+	if selection.mode ~= "all" then -- from "everything" a type card starts a new selection
+		for _, squad in Controller.selectedSquads() do
+			ids[squad.id] = true
+		end
+	end
+	local ofType = {}
+	for _, squad in MatchStore.mySquads() do
+		if squad.unitType == kind then
+			table.insert(ofType, squad)
+		end
+	end
+	if #ofType == 0 then
+		Controller.toast:fire(Lang.t("select.noneOfType", Lang.t("unit." .. kind)), "info")
+		return
+	end
+	table.sort(ofType, function(a, b)
+		return a.id < b.id
+	end)
+	local added = false
+	for _, squad in ofType do
+		if not ids[squad.id] then
+			ids[squad.id] = true
+			added = true
+			break
+		end
+	end
+	if not added then
+		for _, squad in ofType do
+			ids[squad.id] = nil
+		end
+	end
+	if next(ids) == nil then
+		Controller.clearSelection()
+	else
+		setSelection({ mode = "ids", ids = ids })
 	end
 end
 
@@ -912,7 +963,7 @@ function Controller.resetForMatch()
 	Controller.selection = { mode = "all" }
 	Controller.selectBeacon(nil)
 	syncSelection()
-	Controller.selectionChanged:fire(Controller.selection)
+	Controller.selectionChanged:fire(Controller.selection, true)
 end
 
 -- Keep the highlight in sync when squads spawn or fall.

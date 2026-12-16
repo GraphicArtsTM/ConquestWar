@@ -171,15 +171,15 @@ local function buildResources()
 	local row = Ui.make("Frame", {
 		Name = "Resources",
 		Position = at(0, 0, 16, 12),
-		Size = UDim2.fromOffset(318, 44),
+		Size = UDim2.fromOffset(306, 44),
 		BackgroundTransparency = 1,
 		Parent = layer,
 	})
 	local function slot(i: number, icon: string): TextLabel
 		local box = plate({
 			Name = "Slot" .. i,
-			Position = UDim2.fromOffset((i - 1) * 107, 0),
-			Size = UDim2.fromOffset(104, 44),
+			Position = UDim2.fromOffset((i - 1) * 103, 0),
+			Size = UDim2.fromOffset(100, 44),
 			Parent = row,
 		}, "hud_plate", 14)
 		Art.image(icon, {
@@ -206,7 +206,7 @@ local function buildResources()
 	local workers = plate({
 		Name = "Workers",
 		Position = at(0, 0, 16, 62),
-		Size = UDim2.fromOffset(318, 34),
+		Size = UDim2.fromOffset(306, 34),
 		Parent = layer,
 	}, "hud_plate", 12)
 	Art.image("ub_Worker", {
@@ -247,7 +247,7 @@ local function buildResources()
 	Art.image("res_wood", { Position = UDim2.fromOffset(238, 7), Size = UDim2.fromOffset(20, 20), Parent = workers })
 	refs.woodWorkers = text({
 		Position = UDim2.fromOffset(260, 0),
-		Size = UDim2.fromOffset(50, 34),
+		Size = UDim2.fromOffset(40, 34),
 		FontFace = Ui.fontBold,
 		TextSize = 16,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -263,39 +263,15 @@ local function buildResources()
 	refs.workers = workers
 end
 
--- Top centre: timer, influence, players, announcements ----------------------------------------
+-- Top centre: the players with the timer between them, announcements --------------------------
 
 local function buildCentreTop()
-	local timer = plate({
-		Name = "Timer",
-		Position = at(0.5, 0, 565, 8),
-		Size = UDim2.fromOffset(150, 44),
-		Parent = layer,
-	}, "hud_plaque", 16)
-	refs.timer = text({
-		Size = UDim2.fromScale(1, 1),
-		FontFace = Ui.fontTitle,
-		TextSize = 26,
-		Text = "12:00",
-		TextColor3 = CREAM,
-		Parent = timer,
-	}, 1.6)
-	refs.timerBox = timer
-	refs.influence = text({
-		Name = "Influence",
-		Position = at(0.5, 0, 565, 53),
-		Size = UDim2.fromOffset(150, 18),
-		FontFace = Ui.fontBold,
-		TextSize = 14,
-		TextColor3 = CREAM,
-		Parent = layer,
-	}, 1.2)
-
-	-- the player plates: a tap shows the scoreboard
+	-- stage 8u: one row: the player plates with the timer in their middle (it used to take a
+	-- row of its own); a tap anywhere on the row shows the scoreboard
 	local players = Ui.make("TextButton", {
 		Name = "Players",
-		Position = at(0.5, 0, 348, 74),
-		Size = UDim2.fromOffset(584, 58),
+		Position = at(0.5, 0, 336, 10),
+		Size = UDim2.fromOffset(608, 52),
 		BackgroundTransparency = 1,
 		AutoButtonColor = false,
 		Text = "",
@@ -304,32 +280,47 @@ local function buildCentreTop()
 	players.Activated:Connect(function()
 		SocialView.toggleBoard()
 	end)
+	local timer = plate({
+		Name = "Timer",
+		Position = UDim2.fromOffset(256, 0),
+		Size = UDim2.fromOffset(96, 52),
+		Parent = players,
+	}, "hud_plaque", 16)
+	refs.timer = text({
+		Size = UDim2.fromScale(1, 1),
+		FontFace = Ui.fontTitle,
+		TextSize = 24,
+		Text = "12:00",
+		TextColor3 = CREAM,
+		Parent = timer,
+	}, 1.6)
+	refs.timerBox = timer
 	refs.players = players
 	refs.badges = {}
 	for seatId = 1, 4 do
 		local badge = plate({
 			Name = "Seat" .. seatId,
-			Size = UDim2.fromOffset(140, 58),
+			Size = UDim2.fromOffset(122, 52),
 			Parent = players,
-		}, "hud_plate", 16)
+		}, "hud_plate", 14)
 		local banner = Ui.make("ImageLabel", {
-			Position = UDim2.fromOffset(7, 6),
-			Size = UDim2.fromOffset(38, 46),
+			Position = UDim2.fromOffset(6, 6),
+			Size = UDim2.fromOffset(32, 40),
 			BackgroundTransparency = 1,
 			ScaleType = Enum.ScaleType.Fit,
 			Parent = badge,
 		}) :: ImageLabel
 		local symbol = text({
-			Position = UDim2.fromOffset(7, 6),
-			Size = UDim2.fromOffset(38, 46),
+			Position = UDim2.fromOffset(6, 6),
+			Size = UDim2.fromOffset(32, 40),
 			FontFace = Ui.fontBold,
-			TextSize = 22,
+			TextSize = 20,
 			Parent = badge,
 		}, 1.2)
 		local name = text({
-			Position = UDim2.fromOffset(48, 6),
-			Size = UDim2.new(1, -56, 0, 18),
-			TextSize = 14,
+			Position = UDim2.fromOffset(41, 5),
+			Size = UDim2.new(1, -48, 0, 17),
+			TextSize = 13,
 			FontFace = Ui.fontBold,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
@@ -337,18 +328,18 @@ local function buildCentreTop()
 			Parent = badge,
 		}, 1)
 		local score = text({
-			Position = UDim2.fromOffset(48, 25),
-			Size = UDim2.new(1, -56, 0, 24),
-			TextSize = 21,
+			Position = UDim2.fromOffset(41, 22),
+			Size = UDim2.new(1, -48, 0, 22),
+			TextSize = 19,
 			FontFace = Ui.fontTitle,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Parent = badge,
 		}, 1.4)
 		local tag = text({
 			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.new(1, -9, 0, 29),
-			Size = UDim2.fromOffset(70, 16),
-			TextSize = 12,
+			Position = UDim2.new(1, -8, 0, 26),
+			Size = UDim2.fromOffset(60, 15),
+			TextSize = 11,
 			FontFace = Ui.fontBold,
 			TextXAlignment = Enum.TextXAlignment.Right,
 			Parent = badge,
@@ -356,7 +347,7 @@ local function buildCentreTop()
 		local line = Ui.make("Frame", {
 			AnchorPoint = Vector2.new(0.5, 1),
 			Position = UDim2.new(0.5, 0, 1, -4),
-			Size = UDim2.new(1, -24, 0, 3),
+			Size = UDim2.new(1, -22, 0, 3),
 			BorderSizePixel = 0,
 			Parent = badge,
 		}, { Ui.corner(2) })
@@ -373,8 +364,8 @@ local function buildCentreTop()
 
 	local notice = plate({
 		Name = "Announcement",
-		Position = at(0.5, 0, 400, 142),
-		Size = UDim2.fromOffset(480, 44),
+		Position = at(0.5, 0, 400, 70),
+		Size = UDim2.fromOffset(480, 42),
 		Visible = false,
 		Parent = layer,
 	}, "hud_toast", 16)
@@ -389,7 +380,7 @@ local function buildCentreTop()
 	refs.noticeBox = notice
 	refs.hint = Ui.label({
 		Name = "Hint",
-		Position = at(0.5, 0, 410, 194),
+		Position = at(0.5, 0, 410, 120),
 		Size = UDim2.fromOffset(460, 44),
 		BackgroundTransparency = 0.1,
 		BackgroundColor3 = Ui.colors.accent,
@@ -669,76 +660,26 @@ function Hud.goToAlert(): boolean
 	return false
 end
 
--- Bottom centre: groups, troop cards, the selection -------------------------------------------------
+-- Bottom centre: troop cards; what is selected shows for a moment above them -------------------
 
-local GROUPS = 5
-local HOLD_TO_SAVE = 0.6
+local SELECTION_SECONDS = 2.5
+local selectionShownUntil = 0
 
 local function buildTroops()
 	local centre = Ui.make("Frame", {
 		Name = "Troops",
-		Position = at(0, 1, 292, 517),
-		Size = UDim2.fromOffset(518, 187),
+		Position = at(0, 1, 292, 579),
+		Size = UDim2.fromOffset(518, 125),
 		BackgroundTransparency = 1,
 		Parent = layer,
 	})
 	refs.troops = centre
 
-	-- groups: a tap selects a saved group (or saves the selection into an empty one), a long
-	-- press saves the selection over it; Ctrl+1..5 / 1..5 on a keyboard
-	local groups = plate({
-		Name = "Groups",
-		Size = UDim2.new(1, 0, 0, 44),
-		Parent = centre,
-	}, "hud_plate", 14)
-	Art.image("act_group", { Position = UDim2.fromOffset(6, 3), Size = UDim2.fromOffset(46, 38), Parent = groups })
-	local slots = Ui.make("Frame", {
-		Position = UDim2.fromOffset(56, 4),
-		Size = UDim2.new(1, -62, 1, -8),
-		BackgroundTransparency = 1,
-		Parent = groups,
-	})
-	refs.groupButtons = {}
-	for n = 1, GROUPS do
-		local button = Ui.kitButton("wood", {
-			Name = "Group" .. n,
-			Position = UDim2.new((n - 1) / GROUPS, 2, 0, 0),
-			Size = UDim2.new(1 / GROUPS, -4, 1, 0),
-			TextSize = 15,
-			Parent = slots,
-		}, 8)
-		fitText(button, 15)
-		local pressedAt = 0
-		button.InputBegan:Connect(function(input)
-			if
-				input.UserInputType == Enum.UserInputType.MouseButton1
-				or input.UserInputType == Enum.UserInputType.Touch
-			then
-				pressedAt = os.clock()
-			end
-		end)
-		button.Activated:Connect(function()
-			local held = pressedAt > 0 and os.clock() - pressedAt >= HOLD_TO_SAVE
-			pressedAt = 0
-			if held or not Controller.groups[n] then
-				if Controller.hasSelection() and #Controller.selectedSquads() > 0 then
-					Controller.saveGroup(n)
-				else
-					Controller.toast:fire(Lang.t("hud.groupHint"), "info")
-				end
-			else
-				Controller.recallGroup(n)
-			end
-		end)
-		refs.groupButtons[n] = button
-	end
-	refs.groups = groups
-
 	refs.cards = {}
 	for i, kind in CARD_TYPES do
 		local card = Ui.make("TextButton", {
 			Name = "Card" .. kind,
-			Position = UDim2.new((i - 1) / #CARD_TYPES, 2, 0, 53),
+			Position = UDim2.new((i - 1) / #CARD_TYPES, 2, 0, 48),
 			Size = UDim2.new(1 / #CARD_TYPES, -4, 0, 77),
 			BackgroundColor3 = Ui.colors.panel,
 			BackgroundTransparency = 0.1,
@@ -767,7 +708,7 @@ local function buildTroops()
 		local count = text({
 			AnchorPoint = Vector2.new(1, 0),
 			Position = UDim2.new(1, -9, 0, 7),
-			Size = UDim2.fromOffset(34, 20),
+			Size = UDim2.fromOffset(52, 20),
 			FontFace = Ui.fontTitle,
 			TextSize = 18,
 			TextXAlignment = Enum.TextXAlignment.Right,
@@ -775,6 +716,7 @@ local function buildTroops()
 			ZIndex = 3,
 			Parent = card,
 		}, 1.4)
+		fitText(count, 18, 10)
 		local key = text({
 			Position = UDim2.fromOffset(10, 7),
 			Size = UDim2.fromOffset(20, 14),
@@ -785,42 +727,56 @@ local function buildTroops()
 			ZIndex = 3,
 			Parent = card,
 		}, 1)
+		-- stage 8u: each tap adds one more squad of the type; past the last one it lets go
 		card.Activated:Connect(function()
-			Controller.toggleCard(kind)
+			Controller.addCard(kind)
 		end)
 		refs.cards[kind] =
 			{ card = card, skin = skin, title = title, count = count, key = key, picture = picture, shown = "" }
 	end
 
-	-- what is selected, and a button to drop it
-	local strip = plate({
+	-- what is selected, for a moment after it changes ("Selected: 🛡 2 · 🏹 1"), and a small
+	-- ✕ that drops the selection while there is one
+	refs.selBox = plate({
 		Name = "Selection",
-		Position = UDim2.fromOffset(0, 137),
-		Size = UDim2.new(1, 0, 0, 50),
+		Size = UDim2.fromOffset(380, 40),
+		Visible = false,
 		Parent = centre,
-	}, "hud_plate", 16)
+	}, "hud_toast", 14)
 	refs.selText = text({
 		Position = UDim2.fromOffset(16, 0),
-		Size = UDim2.new(1, -140, 1, 0),
-		TextSize = 15,
+		Size = UDim2.new(1, -32, 1, 0),
 		FontFace = Ui.fontBold,
-		TextTruncate = Enum.TextTruncate.AtEnd,
-		TextXAlignment = Enum.TextXAlignment.Left,
 		TextColor3 = CREAM,
-		Parent = strip,
+		Parent = refs.selBox,
 	}, 1)
+	fitText(refs.selText, 16, 9)
 	refs.selClear = Ui.kitButton("wood", {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -6, 0.5, 0),
-		Size = UDim2.fromOffset(112, 38),
-		TextSize = 14,
-		Parent = strip,
+		Name = "Deselect",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -2, 0, 0),
+		Size = UDim2.fromOffset(44, 42),
+		Visible = false,
+		Parent = centre,
 	}, 10)
-	fitText(refs.selClear, 14)
+	if
+		not Art.image("kit_close", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(28, 28),
+			Parent = refs.selClear,
+		})
+	then
+		refs.selClear.Text = "✕"
+	end
 	refs.selClear.Activated:Connect(function()
 		Controller.clearSelection()
 	end)
-	refs.selStrip = strip
+	Controller.selectionChanged:connect(function(_, quiet)
+		if not quiet then
+			selectionShownUntil = os.clock() + SELECTION_SECONDS
+		end
+	end)
 
 	-- a driven general on a phone: the stick's place on the left of the cards
 	refs.stick = Ui.make("ImageLabel", {
@@ -848,6 +804,7 @@ local function buildTroops()
 	-- an order with nothing selected: the cards blink to show where to choose
 	Controller.needSelection:connect(function()
 		cardsFlashUntil = os.clock() + 1.2
+		selectionShownUntil = os.clock() + SELECTION_SECONDS
 	end)
 end
 
@@ -1987,23 +1944,23 @@ local function seatOrder(state, mySeatId: number?): { number }
 	return ids
 end
 
-local function layoutPlates(order: { number }, pairs: boolean)
-	local slots
-	if #order <= 2 then
-		slots = { { 0, 288 }, { 296, 288 } }
-	elseif pairs then
-		slots = { { 0, 136 }, { 144, 136 }, { 304, 136 }, { 448, 136 } }
-	else
-		slots = { { 0, 140 }, { 148, 140 }, { 296, 140 }, { 444, 140 } }
-	end
+-- Left of the timer the first half, right of it the rest (my pair and theirs in 2 v 2).
+local function layoutPlates(order: { number })
+	local width = if #order <= 2 then 250 else 122
+	local left = math.ceil(#order / 2)
 	local used = {}
 	for i, seatId in order do
 		local badge = refs.badges[seatId]
-		local slot = slots[i]
-		if badge and slot then
+		if badge then
 			used[seatId] = true
-			badge.frame.Position = UDim2.fromOffset(slot[1], 0)
-			badge.frame.Size = UDim2.fromOffset(slot[2], 58)
+			local x
+			if i <= left then
+				x = 256 - 6 - (left - i + 1) * width - (left - i) * 6
+			else
+				x = 256 + 96 + 6 + (i - left - 1) * (width + 6)
+			end
+			badge.frame.Position = UDim2.fromOffset(x, 0)
+			badge.frame.Size = UDim2.fromOffset(width, 52)
 		end
 	end
 	return used
@@ -2012,12 +1969,10 @@ end
 local function updateTop(state, mySeatId: number?, tutorial: boolean, now: number, tick: number)
 	local left = MatchStore.secondsLeft()
 	refs.timer.Text = if tutorial then Lang.t("tutorial.title") else Lang.formatTime(left)
-	refs.timer.TextSize = if tutorial then 15 else 26
+	refs.timer.TextSize = if tutorial then 13 else 24
 	refs.timer.TextColor3 = if tick >= MatchStore.lastMinuteTick()
 		then (if math.sin(now * 6) > 0 then Color3.fromRGB(255, 120, 100) else CREAM)
 		else CREAM
-	refs.influence.Text = Lang.t("hud.influence")
-	refs.influence.Visible = not tutorial
 	local best = -1
 	for _, seat in state.seats do
 		if seat.alive then
@@ -2025,7 +1980,7 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 		end
 	end
 	local order = seatOrder(state, mySeatId)
-	local used = layoutPlates(order, #order == 4 and MatchStore.mode().teams ~= nil)
+	local used = layoutPlates(order)
 	for seatId, badge in refs.badges do
 		local seat = state.seats[seatId]
 		badge.frame.Visible = seat ~= nil and used[seatId] == true
@@ -2176,7 +2131,8 @@ local function selectionText(squads): string
 	local parts = {}
 	for _, unitType in RulesConfig.unitOrder do
 		if counts[unitType] then
-			table.insert(parts, RulesConfig.units[unitType].icon .. " " .. counts[unitType])
+			-- words, not emoji: "Selected: Guards 2 · Rangers 1"
+			table.insert(parts, Lang.t("unit." .. unitType) .. " " .. counts[unitType])
 		end
 	end
 	return Lang.t("select.some", table.concat(parts, " · "))
@@ -2189,35 +2145,27 @@ end
 
 local function updateTroops()
 	local squads = Controller.selectedSquads()
-	local any = Controller.hasSelection()
+	-- ✕ only for a hand-picked selection: "all troops" is the starting state, nothing to drop
+	local mode = Controller.selection.mode
+	local any = (mode == "types" or mode == "ids") and #squads > 0
 	local stick = stickLayout()
-	refs.troops.Position = if stick then at(0, 1, 454, 517) else at(0, 1, 292, 517)
-	refs.troops.Size = UDim2.fromOffset(if stick then 356 else 518, 187)
+	refs.troops.Position = if stick then at(0, 1, 454, 579) else at(0, 1, 292, 579)
+	refs.troops.Size = UDim2.fromOffset(if stick then 356 else 518, 125)
 	refs.stick.Visible = stick
-	local group = Controller.selectionGroup()
-	refs.selText.Text = (if group then "[" .. group .. "] " else "") .. selectionText(squads)
-	refs.selText.TextColor3 = if #squads > 0 then CREAM else Color3.fromRGB(215, 195, 160)
-	refs.selClear.Visible = any
-	refs.selClear.Text = Lang.t("select.clear") .. keyHint("Esc")
-	refs.selText.Size = UDim2.new(1, if any then -140 else -24, 1, 0)
-
-	for n, button in refs.groupButtons do
-		local ids = Controller.groups[n]
-		local alive = 0
-		for _, id in ids or {} do
-			if MatchStore.squad(id) then
-				alive += 1
-			end
-		end
-		button.Text = if alive > 0 then n .. " · " .. alive else tostring(n)
-		button.TextTransparency = if alive > 0 then 0 else 0.45
-		local skin = button:FindFirstChild("ArtSkin")
-		local key = if group == n then "kit_tab_on" else "kit_btn_wood"
-		if skin and skin:GetAttribute("SkinKey") ~= key then
-			Art.reskin(skin :: ImageLabel, key)
-		end
+	refs.selBox.Size = UDim2.fromOffset(if stick then 304 else 380, 40)
+	-- "Selected: ..." shows for a moment after a change; ✕ stays while troops are hand-picked
+	local shown = os.clock() < selectionShownUntil
+	refs.selBox.Visible = shown
+	if shown then
+		refs.selText.Text = selectionText(squads)
+		refs.selText.TextColor3 = if #squads > 0 then CREAM else Color3.fromRGB(235, 210, 170)
 	end
+	refs.selClear.Visible = any
 
+	local picked = {}
+	for _, squad in squads do
+		picked[squad.unitType] = (picked[squad.unitType] or 0) + 1
+	end
 	local counts = { All = 0, Guard = 0, Ranger = 0, Rider = 0, Ram = 0 }
 	for _, squad in MatchStore.mySquads() do
 		counts.All += 1
@@ -2228,7 +2176,11 @@ local function updateTroops()
 		local card = refs.cards[kind]
 		local state = Controller.cardState(if kind == "All" then nil else kind)
 		card.title.Text = if kind == "All" then Lang.t("hud.all") else Lang.t("unit." .. kind)
-		card.count.Text = tostring(counts[kind])
+		-- picked squads of the type out of all of them: "2/5"
+		local some = if kind == "All" then #squads else (picked[kind] or 0)
+		card.count.Text = if some > 0 and some < counts[kind]
+			then some .. "/" .. counts[kind]
+			else tostring(counts[kind])
 		card.key.Text = if showKeys() then tostring(i) else ""
 		local empty = counts[kind] == 0
 		if card.picture then

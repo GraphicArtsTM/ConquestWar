@@ -319,6 +319,13 @@ elseif kind == "invite" then
 	started.PartyView.update()
 end
 Sandbox.advance(3)
+if kind == "hud" and tab == "select" then
+	-- stage 8v: each card tap adds one squad; "Selected: ..." shows for a moment after it
+	local Controller = Sandbox.require("Arena.Controller")
+	Controller.addCard("Guard")
+	Controller.addCard("Ranger") -- none in the sandbox: a toast says so
+	Sandbox.advance(0.5)
+end
 
 -- Dump ---------------------------------------------------------------------------------------
 
