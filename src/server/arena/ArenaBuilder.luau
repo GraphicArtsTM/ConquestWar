@@ -109,29 +109,92 @@ local function buildBeacon(arena: Folder, node)
 		light.Brightness = 2
 		light.Parent = beacon:FindFirstChild("Crystal")
 	else
-		part({
-			Name = "Pillar",
-			Size = Vector3.new(3, 9, 3),
-			CFrame = CFrame.new(node.x, 4.5, node.z),
-			Color = COLORS.stone,
-			Material = Enum.Material.Slate,
+		-- A watch-fire monument: stepped stone base, banded column, capital and a burning bowl.
+		local x, z = node.x, node.z
+		local function stone(name, size, y, color, shadow)
+			return part({
+				Name = name,
+				Size = size,
+				CFrame = CFrame.new(x, y, z),
+				Color = color,
+				Material = Enum.Material.Slate,
+				CastShadow = shadow ~= false,
+				Parent = beacon,
+			})
+		end
+		disc(beacon, "Ring", x, 0.2, z, 7.5, 0.3, COLORS.stoneDark, Enum.Material.Cobblestone)
+		stone("Step", Vector3.new(7, 0.8, 7), 0.4, COLORS.stoneDark)
+		stone("Plinth", Vector3.new(5, 1, 5), 1.3, COLORS.stone)
+		stone("Pillar", Vector3.new(3, 7, 3), 5.3, COLORS.stone)
+		stone("BandLow", Vector3.new(3.5, 0.5, 3.5), 2.4, COLORS.stoneDark, false)
+		stone("BandHigh", Vector3.new(3.5, 0.5, 3.5), 7.4, COLORS.stoneDark, false)
+		stone("Capital", Vector3.new(4.2, 0.8, 4.2), 9.2, COLORS.stoneDark)
+		local bowl = stone("Brazier", Vector3.new(4.6, 0.9, 4.6), 10.05, Color3.fromRGB(70, 62, 56))
+		bowl.Material = Enum.Material.Metal
+		for i = 0, 3 do
+			local a = i * math.pi / 2 + math.pi / 4
+			part({
+				Name = "Lip",
+				Size = Vector3.new(0.5, 0.8, 2.6),
+				CFrame = CFrame.new(x + math.cos(a) * 2.3, 10.7, z + math.sin(a) * 2.3) * CFrame.Angles(0, -a, 0),
+				Color = Color3.fromRGB(70, 62, 56),
+				Material = Enum.Material.Metal,
+				CanCollide = false,
+				CastShadow = false,
+				Parent = beacon,
+			})
+		end
+		local flame = part({
+			Name = "Flame",
+			Size = Vector3.new(2.2, 1.8, 2.2),
+			CFrame = CFrame.new(x, 11.3, z) * CFrame.Angles(0, math.rad(45), 0),
+			Color = Color3.fromRGB(255, 160, 60),
+			Material = Enum.Material.Neon,
+			Transparency = 0.2,
+			CanCollide = false,
+			CastShadow = false,
 			Parent = beacon,
 		})
 		part({
-			Name = "Brazier",
-			Size = Vector3.new(4, 1, 4),
-			CFrame = CFrame.new(node.x, 9.5, node.z),
-			Color = COLORS.stoneDark,
-			Material = Enum.Material.Slate,
+			Name = "FlameCore",
+			Size = Vector3.new(1.2, 1.6, 1.2),
+			CFrame = CFrame.new(x, 12.1, z),
+			Color = Color3.fromRGB(255, 225, 120),
+			Material = Enum.Material.Neon,
+			CanCollide = false,
+			CastShadow = false,
 			Parent = beacon,
 		})
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(255, 170, 80)
+		light.Range = 18
+		light.Brightness = 1.5
+		light.Parent = flame
+		-- a few fallen stones round the foot, set by the node id so every server agrees
+		local seed = #node.id * 7 + math.floor(math.abs(x) + math.abs(z))
+		for i, deg in { 75, 130, 235, 300 } do -- clear of the flag (east) and the tower (west)
+			local a = math.rad(deg + (seed + i) % 5 * 4)
+			local r = 5.8 + ((seed + i) % 3) * 0.4
+			local sz = 0.9 + ((seed + i * 3) % 4) * 0.2
+			part({
+				Name = "Rubble",
+				Size = Vector3.new(sz * 1.3, sz * 0.7, sz),
+				CFrame = CFrame.new(x + math.cos(a) * r, sz * 0.3, z + math.sin(a) * r)
+					* CFrame.Angles(0, a * 1.7, math.rad(8)),
+				Color = if i % 2 == 0 then COLORS.stone else COLORS.stoneDark,
+				Material = Enum.Material.Slate,
+				CanCollide = false,
+				CastShadow = false,
+				Parent = beacon,
+			})
+		end
 	end
 	-- Flag recoloured by the client by owner.
 	local poleHeight = if isCenter then 14 else 16
 	part({
 		Name = "FlagPole",
 		Size = Vector3.new(0.5, poleHeight, 0.5),
-		CFrame = CFrame.new(node.x + (if isCenter then 6 else 2.2), poleHeight / 2, node.z),
+		CFrame = CFrame.new(node.x + (if isCenter then 6 else 4.4), poleHeight / 2, node.z),
 		Color = COLORS.wood,
 		Material = Enum.Material.Wood,
 		Parent = beacon,
@@ -139,7 +202,7 @@ local function buildBeacon(arena: Folder, node)
 	part({
 		Name = "Flag",
 		Size = Vector3.new(0.25, 3, 5),
-		CFrame = CFrame.new(node.x + (if isCenter then 6 else 2.2), poleHeight - 1.6, node.z + 2.6),
+		CFrame = CFrame.new(node.x + (if isCenter then 6 else 4.4), poleHeight - 1.6, node.z + 2.6),
 		Color = COLORS.cloth,
 		Material = Enum.Material.Fabric,
 		CanCollide = false,

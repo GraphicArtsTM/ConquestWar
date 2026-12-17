@@ -207,12 +207,23 @@ function CoastDecor.ford(parent: Instance, world, layout)
 	-- along the ford: boulders and lily pads in the water, reeds where water meets the bank,
 	-- pebbles on the wet sand (one look-up per cell, capped so phones keep their frame rate)
 	local reeds, lilies, rocks, pebbles = 0, 0, 0, 0
+	local function onPlaza(x: number, z: number): boolean
+		for _, node in MapConfig.nodes do
+			if node.kind ~= "Base" and (x - node.x) ^ 2 + (z - node.z) ^ 2 < (node.radius + 4) ^ 2 then
+				return true -- the paved capture plaza stays clear
+			end
+		end
+		return false
+	end
 	for i in world.slow do
 		if world.ice and world.ice[i] then
 			continue -- frozen (a winter map, stage 7u): no reeds or lilies in the ice
 		end
 		local cx, cz = MapConfig.cellOfIndex(i)
 		local x, z = MapConfig.cellCenter(cx, cz)
+		if onPlaza(x, z) then
+			continue
+		end
 		local edge = WorldGen.riverEdge(shape, x, z)
 		local r = rand(i, 31)
 		if edge > -1.5 and edge < 3 and r < 0.4 and reeds < 36 then

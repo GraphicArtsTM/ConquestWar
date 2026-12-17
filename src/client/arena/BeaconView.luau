@@ -212,7 +212,7 @@ end
 -- Fortification of a beacon (levels 2 and 3), beside the beacon's pillar or crystal:
 -- level 2 a wooden watchtower, level 3 a stone tower with crenels and a beacon fire.
 local function towerSpot(node): Vector3
-	local offset = if node.kind == "Center" then 9 else 6
+	local offset = 9 -- clear of the monument's step on every node
 	return Vector3.new(node.x - offset, 0, node.z)
 end
 

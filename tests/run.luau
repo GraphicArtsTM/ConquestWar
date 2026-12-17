@@ -3301,6 +3301,89 @@ test("8s: the quick free-for-all bots play softer; ranked and 2 v 2 keep their l
 	truthy(brain.workerTarget <= (BotBrain.new(1, "Boom", 1, 0, "Soldier") :: any).workerTarget)
 end)
 
+test("8y: clean capture plazas, mines on their own cells, watch-fire monuments, winter decor", function()
+	local fs = require("@lune/fs")
+	local process = require("@lune/process")
+	local serde = require("@lune/serde")
+	local MapConfig = require("../src/shared/MapConfig")
+	fs.writeDir("build/test-world")
+	for _, map in { "valley", "isthmus", "frost" } do
+		local out = "build/test-world/" .. map .. ".json"
+		local run = process.exec("lune", { "run", "scripts/ui/world.luau", out, map, "1", "900" })
+		truthy(run.ok, map .. " world built: " .. run.stderr)
+		local dump = serde.decode("json", fs.readFile(out))
+		MapConfig.use(map)
+		local plazas, anchors, mineParts, monuments, flowers = {}, {}, {}, {}, 0
+		for _, node in MapConfig.nodes do
+			if node.kind ~= "Base" then
+				table.insert(plazas, node)
+			end
+		end
+		for _, part in dump.parts do
+			local x, z = part.cf[1], part.cf[3]
+			local path = part.path
+			-- flowers, bushes, reeds and pebbles never grow on the paved plazas
+			if string.find(path, "FB_World.Decor", 1, true) or string.find(path, "Landmarks.Ford", 1, true) then
+				for _, node in plazas do
+					local r = node.radius + 2
+					truthy((x - node.x) ^ 2 + (z - node.z) ^ 2 > r * r, map .. ": decor on the plaza of " .. node.id)
+				end
+			end
+			local mine = string.match(path, "%.(Mine%-%d+)%.")
+			if mine then
+				table.insert(mineParts, { mine = mine, x = x, z = z })
+			end
+			local beacon = string.match(path, "Arena%.Beacons%.(O_%u+)%.")
+			if beacon then
+				monuments[beacon] = monuments[beacon] or {}
+				monuments[beacon][string.match(path, "[^.]+$")] = true
+			end
+			if string.sub(path, -7) == ".Flower" then
+				flowers += 1
+			end
+		end
+		-- every piece of a mine (mouth, rails, cart, ore) stays on its 3x3 cells
+		local seats: { Types.SeatInit } = {}
+		for i = 1, MapConfig.current.seats do
+			table.insert(seats, { mode = "Bot", userId = nil, name = "B" .. i, side = i })
+		end
+		local mode = if MapConfig.current.seats == 2 then "ranked_duel" else "quick_ffa"
+		local sim = MatchSim.new({ matchId = "world", seed = 1, seats = seats, mode = mode, map = map })
+		for _, m in sim.world.mines do
+			anchors["Mine" .. m.id] = { m.x, 0, m.z }
+		end
+		local half = 3 * MapConfig.cellSize / 2 + 0.3
+		truthy(#mineParts > 0, map .. ": mines drawn")
+		for _, p in mineParts do
+			local a = anchors[p.mine]
+			truthy(a ~= nil, p.mine .. " anchor")
+			truthy(
+				math.abs(p.x - a[1]) <= half and math.abs(p.z - a[3]) <= half,
+				map .. ": " .. p.mine .. " spills over"
+			)
+		end
+		-- the side beacons are monuments with a fire, keeping the names the client looks for
+		local sides = 0
+		for id, names in monuments do
+			sides += 1
+			for _, name in { "Pillar", "Brazier", "Flame", "FlagPole", "Flag" } do
+				truthy(names[name], map .. ": " .. id .. " has " .. name)
+			end
+		end
+		truthy(sides >= 2, map .. ": side beacons")
+		if MapConfig.current.winter then
+			eq(flowers, 0, "no summer flowers on the snow")
+		else
+			truthy(flowers > 0, map .. ": flowers on the meadows")
+		end
+	end
+	MapConfig.use("valley")
+	fs.removeDir("build/test-world")
+	-- the sea coast is flat beach, not sand domes taller than the land
+	local terrain = fs.readFile("src/client/arena/TerrainView.luau")
+	truthy(not string.find(terrain, "FillBall(Vector3.new(bx, -8, bz)", 1, true), "no sand domes")
+end)
+
 test("8x: fair seats for bots; the board, chat and signal menus on the kit's wood at the HUD's zoom", function()
 	local fs = require("@lune/fs")
 	local list: { Types.SeatInit } = {}

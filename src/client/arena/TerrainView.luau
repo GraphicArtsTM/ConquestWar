@@ -379,8 +379,9 @@ local function buildSeaOutskirts(terrain: Terrain)
 			for _, side in { -1, 1 } do
 				local r = 14 + rand(k * 2 + (side + 1) / 2, 61 + sign) * 16
 				local bx = side * (land + rand(k, 62 + sign) * 10)
-				terrain:FillBall(Vector3.new(bx, -8, bz), r + 4, M.Sand)
-				terrain:FillBall(Vector3.new(bx - side * 6, -6, bz), r, M.Grass)
+				-- flat discs: balls here rose into sand domes taller than the land behind them
+				terrain:FillCylinder(CFrame.new(bx, -3.5, bz), 8, r + 4, M.Sand)
+				terrain:FillCylinder(CFrame.new(bx - side * 6, -3, bz), 6, r, M.Grass)
 			end
 		end
 	end

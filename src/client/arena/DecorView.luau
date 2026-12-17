@@ -175,6 +175,35 @@ local function flowers(parent, x, z, i, color)
 	end
 end
 
+-- Frost Vale: a low snowdrift where the summer maps grow flowers.
+local SNOW = Color3.fromRGB(236, 242, 250)
+local function snowdrift(parent, x, z, i)
+	for k = 0, 1 do
+		local ox, oz = (rand(i, 52 + k) - 0.5) * 2.4, (rand(i, 57 + k) - 0.5) * 2.4
+		local w = 2.4 + rand(i, 54 + k) * 1.6 - k * 0.8
+		newPart({
+			Name = "Drift",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(w, w * 0.32, w * 0.8),
+			CFrame = CFrame.new(x + ox, 0.1, z + oz) * CFrame.Angles(0, rand(i, 59 + k) * 3, 0),
+			Color = SNOW,
+			Material = Enum.Material.Snow,
+			CastShadow = false,
+			Parent = parent,
+		})
+	end
+end
+
+-- Living green under snow on a winter map (bushes, moss, reeds' leaves).
+local function frost(holder: Instance)
+	for _, p in holder:GetDescendants() do
+		if p:IsA("BasePart") and (p.Material == Enum.Material.Grass or p.Material == Enum.Material.LeafyGrass) then
+			p.Color = p.Color:Lerp(SNOW, 0.55)
+			p.Material = Enum.Material.Snow
+		end
+	end
+end
+
 -- A tree stump: bark, a pale cut top, a root.
 local function stump(parent, x, z, i)
 	local h = 0.8 + rand(i, 61) * 0.6
@@ -461,11 +490,11 @@ local function ruin(parent, lm)
 		Parent = model,
 	})
 	block("Block", Vector3.new(2.4, 1.6, 2.4), CFrame.new(7.8, 0.8, -6.6) * CFrame.Angles(0, 0.4, 0.1), dark)
-	block("Block", Vector3.new(1.8, 1.2, 1.8), CFrame.new(9.6, 0.6, 2.2) * CFrame.Angles(0.2, 0.9, 0), stone)
 	block("Block", Vector3.new(2.6, 1.3, 1.6), CFrame.new(-4, 0.65, 8.2) * CFrame.Angles(0, -0.5, 0.15), dark)
 	-- rubble, ivy on the wall and moss on the fallen stones
-	for k = 1, 6 do
-		local a = k * 1.05
+	-- (none on the east side: the bandit camp's fire and tents stand there)
+	for k = 1, 4 do
+		local a = 1.5 + k * 0.9
 		local s = 0.6 + (k % 3) * 0.3
 		block(
 			"Rubble",
@@ -573,6 +602,9 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 	for _, lm in layout.landmarks do
 		ruin(landmarks, lm)
 	end
+	if MapConfig.current.winter then
+		frost(landmarks) -- ivy and moss on the ruins under snow
+	end
 	if shape then
 		for _, id in MapConfig.beaconIds do
 			local node = MapConfig.node(id)
@@ -617,9 +649,32 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 				return true
 			end
 		end
+		-- keep a mine's mouth, rails and cart clear
+		for _, mine in world.mines or {} do
+			if (x - mine.x) ^ 2 + (z - mine.z) ^ 2 < 15 * 15 then
+				return true
+			end
+		end
 		return false
 	end
 
+	-- the capture plazas stay clean stone: no flowers or bushes on the cobbles
+	local plazas = {}
+	for _, node in MapConfig.nodes do
+		if node.kind == "Beacon" or node.kind == "Center" then
+			table.insert(plazas, { x = node.x, z = node.z, r = node.radius + 7 })
+		end
+	end
+	local function onPlaza(x: number, z: number): boolean
+		for _, p in plazas do
+			if (x - p.x) ^ 2 + (z - p.z) ^ 2 < p.r * p.r then
+				return true
+			end
+		end
+		return false
+	end
+
+	local winter = MapConfig.current.winter == true
 	local made = 0
 	local jetties = 0
 	for i = 1, W * W do
@@ -636,7 +691,12 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 			local shore = if shape then WorldGen.shore(shape, x, z) else math.huge
 			if world.slow[i] then
 				item = nil -- the ford: CoastDecor dressed it
-			elseif not nearHome(x, z) and not nearLandmark(x, z) and WorldGen.pathDistance(layout.paths, x, z) > 1 then
+			elseif
+				not nearHome(x, z)
+				and not nearLandmark(x, z)
+				and not onPlaza(x, z)
+				and WorldGen.pathDistance(layout.paths, x, z) > 1
+			then
 				if shore < 12 then
 					-- the beach: driftwood and pebbles, now and then
 					if r < 0.03 then
@@ -648,7 +708,7 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 					local side = waterSide(world, cx, cz)
 					if r < 0.36 then
 						item = reeds
-					elseif r < 0.44 and side then
+					elseif r < 0.44 and side and not winter then -- no lily pads on the ice
 						item, arg = lilies, side
 					elseif r < 0.452 and side and jetties < 4 then
 						jetties += 1
@@ -672,7 +732,11 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 						item = mushrooms
 					end
 				elseif noise(cx, cz, 6, 31) > 0.74 then
-					if r < (if shape then 0.12 else 0.3) then -- late autumn: few flowers
+					if winter then
+						if r < 0.1 then
+							item = snowdrift -- deep winter: drifts, no flowers
+						end
+					elseif r < (if shape then 0.12 else 0.3) then -- late autumn: few flowers
 						item = flowers
 						arg = FLOWERS[1 + math.floor(noise(cx, cz, 14, 32) * #FLOWERS) % #FLOWERS]
 					end
@@ -689,6 +753,9 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 				holder.Name = "D"
 				holder.Parent = decor
 				item(holder, x, z, i, arg)
+				if winter then
+					frost(holder)
+				end
 				if item ~= lilies and item ~= jetty then
 					-- pieces are built for ground at 0: set them on the real surface
 					local gy = GroundHeight.at(x, z)
