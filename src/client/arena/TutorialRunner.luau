@@ -76,92 +76,124 @@ end
 local function build()
 	gui = Ui.screen("FB_Tutorial", 7, player():WaitForChild("PlayerGui"))
 	gui.Enabled = false
-	local card = Ui.make("Frame", {
+	-- stage 8w: the training card and the last window on the kit's wood, drawn at the HUD's
+	-- scale (the 1280 x 720 canvas fitted to the screen), so a big monitor shows them as big
+	-- as the rest of the match screen
+	local cream = Color3.fromRGB(250, 238, 214)
+	local card = Ui.panel("kit_wood", {
 		Name = "Card",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 98),
-		Size = UDim2.fromOffset(460, 100),
-		BackgroundColor3 = Ui.colors.panel,
-		BackgroundTransparency = 0.08,
+		Position = UDim2.new(0.5, 0, 0, 118),
+		Size = UDim2.fromOffset(620, 158),
 		Parent = gui,
-	}, { Ui.corner(14), Ui.padding(10) })
-	Ui.make("UISizeConstraint", { MaxSize = Vector2.new(460, 140), Parent = card })
-	local accent = Ui.stroke(Ui.colors.accent, 2, 0.1)
-	accent.Parent = card
+	}, 18)
 	refs.card = card
+	local cardScale = Ui.make("UIScale", { Parent = card }) :: UIScale
 	refs.step = Ui.label({
-		Size = UDim2.new(1, -110, 0, 18),
-		TextSize = 13,
+		Name = "Step",
+		Position = UDim2.fromOffset(18, 12),
+		Size = UDim2.new(1, -150, 0, 20),
+		TextSize = 15,
 		TextColor3 = Ui.colors.accent,
-		FontFace = Ui.fontBold,
+		FontFace = Ui.fontTitle,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = card,
 	})
+	Ui.outline(refs.step, nil, 1.2)
 	refs.text = Ui.label({
-		Position = UDim2.fromOffset(0, 20),
-		Size = UDim2.new(1, -110, 1, -20),
-		TextSize = 16,
+		Name = "Text",
+		Position = UDim2.fromOffset(18, 36),
+		Size = UDim2.new(1, -164, 1, -50),
+		TextSize = 17,
+		FontFace = Ui.fontBold,
+		TextColor3 = cream,
+		TextWrapped = true,
+		TextScaled = true, -- the long steps shrink a little instead of running out of the card
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = Enum.TextYAlignment.Top,
 		Parent = card,
 	})
-	refs.next = Ui.button({
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 17, MinTextSize = 11, Parent = refs.text })
+	Ui.outline(refs.text, nil, 1)
+	refs.next = Ui.kitButton("gold", {
+		Name = "Next",
 		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, 0, 1, 0),
-		Size = UDim2.fromOffset(100, 48),
-		BackgroundColor3 = Color3.fromRGB(70, 150, 80),
-		TextSize = 16,
+		Position = UDim2.new(1, -14, 1, -12),
+		Size = UDim2.fromOffset(120, 50),
+		TextSize = 18,
 		Parent = card,
-	})
-	refs.skip = Ui.button({
+	}, 12)
+	refs.skip = Ui.kitButton("wood", {
+		Name = "Skip",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 0),
-		Size = UDim2.fromOffset(100, 36),
+		Position = UDim2.new(1, -14, 0, 12),
+		Size = UDim2.fromOffset(120, 36),
 		TextSize = 14,
 		Parent = card,
-	})
+	}, 10)
 
-	local final = Ui.make("Frame", {
+	local final = Ui.panel("kit_wood", {
 		Name = "Final",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(440, 250),
-		BackgroundColor3 = Ui.colors.panel,
-		BackgroundTransparency = 0.03,
+		Size = UDim2.fromOffset(480, 270),
 		Visible = false,
 		ZIndex = 20,
 		Parent = gui,
-	}, { Ui.corner(18), Ui.padding(18) })
+	}, 22)
 	refs.final = final
+	local finalScale = Ui.make("UIScale", { Parent = final }) :: UIScale
 	refs.finalTitle = Ui.label({
-		Size = UDim2.new(1, 0, 0, 34),
-		FontFace = Ui.fontBold,
-		TextSize = 26,
+		Position = UDim2.fromOffset(20, 18),
+		Size = UDim2.new(1, -40, 0, 36),
+		FontFace = Ui.fontTitle,
+		TextSize = 28,
+		TextColor3 = cream,
 		ZIndex = 21,
 		Parent = final,
 	})
+	Ui.outline(refs.finalTitle, nil, 2)
 	refs.finalText = Ui.label({
-		Position = UDim2.fromOffset(0, 40),
-		Size = UDim2.new(1, 0, 1, -110),
-		TextSize = 16,
+		Position = UDim2.fromOffset(24, 60),
+		Size = UDim2.new(1, -48, 1, -150),
+		TextSize = 17,
+		FontFace = Ui.fontBold,
+		TextColor3 = cream,
+		TextWrapped = true,
+		TextScaled = true,
 		ZIndex = 21,
 		Parent = final,
 	})
-	refs.battle = Ui.button({
-		Position = UDim2.new(0, 0, 1, -60),
-		Size = UDim2.new(0.6, -6, 0, 60),
-		BackgroundColor3 = Color3.fromRGB(70, 150, 80),
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 17, MinTextSize = 11, Parent = refs.finalText })
+	Ui.outline(refs.finalText, nil, 1)
+	refs.battle = Ui.kitButton("gold", {
+		Position = UDim2.new(0, 20, 1, -82),
+		Size = UDim2.new(0.6, -26, 0, 62),
 		TextSize = 22,
 		ZIndex = 21,
 		Parent = final,
-	})
-	refs.menu = Ui.button({
-		Position = UDim2.new(0.6, 6, 1, -60),
-		Size = UDim2.new(0.4, -6, 0, 60),
+	}, 14)
+	refs.menu = Ui.kitButton("wood", {
+		Position = UDim2.new(0.6, 6, 1, -82),
+		Size = UDim2.new(0.4, -26, 0, 62),
 		TextSize = 18,
 		ZIndex = 21,
 		Parent = final,
-	})
+	}, 14)
+
+	-- the HUD's zoom: min(w / 1280, h / 540) from 0.5 to 3
+	local function fit()
+		local size = gui.AbsoluteSize
+		if size.X <= 0 or size.Y <= 0 then
+			return
+		end
+		local zoom = math.clamp(math.min(size.X / 1280, size.Y / 540), 0.5, 3)
+		cardScale.Scale = zoom
+		finalScale.Scale = zoom
+		card.Position = UDim2.new(0.5, 0, 0, math.floor(118 * zoom))
+	end
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
 
 	refs.next.Activated:Connect(function()
 		if step == 0 then

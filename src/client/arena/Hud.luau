@@ -810,22 +810,36 @@ end
 
 -- Bottom right: the general's mode, social, orders, queue, Build ------------------------------------
 
+local GENERAL_ROW_X = 760 -- the row's left edge; it fills from the right (x 1264)
+local HERO_MODE_W = 197 -- under the general's plate (1001..1203 + gap)
+local SOCIAL_W = 58
+
 local function buildCommand()
 	local group = Ui.make("Frame", {
 		Name = "Command",
-		Position = at(1, 1, 826, 517),
-		Size = UDim2.fromOffset(438, 187),
+		Position = at(1, 1, 826, 570),
+		Size = UDim2.fromOffset(438, 134),
 		BackgroundTransparency = 1,
 		Parent = layer,
 	})
 	refs.command = group
 
+	-- stage 8v: under the general's health, a row: lead the general / chat / mark / gift
+	-- (laid out from the right in updateCommand, hidden buttons take no room)
+	local row = Ui.make("Frame", {
+		Name = "GeneralRow",
+		Position = at(1, 0, GENERAL_ROW_X, 68),
+		Size = UDim2.fromOffset(1264 - GENERAL_ROW_X, 42),
+		BackgroundTransparency = 1,
+		Parent = layer,
+	})
+	refs.generalRow = row
 	refs.heroMode = Ui.kitButton("wood", {
 		Name = "HeroMode",
-		Size = UDim2.fromOffset(226, 44),
+		Size = UDim2.fromOffset(HERO_MODE_W, 42),
 		TextSize = 15,
 		Visible = false,
-		Parent = group,
+		Parent = row,
 	}, 12)
 	Art.lead(refs.heroMode, "act_manual", 32, 6)
 	fitText(refs.heroMode, 15)
@@ -834,11 +848,10 @@ local function buildCommand()
 	end)
 
 	-- chat, a mark for the ally, a gift to the ally
-	local function social(i: number, icon: string, onTap: () -> ()): TextButton
+	local function social(icon: string, onTap: () -> ()): TextButton
 		local button = Ui.kitButton("wood", {
-			Position = UDim2.fromOffset(240 + (i - 1) * 68, 0),
-			Size = UDim2.fromOffset(62, 44),
-			Parent = group,
+			Size = UDim2.fromOffset(SOCIAL_W, 42),
+			Parent = row,
 		}, 10)
 		Art.image(icon, {
 			AnchorPoint = Vector2.new(0.5, 0.5),
@@ -849,22 +862,22 @@ local function buildCommand()
 		button.Activated:Connect(onTap)
 		return button
 	end
-	refs.chat = social(1, "act_chat", function()
+	refs.chat = social("act_chat", function()
 		giftOpen = false
 		SocialView.togglePhrases()
 	end)
-	refs.ping = social(2, "act_ping", function()
+	refs.ping = social("act_ping", function()
 		giftOpen = false
 		SocialView.toggleSignals()
 	end)
-	refs.gift = social(3, "act_gift", function()
+	refs.gift = social("act_gift", function()
 		giftOpen = not giftOpen
 	end)
 
 	-- the gift: 100 gold or 100 wood to the ally (2 v 2)
 	local giftMenu = plate({
 		Name = "GiftMenu",
-		Position = at(1, 1, 1066, 453),
+		Position = at(1, 0, 1066, 116),
 		Size = UDim2.fromOffset(198, 58),
 		Visible = false,
 		Parent = layer,
@@ -892,7 +905,7 @@ local function buildCommand()
 	refs.orderParts = {}
 	local function order(i: number, icon: string, kind: string): TextButton
 		local button, parts = iconButton("wood", {
-			Position = UDim2.fromOffset((i - 1) * 78, 53),
+			Position = UDim2.fromOffset((i - 1) * 78, 0),
 			Size = UDim2.fromOffset(70, 75),
 			Parent = group,
 		}, icon, 36, 17)
@@ -909,7 +922,7 @@ local function buildCommand()
 	-- the queue (Shift on a keyboard): taps on the ground and beacons line up
 	refs.queueToggle = Ui.kitButton("wood", {
 		Name = "Queue",
-		Position = UDim2.fromOffset(0, 137),
+		Position = UDim2.fromOffset(0, 84),
 		Size = UDim2.fromOffset(226, 50),
 		Parent = group,
 	}, 12)
@@ -940,7 +953,7 @@ local function buildCommand()
 	-- Build: the big gold button with the hammer
 	local build, parts = iconButton("build", {
 		Name = "BuildButton",
-		Position = UDim2.fromOffset(240, 53),
+		Position = UDim2.fromOffset(240, 0),
 		Size = UDim2.fromOffset(198, 134),
 		Parent = group,
 	}, "hud_hammer", 58, 34)
@@ -965,8 +978,8 @@ local PANEL_W = 440
 local function buildPanel()
 	local frame = Ui.panel("kit_wood", {
 		Name = "SidePanel",
-		Position = at(1, 0, W - 16 - PANEL_W, 142),
-		Size = UDim2.new(0, PANEL_W, 1, -(142 + 16)),
+		Position = at(1, 0, W - 16 - PANEL_W, 120),
+		Size = UDim2.new(0, PANEL_W, 1, -(120 + 16)),
 		Visible = false,
 		Parent = layer,
 	}, 24)
@@ -2201,7 +2214,7 @@ local function updateTroops()
 	end
 end
 
-local function updateCommand(visible: boolean, tutorial: boolean)
+local function updateCommand(tutorial: boolean, rowVisible: boolean)
 	local squads = Controller.selectedSquads()
 	local canOrder = #squads > 0
 	for button, spec in
@@ -2223,12 +2236,14 @@ local function updateCommand(visible: boolean, tutorial: boolean)
 			end
 		end
 	end
-	local hasHero = visible and HeroControl.hasHero()
+	-- the row under the general stays while a panel is open (Q and the chat still work)
+	refs.generalRow.Visible = rowVisible
+	local hasHero = rowVisible and HeroControl.hasHero()
 	local auto = HeroControl.isAuto()
 	refs.heroMode.Visible = hasHero
 	refs.heroMode.Text = Lang.t(if auto then "hero.take" else "hero.release") .. keyHint("Q")
 	local ally = MatchStore.seat(MatchStore.allySeat())
-	local canGift = visible and not tutorial and ally ~= nil and ally.alive
+	local canGift = rowVisible and not tutorial and ally ~= nil and ally.alive
 	refs.chat.Visible = SocialView.canTalk()
 	refs.ping.Visible = SocialView.canSignal()
 	refs.gift.Visible = canGift
@@ -2242,10 +2257,21 @@ local function updateCommand(visible: boolean, tutorial: boolean)
 			Art.reskin(skin :: ImageLabel, key)
 		end
 	end
+	-- the row from the right: chat under the gear, then mark and gift, the general's mode
+	-- under his plate (left of them)
+	local x = 1264 - GENERAL_ROW_X
+	for _, button in { refs.chat, refs.ping, refs.gift } do
+		if button.Visible then
+			x -= SOCIAL_W
+			button.Position = UDim2.fromOffset(x, 0)
+			x -= 6
+		end
+	end
+	refs.heroMode.Position = UDim2.fromOffset(x - HERO_MODE_W, 0)
 	lit(refs.chat, SocialView.phrasesShown())
 	lit(refs.ping, SocialView.signalsShown() or Controller.signalPick ~= nil)
 	lit(refs.gift, giftOpen)
-	refs.giftMenu.Visible = giftOpen and visible
+	refs.giftMenu.Visible = giftOpen and rowVisible
 	if not Controller.hasSelection() then
 		Controller.queueMode = false
 	end
@@ -2505,8 +2531,10 @@ function Hud.update(_dt: number)
 	local now = os.clock()
 	local tick = MatchStore.estimateTick()
 	updateTop(state, mySeatId, tutorial, now, tick)
-	-- the training card sits under the top bar: toasts go below it
-	refs.toastBox.Position = at(1, 0, 944, if tutorial then 202 else 72)
+	-- under the general's row; left of an open side panel
+	refs.toastBox.Position = if refs.panel.frame.Visible
+		then at(1, 0, W - 16 - PANEL_W - 8 - 320, 118)
+		else at(1, 0, 944, 118)
 	if refs.toastBox.Visible and now > toastUntil then
 		refs.toastBox.Visible = false
 	end
@@ -2528,6 +2556,7 @@ function Hud.update(_dt: number)
 		refs.heroBox.Visible = false
 		refs.troops.Visible = false
 		refs.command.Visible = false
+		refs.generalRow.Visible = false
 		refs.giftMenu.Visible = false
 		refs.stick.Visible = false
 		refs.panel.frame.Visible = false
@@ -2545,7 +2574,7 @@ function Hud.update(_dt: number)
 	if placing then
 		refs.stick.Visible = false
 	end
-	updateCommand(visible and not panelOpen and not placing, tutorial)
+	updateCommand(tutorial, not placing)
 	updateTip()
 	updateHint(seat, tick)
 	if panelOpen then
@@ -2568,7 +2597,7 @@ function Hud.start()
 	local function fit()
 		local size = gui.AbsoluteSize
 		if size.X > 0 and size.Y > 0 then
-			zoom = math.clamp(math.min(size.X / W, size.Y / 540), 0.5, 1.6)
+			zoom = math.clamp(math.min(size.X / W, size.Y / 540), 0.5, 3) -- 8w: no small HUD on 2K / 4K
 			scale.Scale = zoom
 			layer.Size = UDim2.fromScale(1 / zoom, 1 / zoom)
 			MapPanel.placeMini(MINI.x * zoom, MINI.bottom * zoom, MINI.side * zoom)

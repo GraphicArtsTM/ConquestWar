@@ -319,6 +319,19 @@ elseif kind == "invite" then
 	started.PartyView.update()
 end
 Sandbox.advance(3)
+if kind == "hud" and tab == "tutorial" then
+	-- stage 8w: the training card over the match screen (texts as at the first step)
+	local Tutorial = Sandbox.require("Arena.TutorialRunner")
+	Tutorial.init()
+	local tgui = Sandbox.playerGui:FindFirstChild("FB_Tutorial")
+	tgui.Enabled = true
+	local card = tgui:FindFirstChild("Card")
+	card:FindFirstChild("Step").Text = Lang.t("tutorial.title") .. " · " .. Lang.t("tutorial.step", 1, 8)
+	card:FindFirstChild("Text").Text = Lang.t("tutorial.s0")
+	card:FindFirstChild("Next").Text = Lang.t("tutorial.next")
+	card:FindFirstChild("Skip").Text = Lang.t("tutorial.skip")
+	Sandbox.advance(0.3)
+end
 if kind == "hud" and tab == "select" then
 	-- stage 8v: each card tap adds one squad; "Selected: ..." shows for a moment after it
 	local Controller = Sandbox.require("Arena.Controller")

@@ -1005,13 +1005,15 @@ local function presentCard(parent: Instance, present, order: number)
 		FontFace = Ui.fontBold,
 		TextColor3 = Ui.colors.accent,
 	})
+	-- two lines: the line ran out of the card on one (8w)
 	text(frame, {
 		Position = UDim2.new(0, 4, 0, 74),
 		Size = UDim2.new(1, -8, 0, 48),
 		Text = Lang.t("shop.presentText"),
 		TextSize = 12,
 		TextColor3 = Ui.colors.textDim,
-	})
+	}).TextWrapped =
+		true
 	if Products.idOf(present.id) then
 		local button = smallButton(
 			frame,

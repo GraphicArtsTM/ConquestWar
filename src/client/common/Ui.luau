@@ -426,4 +426,35 @@ function Ui.screen(name: string, order: number, parent: Instance): ScreenGui
 	}) :: ScreenGui
 end
 
+-- Stage 8w: a w x h design canvas that fills any screen. It is scaled by the short side (the
+-- whole layout fits), then stretched to the screen's shape, so nothing sits in a box in the
+-- middle of a wide or tall screen. `zone(ax, ay)` gives a w x h layer pinned to that point of
+-- the canvas (0 = left / top, 0.5 = middle, 1 = right / bottom): blocks laid out on the
+-- design canvas inside a zone keep to their edge. Phones get a smaller copy, big monitors a
+-- bigger one (no upper cap: 2560 wide is the 1280 layout at 2x).
+function Ui.fitCanvas(gui: GuiBase2d, canvas: Frame, w: number, h: number): (number, number, string?) -> Frame
+	local scale = Ui.make("UIScale", { Parent = canvas }) :: UIScale
+	local function fit()
+		local size = gui.AbsoluteSize
+		if size.X <= 0 or size.Y <= 0 then
+			return
+		end
+		local k = math.max(math.min(size.X / w, size.Y / h), 0.3)
+		scale.Scale = k
+		canvas.Size = UDim2.fromOffset(math.max(w, size.X / k), math.max(h, size.Y / k))
+	end
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
+	return function(ax: number, ay: number, name: string?): Frame
+		return Ui.make("Frame", {
+			Name = name or "Zone",
+			AnchorPoint = Vector2.new(ax, ay),
+			Position = UDim2.fromScale(ax, ay),
+			Size = UDim2.fromOffset(w, h),
+			BackgroundTransparency = 1,
+			Parent = canvas,
+		}) :: Frame
+	end
+end
+
 return Ui

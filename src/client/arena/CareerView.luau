@@ -1611,24 +1611,24 @@ local function buildStatsPage(pageFrame: Frame)
 	do
 		local column, row = (i - 1) % 2, (i - 1) // 2
 		local chip = Page.panel(wallet, "parch", {
-			Position = UDim2.fromOffset(14 + column * 290, 48 + row * 72),
-			Size = UDim2.fromOffset(282, 68),
+			Position = UDim2.fromOffset(14 + column * 290, 48 + row * 68),
+			Size = UDim2.fromOffset(282, 64),
 			ZIndex = 2,
 		})
 		local pic = picture(chip, {
-			Position = UDim2.fromOffset(12, 10),
+			Position = UDim2.fromOffset(12, 8),
 			Size = UDim2.fromOffset(48, 48),
 			ZIndex = 3,
 		}, 32)
 		pic.set(spec[1], spec[2])
 		local value = Page.ink(chip, {
-			Position = UDim2.fromOffset(70, 10),
+			Position = UDim2.fromOffset(70, 8),
 			Size = UDim2.fromOffset(196, 28),
 			TextXAlignment = Enum.TextXAlignment.Left,
 			ZIndex = 3,
 		}, 26)
 		local label = Page.ink(chip, {
-			Position = UDim2.fromOffset(70, 38),
+			Position = UDim2.fromOffset(70, 36),
 			Size = UDim2.fromOffset(196, 20),
 			TextXAlignment = Enum.TextXAlignment.Left,
 			FontFace = Ui.fontBold,
@@ -1636,8 +1636,9 @@ local function buildStatsPage(pageFrame: Frame)
 		}, 17)
 		refs.stChips[i] = { value = value, label = label }
 	end
+	-- inside the frame's border (it sat on the bottom edge, 8w)
 	refs.stNext = Page.heading(wallet, {
-		Position = UDim2.fromOffset(30, 190),
+		Position = UDim2.fromOffset(30, 183),
 		Size = UDim2.new(1, -60, 0, 26),
 		TextXAlignment = Enum.TextXAlignment.Left,
 		FontFace = Ui.fontBold,

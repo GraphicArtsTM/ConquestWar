@@ -3301,6 +3301,38 @@ test("8s: the quick free-for-all bots play softer; ranked and 2 v 2 keep their l
 	truthy(brain.workerTarget <= (BotBrain.new(1, "Boom", 1, 0, "Soldier") :: any).workerTarget)
 end)
 
+test("8w: screens fill any monitor; the general's row under his health; the kit tutorial", function()
+	local fs = require("@lune/fs")
+	local ui = fs.readFile("src/client/common/Ui.luau")
+	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
+	local page = fs.readFile("src/client/common/Page.luau")
+	local hud = fs.readFile("src/client/arena/Hud.luau")
+	local tutorial = fs.readFile("src/client/arena/TutorialRunner.luau")
+	-- the canvas is stretched to the screen's shape; blocks keep to their edges in zones
+	truthy(string.find(ui, "function Ui.fitCanvas(", 1, true), "fitCanvas")
+	truthy(string.find(ui, "canvas.Size = UDim2.fromOffset(math.max(w, size.X / k), math.max(h, size.Y / k))", 1, true))
+	for _, zone in
+		{ 'zone(0, 0, "TopLeft")', 'zone(1, 0, "TopRight")', 'zone(0, 0.5, "Left")', 'zone(1, 0.5, "Right")' }
+	do
+		truthy(string.find(menu, zone, 1, true), "menu " .. zone)
+	end
+	truthy(string.find(menu, "Size = UDim2.new(1, -2 * M, 0, PATH_H)", 1, true), "path along the whole bottom")
+	truthy(not string.find(menu, "0.3, 1.6)", 1, true), "no 1.6 cap on the menu")
+	truthy(
+		string.find(page, 'zone(0, 0, "HeaderLeft")', 1, true)
+			and string.find(page, 'zone(1, 0, "HeaderRight")', 1, true)
+	)
+	-- lead the general and the chat sit in a row under the general's plate
+	truthy(string.find(hud, "at(1, 0, GENERAL_ROW_X, 68)", 1, true), "general row")
+	truthy(
+		string.find(hud, "for _, button in { refs.chat, refs.ping, refs.gift } do", 1, true),
+		"laid out from the right"
+	)
+	-- the training card on the kit's wood at the HUD's scale
+	truthy(string.find(tutorial, 'Ui.panel("kit_wood"', 1, true), "tutorial on wood")
+	truthy(string.find(tutorial, "math.clamp(math.min(size.X / 1280, size.Y / 540), 0.5, 3)", 1, true), "tutorial zoom")
+end)
+
 test("8v: a card tap adds one squad; a short-lived Selected line and ✕; no groups row", function()
 	local fs = require("@lune/fs")
 	local hud = fs.readFile("src/client/arena/Hud.luau")
@@ -3356,7 +3388,7 @@ test("8u: the match HUD on the HUD kit: layout edges, kit pieces, plates, panel 
 			"at(1, 0, 1001, 12)",
 			"at(1, 0, 1215, 12)",
 			"at(0, 1, 292, 579)",
-			"at(1, 1, 826, 517)",
+			"at(1, 1, 826, 570)",
 			"at(0, 1, 454, 579)",
 		}
 	do
@@ -5542,7 +5574,7 @@ test("8k: the screens are full pages of the concepts, one lettering, nothing bro
 	)
 	local hud = fs.readFile("src/client/arena/Hud.luau")
 	-- stage 8u: the kit's 1280 x 720 canvas fits the screen, phones draw it smaller
-	truthy(string.find(hud, "math.clamp(math.min(size.X / W, size.Y / 540), 0.5, 1.6)", 1, true), "HUD zoom")
+	truthy(string.find(hud, "math.clamp(math.min(size.X / W, size.Y / 540), 0.5, 3)", 1, true), "HUD zoom")
 	local _, onGui = string.gsub(hud, "Parent = gui,", "")
 	eq(onGui, 1, "every HUD piece in the zoomed layer (only the layer on the screen)")
 	-- a call chained onto Play() made the capture previews throw (stage 8k)

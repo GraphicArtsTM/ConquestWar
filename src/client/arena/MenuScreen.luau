@@ -655,7 +655,7 @@ local function buildProfile(canvas: Instance)
 	refs.pXp = bar(box, UDim2.fromOffset(132, 88), UDim2.fromOffset(296, 28))
 end
 
-local function buildTop(canvas: Instance)
+local function buildTop(canvas: Instance, rightZone: Instance)
 	local plaque = Ui.panel("kit_header", {
 		Name = "Title",
 		AnchorPoint = Vector2.new(0.5, 0),
@@ -742,7 +742,8 @@ local function buildTop(canvas: Instance)
 		CareerView.open("daily")
 	end)
 
-	-- top right (concept 01): Embers with "+", keys, settings
+	-- top right (concept 01): Embers with "+", keys, settings; pinned to the right edge
+	canvas = rightZone
 	local right = CANVAS_W - M
 	local gear = card(canvas, "kit_wood", {
 		Name = "Settings",
@@ -931,7 +932,7 @@ local function buildRight(canvas: Instance)
 	Art.image("icon_shop", { Position = UDim2.fromOffset(14, 16), Size = UDim2.fromOffset(92, 92), Parent = shop })
 	refs.shopTitle = heading(shop, {
 		Position = UDim2.fromOffset(116, 14),
-		Size = UDim2.fromOffset(192, 48),
+		Size = UDim2.fromOffset(184, 48), -- inside the gold border
 	}, 38, 2)
 	local ribbon = Ui.panel("kit_ribbon_red", {
 		Position = UDim2.fromOffset(112, 68),
@@ -960,11 +961,11 @@ local function buildRight(canvas: Instance)
 	)
 	refs.eventTitle = heading(refs.eventCard, {
 		Position = UDim2.fromOffset(116, 14),
-		Size = UDim2.fromOffset(200, 44),
+		Size = UDim2.fromOffset(186, 44), -- inside the gold border
 	}, 30, 2)
 	refs.eventText = heading(refs.eventCard, {
 		Position = UDim2.fromOffset(116, 60),
-		Size = UDim2.fromOffset(200, 52),
+		Size = UDim2.fromOffset(186, 52),
 		TextWrapped = true,
 		TextColor3 = Color3.fromRGB(220, 232, 255),
 	}, 18, 1.4)
@@ -1104,8 +1105,9 @@ end
 local function buildPath(canvas: Instance)
 	local strip = card(canvas, "kit_wood", {
 		Name = "Path",
-		Position = UDim2.fromOffset(M, CANVAS_H - PATH_H - 4),
-		Size = UDim2.fromOffset(CANVAS_W - 2 * M, PATH_H),
+		-- stage 8w: the whole width of the screen, along the bottom edge
+		Position = UDim2.new(0, M, 1, -PATH_H - 4),
+		Size = UDim2.new(1, -2 * M, 0, PATH_H),
 	}, 18)
 	strip.Activated:Connect(function()
 		CareerView.open("career")
@@ -1116,15 +1118,16 @@ local function buildPath(canvas: Instance)
 		Size = UDim2.fromOffset(300, PATH_H - 28),
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, 32, 2)
-	local x0, x1 = 360, CANVAS_W - 2 * M - 70
-	refs.pathBar = bar(strip, UDim2.fromOffset(x0, 58), UDim2.fromOffset(x1 - x0, 12))
+	-- the track from x0 to 70 short of the right end, however wide the strip
+	local x0, x1 = 360, 70
+	refs.pathBar = bar(strip, UDim2.fromOffset(x0, 58), UDim2.new(1, -(x0 + x1), 0, 12))
 	refs.pathBar.caption.Visible = false
 	refs.pathNodes = {}
 	for i = 1, PATH_NODES do
-		local cx = x0 + (x1 - x0) * i / PATH_NODES
+		local t = i / PATH_NODES
 		local node = Ui.make("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.fromOffset(cx, 0),
+			Position = UDim2.new(t, x0 * (1 - t) - x1 * t, 0, 0),
 			Size = UDim2.fromOffset(110, PATH_H),
 			BackgroundTransparency = 1,
 			ZIndex = 4,
@@ -1391,22 +1394,15 @@ function MenuScreen.start(options)
 		BackgroundTransparency = 1,
 		Parent = gui,
 	})
-	-- the canvas fills the screen at any size; phones get a smaller copy of the same layout
-	local scale = Ui.make("UIScale", { Parent = canvas }) :: UIScale
-	local function fit()
-		local size = gui.AbsoluteSize
-		if size.X <= 0 or size.Y <= 0 then
-			return
-		end
-		scale.Scale = math.clamp(math.min(size.X / CANVAS_W, size.Y / CANVAS_H), 0.3, 1.6)
-	end
-	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-	fit()
-	buildProfile(canvas)
-	buildTop(canvas)
-	buildLeft(canvas)
-	buildRight(canvas)
-	buildCenter(canvas)
+	-- stage 8w: the canvas fills the screen at any size (phones a smaller copy, big monitors a
+	-- bigger one); each block keeps to its edge on wide and tall screens: the top row to the
+	-- top, the columns and the modes in the middle, the path along the bottom
+	local zone = Ui.fitCanvas(gui, canvas, CANVAS_W, CANVAS_H)
+	buildProfile(zone(0, 0, "TopLeft"))
+	buildTop(zone(0.5, 0, "TopCentre"), zone(1, 0, "TopRight"))
+	buildLeft(zone(0, 0.5, "Left"))
+	buildRight(zone(1, 0.5, "Right"))
+	buildCenter(zone(0.5, 0.5, "Centre"))
 	buildPath(canvas)
 	buildSearch(canvas)
 	refs.backdrop = backdrop

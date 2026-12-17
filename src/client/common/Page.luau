@@ -269,25 +269,22 @@ function Page.new(opts: { [string]: any }): Page
 			Parent = vignette,
 		})
 	end
-	-- the 1280x720 canvas, fitted and centred
-	local root = Ui.make("Frame", {
-		Name = "Window",
+	-- stage 8w: the canvas fills the screen; the 1280x720 window (tabs and content) stays in the
+	-- middle at the top, the back arrow with the title keeps to the left edge and the wallet
+	-- to the right edge, so a wide monitor shows no box in the middle of an empty screen
+	local canvas = Ui.make("Frame", {
+		Name = "Canvas",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromOffset(Page.W, Page.H),
 		BackgroundTransparency = 1,
-		Active = true,
 		Parent = gui,
 	}) :: Frame
-	local scale = Ui.make("UIScale", { Parent = root }) :: UIScale
-	local function refit()
-		local size = gui.AbsoluteSize
-		if size.X > 0 and size.Y > 0 then
-			scale.Scale = math.min(size.X / Page.W, size.Y / Page.H)
-		end
-	end
-	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
-	refit()
+	local zone = Ui.fitCanvas(gui, canvas, Page.W, Page.H)
+	local root = zone(0.5, 0, "Window")
+	root.Active = true
+	local headLeft = zone(0, 0, "HeaderLeft")
+	local headRight = zone(1, 0, "HeaderRight")
 
 	local m = Page.MARGIN
 	-- header: back arrow, title plaque
@@ -295,7 +292,7 @@ function Page.new(opts: { [string]: any }): Page
 		Name = "BackFrame",
 		Position = UDim2.fromOffset(m, 6),
 		Size = UDim2.fromOffset(74, 64),
-		Parent = root,
+		Parent = headLeft,
 	}, 14)
 	local back = Ui.make("ImageButton", {
 		Name = "Back",
@@ -323,7 +320,7 @@ function Page.new(opts: { [string]: any }): Page
 		Name = "TitlePlaque",
 		Position = UDim2.fromOffset(m + 84, 6),
 		Size = UDim2.fromOffset(opts.titleWidth or 420, 64),
-		Parent = root,
+		Parent = headLeft,
 	}, 20)
 	local title = Page.heading(plaque, {
 		Position = UDim2.fromOffset(24, 6),
@@ -346,7 +343,7 @@ function Page.new(opts: { [string]: any }): Page
 	-- wallet: embers, keys
 	local x = Page.W - m
 	if opts.wallet then
-		local chip, value = Page.chip(root, "res_embers", "🔶", {
+		local chip, value = Page.chip(headRight, "res_embers", "🔶", {
 			Name = "Embers",
 			AnchorPoint = Vector2.new(1, 0),
 			Position = UDim2.fromOffset(x, 8),
@@ -361,7 +358,7 @@ function Page.new(opts: { [string]: any }): Page
 		page.embers, page.embersChip = value, chip
 		x -= 228
 		if opts.wallet == "keys" then
-			local kchip, kvalue = Page.chip(root, "icon_key", "🗝", {
+			local kchip, kvalue = Page.chip(headRight, "icon_key", "🗝", {
 				Name = "Keys",
 				AnchorPoint = Vector2.new(1, 0),
 				Position = UDim2.fromOffset(x, 8),

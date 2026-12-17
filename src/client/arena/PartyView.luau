@@ -496,7 +496,7 @@ function PartyView.start()
 	local scale = Ui.make("UIScale", { Parent = canvas }) :: UIScale
 	local function fit()
 		local size = gui.AbsoluteSize
-		scale.Scale = math.clamp(math.min(size.X / CANVAS_W, size.Y / CANVAS_H), 0.3, 1.6)
+		scale.Scale = math.max(math.min(size.X / CANVAS_W, size.Y / CANVAS_H), 0.3) -- 8w: no cap
 	end
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 	fit()
