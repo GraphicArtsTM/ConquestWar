@@ -68,7 +68,7 @@ local PLANS: { [Types.BotStyle]: { BuildingType } } = {
 	Control = { "Barracks", "Tower", "House", "Tower", "Forge", "House", "Stable", "Storehouse", "Tower", "House" },
 }
 
-local WORKERS: { [Types.BotStyle]: number } = { Rush = 18, Boom = 20, Control = 16 }
+local WORKERS: { [Types.BotStyle]: number } = { Rush = 18, Boom = 19, Control = 18 }
 -- After its first wave a Rush bot grows its economy like the others.
 local RUSH_LATE_WORKERS = 18
 local WAVE_SIZE: { [Types.BotStyle]: number } = { Rush = 8, Boom = 8, Control = 6 }
@@ -96,7 +96,9 @@ function BotBrain.new(
 		level = lvl,
 		cfg = cfg,
 		rng = Rng.new(seed + seatId * 1013),
-		nextThink = tick + seatId * 3,
+		-- staggered so the bots do not all think on one tick; the order turns with the seed, else
+		-- seat 1 always gave the first orders of the match and placed better on average (8x)
+		nextThink = tick + ((seatId + seed) % 4 + 1) * 3,
 		plan = PLANS[style],
 		planIndex = 1,
 		counter = 0,
@@ -538,6 +540,9 @@ local function chooseVictim(brain: Brain, sim: Sim): number?
 				+ (if neighbour then 0 else 3)
 				+ (if seat.mode == "Human" then 2 else 0)
 				+ 6 * attackersOf(brain, sim, seat.seatId)
+				-- Ties go round the table (the next seat clockwise first), not to the lowest seat id:
+				-- that sent seats 1 and 3 both at seat 2 and cost it the game far more often.
+				+ ((seat.seatId - brain.seatId) % #sim.seats) * 0.01
 			if score < bestScore then
 				best, bestScore = seat.seatId, score
 			end

@@ -3301,6 +3301,45 @@ test("8s: the quick free-for-all bots play softer; ranked and 2 v 2 keep their l
 	truthy(brain.workerTarget <= (BotBrain.new(1, "Boom", 1, 0, "Soldier") :: any).workerTarget)
 end)
 
+test("8x: fair seats for bots; the board, chat and signal menus on the kit's wood at the HUD's zoom", function()
+	local fs = require("@lune/fs")
+	local list: { Types.SeatInit } = {}
+	for i = 1, 4 do
+		table.insert(list, { mode = "Bot", userId = nil, name = "B" .. i, side = i })
+	end
+	local sim = MatchSim.new({ matchId = "fair", seed = 7, seats = list })
+	-- with nothing between them, every bot picks the next camp round the table, not seat 2 for all
+	for i = 1, 4 do
+		eq(BotBrain.chooseVictim(BotBrain.new(i, "Boom", 7, 0), sim), i % 4 + 1, "seat " .. i)
+	end
+	-- the first bot to think turns with the seed instead of always being seat 1
+	local firsts = {}
+	for seed = 0, 3 do
+		local best, at = nil, math.huge
+		for i = 1, 4 do
+			local t = BotBrain.new(i, "Boom", seed, 0).nextThink
+			if t < at then
+				best, at = i, t
+			end
+		end
+		firsts[best :: number] = true
+	end
+	local distinct = 0
+	for _ in firsts do
+		distinct += 1
+	end
+	eq(distinct, 4, "every seat leads in some match")
+	local social = fs.readFile("src/client/arena/SocialView.luau")
+	local hud = fs.readFile("src/client/arena/Hud.luau")
+	-- the scoreboard, its card and both menus are wood panels that follow the HUD's zoom
+	truthy(string.find(social, 'woodPanel("Scoreboard"', 1, true), "board on wood")
+	truthy(string.find(social, 'menuPanel("Phrases", "social.phrases"', 1, true), "phrases on wood")
+	truthy(string.find(social, 'menuPanel("Signals", "social.signals"', 1, true), "signals on wood")
+	truthy(string.find(social, "SocialView.place(boardZoom)", 1, true), "zoom applied once built")
+	-- the side panel is as tall as what it shows
+	truthy(string.find(hud, "content <= PANEL_FIT_MAX", 1, true), "panel fits its content")
+end)
+
 test("8w: screens fill any monitor; the general's row under his health; the kit tutorial", function()
 	local fs = require("@lune/fs")
 	local ui = fs.readFile("src/client/common/Ui.luau")

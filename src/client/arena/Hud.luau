@@ -974,6 +974,8 @@ end
 -- Right: the construction panel / the selected building or beacon (mockups 02 and 03) -----------
 
 local PANEL_W = 440
+-- the tallest fixed panel height that fits the shortest layer (540 high at the largest zoom)
+local PANEL_FIT_MAX = 540 - 120 - 16
 
 local function buildPanel()
 	local frame = Ui.panel("kit_wood", {
@@ -2399,6 +2401,29 @@ local function updatePanel()
 	panel.wide.Size = UDim2.new(1, 0, 0, math.max(0, counts.main * 78 - 6))
 	panel.grid.Size = UDim2.new(1, 0, 0, math.max(0, math.ceil(counts.card / 2) * 86 - 8))
 	panel.actions.Size = UDim2.new(1, 0, 0, math.max(0, math.ceil(counts.action / 3) * 66 - 8))
+	-- stage 8x: the panel is as tall as what it shows (a beacon's was a tall empty board); a long
+	-- one still runs to the bottom and its body scrolls.
+	local infoLines = math.max(1, math.ceil((utf8.len(panel.info.Text) or #panel.info.Text) * 8 / (PANEL_W - 48)))
+	local infoH = math.max(panel.info.TextBounds.Y, infoLines * 19)
+	local blocks = { infoH }
+	if panel.barBack.Visible then
+		table.insert(blocks, 22)
+	end
+	for _, h in { panel.wide.Size.Y.Offset, panel.grid.Size.Y.Offset, panel.actions.Size.Y.Offset } do
+		if h > 0 then
+			table.insert(blocks, h)
+		end
+	end
+	if panel.section.Visible then
+		table.insert(blocks, 22)
+	end
+	local content = 94 + 24
+	for _, h in blocks do
+		content += h + 8
+	end
+	panel.frame.Size = if content <= PANEL_FIT_MAX
+		then UDim2.fromOffset(PANEL_W, content)
+		else UDim2.new(0, PANEL_W, 1, -(120 + 16))
 	for _, entry in panel.buttons do
 		local title, sub, blocked = entry.update()
 		if entry.picture then

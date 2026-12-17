@@ -34,6 +34,13 @@ local SocialView = {}
 local FEED_LINES = 5
 local FEED_SECONDS = 9
 local ROW_H = 40
+local ROW_COLOR = Color3.fromRGB(46, 30, 20)
+local ROW_MINE = Color3.fromRGB(58, 74, 40)
+local ROW_PICKED = Color3.fromRGB(52, 58, 92)
+local boardZoom = 1
+local BOARD_W = 640
+local BOARD_TOP = 150
+local BOARD_HEAD = 58
 local SIGNAL_ICON = Ui.signalIcons
 local SIGNAL_COLOR = {
 	attack = Color3.fromRGB(230, 90, 70),
@@ -242,30 +249,75 @@ function SocialView.place(zoom: number)
 	if refs.feedFrame then
 		refs.feedFrame.Position = UDim2.new(1, -math.floor(16 * zoom), 0, math.floor(126 * zoom))
 	end
+	boardZoom = zoom
+	for _, panel in { refs.board, refs.card, refs.phrases, refs.signals } do
+		if panel then
+			local scale = panel:FindFirstChild("Zoom") :: UIScale?
+			if scale then
+				scale.Scale = zoom
+			end
+		end
+	end
+	if refs.board then
+		refs.board.Position = UDim2.new(0.5, 0, 0, math.floor(BOARD_TOP * zoom))
+	end
+end
+
+-- A wood panel in the middle of the screen with a title and its buttons (stage 8x: the
+-- phrase and signal menus were loose small buttons that cut longer phrases).
+local MENU_BUTTON_W, MENU_BUTTON_H, MENU_GAP = 200, 48, 8
+
+local function menuPanel(name: string, titleKey: string, cols: number, rows: number): (Frame, Frame)
+	local panel = Ui.panel("kit_wood", {
+		Name = name,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.48),
+		Size = UDim2.fromOffset(
+			cols * MENU_BUTTON_W + (cols - 1) * MENU_GAP + 36,
+			rows * (MENU_BUTTON_H + MENU_GAP) - MENU_GAP + 36 + 34
+		),
+		Visible = false,
+		Parent = gui,
+	}, 20)
+	Ui.make("UIScale", { Name = "Zoom", Parent = panel })
+	local title = Ui.label({
+		Name = "Title",
+		Position = UDim2.fromOffset(18, 12),
+		Size = UDim2.new(1, -36, 0, 26),
+		Text = Lang.t(titleKey),
+		FontFace = Ui.fontBold,
+		TextSize = 19,
+		TextColor3 = Color3.fromRGB(255, 226, 150),
+		ZIndex = 3,
+		Parent = panel,
+	})
+	Ui.outline(title)
+	local body = Ui.make("Frame", {
+		Name = "Body",
+		Position = UDim2.fromOffset(18, 18 + 34),
+		Size = UDim2.new(1, -36, 1, -36 - 34),
+		BackgroundTransparency = 1,
+		ZIndex = 3,
+		Parent = panel,
+	}) :: Frame
+	return panel, body
 end
 
 local function buildMenus()
 	-- Phrases: two columns in the middle of the screen (the kit's quick chat wheel).
-	local phrases = Ui.make("Frame", {
-		Name = "Phrases",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.45),
-		Size = UDim2.fromOffset(2 * 132 + 4, math.ceil(#RulesConfig.talk.phrases / 2) * 48 + 4),
-		BackgroundTransparency = 1,
-		Visible = false,
-		Parent = gui,
-	})
+	local phraseCount = #RulesConfig.talk.phrases
+	local phrases, phraseBody = menuPanel("Phrases", "social.phrases", 2, math.ceil(phraseCount / 2))
 	refs.phrases = phrases
 	refs.phraseButtons = {}
 	for i, id in RulesConfig.talk.phrases do
 		local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
-		local button = Ui.button({
+		local button = Ui.kitButton("wood", {
 			Name = "Phrase_" .. id,
-			Position = UDim2.fromOffset(col * 136, row * 48),
-			Size = UDim2.fromOffset(132, 44),
-			TextSize = 15,
-			BackgroundColor3 = Ui.colors.panel,
-			Parent = phrases,
+			Position = UDim2.fromOffset(col * (MENU_BUTTON_W + MENU_GAP), row * (MENU_BUTTON_H + MENU_GAP)),
+			Size = UDim2.fromOffset(MENU_BUTTON_W, MENU_BUTTON_H),
+			TextSize = 17,
+			ZIndex = 3,
+			Parent = phraseBody,
 		})
 		button.Activated:Connect(function()
 			phrasesOpen = false
@@ -275,25 +327,17 @@ local function buildMenus()
 	end
 
 	-- Signals: one column, then a tap on the field or the map.
-	local signals = Ui.make("Frame", {
-		Name = "Signals",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.45),
-		Size = UDim2.fromOffset(200, #RulesConfig.talk.signals * 48),
-		BackgroundTransparency = 1,
-		Visible = false,
-		Parent = gui,
-	})
+	local signals, signalBody = menuPanel("Signals", "social.signals", 1, #RulesConfig.talk.signals)
 	refs.signals = signals
 	refs.signalButtons = {}
 	for i, kind in RulesConfig.talk.signals do
-		local button = Ui.button({
+		local button = Ui.kitButton(if kind == "attack" then "brown" elseif kind == "defend" then "blue" else "gold", {
 			Name = "Signal_" .. kind,
-			Position = UDim2.fromOffset(0, (i - 1) * 48),
-			Size = UDim2.fromOffset(200, 44),
-			TextSize = 15,
-			BackgroundColor3 = SIGNAL_COLOR[kind]:Lerp(Ui.colors.panel, 0.55),
-			Parent = signals,
+			Position = UDim2.fromOffset(0, (i - 1) * (MENU_BUTTON_H + MENU_GAP)),
+			Size = UDim2.fromOffset(MENU_BUTTON_W, MENU_BUTTON_H),
+			TextSize = 17,
+			ZIndex = 3,
+			Parent = signalBody,
 		})
 		button.Activated:Connect(function()
 			signalsOpen = false
@@ -330,55 +374,86 @@ end
 
 -- Scoreboard and player card ---------------------------------------------------------------
 
-local function buildBoard()
-	local board = Ui.make("Frame", {
-		Name = "Scoreboard",
+-- The board and the card sit on the kit's wood, under the score plates; both follow the HUD's
+-- zoom (stage 8x: the flat panel was small, its legend ran under the close button).
+
+local function woodPanel(name: string, height: number): (Frame, Frame)
+	local panel = Ui.panel("kit_wood", {
+		Name = name,
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 96),
-		Size = UDim2.fromOffset(560, 60 + 4 * ROW_H),
-		BackgroundColor3 = Ui.colors.panel,
-		BackgroundTransparency = 0.05,
+		Position = UDim2.new(0.5, 0, 0, BOARD_TOP),
+		Size = UDim2.fromOffset(BOARD_W, height),
 		Visible = false,
 		Parent = gui,
-	}, { Ui.corner(14), Ui.padding(10) })
+	}, 20)
+	Ui.make("UIScale", { Name = "Zoom", Parent = panel })
+	local body = Ui.make("Frame", {
+		Name = "Body",
+		Position = UDim2.fromOffset(16, 12),
+		Size = UDim2.new(1, -32, 1, -24),
+		BackgroundTransparency = 1,
+		ZIndex = 3,
+		Parent = panel,
+	}) :: Frame
+	return panel, body
+end
+
+local function boardHeight(rows: number): number
+	return 24 + BOARD_HEAD + rows * ROW_H
+end
+
+local function buildBoard()
+	local board, body = woodPanel("Scoreboard", boardHeight(4))
 	refs.board = board
 	refs.boardTitle = Ui.label({
-		Size = UDim2.new(1, -56, 0, 22),
+		Size = UDim2.new(1, -52, 0, 26),
 		FontFace = Ui.fontBold,
-		TextSize = 17,
+		TextSize = 20,
+		TextColor3 = Color3.fromRGB(255, 226, 150),
 		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = board,
+		ZIndex = 3,
+		Parent = body,
 	})
-	local close = Ui.button({
+	Ui.outline(refs.boardTitle)
+	local close = Ui.kitButton("wood", {
+		Name = "Close",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, -4),
-		Size = UDim2.fromOffset(48, 40),
+		Position = UDim2.new(1, 4, 0, -4),
+		Size = UDim2.fromOffset(40, 36),
 		Text = "✕",
-		Parent = board,
+		TextSize = 18,
+		ZIndex = 3,
+		Parent = body,
 	})
 	close.Activated:Connect(SocialView.closeAll)
 	refs.header = Ui.label({
-		Position = UDim2.fromOffset(0, 26),
+		Position = UDim2.fromOffset(0, 32),
 		Size = UDim2.new(1, 0, 0, 18),
 		TextSize = 13,
-		TextColor3 = Ui.colors.textDim,
+		TextColor3 = Color3.fromRGB(236, 214, 170),
 		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = board,
+		TextWrapped = false,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 3,
+		Parent = body,
 	})
 	refs.rows = {}
 	for i = 1, 4 do
 		local row = Ui.make("TextButton", {
 			Name = "Row" .. i,
-			Position = UDim2.fromOffset(0, 48 + (i - 1) * ROW_H),
+			Position = UDim2.fromOffset(0, BOARD_HEAD + (i - 1) * ROW_H),
 			Size = UDim2.new(1, 0, 0, ROW_H - 4),
-			BackgroundColor3 = Ui.colors.panelLight,
+			BackgroundColor3 = ROW_COLOR,
+			BackgroundTransparency = 0.2,
 			AutoButtonColor = true,
 			Text = "",
-			Parent = board,
+			ZIndex = 3,
+			Parent = body,
 		}, { Ui.corner(8) }) :: TextButton
 		local bar = Ui.make("Frame", {
 			Size = UDim2.new(0, 6, 1, 0),
 			BorderSizePixel = 0,
+			ZIndex = 4,
 			Parent = row,
 		}, { Ui.corner(3) })
 		-- the rating level badge (1..10), as in the leaderboard
@@ -386,6 +461,7 @@ local function buildBoard()
 			AnchorPoint = Vector2.new(0, 0.5),
 			Position = UDim2.new(0, 12, 0.5, 0),
 			Size = UDim2.fromOffset(24, 24),
+			ZIndex = 4,
 			Parent = row,
 		}, { Ui.corner(12) })
 		local badgeText = Ui.label({
@@ -393,6 +469,7 @@ local function buildBoard()
 			FontFace = Ui.fontBold,
 			TextSize = 13,
 			TextColor3 = Color3.fromRGB(20, 20, 24),
+			ZIndex = 4,
 			Parent = badge,
 		})
 		local text = Ui.label({
@@ -402,6 +479,7 @@ local function buildBoard()
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextWrapped = false,
 			TextTruncate = Enum.TextTruncate.AtEnd,
+			ZIndex = 4,
 			Parent = row,
 		})
 		row.Activated:Connect(function()
@@ -411,16 +489,9 @@ local function buildBoard()
 		refs.rows[i] = { button = row, bar = bar, text = text, badge = badge, badgeText = badgeText }
 	end
 
-	local card = Ui.make("Frame", {
-		Name = "PlayerCard",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Size = UDim2.fromOffset(560, 172),
-		BackgroundColor3 = Ui.colors.panel,
-		BackgroundTransparency = 0.05,
-		Visible = false,
-		Parent = gui,
-	}, { Ui.corner(14), Ui.padding(10) })
+	local card, cardBody = woodPanel("PlayerCard", 180)
 	refs.card = card
+	local cardParent = cardBody
 	refs.cardTitle = Ui.label({
 		Size = UDim2.new(1, -150, 0, 24),
 		FontFace = Ui.fontBold,
@@ -428,7 +499,8 @@ local function buildBoard()
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextWrapped = false,
 		TextTruncate = Enum.TextTruncate.AtEnd,
-		Parent = card,
+		ZIndex = 3,
+		Parent = cardParent,
 	})
 	refs.cardText = Ui.label({
 		Position = UDim2.fromOffset(0, 30),
@@ -436,14 +508,16 @@ local function buildBoard()
 		TextSize = 15,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = Enum.TextYAlignment.Top,
-		Parent = card,
+		ZIndex = 3,
+		Parent = cardParent,
 	})
-	refs.mute = Ui.button({
+	refs.mute = Ui.kitButton("wood", {
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, -4),
+		Position = UDim2.new(1, 4, 0, -4),
 		Size = UDim2.fromOffset(140, 40),
 		TextSize = 14,
-		Parent = card,
+		ZIndex = 3,
+		Parent = cardParent,
 	})
 	refs.mute.Activated:Connect(function()
 		if cardSeat then
@@ -562,9 +636,9 @@ local function updateBoard(state)
 			row.button:SetAttribute("Seat", seat.seatId)
 			row.bar.BackgroundColor3 = Ui.sideColor(seat.side)
 			row.button.BackgroundColor3 = if seat.seatId == mine
-				then Color3.fromRGB(60, 66, 50)
-				elseif cardSeat == seat.seatId then Color3.fromRGB(56, 62, 80)
-				else Ui.colors.panelLight
+				then ROW_MINE
+				elseif cardSeat == seat.seatId then ROW_PICKED
+				else ROW_COLOR
 			local look = MatchStore.seatLook(seat.seatId)
 			local name = Ui.sideSymbol(seat.side)
 				.. " "
@@ -599,14 +673,14 @@ local function updateBoard(state)
 			end
 		end
 	end
-	refs.board.Size = UDim2.fromOffset(560, 60 + #order * ROW_H)
+	refs.board.Size = UDim2.fromOffset(BOARD_W, boardHeight(#order))
 	local seat = cardSeat and MatchStore.seat(cardSeat)
 	if not seat then
 		cardSeat = nil
 		refs.card.Visible = false
 		return
 	end
-	refs.card.Position = UDim2.new(0.5, 0, 0, 96 + 60 + #order * ROW_H + 8)
+	refs.card.Position = UDim2.new(0.5, 0, 0, math.floor((BOARD_TOP + boardHeight(#order) + 8) * boardZoom))
 	local look = MatchStore.seatLook(seat.seatId)
 	refs.cardTitle.Text = Ui.sideSymbol(seat.side)
 		.. " "
@@ -639,6 +713,8 @@ function SocialView.start()
 	gui.Enabled = false
 	buildMenus()
 	buildBoard()
+	-- the HUD may have sent its zoom before these were built
+	SocialView.place(boardZoom)
 end
 
 function SocialView.update(_dt: number)
@@ -673,6 +749,8 @@ function SocialView.update(_dt: number)
 	end
 	refs.phrases.Visible = phrasesOpen
 	refs.signals.Visible = signalsOpen
+	refs.phrases.Title.Text = Lang.t("social.phrases")
+	refs.signals.Title.Text = Lang.t("social.signals")
 	for id, button in refs.phraseButtons do
 		button.Text = Lang.t("phrase." .. id)
 	end

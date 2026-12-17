@@ -138,12 +138,18 @@ local kind, tab = split[1], split[2]
 if kind == "hud" or kind == "tags" then
 	-- a real match: four seats, a minute of play, so the bars have something to show
 	local MatchSim = Sandbox.require("Shared.Sim.MatchSim")
+	-- stage 8x: hud:duel / hud:2v2 play those modes; late, board, beacon and elim play
+	-- minutes first (8 of 12), so the armies, beacons and the score have grown
+	local mode = if tab == "duel" then "ranked_duel" elseif tab == "2v2" then "quick_2v2" else nil
 	local seats = { { mode = "Human", userId = 1, name = "GraphicArtsTM", side = 1 } }
 	for seatId, name in { "Falcon", "Amber", "Spark" } do
-		table.insert(seats, { mode = "Bot", name = name, side = seatId + 1 })
+		if mode ~= "ranked_duel" or seatId == 1 then
+			table.insert(seats, { mode = "Bot", name = name, side = seatId + 1 })
+		end
 	end
-	local sim = MatchSim.new({ matchId = "preview", seed = 1, seats = seats })
-	for _ = 1, 600 do
+	local sim = MatchSim.new({ matchId = "preview", seed = 1, seats = seats, mode = mode })
+	local late = tab == "late" or tab == "board" or tab == "beacon" or tab == "elim"
+	for _ = 1, if late then 4800 else 600 do
 		MatchSim.step(sim)
 	end
 	MatchStore.applySnapshot({
@@ -154,17 +160,46 @@ if kind == "hud" or kind == "tags" then
 		countdownEndsAt = 0,
 		timeScale = 1,
 		humansAtStart = 1,
+		mode = mode, -- the server sends the mode too: 2 v 2 needs it for the ally's buttons
+		map = sim.map,
 		goneTrees = {},
 		state = MatchSim.toNetState(sim),
 	})
 	start("Hud")
 	start("MapPanel") -- stage 8p: the corner minimap
+	local SocialView = start("SocialView") -- chat, signals, the scoreboard, the feed (8x)
 	if tab == "build" then
 		started.Hud.toggleBuildMenu()
 	elseif tab == "hall" then
 		for _, b in MatchStore.state.buildings do
 			if b.seat == 1 and b.btype == "TownHall" then
 				Sandbox.require("Arena.Controller").selectBuilding(b.id)
+			end
+		end
+	elseif tab == "board" then
+		SocialView.toggleBoard()
+	elseif tab == "phrases" then
+		SocialView.togglePhrases()
+	elseif tab == "beacon" then
+		local pick = nil
+		for _, beacon in MatchStore.state.beacons do
+			if beacon.owner == 1 then
+				pick = beacon
+			end
+		end
+		pick = pick or MatchStore.state.beacons[1]
+		if pick then
+			pick.owner = 1
+			Sandbox.require("Arena.Controller").selectBeacon(pick.id)
+		end
+	elseif tab == "place" then
+		local BuildMode = Sandbox.require("Arena.BuildMode")
+		BuildMode.start()
+		BuildMode.begin("House")
+	elseif tab == "elim" then
+		for _, seat in MatchStore.state.seats do
+			if seat.id == 1 or seat.seatId == 1 then
+				seat.alive = false
 			end
 		end
 	end
