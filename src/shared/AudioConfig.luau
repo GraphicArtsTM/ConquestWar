@@ -20,6 +20,9 @@ AudioConfig.lastMinuteFade = 4.0
 -- the match music gives way to the fighting near the view by up to this share (it never
 -- covers the blows, the alarms and the orders the player listens for)
 AudioConfig.fightDuck = 0.3
+-- stage 9f: the two loads of the match loops can start apart, and two sounds drift over a long
+-- match; the silent one is set to the heard one's position past this many seconds
+AudioConfig.driftLimit = 0.04
 
 -- stage 8z: the second sheet holds every effect: the first ten again, then the battlefield
 -- (blades, arrows, shots, hooves, falls), the workers' tools, orders, events and the interface.
@@ -271,6 +274,27 @@ end
 AudioConfig.musicLevel = 0.5 -- the loudness of music under the effects at 100%
 AudioConfig.fadeSeconds = 1.6
 AudioConfig.stingDuck = 0.25 -- music while a victory or defeat sting plays
+AudioConfig.stingSeconds = 5 -- the victory and defeat stings last about this long
+AudioConfig.duckRelease = 1.5 -- seconds for the music to come back up after a sting (not a jump)
+
+-- The music under a sting, smoothed (pure, for tests): down in a quarter of a second, back up
+-- over duckRelease, so the end of a sting does not switch the music back on at full.
+function AudioConfig.duckStep(current: number, target: number, dt: number): number
+	if current > target then
+		return math.max(target, current - dt * 4)
+	end
+	return math.min(target, current + dt * (1 - AudioConfig.stingDuck) / AudioConfig.duckRelease)
+end
+
+-- How far b is ahead of a in a loop of this length, -length/2 .. length/2 (pure, for tests):
+-- 95.9 and 0.1 in a 96 s loop are 0.2 s apart, not 95.8.
+function AudioConfig.loopOffset(a: number, b: number, length: number): number
+	local d = (b - a) % length
+	if d > length / 2 then
+		d -= length
+	end
+	return d
+end
 
 -- Seconds from a position in the match loop to its next bar line (pure, for tests); a line
 -- closer than a tenth of a second is too near to start on, the one after it is taken.

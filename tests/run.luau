@@ -41,7 +41,11 @@ type Sim = MatchSim.Sim
 local passed, failed = 0, 0
 local failures: { string } = {}
 
+local only = require("@lune/process").env.TEST_ONLY
 local function test(name: string, fn: () -> ())
+	if only and not string.find(name, only, 1, true) then
+		return
+	end
 	local ok, err = pcall(fn)
 	if ok then
 		passed += 1
@@ -7113,6 +7117,124 @@ test("9e: a refusal always reads as words: err.*, then shop.err.*, then a plain 
 	-- a foe stepping on and off my beacon rings the alarm once in a while, not on every step
 	local hud = fs.readFile("src/client/arena/Hud.luau")
 	truthy(string.find(hud, "BEACON_ALARM_GAP then", 1, true), "beacon alarm has a gap")
+end)
+
+test("9f: the three tracks: drift caught, the sting ducks smoothly, a new match back on the battle loop", function()
+	local process = require("@lune/process")
+	local AudioConfig = require("../src/shared/AudioConfig")
+	-- pure parts: the loop offset wraps, the duck comes back gradually
+	truthy(math.abs(AudioConfig.loopOffset(95.9, 0.1, 96) - 0.2) < 1e-9, "wraps forward")
+	truthy(math.abs(AudioConfig.loopOffset(0.1, 95.9, 96) + 0.2) < 1e-9, "wraps back")
+	eq(AudioConfig.loopOffset(10, 10, 96), 0)
+	local d = AudioConfig.stingDuck
+	d = AudioConfig.duckStep(d, 1, 0.1)
+	truthy(d > AudioConfig.stingDuck and d < 0.4, "a step, not a jump")
+	local steps = 0
+	while d < 1 do
+		d = AudioConfig.duckStep(d, 1, 1 / 30)
+		steps += 1
+	end
+	truthy(math.abs(steps / 30 - (AudioConfig.duckRelease - 0.1)) < 0.1, "back over duckRelease")
+	eq(AudioConfig.duckStep(1, AudioConfig.stingDuck, 1), AudioConfig.stingDuck, "down at once-ish")
+
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local MatchStore = Sandbox.require("Arena.MatchStore")
+	local Music = Sandbox.require("Arena.Music")
+	local tick, id = 0, "m9f"
+	local open = false
+	MatchStore.state = { phase = "Running" } :: any
+	MatchStore.results = nil
+	MatchStore.isTutorial = function()
+		return false
+	end
+	MatchStore.matchId = function()
+		return id
+	end
+	MatchStore.countdownLeft = function()
+		return 0
+	end
+	MatchStore.estimateTick = function()
+		return tick
+	end
+	MatchStore.lastMinuteTick = function()
+		return 1000
+	end
+	MatchStore.resultsOpen = function()
+		return open
+	end
+	-- a second start keeps the one set of tracks; the 9d test's set is taken away first
+	local before = Sandbox.services.SoundService:FindFirstChild("FB_Music")
+	if before then
+		Music.start()
+		local count = 0
+		for _, child in Sandbox.services.SoundService:GetChildren() do
+			if child.Name == "FB_Music" then
+				count += 1
+			end
+		end
+		eq(count, 1, "one music group")
+		before:Destroy()
+	end
+	Music.start()
+	local group = Sandbox.services.SoundService:FindFirstChild("FB_Music")
+	local battle = group:FindFirstChild("FB_Music_battle")
+	local tension = group:FindFirstChild("FB_Music_tension")
+	local menu = group:FindFirstChild("FB_Music_menu")
+	battle.TimeLength = AudioConfig.matchLoop
+	tension.TimeLength = AudioConfig.matchLoop
+	menu.TimeLength = 134
+	local function apart(): number
+		return math.abs(AudioConfig.loopOffset(battle.TimePosition, tension.TimePosition, AudioConfig.matchLoop))
+	end
+	local function run(seconds: number, each: (() -> ())?)
+		local step = 1 / 30
+		for _ = 1, math.floor(seconds / step + 0.5) do
+			Sandbox.advance(step)
+			Music.update(step)
+			if each then
+				each()
+			end
+		end
+	end
+	run(5)
+	-- the last-minute loop loaded late (or drifted): it is put back on the battle's beat
+	tension.TimePosition = (tension.TimePosition + 0.35) % AudioConfig.matchLoop
+	truthy(apart() > 0.3)
+	run(1)
+	truthy(apart() <= AudioConfig.driftLimit, "caught while silent")
+	eq(tension.Volume, 0)
+	-- drift just before the line: the change still starts on the beat
+	tick = 1000
+	run(0.5)
+	tension.TimePosition = (tension.TimePosition + 0.2) % AudioConfig.matchLoop
+	local heard = false
+	run(7, function()
+		if tension.Volume > 0 and not heard then
+			heard = true
+			truthy(apart() <= AudioConfig.driftLimit, "in step when first heard")
+		end
+	end)
+	truthy(heard and battle.Volume < 1e-6, "the last minute alone")
+	-- a new match before the old music faded (a quick rematch): back to the battle loop
+	id, tick = "m9f-2", 0
+	run(0.2)
+	truthy(tension.Volume > 0 and battle.Volume > 0, "a crossfade back, not a cut")
+	run(5)
+	truthy(tension.Volume == 0 and battle.Volume > 0.4, "the new match on the battle loop")
+	-- the result: the sting alone, the music ducked; the menu theme after it, rising smoothly
+	MatchStore.state = { phase = "Ended" } :: any
+	MatchStore.results = { matchId = id, yourSeat = 1, result = { places = { { seatId = 1, place = 1 } } } } :: any
+	open = true
+	run(AudioConfig.stingSeconds - 0.5)
+	truthy(not menu.IsPlaying and battle.Volume == 0, "the fanfare heard alone")
+	local last, jump = 0, 0
+	run(4, function()
+		jump = math.max(jump, menu.Volume - last)
+		last = menu.Volume
+	end)
+	truthy(menu.IsPlaying and menu.Volume > 0.3, "the menu theme after the sting")
+	truthy(jump < 0.05, "no jump in the menu's volume: " .. jump)
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))
