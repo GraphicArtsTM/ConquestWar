@@ -150,7 +150,11 @@ def place(track, sound, at, gain=1.0):
     if i >= len(track):
         return
     j = min(len(track), i + len(sound))
-    track[i:j] += sound[: j - i] * gain
+    seg = sound[: j - i] * gain
+    k = min(len(seg), int(0.004 * SR))  # a 4 ms fade: a cut-off tail never clicks
+    if k > 1:
+        seg[-k:] *= np.linspace(1, 0, k)
+    track[i:j] += seg
 
 
 def loop_fold(x, length):
@@ -484,6 +488,337 @@ def fx_defeat():
     return out
 
 
+# --- stage 8z: the battlefield, orders, workers and events -------------------------------------
+
+def sweep_noise(n, f0, f1, q=0.25):
+    """Noise through a band that slides from f0 to f1 (a whoosh), by short FFT frames."""
+    out = np.zeros(n)
+    hop = 512
+    src = noise(n + hop * 2)
+    win = np.hanning(hop * 2)
+    for k in range(0, n, hop):
+        frame = src[k:k + hop * 2] * win
+        c = f0 + (f1 - f0) * (k / max(1, n))
+        spec = np.fft.rfft(frame)
+        f = np.fft.rfftfreq(len(frame), 1 / SR)
+        spec *= np.exp(-((f - c) / (c * q + 1)) ** 2)
+        seg = np.fft.irfft(spec, len(frame))
+        m = min(len(seg), n - k)
+        out[k:k + m] += seg[:m]
+    return out / (np.max(np.abs(out)) + 1e-9)
+
+
+def metal(freq, dur, level=0.5, decay=9.0):
+    """A struck blade: inharmonic partials that ring and die fast."""
+    n = int(dur * SR)
+    t = t_of(n)
+    out = np.zeros(n)
+    for ratio, amp, d in ((1, 1, 1), (1.47, 0.7, 1.3), (2.09, 0.5, 1.6), (2.83, 0.35, 2.1), (3.7, 0.25, 2.6)):
+        out += amp * np.sin(2 * np.pi * freq * ratio * t + ratio) * np.exp(-t * decay * d)
+    return out * level
+
+
+def thud(pitch=90, dur=0.35, level=0.8, bright=600):
+    n = int(dur * SR)
+    t = t_of(n)
+    f = pitch * (1 + 0.8 * np.exp(-t * 45))
+    body = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 14)
+    hit = lowpass(noise(n), bright) * np.exp(-t * 50) * 0.7
+    return (body + hit) * level
+
+
+def fx_clash(freq):
+    def make():
+        n = int(0.42 * SR)
+        out = np.zeros(n)
+        t = t_of(int(0.03 * SR))
+        place(out, highpass(noise(len(t)), 2500) * np.exp(-t * 160) * 0.9, 0)
+        place(out, metal(freq, 0.4, 0.55, 8), 0.002)
+        place(out, metal(freq * 1.31, 0.3, 0.25, 12), 0.012)
+        return out
+    return make
+
+
+def fx_arrow():
+    n = int(0.5 * SR)
+    out = np.zeros(n)
+    m = int(0.12 * SR)
+    t = t_of(m)
+    twang = np.sin(2 * np.pi * 160 * t) * np.exp(-t * 28) + 0.4 * np.sin(2 * np.pi * 320 * t) * np.exp(-t * 40)
+    place(out, twang * 0.7, 0)
+    place(out, sweep_noise(int(0.4 * SR), 1800, 700, 0.35) * np.hanning(int(0.4 * SR)) * 0.45, 0.03)
+    return out
+
+
+def fx_arrow_hit():
+    n = int(0.22 * SR)
+    out = thud(170, 0.22, 0.6, 1400)
+    t = t_of(n)
+    out += highpass(noise(n), 3000) * np.exp(-t * 120) * 0.35
+    return out
+
+
+def fx_shot():
+    n = int(0.5 * SR)
+    t = t_of(n)
+    crack = lowpass(noise(n), 5000) * np.exp(-t * 45)
+    boom = np.sin(2 * np.pi * 70 * t) * np.exp(-t * 12) * 0.8
+    return (crack + boom) * 0.8
+
+
+def fx_charge():
+    out = np.zeros(int(1.1 * SR))
+    at = 0.0
+    for k in range(9):
+        place(out, thud(85 + (k % 2) * 12, 0.2, 0.55 + 0.04 * k, 500), at)
+        at += 0.12 - k * 0.006
+    n = len(out)
+    out += lowpass(noise(n), 400) * np.linspace(0.05, 0.25, n) * np.exp(-np.maximum(0, t_of(n) - 0.9) * 10)
+    place(out, thud(60, 0.5, 1.0, 900), 0.95)
+    return out
+
+
+def fx_heavy():
+    out = np.zeros(int(0.8 * SR))
+    w = int(0.25 * SR)
+    place(out, sweep_noise(w, 400, 2600, 0.4) * np.hanning(w) * 0.5, 0)
+    place(out, taiko(0.9, 55), 0.2)
+    place(out, metal(900, 0.45, 0.35, 7), 0.2)
+    return out
+
+
+def fx_death():
+    n = int(0.5 * SR)
+    out = np.zeros(n)
+    place(out, thud(75, 0.4, 0.8, 500), 0.04)
+    m = int(0.25 * SR)
+    t = t_of(m)
+    place(out, lowpass(highpass(noise(m), 800), 3000) * np.exp(-t * 18) * 0.25, 0)  # cloth
+    for k in range(3):
+        place(out, metal(2600 + k * 420, 0.12, 0.08, 30), 0.06 + k * 0.03)  # a buckle
+    return out
+
+
+def fx_hit_wood():
+    n = int(0.4 * SR)
+    t = t_of(n)
+    knock = np.sin(2 * np.pi * 210 * t) * np.exp(-t * 26) + 0.5 * np.sin(2 * np.pi * 470 * t) * np.exp(-t * 40)
+    crunch = lowpass(noise(n), 2200) * np.exp(-t * 30) * 0.7
+    return (knock + crunch) * 0.8
+
+
+def fx_hammer():
+    out = np.zeros(int(0.55 * SR))
+    for k, f in enumerate((1250, 1180)):
+        place(out, metal(f, 0.2, 0.3, 22), k * 0.26)
+        place(out, thud(240, 0.12, 0.35, 2000), k * 0.26)
+    return out
+
+
+def fx_chop():
+    n = int(0.3 * SR)
+    t = t_of(n)
+    bite = highpass(noise(n), 2000) * np.exp(-t * 90) * 0.6
+    body = np.sin(2 * np.pi * 300 * t) * np.exp(-t * 30) + 0.5 * np.sin(2 * np.pi * 620 * t) * np.exp(-t * 45)
+    return bite + body * 0.7
+
+
+def fx_pick():
+    n = int(0.3 * SR)
+    t = t_of(n)
+    out = metal(1900, 0.3, 0.45, 18)
+    out += lowpass(noise(n), 2500) * np.exp(-t * 60) * 0.4  # rock crumbs
+    return out
+
+
+def fx_select():
+    out = np.zeros(int(0.32 * SR))
+    for k in range(4):
+        place(out, metal(2400 + 300 * (k % 2), 0.1, 0.18, 35), k * 0.045)
+    m = int(0.2 * SR)
+    place(out, lowpass(highpass(noise(m), 600), 2500) * np.exp(-t_of(m) * 20) * 0.25, 0)
+    return out
+
+
+def fx_move():
+    out = np.zeros(int(0.35 * SR))
+    place(out, frame_drum(0.8), 0)
+    place(out, shaker(0.4), 0.06)
+    return out
+
+
+def fx_attack():
+    out = np.zeros(int(0.75 * SR))
+    place(out, taiko(0.7, 72), 0)
+    place(out, taiko(0.8, 66), 0.13)
+    place(out, brass(midi(note("D4")), 0.35, 0.4, 0.02), 0.12)
+    place(out, brass(midi(note("A4")), 0.35, 0.25, 0.02), 0.12)
+    return out
+
+
+def fx_place():
+    out = thud(80, 0.45, 0.9, 700)
+    n = len(out)
+    out += lowpass(noise(n), 1200) * np.exp(-t_of(n) * 14) * 0.35  # gravel settling
+    return out
+
+
+def fx_train():
+    out = np.zeros(int(0.9 * SR))
+    place(out, brass(midi(note("G4")), 0.18, 0.45, 0.02), 0)
+    place(out, brass(midi(note("C5")), 0.5, 0.5, 0.02), 0.18)
+    place(out, frame_drum(0.5), 0.18)
+    return out
+
+
+def fx_research():
+    out = np.zeros(int(1.2 * SR))
+    for k, name in enumerate(("C6", "E6", "G6", "C7")):
+        place(out, bell(midi(note(name)), 0.8, 0.3), k * 0.09)
+    place(out, pad([midi(note(x)) for x in ("C5", "G5")], 1.0, 0.25), 0.1)
+    return out
+
+
+def fx_upgrade():
+    out = np.zeros(int(1.3 * SR))
+    for k, name in enumerate(("C4", "E4", "G4", "C5")):
+        place(out, brass(midi(note(name)), 0.35 if k < 3 else 0.7, 0.35, 0.02), k * 0.1)
+    for k, name in enumerate(("G6", "C7")):
+        place(out, bell(midi(note(name)), 0.7, 0.2), 0.35 + k * 0.08)
+    return out
+
+
+def fx_rank_up():
+    out = np.zeros(int(1.0 * SR))
+    names = ("E6", "G#6", "B6", "E7", "B6", "E7")
+    for k, name in enumerate(names):
+        place(out, bell(midi(note(name)), 0.6, 0.18), k * 0.055)
+    w = int(0.5 * SR)
+    place(out, sweep_noise(w, 3000, 9000, 0.3) * np.hanning(w) * 0.12, 0)
+    return out
+
+
+def fx_camp_cleared():
+    out = np.zeros(int(1.4 * SR))
+    place(out, brass(midi(note("A4")), 0.25, 0.4, 0.02), 0)
+    place(out, brass(midi(note("E5")), 0.6, 0.45, 0.02), 0.22)
+    for k, name in enumerate(("E6", "A6", "C#7", "E7")):
+        place(out, bell(midi(note(name)), 0.5, 0.22), 0.45 + k * 0.06)
+    return out
+
+
+def fx_payout():
+    out = np.zeros(int(1.0 * SR))
+    for k in range(10):
+        f = midi(note("E6")) * 2 ** (rng.integers(0, 8) / 12)
+        place(out, bell(f, 0.35, rng.uniform(0.12, 0.22)), 0.04 + k * 0.05 + rng.uniform(0, 0.02))
+    return out
+
+
+def fx_cargo():
+    n = int(1.6 * SR)
+    out = np.zeros(n)
+    place(out, pad([midi(note(x)) for x in ("D4", "A4", "E5")], 1.5, 0.5), 0)
+    for k, name in enumerate(("A5", "D6", "E6", "A6")):
+        place(out, bell(midi(note(name)), 0.9, 0.25), 0.25 + k * 0.16)
+    return out
+
+
+def fx_warning():
+    out = np.zeros(int(0.9 * SR))
+    for k in range(2):
+        place(out, bell(midi(note("A4")), 0.6, 0.45), k * 0.22)
+    return out
+
+
+def fx_center_open():
+    out = np.zeros(int(2.8 * SR))
+    place(out, fx_gong() * 0.9, 0)
+    for name in ("D4", "A4", "D5"):
+        place(out, brass(midi(note(name)), 1.6, 0.3, 0.08), 0.3)
+    place(out, taiko(0.8, 60), 0.3)
+    return out
+
+
+def fx_mine_empty():
+    out = np.zeros(int(0.9 * SR))
+    for k, f in enumerate((700, 560, 430)):
+        place(out, metal(f, 0.35, 0.35, 10), k * 0.18)
+    n = len(out)
+    out += lowpass(noise(n), 500) * np.exp(-t_of(n) * 5) * 0.2
+    return out
+
+
+def fx_lost():
+    out = np.zeros(int(1.4 * SR))
+    place(out, brass(midi(note("A3")), 0.45, 0.45, 0.05), 0)
+    place(out, brass(midi(note("E3")), 0.8, 0.45, 0.05), 0.42)
+    place(out, taiko(0.6, 50), 0.42)
+    return out
+
+
+def fx_hero_death():
+    out = np.zeros(int(1.8 * SR))
+    place(out, taiko(1.0, 45), 0)
+    for name in ("A2", "C3", "E3"):
+        place(out, strings(midi(note(name)), 1.4, 0.3, 0.08), 0.05)
+    place(out, bell(midi(note("A4")), 1.4, 0.2), 0.05)
+    return out
+
+
+def fx_hero_rise():
+    out = np.zeros(int(1.3 * SR))
+    place(out, brass(midi(note("D4")), 0.3, 0.4, 0.03), 0)
+    place(out, brass(midi(note("A4")), 0.8, 0.45, 0.03), 0.25)
+    place(out, brass(midi(note("D5")), 0.8, 0.25, 0.03), 0.25)
+    place(out, bell(midi(note("D6")), 0.9, 0.25), 0.25)
+    return out
+
+
+def fx_open():
+    n = int(0.25 * SR)
+    return sweep_noise(n, 600, 3500, 0.5) * np.hanning(n) * 0.5
+
+
+def fx_close():
+    n = int(0.2 * SR)
+    return sweep_noise(n, 3000, 700, 0.5) * np.hanning(n) * 0.45
+
+
+def fx_click():
+    n = int(0.08 * SR)
+    t = t_of(n)
+    return (np.sin(2 * np.pi * 1100 * t) * np.exp(-t * 90) + 0.5 * np.sin(2 * np.pi * 2300 * t) * np.exp(-t * 140)
+            + highpass(noise(n), 3000) * np.exp(-t * 300) * 0.3) * 0.6
+
+
+def fx_error():
+    out = np.zeros(int(0.4 * SR))
+    for k in range(2):
+        m = int(0.12 * SR)
+        tone = lowpass(square(150, m, 7), 1200) * env(m, 0.005, 0.02, 0.8, 0.03)
+        place(out, tone * 0.6, k * 0.16)
+    return out
+
+
+def fx_notify():
+    out = np.zeros(int(0.5 * SR))
+    place(out, pluck(midi(note("A5")), 0.4, 0.994, 0.7) * 0.6, 0)
+    place(out, pluck(midi(note("E6")), 0.4, 0.994, 0.7) * 0.6, 0.09)
+    return out
+
+
+def fx_pop():
+    n = int(0.14 * SR)
+    t = t_of(n)
+    f = 500 + 900 * (1 - np.exp(-t * 40))
+    return np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 30) * 0.6
+
+
+def fx_signal():
+    return bell(midi(note("E6")), 0.6, 0.5) + np.concatenate([np.zeros(int(0.1 * SR)), bell(midi(note("B6")), 0.5, 0.35)])
+
+
 SHEET = [  # name, maker; each gets a slot (its region is written to the manifest)
     ("capture", fx_horn),
     ("alarm", fx_alarm),
@@ -495,6 +830,44 @@ SHEET = [  # name, maker; each gets a slot (its region is written to the manifes
     ("deliver", fx_deliver),
     ("victory", fx_victory),
     ("defeat", fx_defeat),
+    # stage 8z
+    ("clash1", fx_clash(1700)),
+    ("clash2", fx_clash(2050)),
+    ("clash3", fx_clash(1450)),
+    ("arrow", fx_arrow),
+    ("arrowHit", fx_arrow_hit),
+    ("shot", fx_shot),
+    ("charge", fx_charge),
+    ("heavy", fx_heavy),
+    ("death", fx_death),
+    ("hitWood", fx_hit_wood),
+    ("hammer", fx_hammer),
+    ("chop", fx_chop),
+    ("pick", fx_pick),
+    ("select", fx_select),
+    ("move", fx_move),
+    ("attack", fx_attack),
+    ("place", fx_place),
+    ("train", fx_train),
+    ("research", fx_research),
+    ("upgrade", fx_upgrade),
+    ("rankUp", fx_rank_up),
+    ("campCleared", fx_camp_cleared),
+    ("payout", fx_payout),
+    ("cargo", fx_cargo),
+    ("warning", fx_warning),
+    ("centerOpen", fx_center_open),
+    ("mineEmpty", fx_mine_empty),
+    ("lost", fx_lost),
+    ("heroDeath", fx_hero_death),
+    ("heroRise", fx_hero_rise),
+    ("open", fx_open),
+    ("close", fx_close),
+    ("click", fx_click),
+    ("error", fx_error),
+    ("notify", fx_notify),
+    ("pop", fx_pop),
+    ("signal", fx_signal),
 ]
 
 
@@ -505,7 +878,13 @@ def sfx_sheet():
     gap = 0.35
     for name, maker in SHEET:
         x = maker()
-        x = normalize(reverb(x, 0.8, 0.12), 0.85)
+        k = min(len(x), int(0.006 * SR))  # its own end fades before the room's tail is added
+        x[len(x) - k:] *= np.linspace(1, 0, k)
+        short = len(x) < 0.6 * SR  # battle and interface blips: a dry, short tail
+        x = normalize(reverb(x, 0.3 if short else 0.8, 0.06 if short else 0.12), 0.85)
+        # fade the very end so a region never clicks when it stops
+        k = min(len(x), int(0.02 * SR))
+        x[len(x) - k:] *= np.linspace(1, 0, k)
         regions.append((name, round(at, 3), round(at + len(x) / SR, 3)))
         parts.append(x)
         parts.append(np.zeros(int(gap * SR)))
@@ -514,9 +893,12 @@ def sfx_sheet():
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "."
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    out = args[0] if args else "."
     os.makedirs(out, exist_ok=True)
-    for name, maker in (("music_menu", music_menu), ("music_battle", music_battle), ("music_tension", music_tension)):
+    music = [] if "--sheet-only" in sys.argv else [
+        ("music_menu", music_menu), ("music_battle", music_battle), ("music_tension", music_tension)]
+    for name, maker in music:
         x = maker()
         write_wav(os.path.join(out, name + ".wav"), x)
         print(name, round(len(x) / SR, 2), "s")

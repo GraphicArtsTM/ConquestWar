@@ -8,6 +8,8 @@
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 
+local Sfx = require(script.Parent:WaitForChild("Sfx"))
+
 local Anim = {}
 
 local QUICK = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -295,6 +297,7 @@ end
 
 -- A window arrives: it rises a little into place while the shade behind it darkens.
 function Anim.windowIn(panel: GuiObject, shade: GuiObject?, shadeTo: number?)
+	Sfx.play("open") -- stage 8z: a soft whoosh as a window arrives
 	Anim.slideIn(panel, Vector2.new(0, 36), 0, 0.3)
 	if shade then
 		local final = shadeTo or 0.5

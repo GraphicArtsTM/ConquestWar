@@ -37,6 +37,7 @@ SquadView.positionOf = nil :: ((number) -> Vector3?)?
 SquadView.onArrow = nil :: ((Vector3, Vector3, string?) -> ())? -- the shooter's set (stage 8m)
 SquadView.onSpark = nil :: ((Vector3) -> ())?
 SquadView.onDust = nil :: ((Vector3, number) -> ())?
+SquadView.onFall = nil :: ((Vector3) -> ())? -- stage 8z: a figure falls (a short cry)
 
 local HIDDEN = CFrame.new(0, -500, 0)
 local SKIN = Color3.fromRGB(232, 196, 156)
@@ -1314,7 +1315,8 @@ local function pickFoe(f, enemies, living, load, crowd: number, sticky: boolean?
 	return best
 end
 
--- A fallen figure: topples backwards, lies a moment, sinks into the ground.
+-- A fallen figure: topples (mostly backwards, now and then sideways, stage 8z), is thrown back
+-- a step by the blow, lies a moment, sinks into the ground.
 local function deathRoot(f, now: number): CFrame?
 	local t = now - f.lostAt
 	if t > DEATH_FALL + DEATH_LIE + DEATH_SINK then
@@ -1322,15 +1324,23 @@ local function deathRoot(f, now: number): CFrame?
 	end
 	if not f.dustDone then
 		f.dustDone = true
+		f.fallRoll = (math.random() - 0.5) * 0.9
+		f.fallKnock = 0.4 + math.random() * 0.9
+		local at = Vector3.new(f.x, GroundHeight.at(f.x, f.z) + 0.6, f.z)
 		if SquadView.onDust then
-			SquadView.onDust(Vector3.new(f.x, GroundHeight.at(f.x, f.z) + 0.6, f.z), 5)
+			SquadView.onDust(at, 5)
+		end
+		if SquadView.onFall then
+			SquadView.onFall(at)
 		end
 	end
-	local fall = ease(t / DEATH_FALL) * 1.45
+	local k = ease(t / DEATH_FALL)
+	local fall = k * 1.45
 	local sink = math.max(0, t - DEATH_FALL - DEATH_LIE) / DEATH_SINK * 2.8
 	return CFrame.new(f.x, GroundHeight.at(f.x, f.z) - sink, f.z)
 		* CFrame.Angles(0, f.yaw, 0)
-		* CFrame.Angles(fall, 0, 0)
+		* CFrame.new(0, 0, k * (f.fallKnock or 0))
+		* CFrame.Angles(fall, 0, k * (f.fallRoll or 0))
 end
 
 local function animFor(unitType: string, f, now: number, fighting: boolean, lunge: number)

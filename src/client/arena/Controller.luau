@@ -17,6 +17,7 @@ local Common = script.Parent.Parent:WaitForChild("Common")
 local Signal = require(Common:WaitForChild("Signal"))
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
+local Sfx = require(Common:WaitForChild("Sfx"))
 
 local ClientNet = require(script.Parent.ClientNet)
 local MatchStore = require(script.Parent.MatchStore)
@@ -69,6 +70,7 @@ function Controller.errorText(err: string?): string
 end
 
 local function fail(err: string?)
+	Sfx.play("error")
 	Controller.toast:fire(Controller.errorText(err), "error")
 end
 
@@ -120,6 +122,9 @@ local function setSelection(selection, quiet: boolean?)
 		ids[squad.id] = true
 	end
 	SquadView.setSelection(ids)
+	if not quiet and next(ids) ~= nil then
+		Sfx.play("select") -- stage 8z: a rattle of kit as the troops look up
+	end
 	Controller.selectionChanged:fire(selection, quiet == true)
 end
 
@@ -421,6 +426,8 @@ function Controller.order(kind: string, target: { [string]: any }?)
 			return
 		end
 		Controller.firstOrderDone = true
+		-- stage 8z: a war drum and horn for an attack, a drum tap for a march
+		Sfx.play(if kind == "Attack" or target.campId then "attack" else "move")
 		Controller.orderAccepted:fire(kind, target)
 		local tx, tz = target.x, target.z
 		if kind == "Follow" then

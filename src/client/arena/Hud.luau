@@ -26,6 +26,7 @@ local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
 local Art = require(Common:WaitForChild("Art"))
 local Anim = require(Common:WaitForChild("Anim"))
+local Sfx = require(Common:WaitForChild("Sfx"))
 
 local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
@@ -1780,6 +1781,9 @@ function Hud.toast(words: string, kind: string?)
 		else CREAM
 	refs.toastBox.Visible = true
 	toastUntil = os.clock() + 2.5
+	if kind == nil then
+		Sfx.play("notify") -- stage 8z: news of others (good and bad news have their own sounds)
+	end
 end
 
 local function myHeroId(): number?
@@ -1810,7 +1814,8 @@ function Hud.onEvents(events)
 				if event.seat == mine then
 					text ..= "  ⬆ " .. Lang.t("upgrade.beaconTip")
 				end
-				Hud.toast(text)
+				-- my own capture sounds its fanfare already (Fx)
+				Hud.toast(text, if event.seat == mine then "good" else nil)
 			end
 		elseif kind == "upgraded" and event.seat == mine and event.amount then
 			local what = if event.node
@@ -1826,6 +1831,7 @@ function Hud.onEvents(events)
 		then
 			lastTowerWarn = now
 			Hud.toast("🏹 " .. Lang.t("hero.towerWarn"), "error")
+			Sfx.play("warning")
 		elseif kind == "hitBuilding" or kind == "attack" then
 			-- Alarm only for my buildings and workers (not my army fighting abroad).
 			local target = if kind == "hitBuilding" then MatchStore.building(event.b) else nil

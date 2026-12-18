@@ -31,6 +31,12 @@ local BuildingView = {}
 
 -- Set by Fx: dust and debris when a building collapses (position, footprint span).
 BuildingView.onCollapse = nil :: ((Vector3, number) -> ())?
+-- stage 8z: a builder's hammer on the scaffold (position), and a finished building settling
+-- on its foundation (position, span).
+BuildingView.onHammer = nil :: ((Vector3) -> ())?
+BuildingView.onRaised = nil :: ((Vector3, number) -> ())?
+
+local SETTLE = 0.5 -- seconds a finished building takes to settle
 
 local STONE = Color3.fromRGB(150, 146, 138)
 local DARKSTONE = Color3.fromRGB(110, 106, 100)
@@ -2158,10 +2164,40 @@ function BuildingView.update(dt: number)
 		end
 		local progress = if b.built then 1 else b.progress
 		local shake = if visual.hit > 0 then math.sin(now * 70) * 0.12 else 0
-		if math.abs(progress - visual.shownProgress) > 0.004 or visual.hit > 0 or visual.wasHit then
-			visual.shownProgress = progress
+		-- stage 8z: finished: a little hop and a thump onto the foundation, and a ring of dust
+		if b.built and visual.wasBuilt == false then
+			visual.settleAt = now
+			if BuildingView.onRaised then
+				BuildingView.onRaised(Vector3.new(visual.x, visual.base + 0.5, visual.z), visual.span)
+			end
+		end
+		visual.wasBuilt = b.built
+		-- stage 8z: someone is at work on it: now and then a hammer rings on the scaffold
+		local work = if b.built then b.upgradeProgress or 0 else progress
+		if work ~= (visual.shownWork or work) and now >= (visual.nextHammer or 0) and BuildingView.onHammer then
+			visual.nextHammer = now + 0.45 + math.random() * 0.5
+			local a = math.random() * math.pi * 2
+			local r = visual.span * 0.45
+			BuildingView.onHammer(
+				Vector3.new(
+					visual.x + math.cos(a) * r,
+					visual.base + 1 + math.random() * math.max(2, visual.top * progress * 0.7),
+					visual.z + math.sin(a) * r
+				)
+			)
+		end
+		visual.shownWork = work
+		local settling = visual.settleAt ~= nil and now - visual.settleAt < SETTLE
+		if math.abs(progress - visual.shownProgress) > 0.004 or visual.hit > 0 or visual.wasHit or visual.settleAt then
 			-- A foundation rises out of the ground; at least a stub is always visible.
 			local sink = (1 - progress) * (visual.top * 0.85)
+			if settling then
+				local t = (now - visual.settleAt) / SETTLE
+				sink -= math.sin(t * math.pi) * (1 - t) * 0.9
+			elseif visual.settleAt then
+				visual.settleAt = nil -- back to rest exactly
+			end
+			visual.shownProgress = progress
 			placeParts(visual, sink, shake)
 		end
 		-- Scaffold while building and while upgrading.

@@ -6649,6 +6649,75 @@ test("8r: a finger swipes the lists on phones; a button on top keeps its touch",
 	gui:Destroy()
 end)
 
+test("8z: every sound the game plays has a region; world sounds fade to nothing at their reach", function()
+	local fs = require("@lune/fs")
+	local AudioConfig = require("../src/shared/AudioConfig")
+	-- every effect plays regions the sheet has; a world sound has a reach
+	for name, effect in AudioConfig.effects do
+		truthy(#effect.regions > 0, name)
+		for _, region in effect.regions do
+			truthy(AudioConfig.regions[region], name .. ": " .. region)
+		end
+		truthy(effect.volume > 0 and effect.volume <= 1, name)
+		truthy(effect.gap >= 0, name)
+		if effect.world then
+			truthy((effect.reach or 0) > 0, name .. " reach")
+		end
+	end
+	-- the old sheet's regions are a subset (the sounds that came before keep playing until
+	-- the new sheet loads)
+	for name, r in AudioConfig.legacy.regions do
+		truthy(AudioConfig.regions[name], name)
+		truthy(r[2] > r[1], name)
+	end
+	-- loud near, fading, silent at the reach and beyond
+	eq(AudioConfig.falloff(0, 100), 1)
+	eq(AudioConfig.falloff(25, 100), 1)
+	eq(AudioConfig.falloff(100, 100), 0)
+	eq(AudioConfig.falloff(300, 100), 0)
+	local last = 2
+	for d = 0, 100, 5 do
+		local v = AudioConfig.falloff(d, 100)
+		truthy(v <= last and v >= 0, "monotonic at " .. d)
+		last = v
+	end
+	-- every name the client plays (Sfx.play, Sfx.playAt, Fx.sound, Fx.soundAt) is an effect
+	local found = 0
+	local function scan(dir: string)
+		for _, entry in fs.readDir(dir) do
+			local path = dir .. "/" .. entry
+			if fs.isDir(path) then
+				scan(path)
+			elseif string.sub(entry, -5) == ".luau" then
+				local text = fs.readFile(path)
+				for _, pattern in
+					{
+						'Sfx%.play%("([%w_]+)"',
+						'Sfx%.playAt%("([%w_]+)"',
+						'Fx%.sound%("([%w_]+)"',
+						'Fx%.soundAt%("([%w_]+)"',
+					}
+				do
+					for name in string.gmatch(text, pattern) do
+						found += 1
+						truthy(AudioConfig.effects[name], path .. ": " .. name)
+					end
+				end
+			end
+		end
+	end
+	scan("src/client")
+	truthy(found > 60, "the game plays many sounds: " .. found)
+	-- and the names chosen in code (the order, the shot, the tool) too
+	for _, name in { "move", "attack", "shot", "arrow", "chop", "pick", "hammer", "lost", "heroRise" } do
+		truthy(AudioConfig.effects[name], name)
+	end
+	-- the battle: blows, arrows, falls and the workers' tools are heard where they happen
+	for _, name in { "clash", "arrow", "arrowHit", "shot", "death", "chop", "pick", "hammer", "hitWood", "razed" } do
+		truthy(AudioConfig.effects[name] and AudioConfig.effects[name].world, name)
+	end
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

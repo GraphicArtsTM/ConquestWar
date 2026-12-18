@@ -1,8 +1,9 @@
 --!nonstrict
 -- Short one-shot effects driven by server events: particle bursts for captures, cargo,
 -- new units, fallen squads and razed buildings, projectiles of rangers, towers and town
--- halls, plus a short ping for important moments. Sounds use only
--- built-in rbxasset content; real audio comes with the art pass (stage 5).
+-- halls. Stage 8z: every one of them is heard too (Sfx): the battlefield where it happens,
+-- my own events flat; and new ones: veterans' stars, cleared camps, the opening centre, a
+-- worked-out mine, research, the workers' tools and the builders' hammers.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -44,6 +45,7 @@ local nextLight = 1
 local arrows: { { part: BasePart, from: Vector3, to: Vector3, t: number, speed: number, arc: number } } = {}
 local arrowPool: { BasePart } = {}
 local HIDDEN = CFrame.new(0, -500, 0)
+local lastOwner: { [string]: number } = {} -- stage 8z: who held each beacon (a lost one sounds)
 
 function Fx.start()
 	holder = Instance.new("Part")
@@ -406,11 +408,8 @@ function Fx.spark(position: Vector3)
 	end
 	holder.CFrame = CFrame.new(position)
 	sparkEmitter:Emit(n)
-	-- the clash is heard only near the view (throttled in Sfx)
-	local camera = Workspace.CurrentCamera
-	if camera and (camera.Focus.Position - position).Magnitude < 110 then
-		Sfx.play("clash")
-	end
+	-- the clash is heard where it happens, fading with distance (throttled in Sfx)
+	Sfx.playAt("clash", position)
 end
 
 function Fx.dust(position: Vector3, count: number?)
@@ -425,6 +424,16 @@ end
 -- Sounds go through Sfx (stage 7m: one volume setting, throttled repeats).
 function Fx.sound(name: string)
 	Sfx.play(name)
+end
+
+-- stage 8z: a sound of the battlefield, heard from where it happens.
+function Fx.soundAt(name: string, position: Vector3, gain: number?)
+	Sfx.playAt(name, position, gain)
+end
+
+local function nearView(position: Vector3, reach: number): boolean
+	local camera = Workspace.CurrentCamera
+	return camera ~= nil and (camera.Focus.Position - position).Magnitude < reach
 end
 
 local function seatColor(seatId: number?): Color3
@@ -475,6 +484,8 @@ local function shoot(from: Vector3, to: Vector3, big: boolean, army: string?)
 		part.Parent = folder
 	end
 	local shot = shotOf(army)
+	-- stage 8z: a bowstring (or a gun) where it is loosed
+	Sfx.playAt(if shot then "shot" else "arrow", from, if big then 1.2 else 1)
 	part.Color = if shot then shot.color else ARROW
 	part.Size = if shot then shot.size elseif big then Vector3.new(0.3, 0.3, 3) else Vector3.new(0.18, 0.18, 2.4)
 	local distance = (to - from).Magnitude
@@ -501,6 +512,9 @@ function Fx.update(dt: number)
 			if landed < 6 then
 				landed += 1
 				Fx.dust(arrow.to - Vector3.new(0, 1.4, 0), 1)
+				if landed == 1 then
+					Sfx.playAt("arrowHit", arrow.to) -- one thunk per frame is enough
+				end
 			end
 			table.insert(parts, arrow.part)
 			table.insert(cframes, HIDDEN)
@@ -523,6 +537,7 @@ function Fx.clear()
 		table.insert(arrowPool, arrow.part)
 	end
 	arrows = {}
+	lastOwner = {}
 end
 
 function Fx.onEvents(events)
@@ -550,6 +565,20 @@ function Fx.onEvents(events)
 				end
 			end
 		end
+		if kind == "hitBuilding" and event.b and SquadView.visual(event.a) then
+			-- stage 8z: blows and rams on a wall or a house: a wooden knock and chips
+			local squad = MatchStore.squad(event.a)
+			if squad and squad.unitType ~= "Ranger" then
+				local pos = BuildingView.position(event.b)
+				if pos then
+					Sfx.playAt("hitWood", pos, if squad.unitType == "Ram" then 1.6 else 1)
+					if squad.unitType == "Ram" then
+						Fx.dust(pos - Vector3.new(0, 2, 0), 4)
+						shakeNear(pos, 0.12, 0.15, 60)
+					end
+				end
+			end
+		end
 		if kind == "attack" and event.text == "heavy" and HeroView.isHero(event.a) then
 			-- The hero's heavy blow: sparks and dust where it lands.
 			local to = positionOf(event.b)
@@ -560,6 +589,7 @@ function Fx.onEvents(events)
 				Fx.ring(to, Color3.fromRGB(255, 220, 150), 6, 0.35)
 				Fx.flash(to, Color3.fromRGB(255, 210, 140), 16, 0.3)
 				shakeNear(to, 0.35, 0.25, 70)
+				Sfx.playAt("heavy", to)
 			end
 		end
 		if kind == "attack" and event.text == "charge" then
@@ -570,6 +600,7 @@ function Fx.onEvents(events)
 				Fx.burst(to + Vector3.new(0, 1, 0), Color3.fromRGB(235, 200, 140), 12)
 				Fx.ring(to, Color3.fromRGB(230, 200, 150), 7, 0.4)
 				shakeNear(to, 0.25, 0.2, 60)
+				Sfx.playAt("charge", to)
 			end
 		end
 		if kind == "upgraded" then
@@ -582,7 +613,7 @@ function Fx.onEvents(events)
 				Fx.flash(pos, Color3.fromRGB(255, 215, 120), 26, 0.7)
 			end
 			if event.seat == MatchStore.mySeat() then
-				Fx.sound("built")
+				Fx.sound("upgrade")
 				if pos then
 					Fx.float(pos, "⬆", Color3.fromRGB(255, 220, 110))
 				end
@@ -597,10 +628,31 @@ function Fx.onEvents(events)
 			if event.seat == MatchStore.mySeat() then
 				Fx.sound("capture")
 				Fx.float(Vector3.new(node.x, ground + 6, node.z), "🚩", seatColor(event.seat))
+			elseif lastOwner[event.node] == MatchStore.mySeat() then
+				Fx.sound("lost") -- stage 8z: my beacon fell: a falling horn call
 			end
+			lastOwner[event.node] = event.seat
 		elseif kind == "cargoSpawn" then
 			Fx.burst(Vector3.new(0, 5, 0), Color3.fromRGB(120, 230, 255), 50)
-			Fx.sound("ping")
+			Fx.ring(Vector3.new(0, GroundHeight.at(0, 0), 0), Color3.fromRGB(120, 230, 255), 16, 0.9)
+			Fx.sound("cargo")
+		elseif kind == "cargoWarning" then
+			Fx.sound("warning")
+		elseif kind == "cargoPickup" and event.a then
+			local to = positionOf(event.a)
+			if to then
+				Fx.ring(to - Vector3.new(0, 2.5, 0), Color3.fromRGB(120, 230, 255), 8, 0.5)
+				Fx.burst(to, Color3.fromRGB(120, 230, 255), 16)
+			end
+			Fx.sound("pop")
+		elseif kind == "cargoDrop" and event.a then
+			local to = positionOf(event.a)
+			if to then
+				Fx.burst(to, Color3.fromRGB(120, 230, 255), 20)
+			end
+			if event.seat == MatchStore.mySeat() then
+				Fx.sound("warning")
+			end
 		elseif kind == "cargoDelivered" and event.seat then
 			local base = MapConfig.node(MapConfig.baseIdBySeat[event.seat])
 			Fx.burst(Vector3.new(base.x, 6, base.z), Color3.fromRGB(120, 230, 255), 60)
@@ -618,6 +670,76 @@ function Fx.onEvents(events)
 					Fx.ring(Vector3.new(visual.x, 0, visual.z), seatColor(event.seat), 6, 0.5)
 				end
 			end
+			if event.seat == MatchStore.mySeat() then
+				Fx.sound("train") -- stage 8z: a short call: a new squad is ready
+			end
+		elseif kind == "research" and event.a then
+			local pos = BuildingView.position(event.a)
+			if pos then
+				Fx.burst(pos + Vector3.new(0, 3, 0), Color3.fromRGB(150, 200, 255), 30)
+				Fx.ring(pos, Color3.fromRGB(150, 200, 255), 12, 0.7)
+			end
+			if event.seat == MatchStore.mySeat() then
+				Fx.sound("research")
+				if pos then
+					Fx.float(pos, "📜", Color3.fromRGB(170, 210, 255))
+				end
+			end
+		elseif kind == "rankUp" and event.a then
+			-- stage 8z: a squad earns a veteran's star: a golden shower and a star above it
+			local visual = SquadView.visual(event.a)
+			if visual then
+				local pos = Vector3.new(visual.x, GroundHeight.at(visual.x, visual.z) + 3, visual.z)
+				Fx.burst(pos, Color3.fromRGB(255, 220, 90), 26)
+				Fx.ring(pos - Vector3.new(0, 2.5, 0), Color3.fromRGB(255, 220, 90), 7, 0.6)
+				if event.seat == MatchStore.mySeat() then
+					Fx.float(
+						pos + Vector3.new(0, 2, 0),
+						string.rep("⭐", math.clamp(event.amount or 1, 1, 3)),
+						Color3.fromRGB(255, 220, 90)
+					)
+					Fx.sound("rankUp")
+				end
+			end
+		elseif kind == "campCleared" and event.a then
+			local pos = CampView.position(event.a)
+			if pos then
+				Fx.burst(pos, Color3.fromRGB(255, 210, 80), 40)
+				Fx.ring(pos - Vector3.new(0, 2, 0), Color3.fromRGB(255, 210, 80), 14, 0.8)
+				Fx.flash(pos, Color3.fromRGB(255, 210, 100), 24, 0.6)
+			end
+			if event.seat and event.seat == MatchStore.mySeat() then
+				Fx.sound("campCleared")
+				if pos and (event.amount or 0) > 0 then
+					Fx.float(pos + Vector3.new(0, 2, 0), "+" .. event.amount .. " 💰", Color3.fromRGB(255, 220, 110))
+				end
+			end
+		elseif kind == "centerOpen" then
+			local node = MapConfig.node("C")
+			local pos = Vector3.new(node.x, GroundHeight.at(node.x, node.z) + 4, node.z)
+			Fx.ring(pos - Vector3.new(0, 3.5, 0), Color3.fromRGB(150, 230, 255), node.radius + 6, 1.2)
+			Fx.flash(pos, Color3.fromRGB(150, 230, 255), 40, 1)
+			Fx.burst(pos, Color3.fromRGB(150, 230, 255), 50)
+			Fx.sound("centerOpen")
+		elseif kind == "mineEmpty" and event.a then
+			for _, mine in (MatchStore.world and MatchStore.world.mines) or {} do
+				if mine.id == event.a then
+					local pos = Vector3.new(mine.x, GroundHeight.at(mine.x, mine.z) + 2, mine.z)
+					Fx.dust(pos, 14)
+					Fx.smoke(pos, 4)
+					if nearView(pos, 220) then
+						Fx.sound("mineEmpty")
+					end
+				end
+			end
+		elseif kind == "placed" and event.seat == MatchStore.mySeat() then
+			Fx.sound("place")
+		elseif kind == "repaired" and event.seat == MatchStore.mySeat() then
+			Fx.sound("built")
+		elseif kind == "payout" then
+			Fx.sound("payout")
+		elseif (kind == "trophy" or kind == "gift") and event.seat == MatchStore.mySeat() then
+			Fx.sound("reward")
 		elseif kind == "built" and event.a then
 			local pos = BuildingView.position(event.a)
 			if pos then
@@ -639,24 +761,25 @@ function Fx.onEvents(events)
 				Fx.flash(pos, Color3.fromRGB(255, 140, 60), 34, 1)
 				Fx.ring(pos, Color3.fromRGB(255, 150, 70), 16, 0.6)
 				shakeNear(pos, 0.9, 0.5, 150)
-				local camera = Workspace.CurrentCamera
-				if camera and (camera.Focus.Position - pos).Magnitude < 160 then
-					Fx.sound("razed")
-				end
+				Sfx.playAt("razed", pos)
 			end
-		elseif kind == "eliminated" then
-			Fx.sound("alarm")
+		elseif kind == "eliminated" and event.seat == MatchStore.mySeat() then
+			Fx.sound("alarm") -- (others falling: the news line says it, with its own sound)
 		elseif kind == "heroDeath" and event.a then
 			local pos = HeroView.position(event.a)
 			if pos then
 				Fx.burst(pos, Color3.fromRGB(230, 60, 60), 40)
 				Fx.flash(pos, Color3.fromRGB(230, 60, 60), 22, 0.6)
+				Fx.dust(pos - Vector3.new(0, 2, 0), 10)
+				Fx.ring(pos - Vector3.new(0, 2.5, 0), Color3.fromRGB(230, 60, 60), 9, 0.6)
 			end
 			if event.seat == MatchStore.mySeat() then
-				Fx.sound("alarm")
+				Fx.sound("heroDeath")
+			elseif pos then
+				Sfx.playAt("heavy", pos)
 			end
 		elseif kind == "heroRespawn" and event.seat == MatchStore.mySeat() then
-			Fx.sound("built")
+			Fx.sound("heroRise")
 			local pos = event.a and HeroView.position(event.a)
 			if pos then
 				Fx.ring(pos, Color3.fromRGB(255, 225, 140), 10, 0.8)
@@ -665,7 +788,13 @@ function Fx.onEvents(events)
 		elseif kind == "death" and event.a then
 			local visual = SquadView.visual(event.a)
 			if visual then
-				Fx.dust(Vector3.new(visual.x, 1, visual.z), 10)
+				Fx.dust(Vector3.new(visual.x, 1, visual.z), 10) -- (each falling figure cries out itself)
+			end
+		elseif kind == "workerDeath" and event.a then
+			local pos = WorkerView.position(event.a)
+			if pos then
+				Fx.dust(pos, 6)
+				Sfx.playAt("death", pos)
 			end
 		end
 	end
@@ -688,9 +817,38 @@ SquadView.onDust = function(position: Vector3, count: number)
 		Fx.dust(position, count)
 	end
 end
+SquadView.onFall = function(position: Vector3)
+	if holder then
+		Sfx.playAt("death", position)
+	end
+end
 SquadView.onHeal = function(position: Vector3)
 	if holder then
 		Fx.burst(position, Color3.fromRGB(140, 240, 150), 14)
+	end
+end
+local CHIPS = {
+	chop = Color3.fromRGB(196, 150, 96), -- wood chips
+	pick = Color3.fromRGB(255, 214, 90), -- a glint of gold from the rock
+	hammer = Color3.fromRGB(255, 230, 170), -- a spark off the nail
+}
+WorkerView.onStrike = function(position: Vector3, kind: string)
+	if holder and nearView(position, 150) then
+		Fx.burst(position, CHIPS[kind] or CHIPS.chop, if kind == "chop" then 3 else 2)
+		Sfx.playAt(kind, position)
+	end
+end
+BuildingView.onHammer = function(position: Vector3)
+	if holder and nearView(position, 170) then
+		Fx.burst(position, CHIPS.hammer, 2)
+		Fx.dust(position - Vector3.new(0, 1, 0), 1)
+		Sfx.playAt("hammer", position, 0.8)
+	end
+end
+BuildingView.onRaised = function(position: Vector3, span: number)
+	if holder then
+		Fx.dust(position, math.floor(math.clamp(span, 6, 18)))
+		Fx.ring(position, Color3.fromRGB(255, 225, 150), span * 0.75, 0.5)
 	end
 end
 BuildingView.onCollapse = function(position: Vector3, span: number)

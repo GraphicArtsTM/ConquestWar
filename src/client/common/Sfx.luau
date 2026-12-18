@@ -1,55 +1,30 @@
 --!strict
--- Interface and battle sounds (stages 7m, 8a). The game's own effects come from one sheet asset
--- (Shared/AudioConfig): each plays its region of it. Until the sheet is loaded (or if it never
--- is) the built-in rbxasset sound stands in. All play through one SoundGroup whose volume is the
--- player's setting (profile settings.volume). Repeats of one sound are throttled, so a big
--- battle or a fast clicker never turns into noise.
+-- Interface and battle sounds (stages 7m, 8a, 8z). The game's own effects come from one sheet
+-- asset (Shared/AudioConfig): each plays its region of it. Until that sheet is loaded the old
+-- sheet (stage 8a) plays the effects it has, then a built-in sound stands in, else nothing.
+--
+-- Interface sounds play flat. Battlefield sounds (`world` effects) are heard from where they
+-- happen: placed at that point in the world, louder near the camera's focus and silent far
+-- from it, a few overlapping at most. Every effect picks one of its variations and a slightly
+-- different pitch each time, and repeats are throttled, so a big battle never turns into noise.
+-- All play through one SoundGroup whose volume is the player's setting.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
+local Workspace = game:GetService("Workspace")
 
 local AudioConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("AudioConfig"))
 
 local Sfx = {}
 
-local PING = "rbxasset://sounds/electronicpingshort.wav"
-
--- name -> { fallback id, region of the sheet (or none), speed, volume, gap (seconds) }
-type Def = { id: string, region: string?, speed: number, volume: number, gap: number }
-local DEFS: { [string]: Def } = {
-	click = { id = "rbxasset://sounds/clickfast.wav", speed = 1, volume = 0.35, gap = 0.05 },
-	buy = { id = PING, region = "coins", speed = 1, volume = 0.5, gap = 0.2 },
-	reward = { id = PING, region = "coins", speed = 1.1, volume = 0.5, gap = 0.2 },
-	box = { id = PING, region = "coins", speed = 0.8, volume = 0.6, gap = 0.2 },
-	error = { id = PING, speed = 0.45, volume = 0.35, gap = 0.3 },
-	ping = { id = PING, speed = 1, volume = 0.5, gap = 0.1 },
-	capture = { id = PING, region = "capture", speed = 1, volume = 0.55, gap = 0.3 },
-	deliver = { id = PING, region = "deliver", speed = 1, volume = 0.55, gap = 0.2 },
-	built = { id = PING, region = "built", speed = 1, volume = 0.45, gap = 0.25 },
-	alarm = { id = PING, region = "alarm", speed = 1, volume = 0.5, gap = 1.2 },
-	clash = { id = "rbxasset://sounds/swordslash.wav", speed = 1, volume = 0.22, gap = 0.16 },
-	razed = { id = "rbxasset://sounds/collide.wav", region = "razed", speed = 1, volume = 0.6, gap = 0.4 },
-	lastMinute = { id = PING, region = "lastMinute", speed = 1, volume = 0.6, gap = 2 },
-	tick = { id = "rbxasset://sounds/clickfast.wav", region = "tick", speed = 1, volume = 0.45, gap = 0.5 },
-	victory = { id = PING, region = "victory", speed = 1, volume = 0.7, gap = 3 },
-	defeat = { id = PING, region = "defeat", speed = 1, volume = 0.6, gap = 3 },
-}
+type Voice = { sound: Sound, attachment: Attachment? }
+type Pool = { voices: { Voice }, next: number, from: number }
 
 local group: SoundGroup? = nil
-local fallbacks: { [string]: Sound } = {}
-local regions: { [string]: Sound } = {}
+local probes: { [number]: Sound } = {} -- one silent sound per sheet: is it loaded yet?
+local pools: { [string]: Pool } = {}
 local lastAt: { [string]: number } = {}
-
-local function newSound(g: SoundGroup, name: string, id: string, def: Def): Sound
-	local sound = Instance.new("Sound")
-	sound.Name = name
-	sound.SoundId = id
-	sound.PlaybackSpeed = def.speed
-	sound.Volume = def.volume
-	sound.SoundGroup = g
-	sound.Parent = g
-	return sound
-end
+local random = Random.new()
 
 local function setup(): SoundGroup
 	if group then
@@ -59,18 +34,71 @@ local function setup(): SoundGroup
 	g.Name = "FB_Sfx"
 	g.Volume = 0.75
 	g.Parent = SoundService
-	for name, def in DEFS do
-		fallbacks[name] = newSound(g, "FB_" .. name, def.id, def)
-		local region = def.region and AudioConfig.regions[def.region]
-		if region then
-			local sound = newSound(g, "FB_sheet_" .. name, AudioConfig.url(AudioConfig.sheet), def)
-			sound.PlaybackRegionsEnabled = true
-			sound.PlaybackRegion = NumberRange.new(region[1], region[2])
-			regions[name] = sound
-		end
+	for _, id in { AudioConfig.sheet, AudioConfig.legacy.sheet } do
+		local probe = Instance.new("Sound")
+		probe.Name = "FB_probe_" .. id
+		probe.SoundId = AudioConfig.url(id)
+		probe.Volume = 0
+		probe.SoundGroup = g
+		probe.Parent = g
+		probes[id] = probe
 	end
 	group = g
 	return g
+end
+
+local function loaded(id: number): boolean
+	local probe: Sound? = probes[id]
+	return probe ~= nil and probe.IsLoaded and probe.TimeLength > 0
+end
+
+-- Where a region plays from now: the new sheet, the old one, or nothing.
+local function source(region: string): (string?, { number }?)
+	if loaded(AudioConfig.sheet) then
+		return AudioConfig.url(AudioConfig.sheet), AudioConfig.regions[region]
+	end
+	local old = AudioConfig.legacy.regions[region]
+	if old and loaded(AudioConfig.legacy.sheet) then
+		return AudioConfig.url(AudioConfig.legacy.sheet), old
+	end
+	return nil, nil
+end
+
+-- A pool of voices for one sound (a sheet region or a built-in file), made when first needed.
+local function poolFor(key: string, id: string, range: { number }?, count: number, world: boolean): Pool
+	local existing = pools[key]
+	if existing then
+		return existing
+	end
+	local g = setup()
+	local pool: Pool = { voices = {}, next = 1, from = if range then range[1] else 0 }
+	for i = 1, count do
+		local sound = Instance.new("Sound")
+		sound.Name = "FB_" .. key .. "_" .. i
+		sound.SoundId = id
+		sound.SoundGroup = g
+		if range then
+			sound.PlaybackRegionsEnabled = true
+			sound.PlaybackRegion = NumberRange.new(range[1], range[2])
+		end
+		local attachment: Attachment? = nil
+		if world then
+			-- our own falloff sets the loudness: Roblox's only pans it left and right
+			sound.RollOffMode = Enum.RollOffMode.Linear
+			sound.RollOffMinDistance = 600
+			sound.RollOffMaxDistance = 1200
+			local a = Instance.new("Attachment")
+			a.Name = "FB_SfxAt"
+			a.Parent = Workspace.Terrain
+			sound.Parent = a
+			attachment = a
+		else
+			sound.Parent = g
+		end
+		table.insert(pool.voices, { sound = sound, attachment = attachment })
+	end
+	pools[key] = pool
+	return pool
 end
 
 -- The volume setting, 0..100 (percent).
@@ -78,12 +106,12 @@ function Sfx.setVolume(percent: number)
 	setup().Volume = math.clamp(percent, 0, 100) / 100
 end
 
-function Sfx.play(name: string)
+local function start(name: string, position: Vector3?, gain: number)
 	local g = setup()
 	if g.Volume <= 0 then
 		return
 	end
-	local def = DEFS[name]
+	local def = AudioConfig.effects[name]
 	if not def then
 		return
 	end
@@ -91,12 +119,51 @@ function Sfx.play(name: string)
 	if lastAt[name] and t - lastAt[name] < def.gap then
 		return
 	end
+	local level = def.volume * gain
+	if position and def.world then
+		local camera = Workspace.CurrentCamera
+		if camera then
+			local focus = camera.Focus.Position
+			local d = Vector3.new(position.X - focus.X, 0, position.Z - focus.Z).Magnitude
+			level *= AudioConfig.falloff(d, def.reach or 160)
+		end
+		if level < 0.02 then
+			return -- too far to hear: no voice is spent on it
+		end
+	end
 	lastAt[name] = t
-	-- the game's own effect once its sheet is loaded; the built-in one until then
-	local own = regions[name]
-	local sound = if own and own.IsLoaded and own.TimeLength > 0 then own else fallbacks[name]
-	sound.TimePosition = if sound == own then (AudioConfig.regions[def.region :: string])[1] else 0
+	local region = def.regions[random:NextInteger(1, #def.regions)]
+	local id, range = source(region)
+	local key
+	if id then
+		key = id .. ":" .. region
+	elseif def.fallback then
+		id, key = def.fallback, "fallback:" .. name
+	else
+		return -- the sheet is not here yet and nothing stands in
+	end
+	local world = def.world == true and position ~= nil
+	local pool = poolFor(key .. (if world then ":w" else ""), id :: string, range, def.voices or 1, world)
+	local voice = pool.voices[pool.next]
+	pool.next = pool.next % #pool.voices + 1
+	local sound = voice.sound
+	if voice.attachment and position then
+		voice.attachment.WorldPosition = position
+	end
+	sound.Volume = level
+	sound.PlaybackSpeed = 1 + (random:NextNumber() * 2 - 1) * (def.jitter or 0)
+	sound.TimePosition = pool.from
 	sound:Play()
+end
+
+-- A flat sound (the interface, my own orders and events).
+function Sfx.play(name: string)
+	start(name, nil, 1)
+end
+
+-- A sound of the battlefield at `position` (a flat one if the effect is not a world sound).
+function Sfx.playAt(name: string, position: Vector3, gain: number?)
+	start(name, position, gain or 1)
 end
 
 return Sfx

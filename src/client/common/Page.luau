@@ -310,7 +310,7 @@ function Page.new(opts: { [string]: any }): Page
 		Page.heading(back, { Size = UDim2.fromScale(1, 1), Text = "←" }, 34)
 	end
 	back.Activated:Connect(function()
-		Sfx.play("click")
+		Sfx.play("close")
 		if opts.onBack then
 			opts.onBack()
 		end

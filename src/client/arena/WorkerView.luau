@@ -13,6 +13,10 @@ local GroundHeight = require(script.Parent.GroundHeight)
 
 local WorkerView = {}
 
+-- stage 8z: the tool strikes (axe in a trunk, pick in the rock, hammer on a wall): Fx adds
+-- chips, sparks and the sound there.
+WorkerView.onStrike = nil :: ((Vector3, string) -> ())?
+
 local HIDDEN = CFrame.new(0, -500, 0)
 local SKIN = Color3.fromRGB(232, 196, 156)
 local DARK = Color3.fromRGB(70, 62, 56)
@@ -129,16 +133,37 @@ function WorkerView.update(dt: number)
 		local bob = if w.moving then math.abs(math.sin(phase)) * 0.25 else 0
 		local base = CFrame.new(x, GroundHeight.at(x, z) + bob + (rise - 1) * 3, z) * CFrame.Angles(0, visual.yaw, 0)
 		local swing = 0
-		if w.state == "Gather" then
-			swing = math.sin(now * (if w.job == "Wood" then 9 else 11) + w.id) * 0.9
+		local strike: string? = nil
+		if w.state == "Gather" and not w.moving and w.carry <= 0 then
+			local wave = math.sin(now * (if w.job == "Wood" then 9 else 11) + w.id)
+			swing = wave * 0.9
+			-- the blow lands at the bottom of the swing
+			if visual.falling and visual.wave and wave > visual.wave then
+				strike = if w.job == "Wood" then "chop" else "pick"
+			end
+			visual.falling = visual.wave ~= nil and wave < visual.wave
+			visual.wave = wave
 		elseif w.state == "Repair" and not w.moving then
-			swing = math.abs(math.sin(now * 8 + w.id)) * 1.1 -- hammering
+			local wave = math.sin(now * 8 + w.id)
+			swing = math.abs(wave) * 1.1 -- hammering
+			if visual.wave and (wave >= 0) ~= (visual.wave >= 0) then
+				strike = "hammer"
+			end
+			visual.wave = wave
+		else
+			visual.wave = nil
 		end
 		local isGold = w.job == "Gold"
 		local p = visual.figure.parts
 		p[6].Size = if isGold then Vector3.new(0.9, 0.18, 0.18) else Vector3.new(0.18, 0.45, 0.6)
 		local carrying = w.carry > 0
+		if carrying and w.moving then
+			base *= CFrame.Angles(-0.12, 0, 0) -- stage 8z: bent under the load
+		end
 		local tool = base * CFrame.new(0.65, 1.6, -0.1) * CFrame.Angles(-0.6 + swing, 0, 0)
+		if strike and WorkerView.onStrike and rise >= 1 then
+			WorkerView.onStrike((tool * CFrame.new(0, 1.2, -0.6)).Position, strike)
+		end
 		local list = {
 			base * CFrame.new(0, 0.35, 0),
 			base * CFrame.new(0, 1.35, 0),

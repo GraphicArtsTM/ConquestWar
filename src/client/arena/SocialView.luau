@@ -192,6 +192,9 @@ function SocialView.onEvents(events)
 			if not muted[event.seat] then
 				local seat = MatchStore.seat(event.seat)
 				push(seatLabel(event.seat) .. ": " .. Lang.t("phrase." .. event.text), Ui.sideColor(seat and seat.side))
+				if event.seat ~= MatchStore.mySeat() then
+					Fx.sound("pop") -- stage 8z: a word in the chat
+				end
 			end
 		elseif event.kind == "signal" and event.seat and event.x and event.z and SIGNAL_ICON[event.text] then
 			local seat = MatchStore.seat(event.seat)
