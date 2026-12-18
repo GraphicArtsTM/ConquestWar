@@ -93,7 +93,7 @@ local function request(name: string, payload: { [string]: any })
 	ClientNet.request(name, payload, function(reply)
 		busy = false
 		if not reply.ok then
-			note = Lang.t("err." .. tostring(reply.err or "badRequest"))
+			note = Lang.err(reply.err or "badRequest")
 		end
 		PartyView.update()
 	end)

@@ -66,7 +66,7 @@ local function myColor(): Color3
 end
 
 function Controller.errorText(err: string?): string
-	return Lang.t("err." .. tostring(err or "badRequest"))
+	return Lang.err(err or "badRequest")
 end
 
 local function fail(err: string?)

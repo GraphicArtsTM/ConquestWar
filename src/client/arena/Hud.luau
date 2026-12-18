@@ -2523,6 +2523,8 @@ end
 -- stage 9b: a foe starts to take one of my beacons: say it once per attempt, with the alarm
 -- (G jumps there), so a beacon is never lost without a word.
 local beaconWarned: { [string]: boolean } = {}
+local beaconWarnedAt: { [string]: number } = {} -- when each beacon last raised the alarm (9e)
+local BEACON_ALARM_GAP = 15 -- a foe stepping on and off a beacon does not ring every time
 local function watchMyBeacons(state, mine: number?)
 	if not mine or MatchStore.isTutorial() then
 		return
@@ -2538,6 +2540,11 @@ local function watchMyBeacons(state, mine: number?)
 			beaconWarned[beacon.id] = nil
 		elseif not beaconWarned[beacon.id] then
 			beaconWarned[beacon.id] = true
+			local now = os.clock()
+			if now - (beaconWarnedAt[beacon.id] or -math.huge) < BEACON_ALARM_GAP then
+				continue
+			end
+			beaconWarnedAt[beacon.id] = now
 			local node = MapConfig.node(beacon.id)
 			MatchStore.alertAt = Vector3.new(node.x, 0, node.z)
 			MatchStore.alertTime = os.clock()

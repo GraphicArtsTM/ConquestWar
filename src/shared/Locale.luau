@@ -2146,6 +2146,18 @@ function Locale.format(seconds: number): string
 	return string.format("%d:%02d", s // 60, s % 60)
 end
 
+-- The text of a refusal the server sent (stage 9e): "err.<code>", else the shop's
+-- "shop.err.<code>", else a plain "it did not work": a player never reads a raw key.
+function Locale.err(lang: string, code: any): string
+	local name = tostring(code or "badRequest")
+	for _, key in { "err." .. name, "shop.err." .. name } do
+		if strings.en[key] ~= nil then
+			return Locale.get(lang, key)
+		end
+	end
+	return Locale.get(lang, "err.failed")
+end
+
 function Locale.has(lang: string, key: string): boolean
 	local list = strings[lang]
 	return list ~= nil and list[key] ~= nil

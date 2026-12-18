@@ -17,6 +17,7 @@ local Enum, Font, Rect = roblox.Enum, roblox.Font, roblox.Rect
 local ColorSequence, NumberSequence = roblox.ColorSequence, roblox.NumberSequence
 
 Sandbox.viewport = Vector2.new(1672, 941)
+Sandbox.unknownReads = if require("@lune/process").env.UI_STRICT_READ == "1" then {} else nil
 -- UI_VIEW=844x390 draws the screen the size of a phone in landscape (stage 8u)
 do
 	local view = require("@lune/process").env.UI_VIEW
@@ -734,6 +735,16 @@ instanceMeta.__index = function(self, key)
 	end
 	if r.magic then
 		return r.magic(self, key)
+	end
+	-- UI_STRICT_READ=1 (stage 9e): Roblox throws on a member an instance does not have; the
+	-- preview notes where game code read one (a missing child or a misspelt property)
+	if Sandbox.unknownReads then
+		local trace = debug.traceback("", 2)
+		local at = string.match(trace, '(src/[%w/_%.]+%.luau?"?%]?:%d+)') or string.match(trace, "src/[^\n]*")
+		if at then
+			local note = r.className .. "." .. tostring(key) .. " @ " .. at
+			Sandbox.unknownReads[note] = (Sandbox.unknownReads[note] or 0) + 1
+		end
 	end
 	return nil
 end

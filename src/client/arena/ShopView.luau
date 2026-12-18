@@ -325,7 +325,7 @@ local function errorText(reason: string?): string
 	if own[err] then
 		return Lang.t("shop.err." .. err)
 	end
-	return Lang.t("err." .. err)
+	return Lang.err(err)
 end
 
 local function request(name: string, payload: { [string]: any }, done: ((any) -> ())?)

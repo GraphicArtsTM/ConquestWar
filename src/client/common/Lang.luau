@@ -31,6 +31,11 @@ function Lang.t(key: string, ...: any): string
 	return Locale.get(Lang.current, key, ...)
 end
 
+-- A refusal from the server in the player's language (never a raw "err.x" key).
+function Lang.err(code: any): string
+	return Locale.err(Lang.current, code)
+end
+
 function Lang.set(lang: string)
 	if lang ~= Lang.current then
 		Lang.current = lang

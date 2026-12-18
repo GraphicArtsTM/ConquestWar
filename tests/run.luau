@@ -7074,6 +7074,47 @@ test("9d: the owner's music: match and last minute on one grid, the change on a 
 	truthy(string.find(source, "AudioConfig.barWait(position)", 1, true), "bar line")
 end)
 
+test("9e: a refusal always reads as words: err.*, then shop.err.*, then a plain failure", function()
+	local fs = require("@lune/fs")
+	local Locale = require("../src/shared/Locale")
+	for _, lang in { "en", "ru" } do
+		eq(Locale.err(lang, "timeout"), Locale.get(lang, "err.timeout"))
+		-- the premium pass for Embers refuses with "embers": the shop's own words, not "err.embers"
+		eq(Locale.err(lang, "embers"), Locale.get(lang, "shop.err.embers"))
+		eq(Locale.err(lang, "nonsense"), Locale.get(lang, "err.failed"))
+		eq(Locale.err(lang, nil), Locale.get(lang, "err.badRequest"))
+	end
+	-- every code a server or Profile function refuses with has words somewhere
+	local codes = {}
+	for _, dir in { "src/server/arena", "src/shared" } do
+		for _, name in fs.readDir(dir) do
+			if string.match(name, "%.luau$") then
+				local text = fs.readFile(dir .. "/" .. name)
+				for code in string.gmatch(text, 'return nil, "(%a+)"') do
+					codes[code] = dir .. "/" .. name
+				end
+				for code in string.gmatch(text, 'err = "(%a+)"') do
+					codes[code] = dir .. "/" .. name
+				end
+			end
+		end
+	end
+	for code, where in codes do
+		truthy(Locale.has("en", "err." .. code) or Locale.has("en", "shop.err." .. code), code .. " (" .. where .. ")")
+	end
+	-- the screens show a refusal through Lang.err, none builds "err." .. code itself
+	for _, name in fs.readDir("src/client/arena") do
+		local text = fs.readFile("src/client/arena/" .. name)
+		truthy(not string.find(text, 'Lang.t("err." ..', 1, true), name .. " uses Lang.err")
+	end
+	-- "Play again" refused: the reason under the table, not a button that does nothing
+	local results = fs.readFile("src/client/arena/ResultsScreen.luau")
+	truthy(string.find(results, "refused = Lang.err(", 1, true), "results say why")
+	-- a foe stepping on and off my beacon rings the alarm once in a while, not on every step
+	local hud = fs.readFile("src/client/arena/Hud.luau")
+	truthy(string.find(hud, "BEACON_ALARM_GAP then", 1, true), "beacon alarm has a gap")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

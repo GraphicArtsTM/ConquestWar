@@ -376,7 +376,7 @@ local function request(name: string, payload: { [string]: any })
 		if reply.ok then
 			message = nil
 		else
-			message = Lang.t("err." .. tostring(reply.err or "badRequest"))
+			message = Lang.err(reply.err or "badRequest")
 		end
 		if reply.ok and reply.kind == "pass" then
 			message = Lang.t("pass.premiumOn")

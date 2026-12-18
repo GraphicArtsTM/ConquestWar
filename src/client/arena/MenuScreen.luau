@@ -148,7 +148,7 @@ local function request(name: string, payload: { [string]: any }?)
 	ClientNet.request(name, payload or {}, function(reply)
 		busy = false
 		if reply and reply.ok == false then
-			lastError = Lang.t("err." .. tostring(reply.err or "badRequest"))
+			lastError = Lang.err(reply.err or "badRequest")
 			MenuScreen.update()
 		end
 	end)

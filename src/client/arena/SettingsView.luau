@@ -210,7 +210,7 @@ local function sendFeedback()
 			Sfx.play("reward")
 		else
 			f.status.TextColor3 = Ui.colors.bad
-			f.status.Text = Lang.t("err." .. tostring(reply.err or "timeout"))
+			f.status.Text = Lang.err(reply.err or "timeout")
 		end
 		refresh()
 	end)

@@ -1,6 +1,6 @@
 --!nocheck
 -- Plays a match of bots through the client's views headless (stage 9a) and reports every
--- runtime error they throw: lune run scripts/ui/live.luau [map] [seed] [ticks]
+-- runtime error they throw: lune run scripts/ui/live.luau [map] [seed] [ticks] [mode]
 -- Each tick the sim steps, its events go to Fx, the HUD and the views as the bootstrap feeds
 -- them, the state is applied as a snapshot, and every view updates. Ends with a count of the
 -- events seen and the errors; exits with an error if any view threw.
@@ -132,7 +132,7 @@ local list = {}
 for i = 1, seatCount do
 	table.insert(list, { mode = "Bot", name = "Bot " .. i, side = i })
 end
-local mode = if seatCount == 2 then "ranked_duel" else "quick_ffa"
+local mode = process.args[4] or (if seatCount == 2 then "ranked_duel" else "quick_ffa")
 local sim = MatchSim.new({ matchId = "live", seed = seed, seats = list, mode = mode, map = mapKey })
 local brains = {}
 for i = 1, seatCount do
@@ -193,6 +193,7 @@ for _, name in
 		"Ambience",
 		"WorldView",
 		"ResultsScreen", -- the real result of the sim in the window (stage 9c)
+		"Music", -- the bar-line change at the last minute (stage 9d)
 	}
 do
 	local ok, view = pcall(Sandbox.require, "Arena." .. name)
@@ -208,6 +209,9 @@ end
 
 local kinds = {}
 local dt = 0.1 -- ten ticks a second, as the server sends them
+-- LIVE_FROM=6300: the sim alone up to that tick, then the client joins the running match (as a
+-- player who comes back does) and plays on: the last minute and the results in minutes (9e)
+local from = tonumber(process.env.LIVE_FROM) or 0
 for tick = 1, ticks do
 	for i = 1, seatCount do
 		BotBrain.think(brains[i], sim)
@@ -216,6 +220,15 @@ for tick = 1, ticks do
 	local events = MatchSim.drainEvents(sim)
 	for _, e in events do
 		kinds[e.kind] = (kinds[e.kind] or 0) + 1
+	end
+	if tick < from then
+		if tick % 600 == 0 then
+			print(string.format("tick %d (sim only)", tick))
+		end
+		if sim.finished then
+			break
+		end
+		continue
 	end
 	snapshot()
 	try("MatchStore.applyEvents", MatchStore.applyEvents, events) -- trees fall, the ambience listens

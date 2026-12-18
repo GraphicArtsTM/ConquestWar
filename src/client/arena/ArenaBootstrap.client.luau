@@ -205,7 +205,11 @@ TutorialRunner.finished = function(outcome: string)
 	-- Resync with the server: lobby state and a running match (as a spectator).
 	ClientNet.send(C2S.ClientReady, { protocol = Protocol.version })
 	if outcome == "battle" then
-		ClientNet.request(C2S.RequestQueue, { mode = MatchStore.selectedMode }, function() end)
+		ClientNet.request(C2S.RequestQueue, { mode = MatchStore.selectedMode }, function(reply)
+			if reply and reply.ok == false then
+				MenuScreen.notice(Lang.err(reply.err or "failed"))
+			end
+		end)
 	end
 end
 

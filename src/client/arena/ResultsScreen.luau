@@ -29,6 +29,7 @@ local refs: { [string]: any } = {}
 local dismissedFor: string? = nil
 local busy = false
 local showSummary = false
+local refused: string? = nil -- why "Play again" was refused, under the table until it is pressed again (9e)
 
 -- The table of concept 12: the player (a band in the side's colour with its sign, the name),
 -- then the numbers. x and width in the parchment's pixels.
@@ -528,6 +529,7 @@ function ResultsScreen.start()
 			return
 		end
 		busy = true
+		refused = nil
 		local again = MatchStore.results and MatchStore.results.mode
 		if ModeConfig.isMode(again) and ModeConfig.get(again).queueable then
 			MatchStore.selectedMode = again
@@ -536,6 +538,9 @@ function ResultsScreen.start()
 			busy = false
 			if reply.ok then
 				ResultsScreen.dismiss()
+			else
+				-- a refusal says why (a full party, a rank the mode needs...), never nothing at all
+				refused = Lang.err(reply.err or "failed")
 			end
 		end)
 	end)
@@ -593,6 +598,7 @@ function ResultsScreen.dismiss()
 	dismissedFor = if results then results.matchId else nil
 	MatchStore.results = nil
 	showSummary = false
+	refused = nil
 end
 
 function ResultsScreen.update()
@@ -700,7 +706,8 @@ function ResultsScreen.update()
 		r.frame.BackgroundTransparency = if isMe then 0.1 else 0.45
 	end
 	local tip = Tips.after(places, results.yourSeat)
-	refs.tip.Text = if tip then Lang.t("advice." .. tip) else ""
+	refs.tip.Text = refused or (if tip then Lang.t("advice." .. tip) else "")
+	refs.tip.TextColor3 = if refused then Color3.fromRGB(170, 40, 30) else Ui.colors.ink
 	refs.table.Visible = not showSummary
 	refs.summary.Visible = showSummary
 	refs.toggle.Text = if showSummary then Lang.t("summary.table") else Lang.t("summary.open")

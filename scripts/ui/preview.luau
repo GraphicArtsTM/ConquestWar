@@ -642,6 +642,10 @@ fs.writeFile(
 	})
 )
 print(string.format("%s: %d nodes, %d warnings -> %s", screen, #nodes, #Sandbox.warnings, out))
+-- UI_STRICT_READ=1: members read that the instance does not have (Roblox would throw)
+for note, n in Sandbox.unknownReads or {} do
+	print(string.format("  ? %s (x%d)", note, n))
+end
 for i, w in Sandbox.warnings do
 	if i > 12 then
 		break
