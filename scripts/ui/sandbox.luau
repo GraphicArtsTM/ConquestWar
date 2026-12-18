@@ -681,6 +681,11 @@ instanceMeta.__index = function(self, key)
 		end
 		return 0
 	end
+	-- a part's Position is where its CFrame puts it (and its CFrame follows a set Position)
+	if key == "Position" and r.props.Position == nil and isA(r.className, "BasePart") then
+		local cf = r.props.CFrame
+		return if cf then cf.Position else Vector3.new(0, 0, 0)
+	end
 	if key == "AbsoluteCanvasSize" or key == "AbsoluteWindowSize" then
 		Sandbox.layout()
 		local rect = r.rect

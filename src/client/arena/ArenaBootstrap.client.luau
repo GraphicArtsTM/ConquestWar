@@ -88,6 +88,7 @@ local CareerView = require(Arena:WaitForChild("CareerView"))
 local ShopView = require(Arena:WaitForChild("ShopView"))
 local ResultsScreen = require(Arena:WaitForChild("ResultsScreen"))
 local Music = require(Arena:WaitForChild("Music"))
+local Ambience = require(Arena:WaitForChild("Ambience"))
 
 local S2C, C2S = ClientNet.S2C, ClientNet.C2S
 local player = Players.LocalPlayer
@@ -153,6 +154,7 @@ SocialView.start()
 CareerView.start()
 ShopView.start()
 Music.start()
+Ambience.start()
 SettingsView.start()
 PartyView.start()
 MenuScreen.start({
@@ -249,6 +251,7 @@ ClientNet.on(S2C.Snapshot, function(snapshot)
 	MatchStore.applySnapshot(snapshot)
 	if isNew then
 		resetViews()
+		CameraController.recenter() -- off the last match's finale (stage 9b)
 	end
 	CameraController.setSeat(snapshot.yourSeat)
 end)
@@ -351,6 +354,7 @@ local VIEWS = {
 	{ "MenuScreen", MenuScreen.update },
 	{ "ResultsScreen", ResultsScreen.update },
 	{ "Music", Music.update },
+	{ "Ambience", Ambience.update },
 }
 local lastReport: { [string]: number } = {}
 

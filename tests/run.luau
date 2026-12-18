@@ -6655,8 +6655,10 @@ test("8z: every sound the game plays has a region; world sounds fade to nothing 
 	-- every effect plays regions the sheet has; a world sound has a reach
 	for name, effect in AudioConfig.effects do
 		truthy(#effect.regions > 0, name)
+		-- (stage 9b: an effect of the ambience sheet plays that sheet's regions)
+		local regions = if effect.sheet == "ambience" then AudioConfig.ambience.regions else AudioConfig.regions
 		for _, region in effect.regions do
-			truthy(AudioConfig.regions[region], name .. ": " .. region)
+			truthy(regions[region], name .. ": " .. region)
 		end
 		truthy(effect.volume > 0 and effect.volume <= 1, name)
 		truthy(effect.gap >= 0, name)
@@ -6791,6 +6793,154 @@ test("9a: the box carousel: the prize at the stop, the rest by the box's odds, a
 	for _, rarity in Boxes.rarityOrder do
 		truthy(Reel.prizeSound[rarity], rarity)
 	end
+end)
+
+test("9b: the world's ambience, the counter triangle in open fights, nobody stuck on a player's orders", function()
+	local fs = require("@lune/fs")
+	local AudioConfig = require("../src/shared/AudioConfig")
+	local amb = AudioConfig.ambience
+	-- regions of the ambience sheet: on whole hundredths (a loop region loops without a
+	-- click), in order, never overlapping; the loops are 20 s each
+	local list = {}
+	for name, r in amb.regions do
+		table.insert(list, { name = name, from = r[1], to = r[2] })
+		for _, v in r do
+			truthy(math.abs(v * 100 - math.floor(v * 100 + 0.5)) < 1e-6, name .. " on a hundredth")
+		end
+		truthy(r[2] > r[1], name)
+	end
+	table.sort(list, function(a, b)
+		return a.from < b.from
+	end)
+	for i = 2, #list do
+		truthy(list[i].from >= list[i - 1].to, list[i].name .. " after " .. list[i - 1].name)
+	end
+	for _, name in amb.loops do
+		local r = amb.regions[name]
+		truthy(r, name)
+		eq(r[2] - r[1], 20, name .. " length")
+	end
+	-- the levels: the meadow on green maps, the winter wind on Frost Vale; a battle near the
+	-- view drowns the birds and raises the din; water sounds only near water; all within 0..1
+	local calm = AudioConfig.ambienceLevels("valley", 0, 0, 0)
+	truthy(calm.ambField > 0 and calm.ambWinter == 0 and calm.ambWater == 0 and calm.ambBattle == 0, "a calm meadow")
+	local winter = AudioConfig.ambienceLevels("frost", 0, 0, 0)
+	truthy(winter.ambWinter > 0 and winter.ambField == 0, "the winter wind")
+	local fight = AudioConfig.ambienceLevels("valley", 0, 1, 0)
+	truthy(fight.ambBattle > 0 and fight.ambField < calm.ambField * 0.5, "a battle drowns the birds")
+	truthy(AudioConfig.ambienceLevels("isthmus", 0.6, 0, 0).ambWater > 0, "the sea")
+	truthy(AudioConfig.ambienceLevels("valley", 0, 0, 1).ambField < calm.ambField, "softer from high above")
+	for _, map in { "valley", "frost", "isthmus" } do
+		for _, v in AudioConfig.ambienceLevels(map, 5, 5, 5) do
+			truthy(v >= 0 and v <= 1, map .. " level in range")
+		end
+	end
+	-- the new events are heard (the client plays them)
+	local client = fs.readFile("src/client/arena/Fx.luau") .. fs.readFile("src/client/arena/BeaconView.luau")
+	for _, name in { "treeFall", "workerReady", "campBack", "firework", "captureStep" } do
+		truthy(string.find(client, '"' .. name, 1, true), name .. " is played")
+	end
+
+	-- the counter triangle holds when equal groups meet in the open (3 squads a side)
+	local function fight3(a: string, b: string, seed: number): string
+		local sim = newSim(seed)
+		for _, u in sim.units do
+			u.hp = 0
+		end
+		for _, w in sim.workers do
+			w.hp = 0
+		end
+		stepN(sim, 1)
+		for _, camp in sim.camps do
+			camp.alive = false
+		end
+		local x, z = openSpot(sim, 0, 40, 0)
+		local ids1, ids2, mine, theirs = {}, {}, {}, {}
+		for i = 1, 3 do
+			local ax, az = openSpot(sim, x - 24, z + (i - 2) * 7, 0)
+			local u = MatchSim.spawnUnit(sim, sim.seats[1], a :: any, ax, az)
+			table.insert(mine, u)
+			table.insert(ids1, u.id)
+			local bx, bz = openSpot(sim, x + 24, z + (i - 2) * 7, 0)
+			local v = MatchSim.spawnUnit(sim, sim.seats[2], b :: any, bx, bz)
+			table.insert(theirs, v)
+			table.insert(ids2, v.id)
+		end
+		MatchSim.issueOrder(sim, 1, ids1, "MoveTo", { x = x + 24, z = z })
+		MatchSim.issueOrder(sim, 2, ids2, "MoveTo", { x = x - 24, z = z })
+		local function left(units): number
+			local hp = 0
+			for _, u in units do
+				if u.alive then
+					hp += u.hp
+				end
+			end
+			return hp
+		end
+		for _ = 1, 1500 do
+			MatchSim.step(sim)
+			MatchSim.drainEvents(sim)
+			if left(mine) <= 0 or left(theirs) <= 0 then
+				break
+			end
+		end
+		return if left(mine) > left(theirs) then a else b
+	end
+	for _, pair in { { "Guard", "Rider" }, { "Rider", "Ranger" }, { "Ranger", "Guard" } } do
+		for seed = 1, 3 do
+			eq(fight3(pair[1], pair[2], 900 + seed), pair[1], pair[1] .. " beats " .. pair[2])
+		end
+	end
+
+	-- a player's orders (all squads to a far point every 20 s, through woods and over water)
+	-- never leave a squad standing still on its way for 5 s (tests/probe.luau looks longer)
+	local sim = newSim(97)
+	local brains = {}
+	for i = 1, 4 do
+		brains[i] = BotBrain.new(i, RulesConfig.botStyles[i % 3 + 1], 97, 0)
+	end
+	local mark: { [number]: { x: number, z: number, tick: number } } = {}
+	local stuck = 0
+	for t = 1, 2400 do
+		for i = 1, 4 do
+			BotBrain.think(brains[i], sim)
+		end
+		if t % 200 == 100 then
+			local ids = {}
+			for _, u in sim.units do
+				if u.alive and u.seat == 1 then
+					table.insert(ids, u.id)
+				end
+			end
+			if #ids > 0 then
+				local h = MapConfig.halfSize * 0.85
+				MatchSim.issueOrder(sim, 1, ids, "MoveTo", {
+					x = ((t * 7919) % 1000 / 1000 * 2 - 1) * h,
+					z = ((t * 104723) % 1000 / 1000 * 2 - 1) * h,
+				})
+			end
+		end
+		MatchSim.step(sim)
+		local blows = {}
+		for _, e in MatchSim.drainEvents(sim) do
+			if e.a then
+				blows[e.a] = true
+			end
+		end
+		for _, u in sim.units do
+			if u.alive then
+				local m = mark[u.id]
+				local moved = m and (u.x - m.x) ^ 2 + (u.z - m.z) ^ 2 > 1
+				local wants = u.mode ~= "Hold" and not u.arrived and u.engage == nil
+				if not m or moved or blows[u.id] or not wants then
+					mark[u.id] = { x = u.x, z = u.z, tick = sim.tick }
+				elseif sim.tick - m.tick == 50 then
+					stuck += 1
+				end
+			end
+		end
+	end
+	eq(stuck, 0, "squads stuck on the way")
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

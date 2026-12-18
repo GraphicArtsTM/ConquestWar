@@ -27,6 +27,7 @@ local BeaconView = require(script.Parent.BeaconView)
 local CampView = require(script.Parent.CampView)
 local GroundHeight = require(script.Parent.GroundHeight)
 local CameraController = require(script.Parent.CameraController)
+local WorldView = require(script.Parent.WorldView)
 
 local Fx = {}
 
@@ -196,6 +197,11 @@ function Fx.start()
 		NumberSequenceKeypoint.new(1, 1),
 	})
 	motes.Parent = motesHolder
+	MatchStore.resultsReceived:connect(function(results)
+		if not MatchStore.isTutorial() then
+			Fx.finale(results)
+		end
+	end)
 end
 
 -- Particles come from three shared emitters (a pool: no instance per effect). A budget per
@@ -790,6 +796,24 @@ function Fx.onEvents(events)
 			if visual then
 				Fx.dust(Vector3.new(visual.x, 1, visual.z), 10) -- (each falling figure cries out itself)
 			end
+		elseif kind == "worker" and event.a and event.seat == MatchStore.mySeat() then
+			-- stage 9b: a new worker steps out of the Town Hall
+			local pos = WorkerView.position(event.a)
+			if pos then
+				Fx.ring(pos, seatColor(event.seat), 4, 0.45)
+				Fx.dust(pos - Vector3.new(0, 1, 0), 3)
+			end
+			if MatchStore.isStarted() then
+				Fx.sound("workerReady")
+			end
+		elseif kind == "campBack" and event.a then
+			-- stage 9b: bandits are back at their ruin: a rough horn there, dust and a dark ring
+			local pos = CampView.position(event.a)
+			if pos then
+				Fx.dust(pos - Vector3.new(0, 1.5, 0), 12)
+				Fx.ring(pos - Vector3.new(0, 2, 0), Color3.fromRGB(150, 60, 50), 12, 0.8)
+				Sfx.playAt("campBack", pos)
+			end
 		elseif kind == "workerDeath" and event.a then
 			local pos = WorkerView.position(event.a)
 			if pos then
@@ -797,6 +821,76 @@ function Fx.onEvents(events)
 				Sfx.playAt("death", pos)
 			end
 		end
+	end
+end
+
+-- stage 9b: the finale. When a match ends, fireworks rise over the winners' Town Halls (in
+-- their colours, gold and white) and the camera glides there; the results window opens after
+-- MatchStore.FINALE seconds.
+local FIREWORK = { Color3.fromRGB(255, 214, 90), Color3.fromRGB(255, 255, 255) }
+local function firework(at: Vector3, color: Color3)
+	local rocket = Instance.new("Part")
+	rocket.Name = "FxRocket"
+	rocket.Anchored = true
+	rocket.CanCollide = false
+	rocket.CanQuery = false
+	rocket.CanTouch = false
+	rocket.CastShadow = false
+	rocket.Material = Enum.Material.Neon
+	rocket.Color = color
+	rocket.Size = Vector3.new(0.4, 1.6, 0.4)
+	rocket.CFrame = CFrame.new(at)
+	rocket.Parent = folder
+	local top = at + Vector3.new(math.random(-6, 6), math.random(30, 40), math.random(-6, 6))
+	Sfx.playAt("firework", at)
+	TweenService:Create(rocket, TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		CFrame = CFrame.new(top),
+	}):Play()
+	task.delay(0.8, function()
+		rocket:Destroy()
+		if not holder then
+			return
+		end
+		Fx.burst(top, color, 60)
+		Fx.burst(top, FIREWORK[math.random(1, #FIREWORK)], 30)
+		Fx.flash(top, color, 60, 0.6)
+	end)
+end
+
+function Fx.finale(results)
+	if not holder or not results or not results.result then
+		return
+	end
+	local halls = {}
+	for _, entry in results.result.places or {} do
+		if entry.place == 1 then
+			local base = MapConfig.baseIdBySeat[entry.seatId]
+			local node = base and MapConfig.node(base)
+			if node then
+				local ground = GroundHeight.at(node.x, node.z)
+				table.insert(halls, { at = Vector3.new(node.x, ground + 6, node.z), color = seatColor(entry.seatId) })
+			end
+		end
+	end
+	if #halls == 0 then
+		return
+	end
+	-- the camera looks at the winner (mine first, when I won with an ally)
+	local look = halls[1]
+	for _, entry in results.result.places or {} do
+		if entry.place == 1 and entry.seatId == results.yourSeat then
+			local base = MapConfig.node(MapConfig.baseIdBySeat[entry.seatId])
+			look = { at = Vector3.new(base.x, 0, base.z), color = look.color }
+		end
+	end
+	CameraController.inspect(look.at)
+	for k = 0, 6 do
+		local hall = halls[k % #halls + 1]
+		task.delay(0.15 + k * 0.32, function()
+			if holder then
+				firework(hall.at, if k % 3 == 2 then FIREWORK[1] else hall.color)
+			end
+		end)
 	end
 end
 
@@ -850,6 +944,25 @@ BuildingView.onRaised = function(position: Vector3, span: number)
 		Fx.dust(position, math.floor(math.clamp(span, 6, 18)))
 		Fx.ring(position, Color3.fromRGB(255, 225, 150), span * 0.75, 0.5)
 	end
+end
+-- stage 9b: a tree creaks as it starts to fall, and lands with leaves, dust and a thud
+WorldView.onTreeFall = function(position: Vector3)
+	if holder and nearView(position, 140) then
+		Sfx.playAt("treeFall", position)
+	end
+end
+local LEAVES = Color3.fromRGB(96, 140, 70)
+local SNOW = Color3.fromRGB(236, 242, 250)
+WorldView.onTreeLand = function(position: Vector3, height: number)
+	if not holder or not nearView(position, 160) then
+		return
+	end
+	local ground = GroundHeight.at(position.X, position.Z)
+	local at = Vector3.new(position.X, ground + 1, position.Z)
+	local winter = MatchStore.world ~= nil and MatchStore.world.map == "frost"
+	Fx.burst(at + Vector3.new(0, 1.5, 0), if winter then SNOW else LEAVES, math.floor(math.clamp(height, 6, 14)))
+	Fx.dust(at, math.floor(math.clamp(height * 0.6, 4, 10)))
+	shakeNear(at, 0.08, 0.12, 50)
 end
 BuildingView.onCollapse = function(position: Vector3, span: number)
 	if holder then

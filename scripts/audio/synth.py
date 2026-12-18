@@ -7,6 +7,8 @@ inharmonic partials), so the audio belongs to the game.
 
     python3 scripts/audio/synth.py OUT_DIR
 
+    python3 scripts/audio/synth.py OUT_DIR --ambience   # stage 9b: the ambience sheet only
+
 writes OUT_DIR/*.wav: music_menu, music_battle, music_tension (seamless loops, the battle and
 tension loops have the same tempo and length so they play together), and sfx_sheet (all
 effects one after another; the game plays a region of it, see Shared/AudioConfig).
@@ -819,6 +821,249 @@ def fx_signal():
     return bell(midi(note("E6")), 0.6, 0.5) + np.concatenate([np.zeros(int(0.1 * SR)), bell(midi(note("B6")), 0.5, 0.35)])
 
 
+# --- stage 9b: the ambience sheet ------------------------------------------------------------------
+# Seamless loops of the world (a meadow, a winter wind, running water, a battle far off) and a few
+# more effects (a tree falls, a worker is ready, bandits return, capture steps, fireworks). All
+# filtering of a loop runs over the whole loop through the FFT, which is circular: its end flows
+# into its start, and every slow wave in it turns a whole number of times per loop.
+
+LOOP = 20.0  # seconds of each loop
+
+
+def band(n, lo, hi):
+    return lowpass(highpass(noise(n), lo), hi)
+
+
+def smooth_loop(n, rate):
+    """A slow random wave 0..1 that loops (noise through a very low lowpass)."""
+    x = lowpass(noise(n), rate)
+    x -= x.min()
+    return x / (x.max() + 1e-9)
+
+
+def wave_loop(n, cycles, phase=0.0):
+    t = np.arange(n) / n
+    return 0.5 + 0.5 * np.sin(2 * np.pi * cycles * t + phase)
+
+
+def chirp(f0, f1, dur, level=0.3, curve=0.7):
+    n = int(dur * SR)
+    t = t_of(n)
+    f = f0 + (f1 - f0) * (t / dur) ** curve
+    tone = np.sin(2 * np.pi * np.cumsum(f) / SR) + 0.12 * np.sin(4 * np.pi * np.cumsum(f) / SR)
+    return tone * env(n, min(0.008, dur * 0.2), 0.02, 0.8, min(0.04, dur * 0.4)) * level
+
+
+def bird_call(kind):
+    if kind == 0:  # a falling whistle, twice
+        out = np.zeros(int(0.7 * SR))
+        place(out, chirp(3400, 2300, 0.22, 0.3), 0)
+        place(out, chirp(3300, 2250, 0.24, 0.25), 0.32)
+        return out
+    if kind == 1:  # a trill
+        out = np.zeros(int(0.7 * SR))
+        for k in range(rng.integers(5, 9)):
+            place(out, chirp(2700, 3700, 0.045, 0.22, 1.2), k * 0.062)
+        return out
+    out = np.zeros(int(0.5 * SR))  # tee-too
+    place(out, chirp(4300, 4150, 0.11, 0.25), 0)
+    place(out, chirp(3150, 3000, 0.17, 0.25), 0.16)
+    return out
+
+
+def amb_field():
+    """A meadow by day: soft moving wind in the grass, birds here and there."""
+    n = int(LOOP * SR)
+    out = np.zeros(n)
+    for lo, hi, rate, level in ((110, 420, 0.3, 0.6), (280, 950, 0.45, 0.3), (1000, 2600, 0.6, 0.05)):
+        out += band(n, lo, hi) / 0.3 * (0.25 + 0.75 * smooth_loop(n, rate)) * level
+    out = normalize(lowpass(out, 1600), 0.35)  # a soft wind, not a hiss
+    birds = np.zeros(n + int(2 * SR))
+    at = 0.6
+    while at < LOOP:
+        call = bird_call(int(rng.integers(0, 3)))
+        place(birds, lowpass(call, 7000) * rng.uniform(0.5, 1.0), at)
+        at += rng.uniform(1.6, 3.8)
+    birds = loop_fold(reverb(birds, 0.9, 0.22, 6000), LOOP)
+    return normalize(out + birds * 0.55, 0.8)
+
+
+def amb_winter():
+    """A winter wind: low and gusting, with a thin howl that comes and goes."""
+    n = int(LOOP * SR)
+    gust = 0.15 + 0.85 * smooth_loop(n, 0.25) ** 1.5
+    out = band(n, 90, 380) / 0.3 * gust * 0.7
+    out += band(n, 300, 1400) / 0.3 * (0.2 + 0.8 * smooth_loop(n, 0.35)) * gust * 0.3
+    for c, rate, level in ((430, 0.2, 0.22), (580, 0.3, 0.16), (760, 0.25, 0.1)):
+        howl = band(n, c * 0.93, c * 1.07) / 0.05
+        out += howl * smooth_loop(n, rate) ** 2 * gust * level
+    return normalize(out, 0.8)
+
+
+def amb_water():
+    """Running water: a babble, bubbles, and a slow lap of small waves."""
+    n = int(LOOP * SR)
+    babble = band(n, 380, 2600) / 0.3 * (0.2 + smooth_loop(n, 16) ** 2) * 0.35
+    lap = band(n, 70, 320) / 0.3 * wave_loop(n, 4) ** 2 * 0.35
+    bubbles = np.zeros(n + SR)
+    for _ in range(int(LOOP * 14)):
+        m = int(rng.uniform(0.03, 0.07) * SR)
+        t = t_of(m)
+        f0 = rng.uniform(650, 1700)
+        f = f0 * (1 + 1.2 * t / (m / SR))
+        b = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 60) * rng.uniform(0.04, 0.12)
+        place(bubbles, b, rng.uniform(0, LOOP))
+    bubbles = loop_fold(bubbles, LOOP)
+    return normalize(lowpass(babble + lap, 2800) + bubbles, 0.8)
+
+
+def shout():
+    m = int(rng.uniform(0.25, 0.55) * SR)
+    t = t_of(m)
+    f0 = rng.uniform(150, 260)
+    f = f0 * (1 + 0.25 * np.sin(np.pi * t / (m / SR)))
+    voice = np.zeros(m)
+    for k in range(1, 12):
+        voice += np.sin(2 * np.pi * k * np.cumsum(f) / SR) / k
+    vowel = band_of(voice, 550, 1300)
+    return vowel * env(m, 0.04, 0.05, 0.8, 0.12) * 0.5
+
+
+def band_of(x, lo, hi):
+    return lowpass(highpass(x, lo), hi)
+
+
+def amb_battle():
+    """A battle a little way off: a rumble, a crowd, blades and shouts, softened by distance."""
+    n = int(LOOP * SR)
+    rumble = lowpass(noise(n), 160) / 0.1 * (0.4 + 0.6 * smooth_loop(n, 0.5)) * 0.3
+    crowd = band(n, 250, 1400) / 0.3 * (0.3 + 0.7 * smooth_loop(n, 5)) * 0.3
+    hits = np.zeros(n + 2 * SR)
+    for _ in range(int(LOOP * 5)):
+        place(hits, metal(rng.uniform(1300, 2500), 0.3, rng.uniform(0.08, 0.25), 9), rng.uniform(0, LOOP))
+    for _ in range(int(LOOP * 1.2)):
+        place(hits, shout() * rng.uniform(0.4, 1.0), rng.uniform(0, LOOP))
+    for _ in range(int(LOOP * 0.8)):
+        place(hits, thud(rng.uniform(60, 90), 0.3, rng.uniform(0.2, 0.5), 500), rng.uniform(0, LOOP))
+    hits = loop_fold(reverb(lowpass(hits, 3500), 1.4, 0.45, 3000), LOOP)
+    return normalize(lowpass(rumble + crowd, 3000) + hits * 0.8, 0.8)
+
+
+def fx_tree_fall():
+    out = np.zeros(int(1.9 * SR))
+    m = int(0.75 * SR)
+    t = t_of(m)
+    f = 62 + 14 * smooth_loop(m, 20)
+    creak = np.zeros(m)
+    for k in range(1, 16):
+        creak += np.sin(2 * np.pi * k * np.cumsum(f) / SR) / k
+    creak = band_of(creak, 250, 1500) * np.linspace(0.2, 1, m) * 0.5
+    place(out, creak, 0)
+    w = int(0.5 * SR)
+    place(out, sweep_noise(w, 4200, 1300, 0.45) * np.hanning(w) * 0.4, 0.45)
+    place(out, thud(52, 0.7, 1.0, 700), 0.85)
+    for k in range(6):
+        c = int(0.02 * SR)
+        place(out, highpass(noise(c), 1500) * np.exp(-t_of(c) * 200) * rng.uniform(0.2, 0.5), 0.86 + k * rng.uniform(0.03, 0.07))
+    r = int(0.8 * SR)
+    place(out, highpass(noise(r), 2500) * np.exp(-t_of(r) * 5) * 0.18, 0.9)
+    return out
+
+
+def fx_worker_ready():
+    out = np.zeros(int(0.5 * SR))
+    for k, f in enumerate((880, 1320)):
+        m = int(0.12 * SR)
+        t = t_of(m)
+        knock = (np.sin(2 * np.pi * f * t) + 0.4 * np.sin(2 * np.pi * f * 2.6 * t)) * np.exp(-t * 45)
+        place(out, knock * 0.5, k * 0.09)
+    place(out, pluck(midi(note("D6")), 0.35, 0.993, 0.6) * 0.35, 0.18)
+    return out
+
+
+def fx_camp_back():
+    out = np.zeros(int(1.8 * SR))
+    for k, (name, dur) in enumerate((("D3", 0.45), ("D3", 0.9))):
+        m = int(dur * SR)
+        t = t_of(m)
+        f = midi(note(name)) * (1 + 0.012 * np.sin(2 * np.pi * 5.5 * t))
+        horn = np.zeros(m)
+        for h in range(1, 14):
+            horn += np.sin(2 * np.pi * h * np.cumsum(f) / SR) / h
+        horn = lowpass(horn, 900) * env(m, 0.08, 0.1, 0.8, 0.15) * 0.5
+        place(out, horn, k * 0.55)
+    place(out, taiko(0.5, 55), 0.55)
+    return out
+
+
+def fx_capture_step(name):
+    def make():
+        out = np.zeros(int(0.8 * SR))
+        place(out, bell(midi(note(name)), 0.7, 0.35), 0)
+        place(out, bell(midi(note(name)) * 2, 0.5, 0.1), 0.02)
+        return out
+    return make
+
+
+def fx_firework():
+    out = np.zeros(int(2.2 * SR))
+    m = int(0.8 * SR)
+    t = t_of(m)
+    f = 700 + 1900 * (t / 0.8) ** 1.4
+    whistle = np.sin(2 * np.pi * np.cumsum(f) / SR) * env(m, 0.05, 0.1, 0.7, 0.1) * 0.18
+    whistle += highpass(noise(m), 3000) * np.linspace(0.05, 0.12, m)
+    place(out, whistle, 0)
+    b = int(0.6 * SR)
+    tb = t_of(b)
+    burst = lowpass(noise(b), 2500) * np.exp(-tb * 18) + np.sin(2 * np.pi * 60 * tb) * np.exp(-tb * 9) * 0.8
+    place(out, burst * 0.9, 0.8)
+    for _ in range(40):
+        c = int(0.012 * SR)
+        place(out, highpass(noise(c), 2500) * np.exp(-t_of(c) * 300) * rng.uniform(0.1, 0.35), 0.9 + rng.uniform(0, 1.1) ** 1.5)
+    return out
+
+
+AMBIENCE_LOOPS = [("ambField", amb_field), ("ambWinter", amb_winter), ("ambWater", amb_water), ("ambBattle", amb_battle)]
+AMBIENCE_FX = [
+    ("treeFall", fx_tree_fall),
+    ("workerReady", fx_worker_ready),
+    ("campBack", fx_camp_back),
+    ("captureStep1", fx_capture_step("E5")),
+    ("captureStep2", fx_capture_step("G#5")),
+    ("captureStep3", fx_capture_step("B5")),
+    ("firework", fx_firework),
+]
+
+
+def ambience_sheet():
+    """Every region starts on a whole hundredth of a second (441 samples), so the times written
+    to AudioConfig are exact: a loop region that is off by a few samples clicks as it loops."""
+    parts, regions, total = [], [], 0
+    step = SR // 100
+
+    def add(name, x):
+        nonlocal total
+        regions.append((name, round(total / SR, 2), round((total + len(x)) / SR, 2)))
+        parts.append(x)
+        total += len(x)
+        pad = int(0.35 * SR)
+        pad += (-(total + pad)) % step
+        parts.append(np.zeros(pad))
+        total += pad
+
+    for name, maker in AMBIENCE_LOOPS:
+        add(name, maker())  # exactly LOOP seconds, seamless: no fade at its ends
+    for name, maker in AMBIENCE_FX:
+        x = maker()
+        k = min(len(x), int(0.006 * SR))
+        x[len(x) - k:] *= np.linspace(1, 0, k)
+        x = normalize(reverb(x, 0.8, 0.12), 0.85)
+        k = min(len(x), int(0.02 * SR))
+        x[len(x) - k:] *= np.linspace(1, 0, k)
+        add(name, x)
+    return np.concatenate(parts), regions
+
+
 SHEET = [  # name, maker; each gets a slot (its region is written to the manifest)
     ("capture", fx_horn),
     ("alarm", fx_alarm),
@@ -896,6 +1141,13 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     out = args[0] if args else "."
     os.makedirs(out, exist_ok=True)
+    if "--ambience" in sys.argv:  # stage 9b: the ambience sheet alone
+        sheet, regions = ambience_sheet()
+        write_wav(os.path.join(out, "ambience.wav"), sheet)
+        print("ambience", round(len(sheet) / SR, 2), "s")
+        for name, a, b in regions:
+            print("  ", name, a, b)
+        return
     music = [] if "--sheet-only" in sys.argv else [
         ("music_menu", music_menu), ("music_battle", music_battle), ("music_tension", music_tension)]
     for name, maker in music:

@@ -366,7 +366,20 @@ function MatchStore.applyResults(results)
 		return
 	end
 	MatchStore.results = results
+	MatchStore.resultsAt = os.clock()
 	MatchStore.resultsReceived:fire(results)
+end
+
+-- stage 9b: the match ends with a short finale on the battlefield (fireworks over the winner,
+-- the camera on them) before the results window opens.
+MatchStore.FINALE = 2.6
+function MatchStore.resultsOpen(): boolean
+	local results = MatchStore.results
+	if results == nil then
+		return false
+	end
+	local at = MatchStore.resultsAt
+	return at == nil or os.clock() - at >= MatchStore.FINALE
 end
 
 function MatchStore.applyLobby(lobby)

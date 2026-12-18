@@ -38,7 +38,14 @@ local currentWorld = nil
 local treeParts: { [number]: { BasePart } } = {}
 local treeTrunk: { [number]: boolean } = {}
 local treeFolder: Folder? = nil
-local falling: { { parts: { BasePart }, t: number, base: { CFrame }, dir: Vector3 } } = {}
+type Falling = { parts: { BasePart }, t: number, base: { CFrame }, dir: Vector3, height: number, landed: boolean }
+local falling: { Falling } = {}
+-- stage 9b: Fx hears a tree start to fall (the creak) and land (leaves, dust, a thud)
+WorldView.onTreeFall = nil :: ((position: Vector3) -> ())?
+WorldView.onTreeLand = nil :: ((position: Vector3, height: number) -> ())?
+local FALL = 0.8 -- seconds from upright to the ground: slow at first, fast at the end
+local BOUNCE = 0.3 -- it bounces once on its crown
+local GONE = 2.1 -- seconds until it has sunk away
 local mineVisuals: { [number]: any } = {}
 local buildToken = 0
 
@@ -593,7 +600,18 @@ function WorldView.cutTrees(cells: { number })
 			if dir.Magnitude < 0.05 then
 				dir = Vector3.new(1, 0, 0)
 			end
-			table.insert(falling, { parts = parts, t = 0, base = base, dir = dir.Unit })
+			local low, high = math.huge, 0
+			for _, cf in base do
+				low = math.min(low, cf.Position.Y)
+				high = math.max(high, cf.Position.Y) -- it turns about its foot at height 0
+			end
+			table.insert(
+				falling,
+				{ parts = parts, t = 0, base = base, dir = dir.Unit, height = math.max(high, 4), landed = false }
+			)
+			if WorldView.onTreeFall then
+				WorldView.onTreeFall(Vector3.new(base[1].Position.X, low, base[1].Position.Z))
+			end
 		end
 		-- Neighbours become edge trees: give them a trunk.
 		if currentWorld then
@@ -615,15 +633,31 @@ function WorldView.update(dt: number)
 	for k = #falling, 1, -1 do
 		local f = falling[k]
 		f.t += dt
-		if f.t > 1.2 then
+		if f.t > GONE then
 			for _, part in f.parts do
 				part:Destroy()
 			end
 			table.remove(falling, k)
 		else
-			-- Tip over around the foot, then sink.
-			local angle = math.min(f.t / 0.6, 1) * math.rad(85)
-			local sink = math.max(0, f.t - 0.7) * 6
+			-- stage 9b: it leans slowly, then falls faster and faster (as a real trunk does),
+			-- bounces once on its crown, lies a moment and sinks away
+			local angle
+			if f.t < FALL then
+				local u = f.t / FALL
+				angle = math.rad(86) * u * u
+			else
+				local u = math.min(1, (f.t - FALL) / BOUNCE)
+				angle = math.rad(86) - math.rad(7) * math.sin(u * math.pi) * (1 - u * 0.4)
+				if not f.landed then
+					f.landed = true
+					if WorldView.onTreeLand then
+						local foot = f.base[1].Position
+						local at = Vector3.new(foot.X, 0, foot.Z) + f.dir * f.height * 0.65
+						WorldView.onTreeLand(at, f.height)
+					end
+				end
+			end
+			local sink = math.max(0, f.t - (GONE - 0.7)) * 8
 			local axis = Vector3.new(f.dir.Z, 0, -f.dir.X)
 			local rot = CFrame.fromAxisAngle(axis, angle)
 			local foot = Vector3.new(f.base[1].Position.X, 0, f.base[1].Position.Z)

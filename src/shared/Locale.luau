@@ -211,6 +211,7 @@ local strings: { [string]: { [string]: string } } = {
 		["toast.lost"] = "Lost: {1}",
 		["toast.research"] = "Research done: {1}",
 		["toast.underAttack"] = "Your base is under attack!",
+		["toast.beaconTaken"] = "{1} is being captured by the enemy!",
 		["toast.eliminated"] = "{1} is out: Town Hall destroyed",
 		["toast.mineEmpty"] = "A gold mine is exhausted",
 
@@ -1269,6 +1270,7 @@ local strings: { [string]: { [string]: string } } = {
 		["toast.lost"] = "Потеряно: {1}",
 		["toast.research"] = "Исследовано: {1}",
 		["toast.underAttack"] = "Вашу базу атакуют!",
+		["toast.beaconTaken"] = "{1}: враг захватывает!",
 		["toast.eliminated"] = "{1} выбывает: ратуша разрушена",
 		["toast.mineEmpty"] = "Золотая шахта истощена",
 

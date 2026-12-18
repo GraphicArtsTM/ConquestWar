@@ -66,6 +66,27 @@ AudioConfig.regions = {
 	signal = { 88.62, 90.02 },
 } :: { [string]: { number } }
 
+-- stage 9b: the ambience sheet: four seamless loops of the world (a meadow, a winter wind,
+-- running water, a battle a little way off) and a few more effects. Its regions start on whole
+-- hundredths of a second, so a loop region loops without a click.
+AudioConfig.ambience = {
+	sheet = 111087541436367,
+	regions = {
+		ambField = { 0.0, 20.0 },
+		ambWinter = { 20.35, 40.35 },
+		ambWater = { 40.7, 60.7 },
+		ambBattle = { 61.05, 81.05 },
+		treeFall = { 81.4, 84.1 },
+		workerReady = { 84.45, 85.75 },
+		campBack = { 86.1, 88.7 },
+		captureStep1 = { 89.05, 90.65 },
+		captureStep2 = { 91.0, 92.6 },
+		captureStep3 = { 92.95, 94.55 },
+		firework = { 94.9, 97.9 },
+	} :: { [string]: { number } },
+	loops = { "ambField", "ambWinter", "ambWater", "ambBattle" },
+}
+
 -- Until the new sheet passes moderation and loads, the old one (stage 8a) still plays its ten.
 AudioConfig.legacy = {
 	sheet = 85785722097762,
@@ -97,6 +118,7 @@ export type Effect = {
 	reach: number?,
 	voices: number?,
 	fallback: string?,
+	sheet: string?, -- "ambience": a region of the ambience sheet (stage 9b), else the effects sheet
 }
 
 local PING = "rbxasset://sounds/electronicpingshort.wav"
@@ -172,6 +194,30 @@ AudioConfig.effects = {
 	hammer = { regions = { "hammer" }, volume = 0.22, gap = 0.3, jitter = 0.08, world = true, reach = 120, voices = 2 },
 	chop = { regions = { "chop" }, volume = 0.16, gap = 0.18, jitter = 0.12, world = true, reach = 100, voices = 2 },
 	pick = { regions = { "pick" }, volume = 0.14, gap = 0.18, jitter = 0.12, world = true, reach = 100, voices = 2 },
+	-- stage 9b: from the ambience sheet
+	treeFall = {
+		regions = { "treeFall" },
+		volume = 0.35,
+		gap = 0.5,
+		jitter = 0.08,
+		world = true,
+		reach = 130,
+		voices = 2,
+		sheet = "ambience",
+	},
+	workerReady = { regions = { "workerReady" }, volume = 0.3, gap = 0.4, jitter = 0.04, sheet = "ambience" },
+	campBack = { regions = { "campBack" }, volume = 0.45, gap = 2, world = true, reach = 260, sheet = "ambience" },
+	captureStep1 = { regions = { "captureStep1" }, volume = 0.3, gap = 0.3, sheet = "ambience" },
+	captureStep2 = { regions = { "captureStep2" }, volume = 0.32, gap = 0.3, sheet = "ambience" },
+	captureStep3 = { regions = { "captureStep3" }, volume = 0.34, gap = 0.3, sheet = "ambience" },
+	firework = {
+		regions = { "firework" },
+		volume = 0.45,
+		gap = 0.25,
+		jitter = 0.12,
+		voices = 3,
+		sheet = "ambience",
+	},
 	razed = {
 		regions = { "razed" },
 		volume = 0.6,
@@ -191,6 +237,25 @@ function AudioConfig.falloff(distance: number, reach: number): number
 	end
 	local t = math.max(0, distance - reach * 0.25) / (reach * 0.75)
 	return (1 - t) ^ 2
+end
+
+-- stage 9b: how loud each ambience loop plays (0..1, under the effects volume), from what is
+-- around the camera (pure, for tests). map: the map key; water: the share of water near the
+-- view's focus 0..1; battle: how much fighting goes on near it 0..1; zoom: 0 close .. 1 far.
+-- A winter map has its wind instead of the meadow; a battle near the view drowns the birds.
+function AudioConfig.ambienceLevels(map: string?, water: number, battle: number, zoom: number): { [string]: number }
+	water = math.clamp(water, 0, 1)
+	battle = math.clamp(battle, 0, 1)
+	zoom = math.clamp(zoom, 0, 1)
+	local near = 1 - 0.45 * zoom -- the land's own sounds are softer from high above
+	local calm = 1 - 0.65 * battle
+	local winter = map == "frost"
+	return {
+		ambField = if winter then 0 else 0.3 * near * calm,
+		ambWinter = if winter then 0.34 * (1 - 0.25 * zoom) * (1 - 0.4 * battle) else 0,
+		ambWater = 0.45 * math.sqrt(water) * near * calm,
+		ambBattle = 0.5 * battle,
+	}
 end
 
 AudioConfig.musicLevel = 0.5 -- the loudness of music under the effects at 100%

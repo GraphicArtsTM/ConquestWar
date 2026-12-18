@@ -2520,6 +2520,33 @@ local function updateHint(seat, tick: number)
 	refs.hint.Text = if key then Lang.t(key) else ""
 end
 
+-- stage 9b: a foe starts to take one of my beacons: say it once per attempt, with the alarm
+-- (G jumps there), so a beacon is never lost without a word.
+local beaconWarned: { [string]: boolean } = {}
+local function watchMyBeacons(state, mine: number?)
+	if not mine or MatchStore.isTutorial() then
+		return
+	end
+	for _, beacon in state.beacons or {} do
+		local foe = beacon.progressSeat
+		local taking = beacon.owner == mine
+			and foe ~= nil
+			and foe ~= mine
+			and not MatchStore.isAlly(mine, foe)
+			and (beacon.progress or 0) > 0
+		if not taking then
+			beaconWarned[beacon.id] = nil
+		elseif not beaconWarned[beacon.id] then
+			beaconWarned[beacon.id] = true
+			local node = MapConfig.node(beacon.id)
+			MatchStore.alertAt = Vector3.new(node.x, 0, node.z)
+			MatchStore.alertTime = os.clock()
+			Hud.toast("⚠ " .. Lang.t("toast.beaconTaken", Lang.t(node.nameKey)) .. keyHint("G"), "error")
+			Sfx.play("warning")
+		end
+	end
+end
+
 function Hud.update(_dt: number)
 	local state = MatchStore.state
 	local mySeatId = MatchStore.mySeat()
@@ -2558,6 +2585,9 @@ function Hud.update(_dt: number)
 	refs.cameraParts[refs.alert].picture.ImageTransparency = if alerting then 0 else 0.45
 	if not state then
 		return
+	end
+	if running then
+		watchMyBeacons(state, mySeatId)
 	end
 	local now = os.clock()
 	local tick = MatchStore.estimateTick()

@@ -596,7 +596,10 @@ end
 
 function ResultsScreen.update()
 	local results = MatchStore.results
-	local visible = results ~= nil and results.yourSeat ~= nil and results.matchId ~= dismissedFor
+	local visible = results ~= nil
+		and results.yourSeat ~= nil
+		and results.matchId ~= dismissedFor
+		and MatchStore.resultsOpen() -- after the finale (stage 9b)
 	gui.Enabled = visible
 	if not visible then
 		return

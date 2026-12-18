@@ -190,6 +190,8 @@ for _, name in
 		"Hud",
 		"MapPanel",
 		"SocialView",
+		"Ambience",
+		"WorldView",
 	}
 do
 	local ok, view = pcall(Sandbox.require, "Arena." .. name)
@@ -215,6 +217,7 @@ for tick = 1, ticks do
 		kinds[e.kind] = (kinds[e.kind] or 0) + 1
 	end
 	snapshot()
+	try("MatchStore.applyEvents", MatchStore.applyEvents, events) -- trees fall, the ambience listens
 	for _, name in { "SquadView", "BuildingView", "Fx", "Hud", "SocialView" } do
 		local view = views[name]
 		if view and view.onEvents then
@@ -234,6 +237,27 @@ for tick = 1, ticks do
 	end
 	if sim.finished then
 		break
+	end
+end
+
+-- the finale (stage 9b): results arrive, fireworks rise, the camera glides to the winner
+do
+	-- (a short run has no result yet: seat 1 wins it)
+	local result = sim.result or { places = { { seatId = 1, place = 1 }, { seatId = 2, place = 2 } } }
+	try("MatchStore.applyResults", MatchStore.applyResults, {
+		matchId = sim.matchId,
+		yourSeat = 1,
+		mode = mode,
+		map = mapKey,
+		result = result,
+	})
+	for _ = 1, 20 do
+		Sandbox.advance(0.2)
+		for name, view in views do
+			if view.update then
+				try(name .. ".update", view.update, 0.2)
+			end
+		end
 	end
 end
 

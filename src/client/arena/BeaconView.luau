@@ -15,10 +15,14 @@ local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
 local Lang = require(Common:WaitForChild("Lang"))
+local Sfx = require(Common:WaitForChild("Sfx"))
 
 local MatchStore = require(script.Parent.MatchStore)
 
 local BeaconView = {}
+
+-- stage 9b: a rising chime at a quarter, a half and three quarters of my own capture
+local CAPTURE_STEPS = { "captureStep1", "captureStep2", "captureStep3" }
 
 local FLAT = CFrame.Angles(0, 0, math.rad(90))
 local CLOTH = Color3.fromRGB(225, 220, 205)
@@ -735,6 +739,18 @@ function BeaconView.update(dt: number)
 			if now >= entry.nextPulse then
 				entry.nextPulse = now + 1.1
 				BeaconView.pulse(id, color)
+			end
+			-- stage 9b: my own capture rings a rising chime at each quarter
+			local quarter = math.clamp(math.floor(beacon.progress * 4), 0, 3)
+			if beacon.progressSeat ~= entry.stepSeat or quarter < (entry.step or 0) then
+				entry.stepSeat = beacon.progressSeat
+				entry.step = quarter
+			elseif quarter > (entry.step or 0) then
+				entry.step = quarter
+				if status == "Capturing" and beacon.progressSeat == MatchStore.mySeat() then
+					Sfx.play(CAPTURE_STEPS[quarter])
+					BeaconView.pulse(id, color)
+				end
 			end
 		else
 			entry.pillar.CFrame = CFrame.new(node.x, -100, node.z)

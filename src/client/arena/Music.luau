@@ -80,7 +80,7 @@ local function events()
 	local state = MatchStore.state
 	local results = MatchStore.results
 	-- the sting of my result, once per match
-	if results and results.yourSeat and results.matchId ~= stungFor then
+	if results and results.yourSeat and results.matchId ~= stungFor and MatchStore.resultsOpen() then
 		stungFor = results.matchId
 		local place = nil
 		for _, entry in (results.result and results.result.places) or {} do

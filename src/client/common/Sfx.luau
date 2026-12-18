@@ -8,6 +8,9 @@
 -- from it, a few overlapping at most. Every effect picks one of its variations and a slightly
 -- different pitch each time, and repeats are throttled, so a big battle never turns into noise.
 -- All play through one SoundGroup whose volume is the player's setting.
+--
+-- Stage 9b: a second sheet, the ambience: effects that name it (`sheet = "ambience"`) play
+-- from there, and `Sfx.loop` gives a looping voice of one of its loops (Ambience sets its level).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
@@ -34,7 +37,7 @@ local function setup(): SoundGroup
 	g.Name = "FB_Sfx"
 	g.Volume = 0.75
 	g.Parent = SoundService
-	for _, id in { AudioConfig.sheet, AudioConfig.legacy.sheet } do
+	for _, id in { AudioConfig.sheet, AudioConfig.legacy.sheet, AudioConfig.ambience.sheet } do
 		local probe = Instance.new("Sound")
 		probe.Name = "FB_probe_" .. id
 		probe.SoundId = AudioConfig.url(id)
@@ -53,7 +56,14 @@ local function loaded(id: number): boolean
 end
 
 -- Where a region plays from now: the new sheet, the old one, or nothing.
-local function source(region: string): (string?, { number }?)
+local function source(region: string, sheet: string?): (string?, { number }?)
+	if sheet == "ambience" then
+		local amb = AudioConfig.ambience
+		if loaded(amb.sheet) then
+			return AudioConfig.url(amb.sheet), amb.regions[region]
+		end
+		return nil, nil
+	end
 	if loaded(AudioConfig.sheet) then
 		return AudioConfig.url(AudioConfig.sheet), AudioConfig.regions[region]
 	end
@@ -133,7 +143,7 @@ local function start(name: string, position: Vector3?, gain: number)
 	end
 	lastAt[name] = t
 	local region = def.regions[random:NextInteger(1, #def.regions)]
-	local id, range = source(region)
+	local id, range = source(region, def.sheet)
 	local key
 	if id then
 		key = name .. ":" .. id .. ":" .. region -- per effect: its own voices (click and reelTick share a region)
@@ -154,6 +164,37 @@ local function start(name: string, position: Vector3?, gain: number)
 	sound.PlaybackSpeed = 1 + (random:NextNumber() * 2 - 1) * (def.jitter or 0)
 	sound.TimePosition = pool.from
 	sound:Play()
+end
+
+-- stage 9b: a looping voice of an ambience loop, made once the ambience sheet has loaded (nil
+-- until then: ask again later). It starts silent and playing; the caller sets its Volume.
+local loops: { [string]: Sound } = {}
+function Sfx.loop(region: string): Sound?
+	local existing = loops[region]
+	if existing then
+		return existing
+	end
+	local amb = AudioConfig.ambience
+	local range = amb.regions[region]
+	if not range or not loaded(amb.sheet) then
+		return nil
+	end
+	local g = setup()
+	local sound = Instance.new("Sound")
+	sound.Name = "FB_loop_" .. region
+	sound.SoundId = AudioConfig.url(amb.sheet)
+	sound.SoundGroup = g
+	sound.PlaybackRegionsEnabled = true
+	sound.PlaybackRegion = NumberRange.new(range[1], range[2])
+	sound.LoopRegion = NumberRange.new(range[1], range[2])
+	sound.Looped = true
+	sound.Volume = 0
+	sound.Parent = g
+	-- each loop starts at its own point, so two of them never swell together
+	sound.TimePosition = range[1] + random:NextNumber() * (range[2] - range[1]) * 0.9
+	sound:Play()
+	loops[region] = sound
+	return sound
 end
 
 -- A flat sound (the interface, my own orders and events).
