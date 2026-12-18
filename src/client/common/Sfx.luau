@@ -136,7 +136,7 @@ local function start(name: string, position: Vector3?, gain: number)
 	local id, range = source(region)
 	local key
 	if id then
-		key = id .. ":" .. region
+		key = name .. ":" .. id .. ":" .. region -- per effect: its own voices (click and reelTick share a region)
 	elseif def.fallback then
 		id, key = def.fallback, "fallback:" .. name
 	else

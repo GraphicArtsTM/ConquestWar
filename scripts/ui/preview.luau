@@ -342,7 +342,23 @@ end
 MatchStore.profileChanged:fire(view)
 MatchStore.lobbyChanged:fire(MatchStore.lobby)
 Sandbox.advance(0.2)
-if kind == "shop" then
+if kind == "reel" then
+	-- stage 9a: the box carousel at a moment: reel:<field|royal>:<seconds> (UI_RARITY=legendary)
+	started.ShopView.open("boxes")
+	Sandbox.advance(0.3)
+	local BoxReel = Sandbox.require("Arena.BoxReel")
+	local Boxes = Sandbox.require("Shared.Boxes")
+	local box = tab or "field"
+	local rarity = process.env.UI_RARITY or (if box == "royal" then "epic" else "rare")
+	local picks = {}
+	for i = 1, Boxes.boxes[box].picks do
+		local r = if i == 1 then rarity else "rare"
+		local pool = Boxes.itemsOf(r)
+		table.insert(picks, { id = pool[1 + (i * 7) % #pool], rarity = r, repeated = i == 2, shards = 25 })
+	end
+	BoxReel.play({ kind = box, picks = picks, shards = 25, untilPity = 12 }, { keysLeft = 2, again = function() end })
+	BoxReel.advance(math.max(0, (tonumber(split[3]) or 3) - 3)) -- (the sandbox runs 3 s more below)
+elseif kind == "shop" then
 	started.ShopView.open(tab, process.env.UI_PICK) -- UI_PICK=army_dune: the faction window at a set
 elseif kind == "career" then
 	started.CareerView.open(tab)

@@ -2585,8 +2585,14 @@ function MatchService.start()
 			return
 		end
 		profileBusy[player] = true
-		local result, err = run()
+		-- stage 9a: a request that throws must not leave the player "busy" for the rest of the
+		-- session (every later purchase, box and setting was refused as "rate")
+		local ok, result, err = pcall(run)
 		profileBusy[player] = nil
+		if not ok then
+			warn("[GeneralsConquest] " .. kind .. " request failed: " .. tostring(result))
+			result, err = nil, "failed"
+		end
 		reply(player, requestId, result ~= nil, err, { kind = kind, result = result })
 	end
 	Net.on(C2S.ClaimDaily, function(player, payload)

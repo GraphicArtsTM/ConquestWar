@@ -19,6 +19,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Catalog = require(Shared:WaitForChild("Catalog"))
 local Products = require(Shared:WaitForChild("Products"))
 local Boxes = require(Shared:WaitForChild("Boxes"))
+local Events = require(Shared:WaitForChild("Events"))
 local Collection = require(Shared:WaitForChild("Collection"))
 local Armies = require(Shared:WaitForChild("Armies"))
 
@@ -35,6 +36,7 @@ local MatchStore = require(script.Parent.MatchStore)
 local CareerView = require(script.Parent.CareerView)
 local Looks = require(script.Parent.Looks)
 local ArmyStage = require(script.Parent.ArmyStage)
+local BoxReel = require(script.Parent.BoxReel)
 
 local ShopView = {}
 
@@ -1100,75 +1102,26 @@ local BOX_ICON = { field = "🗝", royal = "👑", event = "❄" }
 local BOX_PREFIX = { field = "📦 ", royal = "👑📦 ", event = "❄📦 " }
 local BOX_KEY_ART = { field = "key_field", royal = "key_royal", event = "key_winter" }
 
-local function oddsText(kind: string): string
-	local parts = {}
-	for _, rarity in Boxes.rarityOrder do
-		local permille = Boxes.boxes[kind].odds[rarity]
-		if permille then
-			local pct = permille / 10
-			local shown = if pct == math.floor(pct) then tostring(math.floor(pct)) else tostring(pct)
-			table.insert(parts, Looks.rarityText(rarity) .. " " .. shown .. "%")
-		end
-	end
-	return table.concat(parts, " · ")
-end
-
-local function showReveal(opened)
-	local reveal = refs.reveal
-	for _, child in reveal.list:GetChildren() do
-		if child:IsA("Frame") then
-			child:Destroy()
-		end
-	end
-	for i, pick in opened.picks or {} do
-		local cell = Ui.make("Frame", {
-			Size = UDim2.fromOffset(150, 180),
-			BackgroundColor3 = Ui.colors.panelLight,
-			LayoutOrder = i,
-			Parent = reveal.list,
-		}, { Ui.corner(12) })
-		Ui.make("UIStroke", { Color = Looks.rarityColors[pick.rarity] or Ui.colors.text, Thickness = 3, Parent = cell })
-		Art.skin(cell, "kit_slot", 16, { textStroke = true })
-		local pickFrame = (Catalog.get(pick.id) or {}).slot == "frame"
-		local preview = Looks.preview(cell, pick.id, if pickFrame then 82 else 72)
-		preview.AnchorPoint = Vector2.new(0.5, 0)
-		preview.Position = UDim2.new(0.5, 0, 0, if pickFrame then 8 else 14)
-		if not pickFrame then
-			rarityFrame(cell, pick.rarity, 90, UDim2.new(0.5, 0, 0, 5))
-		end
-		text(cell, {
-			Position = UDim2.new(0, 6, 0, 94),
-			Size = UDim2.new(1, -12, 0, 22),
-			Text = Looks.name(pick.id),
-			TextSize = 16,
-			FontFace = Ui.fontBold,
-		})
-		text(cell, {
-			Position = UDim2.new(0, 6, 0, 118),
-			Size = UDim2.new(1, -12, 0, 18),
-			Text = Looks.rarityText(pick.rarity),
-			TextSize = 14,
-			TextColor3 = Looks.rarityColors[pick.rarity],
-		})
-		text(cell, {
-			Position = UDim2.new(0, 6, 0, 142),
-			Size = UDim2.new(1, -12, 0, 18),
-			Text = if pick.repeated then Lang.t("box.repeat", pick.shards or 0) else Lang.t("box.new"),
-			TextSize = 13,
-			TextColor3 = if pick.repeated then Ui.colors.textDim else Ui.colors.good,
-		})
-	end
-	reveal.title.Text = Lang.t("box.opened." .. tostring(opened.kind))
-	refs.revealHint.Text = Lang.t("box.close")
-	reveal.frame.Visible = true
-	reveal.until_ = os.clock() + 6
-end
-
 local function openBox(kind: string)
+	local box = Boxes.boxes[kind]
+	local profile = MatchStore.profile
+	local before = if box and profile then ((profile.keys or {})[box.key] or 0) else 0
 	request(ClientNet.C2S.OpenBox, { box = kind }, function(reply)
 		if reply.result then
-			Sfx.play("box")
-			showReveal(reply.result)
+			-- stage 9a: the carousel instead of a plain window of the finds
+			local now = workspace:GetServerTimeNow()
+			local event = if box and box.event then Events.eventAt(now) else nil
+			BoxReel.play(reply.result, {
+				eventId = event and event.id,
+				now = now,
+				keysLeft = math.max(0, before - 1),
+				again = function()
+					openBox(kind)
+				end,
+				onClose = function()
+					dirty = true
+				end,
+			})
 			if reply.result.sets then
 				message = (string.gsub(setsText(reply.result.sets), "^%s*·%s*", "")) -- without the leading " · "
 			end
@@ -1291,7 +1244,7 @@ local function boxCard(parent: Instance, profile, kind: string, position: UDim2)
 	local odds = Ui.label({
 		Position = UDim2.fromOffset(0, 48),
 		Size = UDim2.new(1, 0, 0, 52),
-		Text = oddsText(kind),
+		Text = BoxReel.oddsText(kind),
 		TextSize = 13,
 		TextWrapped = true,
 		TextColor3 = Ui.colors.text,
@@ -2420,49 +2373,6 @@ function ShopView.start()
 		CanvasSize = UDim2.new(),
 		Parent = zoomed.boxes,
 	})
-	local revealFrame = Ui.make("TextButton", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.55),
-		Size = UDim2.fromOffset(420, 280),
-		BackgroundColor3 = Ui.colors.panel,
-		Text = "",
-		AutoButtonColor = false,
-		Visible = false,
-		ZIndex = 5,
-		Parent = panel,
-	}, { Ui.corner(16) })
-	Ui.make("UIScale", { Scale = 1.4, Parent = revealFrame })
-	Ui.make("UIStroke", { Color = Ui.colors.accent, Thickness = 2, Parent = revealFrame })
-	local revealTitle = text(revealFrame, {
-		Position = UDim2.fromOffset(0, 12),
-		Size = UDim2.new(1, 0, 0, 28),
-		TextSize = 20,
-		FontFace = Ui.fontBold,
-		TextColor3 = Ui.colors.accent,
-	})
-	local revealList = Ui.make("Frame", {
-		Position = UDim2.fromOffset(0, 52),
-		Size = UDim2.new(1, 0, 0, 190),
-		BackgroundTransparency = 1,
-		Parent = revealFrame,
-	})
-	Ui.make("UIListLayout", {
-		FillDirection = Enum.FillDirection.Horizontal,
-		HorizontalAlignment = Enum.HorizontalAlignment.Center,
-		Padding = UDim.new(0, 14),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-		Parent = revealList,
-	})
-	refs.revealHint = text(revealFrame, {
-		Position = UDim2.new(0, 0, 1, -30),
-		Size = UDim2.new(1, 0, 0, 18),
-		TextSize = 12,
-		TextColor3 = Ui.colors.textDim,
-	})
-	refs.reveal = { frame = revealFrame, title = revealTitle, list = revealList, until_ = 0 }
-	revealFrame.Activated:Connect(function()
-		revealFrame.Visible = false
-	end)
 	buildTitles(zoomed.title)
 	buildPresentPicker(panel)
 	MatchStore.profileChanged:connect(function()
@@ -2550,10 +2460,6 @@ function ShopView.update(menuVisible: boolean)
 		turnArmy(math.min(0.1, clock - (refs.armyClock or clock)))
 	end
 	refs.armyClock = clock
-	local reveal = refs.reveal
-	if reveal and reveal.frame.Visible and os.clock() > reveal.until_ then
-		reveal.frame.Visible = false
-	end
 	if os.clock() - lastTimer >= 1 then
 		lastTimer = os.clock()
 		tickTimer(profile)

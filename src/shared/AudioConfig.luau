@@ -110,6 +110,8 @@ AudioConfig.effects = {
 	error = { regions = { "error" }, volume = 0.3, gap = 0.3, fallback = PING },
 	notify = { regions = { "notify" }, volume = 0.4, gap = 0.4 },
 	pop = { regions = { "pop" }, volume = 0.35, gap = 0.1, jitter = 0.08 },
+	-- stage 9a: the box carousel clicks past the marker card by card
+	reelTick = { regions = { "click" }, volume = 0.3, gap = 0.028, jitter = 0.06, voices = 4, fallback = CLICK },
 	ping = { regions = { "signal" }, volume = 0.5, gap = 0.1, fallback = PING },
 	buy = { regions = { "coins" }, volume = 0.5, gap = 0.2, fallback = PING },
 	reward = { regions = { "coins" }, volume = 0.5, gap = 0.2, fallback = PING },

@@ -6718,6 +6718,81 @@ test("8z: every sound the game plays has a region; world sounds fade to nothing 
 	end
 end)
 
+test("9a: the box carousel: the prize at the stop, the rest by the box's odds, a smooth stop", function()
+	local Reel = require("../src/shared/Reel")
+	local Boxes = require("../src/shared/Boxes")
+	local Catalog = require("../src/shared/Catalog")
+	local seed = 7
+	local function roll(n: number): number
+		seed = (seed * 1103515245 + 12345) % 2147483648
+		return seed % n + 1
+	end
+	for _, kind in { "field", "royal" } do
+		local prize = { id = Boxes.itemsOf("legendary")[1], rarity = "legendary" }
+		local cards = Reel.strip(kind, prize, roll)
+		eq(#cards, Reel.LENGTH, kind)
+		eq(cards[Reel.STOP].id, prize.id, "the prize sits at the stop")
+		local counts = {}
+		for i, card in cards do
+			local item = Catalog.get(card.id)
+			truthy(item, card.id)
+			eq(item.rarity, card.rarity, card.id)
+			truthy(not item.exclusive, "no exclusive item on the strip: " .. card.id)
+			if i ~= Reel.STOP then
+				truthy(Boxes.boxes[kind].odds[card.rarity], kind .. " can give " .. card.rarity)
+				counts[card.rarity] = (counts[card.rarity] or 0) + 1
+			end
+			if i > 1 and #Boxes.itemsOf(card.rarity) > 3 then
+				-- (a rare repeat after a second draw is allowed, a run of three is not)
+				truthy(not (cards[i - 1].id == card.id and cards[i - 2] and cards[i - 2].id == card.id), "no run")
+			end
+		end
+		if kind == "royal" then
+			eq(counts.common, nil, "the royal box shows no common card")
+		end
+	end
+	-- over many strips the cards follow the published odds (a fair look, no teasing)
+	local tally, total = {}, 0
+	for _ = 1, 60 do
+		for i, card in Reel.strip("field", { id = Boxes.itemsOf("common")[1], rarity = "common" }, roll) do
+			if i ~= Reel.STOP then
+				tally[card.rarity] = (tally[card.rarity] or 0) + 1
+				total += 1
+			end
+		end
+	end
+	for rarity, permille in Boxes.boxes.field.odds do
+		local share = (tally[rarity] or 0) / total
+		truthy(math.abs(share - permille / 1000) < 0.04, rarity .. " " .. share)
+	end
+	-- the motion: from 0, never backwards while spinning, a stop within the card, then the centre
+	for _, landingRoll in { 1, 501, 1001 } do
+		local landing = Reel.landing(function()
+			return landingRoll
+		end)
+		truthy(math.abs(landing) <= Reel.CARD * 0.4 + 0.01, "lands on the prize card")
+		eq(Reel.offsetAt(0, landing), 0)
+		local last = -1
+		for t = 0, Reel.SPIN, 0.05 do
+			local x = Reel.offsetAt(t, landing)
+			truthy(x >= last - 1e-6, "forward at " .. t)
+			last = x
+		end
+		eq(Reel.cardAt(Reel.offsetAt(Reel.SPIN, landing)), Reel.STOP, "stopped on the prize")
+		eq(Reel.offsetAt(Reel.SPIN + Reel.SETTLE + 0.01, landing), Reel.distance(), "then its centre")
+		truthy(Reel.done(Reel.SPIN + Reel.SETTLE))
+		truthy(not Reel.done(Reel.SPIN))
+	end
+	-- fast at first, slow at the end
+	local d = Reel.distance()
+	truthy(Reel.offsetAt(1, 0) > d * 0.5, "half the way in the first second")
+	truthy(Reel.offsetAt(Reel.SPIN, 0) - Reel.offsetAt(Reel.SPIN - 1, 0) < Reel.PITCH, "the last second: under a card")
+	eq(Reel.best({ { id = "a", rarity = "rare" }, { id = "b", rarity = "legendary" } }), "legendary")
+	for _, rarity in Boxes.rarityOrder do
+		truthy(Reel.prizeSound[rarity], rarity)
+	end
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do
