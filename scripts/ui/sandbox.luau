@@ -86,6 +86,7 @@ end
 
 local now = 0
 local queue = {} -- { at, thread, args }
+local playingSounds: { [any]: boolean } = {} -- Sounds whose TimePosition runs (stage 9d)
 function Sandbox.clock(): number
 	return now
 end
@@ -156,6 +157,22 @@ function Sandbox.advance(seconds: number)
 			if guard > 20000 then
 				break
 			end
+		end
+		-- a playing Sound moves on (and wraps when looped), as in Roblox
+		for sound in playingSounds do
+			local props = Sandbox.propsOf(sound)
+			local length = props.TimeLength or 1
+			local position = (props.TimePosition or 0) + step * (props.PlaybackSpeed or 1)
+			if position >= length then
+				if props.Looped then
+					position %= length
+				else
+					position = length
+					props.Playing = false
+					playingSounds[sound] = nil
+				end
+			end
+			props.TimePosition = position
 		end
 		Sandbox.services.RunService.RenderStepped:Fire(step)
 		Sandbox.services.RunService.Heartbeat:Fire(step)
@@ -645,6 +662,8 @@ instanceMeta.__index = function(self, key)
 	local r = raw(self)
 	if key == "Parent" then
 		return r.parent
+	elseif key == "IsPlaying" and r.className == "Sound" then
+		return r.props.Playing == true
 	elseif key == "ClassName" then
 		return r.className
 	end
@@ -1066,9 +1085,15 @@ function methods.SetPrimaryPartCFrame(self, cf)
 end
 function methods.Play(self)
 	raw(self).props.Playing = true
+	playingSounds[self] = true
 end
 function methods.Stop(self)
 	raw(self).props.Playing = false
+	raw(self).props.TimePosition = 0 -- Stop rewinds, Pause does not
+	playingSounds[self] = nil
+end
+function Sandbox.propsOf(instance)
+	return raw(instance).props
 end
 function methods.Pause() end
 function methods.Resume() end

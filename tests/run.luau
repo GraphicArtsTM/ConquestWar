@@ -6991,6 +6991,89 @@ test("9c: the results window fills in the game: no text on a Frame, the sandbox 
 	end
 end)
 
+test("9d: the owner's music: match and last minute on one grid, the change on a bar line", function()
+	local process = require("@lune/process")
+	local AudioConfig = require("../src/shared/AudioConfig")
+	-- new tracks, not the synthesized ones of 8a
+	for name, old in { menu = 81894768987179, battle = 134701968758133, tension = 113726708881857 } do
+		truthy(AudioConfig.music[name] > 0 and AudioConfig.music[name] ~= old, name)
+	end
+	-- the grid: whole bars in the loop; the wait to the next bar line
+	eq(AudioConfig.matchLoop % AudioConfig.musicBar, 0, "whole bars")
+	eq(AudioConfig.barWait(0.5), 1.5)
+	eq(AudioConfig.barWait(3.0), 1.0)
+	eq(AudioConfig.barWait(1.95), 2.05, "too near: the bar after")
+	truthy(math.abs(AudioConfig.barWait(95.5) - 0.5) < 1e-9)
+	-- equal power through the change
+	for x = 0, 1, 0.125 do
+		local a, b = AudioConfig.crossfade(x)
+		truthy(math.abs(a * a + b * b - 1) < 1e-9, "power at " .. x)
+	end
+	local a0, b0 = AudioConfig.crossfade(0)
+	eq(a0, 1)
+	eq(b0, 0)
+
+	-- the module in the sandbox: a match, then its last minute
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local MatchStore = Sandbox.require("Arena.MatchStore")
+	local Music = Sandbox.require("Arena.Music")
+	local tick = 0
+	MatchStore.state = { phase = "Running" } :: any
+	MatchStore.results = nil
+	MatchStore.isTutorial = function()
+		return false
+	end
+	MatchStore.matchId = function()
+		return "m9d"
+	end
+	MatchStore.countdownLeft = function()
+		return 0
+	end
+	MatchStore.estimateTick = function()
+		return tick
+	end
+	MatchStore.lastMinuteTick = function()
+		return 1000
+	end
+	Music.start()
+	local group = Sandbox.services.SoundService:FindFirstChild("FB_Music")
+	local battle = group:FindFirstChild("FB_Music_battle")
+	local tension = group:FindFirstChild("FB_Music_tension")
+	local menu = group:FindFirstChild("FB_Music_menu")
+	battle.TimeLength = AudioConfig.matchLoop
+	tension.TimeLength = AudioConfig.matchLoop
+	local function run(seconds: number)
+		local step = 1 / 30
+		for _ = 1, math.floor(seconds / step + 0.5) do
+			Sandbox.advance(step)
+			Music.update(step)
+		end
+	end
+	run(10.3)
+	truthy(battle.IsPlaying and tension.IsPlaying, "both loops run from the start")
+	truthy(math.abs(battle.TimePosition - tension.TimePosition) < 1e-6, "in step")
+	truthy(battle.Volume > 0.4 and tension.Volume == 0 and menu.Volume == 0, "the battle loop alone")
+	local full = battle.Volume
+	-- the last minute arrives off the bar line (10.3 s): nothing changes until 12 s
+	tick = 1000
+	run(1.5) -- 11.8 s
+	truthy(tension.Volume == 0, "waits for the bar line")
+	run(0.4) -- 12.2 s: the crossfade has begun
+	truthy(tension.Volume > 0 and battle.Volume < full, "the change starts on the line")
+	truthy(math.abs(battle.TimePosition - tension.TimePosition) < 1e-6, "still in step")
+	run(4.2)
+	truthy(battle.Volume < 1e-6 and math.abs(tension.Volume - full) < 1e-3, "two bars later: the last minute alone")
+	-- the results: the match music fades, the menu theme returns
+	MatchStore.state = { phase = "Ended" } :: any
+	run(3)
+	truthy(not battle.IsPlaying and not tension.IsPlaying and menu.IsPlaying, "the menu after the match")
+	-- the source keeps the fight duck and the bar-line change
+	local source = require("@lune/fs").readFile("src/client/arena/Music.luau")
+	truthy(string.find(source, "Ambience.fight()", 1, true), "gives way in a fight")
+	truthy(string.find(source, "AudioConfig.barWait(position)", 1, true), "bar line")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

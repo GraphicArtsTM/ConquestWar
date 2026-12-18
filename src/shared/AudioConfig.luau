@@ -1,15 +1,25 @@
 --!strict
--- The game's own audio (stages 8a, 8z): three music loops and one sheet of effects, all synthesized
--- for the game (scripts/audio/synth.py) and uploaded to the owner's account. The effects sheet is
--- one asset: each effect plays its own region of it. The regions are the ones synth.py prints.
+-- The game's audio (stages 8a, 8z, 9d). The music: three loops the owner made in Suno, cut and
+-- mastered by scripts/audio/suno (stage 9d). The effects: one sheet synthesized for the game
+-- (scripts/audio/synth.py); each effect plays its own region of it, as synth.py prints them.
 
 local AudioConfig = {}
 
 AudioConfig.music = {
-	menu = 81894768987179, -- calm, D dorian: lute, pad, flute (64 s loop)
-	battle = 134701968758133, -- A minor, 120 BPM: taiko, strings, horns (64 s loop)
-	tension = 113726708881857, -- the last minute's layer: same tempo and length as battle
+	menu = 98581971585565, -- "Kingdom's Dawn": 93 BPM, a 52-bar loop (134.19 s)
+	battle = 116429017258767, -- "Steel and Ash": set on exactly 120 BPM, 48 bars = 96 s
+	tension = 76326398800602, -- "Final Minute": the same grid and length as battle, in step with it
 } :: { [string]: number }
+
+-- The battle and last-minute loops share one grid (stage 9d): 120 BPM in 4/4, a bar every 2 s,
+-- 48 bars each. Both play from the match's start; the last minute crossfades into its own loop
+-- from the next bar line over two bars, so a beat of one lands on a beat of the other.
+AudioConfig.musicBar = 2.0
+AudioConfig.matchLoop = 96.0
+AudioConfig.lastMinuteFade = 4.0
+-- the match music gives way to the fighting near the view by up to this share (it never
+-- covers the blows, the alarms and the orders the player listens for)
+AudioConfig.fightDuck = 0.3
 
 -- stage 8z: the second sheet holds every effect: the first ten again, then the battlefield
 -- (blades, arrows, shots, hooves, falls), the workers' tools, orders, events and the interface.
@@ -261,6 +271,24 @@ end
 AudioConfig.musicLevel = 0.5 -- the loudness of music under the effects at 100%
 AudioConfig.fadeSeconds = 1.6
 AudioConfig.stingDuck = 0.25 -- music while a victory or defeat sting plays
+
+-- Seconds from a position in the match loop to its next bar line (pure, for tests); a line
+-- closer than a tenth of a second is too near to start on, the one after it is taken.
+function AudioConfig.barWait(position: number): number
+	local bar = AudioConfig.musicBar
+	local wait = bar - (position % bar)
+	if wait < 0.1 then
+		wait += bar
+	end
+	return wait
+end
+
+-- The battle and last-minute gains at x of the crossfade (0 -> 1): equal power, so the music
+-- keeps its loudness through the change.
+function AudioConfig.crossfade(x: number): (number, number)
+	local t = math.clamp(x, 0, 1) * math.pi / 2
+	return math.cos(t), math.sin(t)
+end
 
 function AudioConfig.url(id: number): string
 	return "rbxassetid://" .. tostring(id)

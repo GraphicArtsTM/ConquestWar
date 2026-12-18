@@ -75,6 +75,11 @@ local function onEvents(events)
 	end
 end
 
+-- How hard the fighting near the view is, 0..1 (the match music gives way to it, stage 9d).
+function Ambience.fight(): number
+	return battle
+end
+
 function Ambience.start()
 	MatchStore.eventsReceived:connect(onEvents)
 end
