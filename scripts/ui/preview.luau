@@ -326,6 +326,18 @@ else
 				},
 			},
 		}
+		if tab == "ffa" then
+			-- stage 9c: the game's own case, Frost Vale FFA, a player won, I am third
+			MatchStore.results.mode = "quick_ffa"
+			MatchStore.results.map = "frost"
+			MatchStore.results.yourSeat = 3
+			local places = MatchStore.results.result.places
+			places[1].name, places[1].userId = "xXRocketXx", 1
+			places[2].name, places[2].place, places[2].team = "Falcon", 2, 2
+			places[3].place, places[3].team, places[3].name = 3, 3, "GraphicArtsTM"
+			places[4].place, places[4].team = 4, 4
+			places[4].gathered, places[4].kills, places[4].razed = nil, nil, nil
+		end
 		MatchStore.reward = {
 			matchId = "preview",
 			qualified = true,

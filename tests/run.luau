@@ -6943,6 +6943,54 @@ test("9b: the world's ambience, the counter triangle in open fights, nobody stuc
 	eq(stuck, 0, "squads stuck on the way")
 end)
 
+test("9c: the results window fills in the game: no text on a Frame, the sandbox as strict as Roblox", function()
+	local process = require("@lune/process")
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local Ui = Sandbox.require("Common.Ui")
+	-- Roblox stops the caller at a text property on a Frame; the preview must too, or a window
+	-- that is blank in the game renders fine here
+	local frame = Ui.make("Frame", {})
+	truthy(not pcall(function()
+		frame.Text = "x"
+	end), "Text on a Frame fails")
+	truthy(not pcall(function()
+		frame.Image = "x"
+	end), "Image on a Frame fails")
+	local label = Ui.make("TextLabel", {})
+	label.Text = "ok"
+	eq(label.Text, "ok", "Text on a TextLabel")
+	-- the caption is the label itself, not its plaque found by the shared name
+	local Page = Sandbox.require("Common.Page")
+	local sheet = Ui.make("Frame", {})
+	local caption = Page.caption(sheet, "A", 300)
+	truthy(caption:IsA("TextLabel"), "caption is a label")
+	caption.Text = "B"
+	-- the game's own case (Frost Vale FFA, a player won, I am third): every line filled
+	local outPath = process.cwd .. "/tests/.results_ffa.json"
+	local run = process.exec("lune", { "run", "scripts/ui/preview.luau", "results:ffa", outPath, "ru" })
+	local fs = require("@lune/fs")
+	local ok, dump = pcall(fs.readFile, outPath)
+	pcall(fs.removeFile, outPath)
+	truthy(run.ok, "preview runs: " .. run.stderr)
+	truthy(string.find(run.stdout, "0 warnings", 1, true), "no warnings: " .. run.stdout)
+	truthy(ok, "dump written")
+	for _, text in
+		{
+			"Награды",
+			"Меню",
+			"Играть ещё",
+			"Сводка",
+			"Игрок",
+			"#3",
+			"xXRocketXx",
+			"Вы на 3-м месте",
+		}
+	do
+		truthy(string.find(dump or "", '"' .. text .. '"', 1, true), "shows " .. text)
+	end
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

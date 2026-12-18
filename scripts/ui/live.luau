@@ -192,6 +192,7 @@ for _, name in
 		"SocialView",
 		"Ambience",
 		"WorldView",
+		"ResultsScreen", -- the real result of the sim in the window (stage 9c)
 	}
 do
 	local ok, view = pcall(Sandbox.require, "Arena." .. name)
@@ -242,8 +243,10 @@ end
 
 -- the finale (stage 9b): results arrive, fireworks rise, the camera glides to the winner
 do
-	-- (a short run has no result yet: seat 1 wins it)
-	local result = sim.result or { places = { { seatId = 1, place = 1 }, { seatId = 2, place = 2 } } }
+	-- (a short run has no result yet: rank the seats as they stand, as the sim would at the end)
+	local Ranking = Sandbox.require("Shared.Sim.Ranking")
+	local ModeConfig = Sandbox.require("Shared.ModeConfig")
+	local result = sim.result or Ranking.compute(sim.seats, sim.tick, ModeConfig.hasTeams(sim.mode))
 	try("MatchStore.applyResults", MatchStore.applyResults, {
 		matchId = sim.matchId,
 		yourSeat = 1,

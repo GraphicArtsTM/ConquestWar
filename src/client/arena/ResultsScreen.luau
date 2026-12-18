@@ -448,8 +448,9 @@ function ResultsScreen.start()
 		Position = UDim2.fromOffset(18, 18),
 		Size = UDim2.fromOffset(764, 356),
 	})
-	Page.caption(sheet, Lang.t("results.title"), 300).Name = "Caption"
-	refs.caption = sheet:FindFirstChild("Caption", true)
+	-- Page.caption returns the label itself; its plaque is also named "Caption", so finding it by
+	-- name got the plaque (a Frame) and `.Text =` stopped the whole update in the game (9c)
+	refs.caption = Page.caption(sheet, Lang.t("results.title"), 300)
 	local tableFrame = Ui.make("Frame", {
 		Size = UDim2.fromScale(1, 1),
 		BackgroundTransparency = 1,
@@ -598,6 +599,7 @@ function ResultsScreen.update()
 	local results = MatchStore.results
 	local visible = results ~= nil
 		and results.yourSeat ~= nil
+		and results.result ~= nil -- a match that ended without a result shows no empty window
 		and results.matchId ~= dismissedFor
 		and MatchStore.resultsOpen() -- after the finale (stage 9b)
 	gui.Enabled = visible

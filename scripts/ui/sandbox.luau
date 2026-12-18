@@ -750,12 +750,36 @@ local LAYOUT_PROPS = {
 	Enabled = true,
 }
 
+-- Real Roblox refuses a text property on a Frame or an image on a TextLabel ("Text is not a
+-- valid member of Frame") and the whole caller stops there; the preview must fail the same way,
+-- or a screen that is blank in the game renders fine here (stage 9c: the results window).
+local TEXT_ONLY: { [string]: boolean } = {}
+for key in TEXT_DEFAULTS do
+	TEXT_ONLY[key] = key ~= "AutoLocalize"
+end
+local IMAGE_ONLY: { [string]: boolean } = {}
+for key in IMAGE_DEFAULTS do
+	IMAGE_ONLY[key] = key ~= "IsLoaded"
+end
+local TEXT_CLASSES = { TextLabel = true, TextButton = true, TextBox = true }
+local IMAGE_CLASSES = { ImageLabel = true, ImageButton = true }
+
+local function checkMember(className: string, key: string)
+	if
+		(TEXT_ONLY[key] and isA(className, "GuiObject") and not TEXT_CLASSES[className])
+		or (IMAGE_ONLY[key] and isA(className, "GuiObject") and not IMAGE_CLASSES[className])
+	then
+		error(`{key} is not a valid member of {className}`, 3)
+	end
+end
+
 instanceMeta.__newindex = function(self, key, value)
 	local r = raw(self)
 	if key == "Parent" then
 		setParent(self, value)
 		return
 	end
+	checkMember(r.className, key)
 	if r.props[key] == value then
 		return
 	end
