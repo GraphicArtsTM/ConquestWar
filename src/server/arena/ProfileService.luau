@@ -992,6 +992,34 @@ function ProfileService.markTutorialDone(player: Player)
 	end)
 end
 
+-- The training was finished (stage 9h): its reward once per account (Profile.claimTutorial).
+-- Returns (gain) or (nil, reason).
+function ProfileService.claimTutorial(player: Player): (any, string?)
+	if not cache[player.UserId] then
+		return nil, "profile"
+	end
+	local ok, data, gain, delta = update(player.UserId, function(d)
+		local got = Profile.claimTutorial(d)
+		return got or false
+	end)
+	if not ok then
+		return nil, "profile"
+	end
+	if gain then
+		logEmbers(player.UserId, data, delta, "Onboarding", "tutorial")
+		Analytics.step(player, "tutorial")
+	end
+	if data and player.Parent == Players then
+		remember(player.UserId, data)
+		changed(player)
+	end
+	if not gain then
+		return nil, "claimed"
+	end
+	task.spawn(checkInvite, player.UserId, data) -- the reward's xp can reach the invite level
+	return gain, nil
+end
+
 function ProfileService.start(onChanged: (Player) -> ())
 	changed = onChanged
 	local ok, err = pcall(function()

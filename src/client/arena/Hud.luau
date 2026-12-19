@@ -689,6 +689,7 @@ local function buildTroops()
 			Text = "",
 			Parent = centre,
 		}) :: TextButton
+		card:SetAttribute("Tut", "card:" .. kind)
 		Ui.corner(8).Parent = card
 		local skin = Art.skin(card, "kit_slot", 14)
 		Anim.hover(card)
@@ -792,6 +793,7 @@ local function buildTroops()
 		Parent = layer,
 	}) :: ImageLabel
 	Art.apply(refs.stick, "hud_joy_base")
+	refs.stick:SetAttribute("Tut", "stick")
 	local thumb = Art.image("hud_joy_thumb", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -845,6 +847,7 @@ local function buildCommand()
 		Parent = row,
 	}, 12)
 	Art.lead(refs.heroMode, "act_manual", 32, 6)
+	refs.heroMode:SetAttribute("Tut", "lead")
 	fitText(refs.heroMode, 15)
 	refs.heroMode.Activated:Connect(function()
 		Hud.toggleHero()
@@ -972,6 +975,7 @@ local function buildCommand()
 		Hud.toggleBuildMenu()
 	end)
 	refs.buildButton = build
+	build:SetAttribute("Tut", "build") -- stage 9h: the training's arrow finds it
 end
 
 -- Right: the construction panel / the selected building or beacon (mockups 02 and 03) -----------
@@ -1365,6 +1369,14 @@ local function addPanelButton(
 	})
 end
 
+-- Stage 9h: the training's arrow finds the newest panel button by this name.
+local function tagLast(key: string)
+	local last = refs.panel.buttons[#refs.panel.buttons]
+	if last then
+		last.button:SetAttribute("Tut", key)
+	end
+end
+
 -- Tooltip texts -----------------------------------------------------------------------------
 local function pct(multiplier: number): number
 	return math.floor(math.abs(multiplier - 1) * 100 + 0.5)
@@ -1506,6 +1518,7 @@ local function buildMenuButtons()
 		end, function()
 			return Lang.t("buildingDesc." .. btype) .. "\n" .. buildingTip(btype)
 		end, buildingArt(btype))
+		tagLast("build:" .. btype)
 	end
 end
 
@@ -1566,6 +1579,7 @@ local function buildBuildingButtons(b)
 			local current = MatchStore.building(b.id)
 			return unitTip(kind, (current and current.level) or 1)
 		end, unitArt(kind))
+		tagLast("train:" .. kind)
 	end
 	for _, rid in stats.research do
 		order += 1
@@ -1711,6 +1725,7 @@ local function buildPlaceBar()
 		Parent = bar,
 	}, 16)
 	fitText(cancel, 20, 10)
+	place:SetAttribute("Tut", "place")
 	place.Activated:Connect(function()
 		BuildMode.confirm()
 	end)

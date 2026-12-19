@@ -1,0 +1,280 @@
+--!nocheck
+-- Plays the training through headless (stage 9h): lune run scripts/ui/tutorial_live.luau [lang]
+-- A scripted player does what each lesson asks (looks around, trains, builds, selects, leads
+-- the general to the flag, captures, clears the camp, beats off the raid) while the
+-- TutorialRunner runs its own local match in the sandbox. Prints each lesson with the seconds
+-- it took and exits with an error if a lesson stalls, the "Next" button had to be used, or a
+-- view threw.
+
+local process = require("@lune/process")
+
+local Sandbox = require("./sandbox")
+Sandbox.mountProject(process.cwd)
+Sandbox.mountServer(process.cwd)
+local env = Sandbox.env
+local Vector3 = env.Vector3
+local CFrame = env.CFrame
+
+local lang = process.args[1] or "en"
+local Lang = Sandbox.require("Common.Lang")
+if Lang.set then
+	Lang.set(lang)
+end
+
+local Placement = Sandbox.require("Shared.Sim.Placement")
+local Tutorial = Sandbox.require("Shared.Tutorial")
+local MatchStore = Sandbox.require("Arena.MatchStore")
+local Controller = Sandbox.require("Arena.Controller")
+local HeroControl = Sandbox.require("Arena.HeroControl")
+local Runner = Sandbox.require("Arena.TutorialRunner")
+
+local errors = {}
+local function try(name: string, fn, ...)
+	local ok, err = pcall(fn, ...)
+	if not ok then
+		table.insert(errors, name .. ": " .. tostring(err))
+		if #errors <= 5 then
+			print("ERROR " .. name .. ": " .. tostring(err))
+		end
+	end
+end
+
+-- the views a real client runs during the lesson, where they load in the sandbox
+local views = {}
+for _, name in { "SquadView", "BuildingView", "Fx", "Hud" } do
+	local ok, view = pcall(Sandbox.require, "Arena." .. name)
+	if ok and type(view) == "table" then
+		if view.start then
+			try(name .. ".start", view.start)
+		end
+		views[name] = view
+	end
+end
+
+-- an avatar for the general: the runner reads its root part
+local player = Sandbox.services.Players.LocalPlayer
+local character = env.Instance.new("Model")
+character.Name = player.Name
+local root = env.Instance.new("Part")
+root.Name = "HumanoidRootPart"
+root.Size = Vector3.new(2, 2, 1)
+root.CFrame = CFrame.new(0, 4, 0)
+root.Parent = character
+local humanoid = env.Instance.new("Humanoid")
+humanoid.Parent = character
+character.PrimaryPart = root
+character.Parent = env.workspace
+player.Character = character
+
+Runner.init()
+Runner.finished = function(outcome)
+	print("finished: " .. tostring(outcome))
+end
+try("TutorialRunner.begin", Runner.begin)
+
+local gui = Sandbox.playerGui:FindFirstChild("FB_Tutorial")
+local card = gui:FindFirstChild("Card", true)
+local nextButton = card:FindFirstChild("Next", true)
+
+local function stepIndex(): number
+	-- the runner's lesson, read off the card's title
+	if not card.Visible then
+		return Tutorial.count + 1
+	end
+	local title = card:FindFirstChild("Title", true).Text
+	for i, step in Tutorial.steps do
+		if title == Lang.t("tutorial." .. step.id .. ".title") then
+			return i
+		end
+	end
+	return 0
+end
+
+local function hall()
+	return MatchStore.myTownHall()
+end
+
+local function buildNear(btype: string)
+	local h = hall()
+	if not h then
+		return
+	end
+	local hx, hz = MatchStore.buildingCenter(h)
+	local cx, cz =
+		Placement.findSpot(MatchStore.world, MatchStore.state.buildings, MatchStore.mySeat(), btype, hx, hz, 14)
+	if cx then
+		Controller.build(btype, cx, cz)
+	end
+end
+
+local function nearestCamp(): number?
+	local hx, hz = MatchStore.buildingCenter(hall())
+	local best, bestD = nil, math.huge
+	for _, camp in MatchStore.state.camps or {} do
+		if camp.alive ~= false and (camp.hp or 1) > 0 then
+			local d = (camp.x - hx) ^ 2 + (camp.z - hz) ^ 2
+			if d < bestD then
+				best, bestD = camp.id, d
+			end
+		end
+	end
+	return best
+end
+
+local function flag(): Vector3?
+	local world = env.workspace:FindFirstChild("FB_Tutorial")
+	local model = world and world:FindFirstChild("Flag")
+	local pole = model and model:FindFirstChild("Pole")
+	return pole and pole.Position
+end
+
+-- the beacon the lesson lights up (BeaconView keeps it)
+local BeaconView = Sandbox.require("Arena.BeaconView")
+local function highlighted(): string?
+	if BeaconView.highlighted then
+		return BeaconView.highlighted()
+	end
+	return nil
+end
+
+local DT = 0.1
+local lastAct = -math.huge
+local current, startedAt, usedNext = 0, 0, {}
+local clock = 0
+local stalled = nil
+local finished = false
+
+while clock < 1800 do
+	Sandbox.advance(DT)
+	clock += DT
+	try("TutorialRunner.update", Runner.update)
+	for name, view in views do
+		if view.update then
+			try(name .. ".update", view.update, DT)
+		end
+	end
+	local i = stepIndex()
+	if i ~= current then
+		if current >= 1 and current <= Tutorial.count then
+			print(string.format("  %-9s %5.1f s", Tutorial.steps[current].id, clock - startedAt))
+		end
+		current, startedAt, lastAct = i, clock, -math.huge
+		if i > Tutorial.count then
+			finished = true
+			break
+		end
+	end
+	local step = Tutorial.steps[i]
+	-- a stalled lesson: the "Next" button shows (helpLevel 2); press it, but remember it
+	if step and nextButton.Visible then
+		table.insert(usedNext, step.id)
+		nextButton.Activated:Fire()
+	end
+	if step and clock - startedAt > Tutorial.skipAfter + 30 then
+		stalled = step.id
+		break
+	end
+	-- the player acts on the lesson (every couple of seconds, like a person would)
+	if step and clock - lastAct >= 2 then
+		lastAct = clock
+		local goal = step.goal
+		if step.id == "look" then
+			-- just watch: the lesson also counts seconds looked
+		elseif goal == "train" then
+			local h = hall()
+			if h then
+				Controller.train(h.id, step.unit or "Worker")
+			end
+		elseif goal == "build" then
+			if #MatchStore.myBuildings(step.btype) == 0 then
+				buildNear(step.btype)
+			end
+		elseif goal == "army" then
+			for _, b in MatchStore.myBuildings("Barracks") do
+				Controller.train(b.id, "Guard")
+			end
+		elseif goal == "select" then
+			Controller.selectAll()
+		elseif goal == "manual" then
+			if HeroControl.isAuto() then
+				HeroControl.toggle()
+			end
+		elseif goal == "reach" then
+			local at = flag()
+			if at then
+				-- walk a few studs a step towards the flag
+				local p = root.Position
+				local d = Vector3.new(at.X - p.X, 0, at.Z - p.Z)
+				local stepBy = math.min(d.Magnitude, 16)
+				if d.Magnitude > 0 then
+					root.CFrame = CFrame.new(p + d.Unit * stepBy)
+				end
+			end
+		elseif goal == "auto" then
+			if not HeroControl.isAuto() then
+				HeroControl.toggle()
+			end
+		elseif goal == "capture" then
+			Controller.selectAll()
+			local target = highlighted()
+			if target then
+				Controller.orderTo(target)
+			end
+			if process.env.TUT_DEBUG then
+				local MapConfig = Sandbox.require("Shared.MapConfig")
+				local node = MapConfig.node(target or "O_NE")
+				local b = MatchStore.beacon(target or "O_NE")
+				local line = {}
+				for _, sq in MatchStore.mySquads() do
+					local x, z = MatchStore.squadPose(sq.id)
+					table.insert(
+						line,
+						string.format("%s %.0f", sq.unitType or "?", math.sqrt((x - node.x) ^ 2 + (z - node.z) ^ 2))
+					)
+				end
+				print(
+					string.format(
+						"  t=%.0f beacon %s %s p=%s sel=%d | %s",
+						clock - startedAt,
+						tostring(b and b.status),
+						tostring(b and b.owner),
+						tostring(b and b.progress),
+						#Controller.selectedSquads(),
+						table.concat(line, ", ")
+					)
+				)
+			end
+		elseif goal == "camp" then
+			Controller.selectAll()
+			local camp = nearestCamp()
+			if camp then
+				Controller.orderAttackCamp(camp)
+			end
+		elseif goal == "defend" then
+			Controller.selectAll()
+		end
+	end
+end
+
+-- the reward window; the server is not here, so the request times out and says so
+for _ = 1, 120 do
+	Sandbox.advance(DT)
+	try("TutorialRunner.update", Runner.update)
+end
+local final = gui:FindFirstChild("Final", true)
+local status = final and final:FindFirstChild("Status", true)
+print("final window: " .. tostring(final and final.Visible) .. " · " .. tostring(status and status.Text))
+print(
+	string.format(
+		"lessons done: %s · next pressed: %s · errors: %d",
+		tostring(finished),
+		table.concat(usedNext, ", "),
+		#errors
+	)
+)
+if stalled then
+	error("the lesson stalled: " .. stalled)
+end
+if not finished or #usedNext > 0 or #errors > 0 then
+	error("the training did not play through cleanly")
+end

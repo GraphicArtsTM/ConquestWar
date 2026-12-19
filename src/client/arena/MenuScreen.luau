@@ -99,7 +99,12 @@ local callbacks = {
 	needsTraining = function(): boolean
 		return false
 	end,
+	-- stage 9h: the window that offers the training (play it or skip it)
+	offerTraining = nil :: (() -> ())?,
+	-- stage 9h: the training's reward still waits (a dot on the Training button)
+	trainingReward = nil :: (() -> boolean)?,
 }
+local offered = false -- the training was offered on this visit already
 
 -- A short good news line on top of the status for a few seconds (a present, stage 7x).
 local noticeText: string? = nil
@@ -860,6 +865,18 @@ local function buildLeft(canvas: Instance)
 		refs.left[spec.id] = button
 		slide(button, -300, 0, 0.1 + i * 0.05)
 	end
+	-- stage 9h: a dot on Training while its reward waits
+	refs.trainingDot = Art.image("icon_dot", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(1, -6, 0, 6),
+		Size = UDim2.fromOffset(24, 24),
+		ZIndex = 3,
+		Visible = false,
+		Parent = refs.left.training,
+	})
+	if refs.trainingDot then
+		Anim.pulse(refs.trainingDot, 0.18, 1.1)
+	end
 	refs.left.rating.Activated:Connect(function()
 		CareerView.open("rating")
 	end)
@@ -1340,7 +1357,18 @@ local function buildSearch(canvas: Instance)
 	end)
 end
 
--- options: { training: () -> (), needsTraining: () -> boolean }
+-- A new player pressing Play: the offer window (stage 9h), else the training at once.
+local function startOrOffer()
+	offered = true
+	if callbacks.offerTraining then
+		callbacks.offerTraining()
+	else
+		callbacks.training()
+	end
+end
+
+-- options: { training: () -> (), needsTraining: () -> boolean, offerTraining: (() -> ())?,
+-- trainingReward: (() -> boolean)? }
 function MenuScreen.start(options)
 	callbacks = options or callbacks
 	gui = Ui.screen("FB_Menu", 10, Players.LocalPlayer:WaitForChild("PlayerGui"))
@@ -1417,7 +1445,7 @@ function MenuScreen.start(options)
 		if lobby and lobby.inQueue then
 			request(ClientNet.C2S.CancelQueue)
 		elseif callbacks.needsTraining() then
-			callbacks.training()
+			startOrOffer()
 		else
 			request(ClientNet.C2S.RequestQueue, { mode = MatchStore.selectedMode })
 		end
@@ -1433,7 +1461,7 @@ function MenuScreen.start(options)
 		if lobby and lobby.inQueue then
 			return
 		elseif callbacks.needsTraining() then
-			callbacks.training()
+			startOrOffer()
 		else
 			request(ClientNet.C2S.RequestQueue, { mode = "ranked_ffa" })
 		end
@@ -1673,6 +1701,20 @@ function MenuScreen.update()
 	end
 	local profile = MatchStore.profile
 	updateProfile(profile)
+	-- stage 9h: a first visit shows the training's offer once the profile is read
+	if
+		not offered
+		and profile
+		and profile.loaded
+		and callbacks.offerTraining
+		and callbacks.needsTraining()
+		and not (lobby.inQueue or lobby.phase == "Running" or lobby.phase == "Countdown")
+	then
+		startOrOffer()
+	end
+	if refs.trainingDot then
+		refs.trainingDot.Visible = callbacks.trainingReward ~= nil and callbacks.trainingReward()
+	end
 	refs.title.Text = Lang.t("game.title")
 	refs.passCard.Caption.Text = Lang.t("menu.passCard")
 	refs.shopTitle.Text = Lang.t("menu.shopCard")

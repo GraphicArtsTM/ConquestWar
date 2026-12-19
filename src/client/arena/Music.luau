@@ -215,7 +215,7 @@ function Music.update(dt: number)
 	end
 	local state = MatchStore.state
 	local running = state ~= nil and state.phase == "Running" and MatchStore.results == nil
-	local mode = AudioConfig.mode(running, MatchStore.isTutorial())
+	local mode = AudioConfig.mode(running, MatchStore.isTutorial(), MatchStore.tutorialFight == true)
 	local last = running and MatchStore.estimateTick() >= MatchStore.lastMinuteTick()
 	local stinging = os.clock() < duckUntil
 	duck = AudioConfig.duckStep(duck, if stinging then AudioConfig.stingDuck else 1, dt)

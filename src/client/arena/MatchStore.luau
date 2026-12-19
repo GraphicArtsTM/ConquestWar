@@ -25,6 +25,7 @@ MatchStore.lobby = nil -- NetLobbyState
 MatchStore.profile = nil -- Profile.view of my profile ({ loaded = false } until the server read it)
 MatchStore.reward = nil -- Profile.Applied of my last finished match (or { matchId, failed = true })
 MatchStore.world = nil -- World of this match (terrain, trees, occupancy) for placement and views
+MatchStore.tutorialFight = false -- the training's raid is on: the battle music (stage 9h)
 
 MatchStore.matchStarted = Signal.new() -- (snapshot) new match id
 MatchStore.stateChanged = Signal.new() -- (state)

@@ -318,11 +318,15 @@ function AudioConfig.url(id: number): string
 	return "rbxassetid://" .. tostring(id)
 end
 
--- What plays (pure, for tests): "battle" while a match of this player runs, "none" in the
--- training (its hints matter more), "menu" everywhere else (lobby, menu, results).
-function AudioConfig.mode(running: boolean, tutorial: boolean): string
+-- What plays (pure, for tests): "battle" while a match of this player runs, "menu" everywhere
+-- else (lobby, menu, results). The training (stage 9h) plays the calm menu theme under its
+-- lessons and the battle music for its raid (`fighting`).
+function AudioConfig.mode(running: boolean, tutorial: boolean, fighting: boolean?): string
 	if running then
-		return if tutorial then "none" else "battle"
+		if tutorial then
+			return if fighting then "battle" else "menu"
+		end
+		return "battle"
 	end
 	return "menu"
 end

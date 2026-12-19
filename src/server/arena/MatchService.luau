@@ -2595,6 +2595,11 @@ function MatchService.start()
 		end
 		reply(player, requestId, result ~= nil, err, { kind = kind, result = result })
 	end
+	Net.on(C2S.TutorialReward, function(player, payload)
+		profileRequest(player, payload, function()
+			return ProfileService.claimTutorial(player)
+		end, "tutorial")
+	end)
 	Net.on(C2S.ClaimDaily, function(player, payload)
 		profileRequest(player, payload, function()
 			return ProfileService.claimLogin(player)

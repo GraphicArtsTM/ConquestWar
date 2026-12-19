@@ -2427,7 +2427,8 @@ test("8a: music and effects: regions of one sheet, what plays where, the music s
 		truthy(AudioConfig.regions[name], name)
 	end
 	eq(AudioConfig.mode(true, false), "battle")
-	eq(AudioConfig.mode(true, true), "none", "the training has no music")
+	eq(AudioConfig.mode(true, true), "menu", "the training's lessons: the calm theme (9h)")
+	eq(AudioConfig.mode(true, true, true), "battle", "the training's raid: the battle music (9h)")
 	eq(AudioConfig.mode(false, false), "menu")
 	eq(AudioConfig.url(5), "rbxassetid://5")
 	-- the music volume: its own setting, the same steps as the sound
@@ -3456,7 +3457,7 @@ test("8w: screens fill any monitor; the general's row under his health; the kit 
 	)
 	-- the training card on the kit's wood at the HUD's scale
 	truthy(string.find(tutorial, 'Ui.panel("kit_wood"', 1, true), "tutorial on wood")
-	truthy(string.find(tutorial, "math.clamp(math.min(size.X / 1280, size.Y / 540), 0.5, 3)", 1, true), "tutorial zoom")
+	truthy(string.find(tutorial, "Ui.fitCanvas(gui, canvas, 1280, 540)", 1, true), "tutorial at the HUD's scale (9h)")
 end)
 
 test("8v: a card tap adds one squad; a short-lived Selected line and ✕; no groups row", function()
@@ -7394,6 +7395,217 @@ test("9g: backdrops reach every edge of a phone, past the safe area", function()
 	end
 	local loading = fs.readFile("src/first/Loading.client.luau")
 	truthy(string.find(loading, "gui.ScreenInsets = Enum.ScreenInsets.None", 1, true), "loading picture")
+end)
+
+test("9h: the training from the ground up: six chapters, arrows, a reward once, the first-visit offer", function()
+	local Tutorial = require("../src/shared/Tutorial")
+	-- the lessons: six chapters in order, every chapter has steps, every step a goal
+	eq(#Tutorial.chapters, 6)
+	eq(Tutorial.count, #Tutorial.steps)
+	local last = 0
+	for i, step in Tutorial.steps do
+		truthy(step.chapter >= last, "chapters in order at " .. step.id)
+		last = step.chapter
+		eq(Tutorial.indexOf(step.id), i)
+		truthy(step.need >= 1, step.id)
+	end
+	for chapter = 1, #Tutorial.chapters do
+		local first, lastStep = Tutorial.chapterRange(chapter)
+		truthy(first <= lastStep, "chapter " .. chapter .. " has steps")
+		truthy(Tutorial.endsChapter(lastStep))
+	end
+	eq(Tutorial.share(1), 0)
+	eq(Tutorial.share(Tutorial.count + 1), 1)
+	-- the goals count what happened
+	local function at(id: string)
+		return Tutorial.step(Tutorial.indexOf(id) :: number) :: any
+	end
+	eq(select(2, Tutorial.progress(at("look"), { moved = 5, looked = 2 })), false)
+	eq(select(2, Tutorial.progress(at("look"), { moved = Tutorial.lookDistance })), true)
+	eq(select(2, Tutorial.progress(at("look"), { looked = Tutorial.lookSeconds })), true, "or long enough")
+	eq(select(2, Tutorial.progress(at("worker"), { trained = { Guard = 1 } })), false)
+	eq(select(2, Tutorial.progress(at("worker"), { trained = { Worker = 1 } })), true)
+	eq(Tutorial.progress(at("soldiers"), { army = 1 }), 1)
+	eq(select(2, Tutorial.progress(at("soldiers"), { army = 5 })), true)
+	eq(Tutorial.progress(at("soldiers"), { army = 5 }), 2, "the counter stops at the need")
+	eq(select(2, Tutorial.progress(at("house"), { built = { House = 1 } })), true)
+	eq(select(2, Tutorial.progress(at("barracks"), { built = { House = 2 } })), false)
+	eq(select(2, Tutorial.progress(at("lead"), { manual = true })), true)
+	eq(select(2, Tutorial.progress(at("auto"), { manual = true })), false)
+	eq(select(2, Tutorial.progress(at("auto"), { manual = false })), true)
+	eq(select(2, Tutorial.progress(at("walk"), { flagDistance = Tutorial.flagRadius + 1 })), false)
+	eq(select(2, Tutorial.progress(at("walk"), { flagDistance = Tutorial.flagRadius - 1 })), true)
+	eq(select(2, Tutorial.progress(at("walk"), {})), false, "no general, no flag")
+	for _, id in { "beacon", "camp", "defend", "select" } do
+		eq(select(2, Tutorial.progress(at(id), {})), false, id)
+	end
+	eq(select(2, Tutorial.progress(at("beacon"), { captured = 1 })), true)
+	eq(select(2, Tutorial.progress(at("camp"), { camps = 1 })), true)
+	eq(select(2, Tutorial.progress(at("defend"), { defended = 1 })), true)
+	eq(select(2, Tutorial.progress(at("select"), { selected = 3 })), true)
+	-- help after a while, then a "Next" button: nobody gets stuck
+	eq(Tutorial.helpLevel(0), 0)
+	eq(Tutorial.helpLevel(Tutorial.helpAfter), 1)
+	eq(Tutorial.helpLevel(Tutorial.skipAfter), 2)
+	-- the arrow takes the first target on the screen
+	eq(
+		Tutorial.pickTarget({ "place", "build:House", "build" }, function(k)
+			return k ~= "place"
+		end),
+		"build:House"
+	)
+	eq(
+		Tutorial.pickTarget({ "a" }, function()
+			return false
+		end),
+		nil
+	)
+	eq(
+		Tutorial.pickTarget(nil, function()
+			return true
+		end),
+		nil
+	)
+
+	-- the reward: once per account, the training counts as done with it
+	local now = 1_800_000_000
+	local data = Profile.new(now)
+	eq(data.tutorialReward, false)
+	local embers, keys = data.embers, data.keys.field
+	local gain = Profile.claimTutorial(data) :: any
+	truthy(gain, "the first claim pays")
+	eq(gain.embers, Tutorial.reward.embers)
+	eq(data.embers - embers >= Tutorial.reward.embers, true)
+	eq(data.keys.field - keys >= Tutorial.reward.fieldKeys, true)
+	truthy(table.find(data.titles, "cadet"), "the cadet title")
+	eq(data.xp, Tutorial.reward.xp)
+	eq(data.tutorialDone, true)
+	eq(data.tutorialReward, true)
+	local again, why = Profile.claimTutorial(data)
+	eq(again, nil)
+	eq(why, "claimed")
+	eq(Profile.view(data, 1, now).tutorialReward, true)
+	-- a profile from before 9h: no reward taken yet, even when the old training was done
+	local old = Profile.new(now) :: any
+	old.tutorialDone = true
+	old.tutorialReward = nil
+	local migrated = Profile.migrate(old, now)
+	eq(migrated.tutorialReward, false)
+	truthy(Profile.claimTutorial(migrated), "an old player can still earn it")
+
+	-- every step speaks both languages; the chapters and the reward too
+	for _, lang in { "en", "ru" } do
+		for _, step in Tutorial.steps do
+			for _, part in { "title", "text", "goal", "help" } do
+				truthy(Locale.has(lang, "tutorial." .. step.id .. "." .. part), lang .. " " .. step.id .. "." .. part)
+			end
+		end
+		for _, id in Tutorial.chapters do
+			truthy(Locale.has(lang, "tutorial.chapter." .. id), lang .. " chapter " .. id)
+			truthy(Locale.has(lang, "tutorial.learn." .. id), lang .. " learn " .. id)
+		end
+		for _, key in
+			{
+				"title.cadet",
+				"tutorial.offerTitle",
+				"tutorial.offerPlay",
+				"tutorial.offerSkip",
+				"tutorial.doneTitle",
+				"tutorial.rewardGot",
+				"tutorial.rewardClaimed",
+				"tutorial.leaveTitle",
+			}
+		do
+			truthy(Locale.has(lang, key), lang .. " " .. key)
+		end
+	end
+	eq(Locale.get("ru", "title.cadet"), "Кадет академии")
+	eq(Locale.get("ru", "tutorial.rewardEmbers", 200), "200 искр", "the game's word for Embers")
+
+	-- the HUD names the buttons the arrow points at
+	local fs = require("@lune/fs")
+	local hud = fs.readFile("src/client/arena/Hud.luau")
+	for _, needle in
+		{
+			'build:SetAttribute("Tut", "build")',
+			'refs.heroMode:SetAttribute("Tut", "lead")',
+			'refs.stick:SetAttribute("Tut", "stick")',
+			'place:SetAttribute("Tut", "place")',
+			'card:SetAttribute("Tut", "card:" .. kind)',
+			'tagLast("build:" .. btype)',
+			'tagLast("train:" .. kind)',
+		}
+	do
+		truthy(string.find(hud, needle, 1, true), needle)
+	end
+	-- every HUD target a step asks for exists
+	local known = { build = true, place = true, lead = true, stick = true }
+	for _, step in Tutorial.steps do
+		for _, key in step.ui or {} do
+			local kind, what = string.match(key, "^(%a+):(%a+)$")
+			if kind == "build" then
+				truthy(RulesConfig.buildings[what], key)
+			elseif kind == "train" then
+				truthy(what == "Worker" or RulesConfig.units[what], key)
+			elseif kind == "card" then
+				truthy(what == "All" or RulesConfig.units[what], key)
+			else
+				truthy(known[key], key)
+			end
+		end
+	end
+
+	-- the server: the reward's request, once (Profile.claimTutorial), logged as onboarding
+	eq(Protocol.C2S.TutorialReward, "TutorialReward")
+	local service = fs.readFile("src/server/arena/MatchService.luau")
+	truthy(string.find(service, "ProfileService.claimTutorial(player)", 1, true))
+	local profiles = fs.readFile("src/server/arena/ProfileService.luau")
+	truthy(string.find(profiles, 'logEmbers(player.UserId, data, delta, "Onboarding", "tutorial")', 1, true))
+
+	-- the menu: a new player is offered the training (play or skip), Play is never forced into it
+	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
+	truthy(not string.find(menu, "callbacks.needsTraining() then\n\t\t\tcallbacks.training()", 1, true))
+	truthy(string.find(menu, "startOrOffer()", 1, true))
+	local boot = fs.readFile("src/client/arena/ArenaBootstrap.client.luau")
+	truthy(string.find(boot, "TutorialRunner.offer(startTraining", 1, true))
+
+	-- the windows build in the sandbox: the offer with its buttons, the card, the final window
+	local process = require("@lune/process")
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local Runner = Sandbox.require("Arena.TutorialRunner")
+	Runner.init()
+	local played, skipped = 0, 0
+	Runner.offer(function()
+		played += 1
+	end, function()
+		skipped += 1
+	end)
+	truthy(Runner.offerShown())
+	local offerGui = Sandbox.playerGui:FindFirstChild("FB_TutorialOffer")
+	truthy(offerGui and offerGui.Enabled)
+	local window = offerGui:FindFirstChild("Window", true)
+	eq(window:FindFirstChild("Play").Text, Locale.get(Sandbox.require("Common.Lang").current, "tutorial.offerPlay"))
+	Runner.closeOffer()
+	eq(Runner.offerShown(), false)
+	Runner.preview(2)
+	local tgui = Sandbox.playerGui:FindFirstChild("FB_Tutorial")
+	local card = tgui:FindFirstChild("Card", true)
+	truthy(card.Visible)
+	truthy(string.find(card:FindFirstChild("GoalText", true).Text, "", 1, true))
+	eq(card:FindFirstChild("Count", true).Text, "0 / 1")
+	Runner.preview(Tutorial.count + 1, nil, "claimed")
+	truthy(tgui:FindFirstChild("Final", true).Visible)
+	eq(tgui:FindFirstChild("Rewards", true).Visible, false, "a reward taken before is not shown again")
+
+	-- a scripted player plays all twelve lessons through: none stalls, no "Next" needed, no error
+	-- (the general on his own may take the first beacon before its lesson: another is lit then)
+	truthy(string.find(fs.readFile("src/client/arena/TutorialRunner.luau"), "local id = pickBeacon()", 1, true))
+	for _, lang in { "en", "ru" } do
+		local run = process.exec("lune", { "run", "scripts/ui/tutorial_live.luau", lang })
+		truthy(run.ok, lang .. ": " .. run.stdout .. run.stderr)
+		truthy(string.find(run.stdout, "lessons done: true · next pressed:  · errors: 0", 1, true), run.stdout)
+	end
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

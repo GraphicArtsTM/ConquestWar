@@ -643,6 +643,11 @@ function BeaconView.highlight(id: string?)
 	highlightId = id
 end
 
+-- The beacon the training lights up, if any.
+function BeaconView.highlighted(): string?
+	return highlightId
+end
+
 function BeaconView.update(dt: number)
 	if builtMap ~= MapConfig.key then
 		buildEntries()

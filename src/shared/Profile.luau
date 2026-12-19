@@ -14,6 +14,7 @@ local Events = require("./Events")
 local Mastery = require("./Mastery")
 local Progress = require("./Progress")
 local Quests = require("./Quests")
+local Tutorial = require("./Tutorial")
 
 local Profile = {}
 
@@ -102,6 +103,7 @@ export type Data = {
 	titles: { string },
 	lastWinDay: number,
 	tutorialDone: boolean,
+	tutorialReward: boolean, -- the training's reward was given (stage 9h), once per account
 	stats: { [string]: ModeStats },
 	history: { HistoryRow },
 	processed: { string },
@@ -269,6 +271,7 @@ function Profile.new(now: number): Data
 		titles = {},
 		lastWinDay = -1,
 		tutorialDone = false,
+		tutorialReward = false,
 		stats = {},
 		history = {},
 		processed = {},
@@ -1106,6 +1109,40 @@ function Profile.addXp(data: Data, xp: number): (number, number)
 		end
 	end
 	return from, to
+end
+
+-- The training was finished (stage 9h): its reward once per account, and the training counts
+-- as done. Returns (reward with the levels passed) or (nil, "claimed").
+export type TutorialGain = {
+	embers: number,
+	fieldKeys: number,
+	xp: number,
+	title: string,
+	levelFrom: number,
+	levelTo: number,
+}
+function Profile.claimTutorial(data: Data): (TutorialGain?, string?)
+	data.tutorialDone = true
+	if data.tutorialReward then
+		return nil, "claimed"
+	end
+	data.tutorialReward = true
+	local r = Tutorial.reward
+	data.embers += r.embers
+	data.keys.field += r.fieldKeys
+	if not table.find(data.titles, r.title) then
+		table.insert(data.titles, r.title)
+	end
+	local from, to = Profile.addXp(data, r.xp)
+	return {
+		embers = r.embers,
+		fieldKeys = r.fieldKeys,
+		xp = r.xp,
+		title = r.title,
+		levelFrom = from,
+		levelTo = to,
+	},
+		nil
 end
 
 -- Applies a match result once. Returns nil when this match was already applied. `userId`
@@ -2087,6 +2124,7 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		recent = data.recent,
 		pals = data.pals,
 		tutorialDone = data.tutorialDone,
+		tutorialReward = data.tutorialReward,
 		quests = {
 			daily = questRows(quests.daily),
 			weekly = questRows(quests.weekly),

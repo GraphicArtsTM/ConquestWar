@@ -383,17 +383,37 @@ elseif kind == "invite" then
 end
 Sandbox.advance(3)
 if kind == "hud" and tab == "tutorial" then
-	-- stage 8w: the training card over the match screen (texts as at the first step)
-	local Tutorial = Sandbox.require("Arena.TutorialRunner")
-	Tutorial.init()
-	local tgui = Sandbox.playerGui:FindFirstChild("FB_Tutorial")
-	tgui.Enabled = true
-	local card = tgui:FindFirstChild("Card")
-	card:FindFirstChild("Step").Text = Lang.t("tutorial.title") .. " · " .. Lang.t("tutorial.step", 1, 8)
-	card:FindFirstChild("Text").Text = Lang.t("tutorial.s0")
-	card:FindFirstChild("Next").Text = Lang.t("tutorial.next")
-	card:FindFirstChild("Skip").Text = Lang.t("tutorial.skip")
-	Sandbox.advance(0.3)
+	-- stage 9h: the training's card at a step (hud:tutorial:<step>[:<have>]) with the arrow at
+	-- its button, or its last window (hud:tutorial:final[:got|claimed|failed])
+	local Tutorial = Sandbox.require("Shared.Tutorial")
+	local Runner = Sandbox.require("Arena.TutorialRunner")
+	Runner.init()
+	local which = split[3] or "1"
+	if which == "final" then
+		Runner.preview(Tutorial.count + 1, nil, split[4])
+	else
+		local i = tonumber(which) or 1
+		local step = Tutorial.step(i)
+		if step and step.ui and step.ui[1] == "train:Worker" then
+			for _, b in MatchStore.state.buildings do
+				if b.seat == 1 and b.btype == "TownHall" then
+					Sandbox.require("Arena.Controller").selectBuilding(b.id)
+				end
+			end
+		elseif step and step.goal == "build" then
+			started.Hud.toggleBuildMenu()
+		end
+		Sandbox.advance(0.3)
+		Runner.preview(i, tonumber(split[4]))
+	end
+	Sandbox.advance(0.4)
+end
+if kind == "offer" then
+	-- stage 9h: the first visit's window over the menu
+	local Runner = Sandbox.require("Arena.TutorialRunner")
+	Runner.init()
+	Runner.offer(function() end, function() end)
+	Sandbox.advance(0.6)
 end
 if kind == "hud" and tab == "select" then
 	-- stage 8v: each card tap adds one squad; "Selected: ..." shows for a moment after it

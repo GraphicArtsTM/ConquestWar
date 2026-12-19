@@ -157,14 +157,28 @@ Music.start()
 Ambience.start()
 SettingsView.start()
 PartyView.start()
+local function needsTraining(): boolean
+	local profile = MatchStore.profile
+	if profile and profile.loaded and profile.tutorialDone then
+		return false -- done in an earlier session (the lobby is a new session after every match)
+	end
+	return not TutorialRunner.seen
+end
 MenuScreen.start({
 	training = startTraining,
-	needsTraining = function(): boolean
-		local profile = MatchStore.profile
-		if profile and profile.loaded and profile.tutorialDone then
-			return false -- done in an earlier session (the lobby is a new session after every match)
+	needsTraining = needsTraining,
+	-- stage 9h: a new player chooses: the training (with its reward) or straight to battle
+	offerTraining = function()
+		if TutorialRunner.offerShown() or TutorialRunner.isRunning() then
+			return
 		end
-		return not TutorialRunner.seen
+		TutorialRunner.offer(startTraining, function()
+			TutorialRunner.skipOffer()
+		end)
+	end,
+	trainingReward = function(): boolean
+		local profile = MatchStore.profile
+		return profile ~= nil and profile.loaded == true and profile.tutorialReward ~= true
 	end,
 })
 ResultsScreen.start()
