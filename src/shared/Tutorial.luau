@@ -79,7 +79,7 @@ Tutorial.flagRadius = 9
 Tutorial.campShare = 0.3
 
 -- The reward for finishing the training, once per account.
-Tutorial.reward = { embers = 67, fieldKeys = 1, xp = 677, title = "cadet" }
+Tutorial.reward = { embers = 67, fieldKeys = 1, xp = 67, title = "cadet" }
 
 function Tutorial.step(index: number): Step?
 	return Tutorial.steps[index]
