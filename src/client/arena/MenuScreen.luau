@@ -101,6 +101,7 @@ local callbacks = {
 	end,
 	-- stage 9h: the window that offers the training (play it or skip it)
 	offerTraining = nil :: (() -> ())?,
+	closeOffer = nil :: (() -> ())?,
 	-- stage 9h: the training's reward still waits (a dot on the Training button)
 	trainingReward = nil :: (() -> boolean)?,
 }
@@ -1672,6 +1673,10 @@ function MenuScreen.update()
 		and lobby ~= nil
 		and not lobby.inMatch
 	gui.Enabled = visible
+	-- queued or sent into a match meanwhile (a party leader's search): the offer gives way
+	if callbacks.closeOffer and (lobby == nil or lobby.inQueue or lobby.inMatch or playing) then
+		callbacks.closeOffer()
+	end
 	if not visible then
 		shownBefore = false
 		room.page.gui.Enabled = false

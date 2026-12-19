@@ -176,6 +176,7 @@ MenuScreen.start({
 			TutorialRunner.skipOffer()
 		end)
 	end,
+	closeOffer = TutorialRunner.closeOffer,
 	trainingReward = function(): boolean
 		local profile = MatchStore.profile
 		return profile ~= nil and profile.loaded == true and profile.tutorialReward ~= true

@@ -7481,6 +7481,9 @@ test("9h: the training from the ground up: six chapters, arrows, a reward once, 
 	eq(data.xp, Tutorial.reward.xp)
 	eq(data.tutorialDone, true)
 	eq(data.tutorialReward, true)
+	eq(gain.embers, 67)
+	eq(gain.xp, 677)
+	truthy(gain.levelTo > gain.levelFrom, "677 xp lift a new player a few levels: the window says so")
 	local again, why = Profile.claimTutorial(data)
 	eq(again, nil)
 	eq(why, "claimed")
@@ -7520,7 +7523,7 @@ test("9h: the training from the ground up: six chapters, arrows, a reward once, 
 		end
 	end
 	eq(Locale.get("ru", "title.cadet"), "Кадет академии")
-	eq(Locale.get("ru", "tutorial.rewardEmbers", 200), "200 искр", "the game's word for Embers")
+	eq(Locale.get("ru", "tutorial.rewardEmbers", 67), "67 искр", "the game's word for Embers")
 
 	-- the HUD names the buttons the arrow points at
 	local fs = require("@lune/fs")
@@ -7597,6 +7600,38 @@ test("9h: the training from the ground up: six chapters, arrows, a reward once, 
 	Runner.preview(Tutorial.count + 1, nil, "claimed")
 	truthy(tgui:FindFirstChild("Final", true).Visible)
 	eq(tgui:FindFirstChild("Rewards", true).Visible, false, "a reward taken before is not shown again")
+
+	-- the polish of 9i: no 12-minute clock in the training (it ended a slow first lesson as a match
+	-- and paid the reward unearned), calm music in the final window, a new level named there,
+	-- the arrow back on "Drive general" when he acts alone during the walk, the offer gives way
+	-- to a queue
+	local runner = fs.readFile("src/client/arena/TutorialRunner.luau")
+	for _, needle in
+		{
+			"sim.matchTicks = math.huge",
+			"sim.lastMinuteTick = math.huge",
+			"MatchStore.tutorialFight = false\n\t\tmarkSeen(false)",
+			'Lang.t("tutorial.rewardLevel", rewardLevel)',
+			'wanted = { "lead" }',
+			"facts.trained = facts.trained or {}",
+		}
+	do
+		truthy(string.find(runner, needle, 1, true), needle)
+	end
+	truthy(
+		string.find(
+			fs.readFile("src/client/arena/MatchStore.luau"),
+			"if MatchStore.isTutorial() then\n\t\treturn math.huge",
+			1,
+			true
+		)
+	)
+	truthy(string.find(menu, "callbacks.closeOffer()", 1, true))
+	truthy(string.find(boot, "closeOffer = TutorialRunner.closeOffer", 1, true))
+	for _, lang in { "en", "ru" } do
+		truthy(Locale.has(lang, "tutorial.rewardLevel"), lang)
+		truthy(Locale.has(lang, "tutorial.walk.helpTouch"), lang)
+	end
 
 	-- a scripted player plays all twelve lessons through: none stalls, no "Next" needed, no error
 	-- (the general on his own may take the first beacon before its lesson: another is lit then)

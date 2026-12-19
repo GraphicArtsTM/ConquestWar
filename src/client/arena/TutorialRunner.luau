@@ -88,6 +88,7 @@ local world: Folder? = nil
 local marker: { part: BasePart, gui: BillboardGui, label: TextLabel, arrow: TextLabel }? = nil
 local rewardState = "none" -- the final window: "none" | "asking" | "got" | "claimed" | "failed"
 local rewardTries = 0
+local rewardLevel: number? = nil -- the level the reward's xp lifted the player to, if any
 
 local function player(): Player
 	return Players.LocalPlayer
@@ -1036,17 +1037,19 @@ local function startStep(newIndex: number)
 	local seat = sim.seats[MY_SEAT]
 	seat.gold = math.max(seat.gold, MIN_GOLD)
 	seat.wood = math.max(seat.wood, MIN_WOOD)
-	-- the step's counters start again
-	facts.trained = {}
+	-- the step's counters start again (what was trained counts from the training's start: a
+	-- worker ordered while looking round is not asked for twice)
+	facts.trained = facts.trained or {}
+	facts.army = facts.army or 0
 	facts.built = {}
-	facts.army = 0
 	facts.captured = 0
 	facts.camps = 0
 	facts.defended = 0
 	lookFrom = CameraController.aimPoint()
 	local step = currentStep()
 	if not step then
-		-- the end: the reward window
+		-- the end: the reward window (the raid's battle music gives way)
+		MatchStore.tutorialFight = false
 		markSeen(false)
 		refs.banner.Visible = false
 		TutorialRunner.claim()
@@ -1160,6 +1163,10 @@ function TutorialRunner.claim()
 	ClientNet.request(ClientNet.C2S.TutorialReward, {}, function(reply)
 		if reply.ok then
 			rewardState = "got"
+			local gain = reply.result
+			if type(gain) == "table" and (gain.levelTo or 0) > (gain.levelFrom or 0) then
+				rewardLevel = gain.levelTo
+			end
 			Sfx.play("reward")
 			for i, tile in refs.finalRewards:GetChildren() do
 				if tile:IsA("GuiObject") then
@@ -1202,6 +1209,10 @@ function TutorialRunner.begin()
 	sim = MatchSim.new({ matchId = "tutorial-" .. ClientNet.newRequestId(), seed = 1, seats = seats })
 	sim.speed = RulesConfig.tutorialSpeed
 	sim.cargoCount = #RulesConfig.cargoSpawnTicks -- no cargo in the first lesson
+	-- no clock: a slow first lesson must not end as a 12-minute match (and pay the reward
+	-- unearned), nor turn into the last minute
+	sim.matchTicks = math.huge
+	sim.lastMinuteTick = math.huge
 	sim.seats[MY_SEAT].gold = START_GOLD
 	sim.seats[MY_SEAT].wood = START_WOOD
 	targetBeacon = "O_NE"
@@ -1211,6 +1222,7 @@ function TutorialRunner.begin()
 	chapterShown = 0
 	rewardState = "none"
 	rewardTries = 0
+	rewardLevel = nil
 	facts = {}
 
 	local folder = Instance.new("Folder")
@@ -1431,8 +1443,13 @@ local function updatePointers(step: Tutorial.Step?)
 	local goal = step.goal
 	local wantsArmy = goal == "capture" or goal == "camp" or goal == "defend"
 	local key = nil
+	local wanted = step.ui
+	if goal == "reach" and HeroControl.hasHero() and HeroControl.isAuto() then
+		-- the general went back to acting alone: he has to be taken again to walk him
+		wanted = { "lead" }
+	end
 	if not wantsArmy or not Controller.hasSelection() then
-		key = Tutorial.pickTarget(step.ui, function(k)
+		key = Tutorial.pickTarget(wanted, function(k)
 			return findTarget(k) ~= nil
 		end)
 	end
@@ -1502,8 +1519,9 @@ local function updateFinal()
 	refs.finalText.Text = Lang.t("tutorial.doneText")
 	refs.battle.Text = Lang.t("tutorial.fight")
 	refs.menu.Text = Lang.t("tutorial.menu")
-	refs.finalStatus.Text = if rewardState == "got"
-		then Lang.t("tutorial.rewardGot")
+	refs.finalStatus.Text = if rewardState == "got" and rewardLevel
+		then Lang.t("tutorial.rewardLevel", rewardLevel)
+		elseif rewardState == "got" then Lang.t("tutorial.rewardGot")
 		elseif rewardState == "claimed" then Lang.t("tutorial.rewardClaimed")
 		elseif rewardState == "failed" then Lang.t("tutorial.rewardFailed")
 		else Lang.t("tutorial.rewardAsking")
@@ -1766,12 +1784,13 @@ function TutorialRunner.init()
 	build()
 end
 
--- The UI preview (scripts/ui/preview.luau): the card at step `i` with `have` of its goal, or
--- the final window (i past the last step) in reward state `state`.
-function TutorialRunner.preview(i: number, have: number?, state: string?)
+-- The UI preview (scripts/ui/preview.luau): the card at step `i` with `have` of its goal,
+-- `seconds` into it (the help, the "Next" button), or the final window (i past the last step)
+-- in reward state `state` ("level": got, with a new level).
+function TutorialRunner.preview(i: number, have: number?, state: string?, seconds: number?)
 	gui.Enabled = true
 	index = i
-	stepStartedAt = os.clock()
+	stepStartedAt = os.clock() - (seconds or 0)
 	local step = currentStep()
 	refs.card.Visible = step ~= nil
 	refs.final.Visible = step == nil
@@ -1785,7 +1804,8 @@ function TutorialRunner.preview(i: number, have: number?, state: string?)
 		updateCard(step)
 		updatePointers(step)
 	else
-		rewardState = state or "got"
+		rewardState = if state == "level" then "got" else state or "got"
+		rewardLevel = if state == "level" then 5 else nil
 		updateFinal()
 	end
 end

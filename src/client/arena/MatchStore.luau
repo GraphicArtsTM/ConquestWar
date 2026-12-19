@@ -198,11 +198,18 @@ function MatchStore.mode(): ModeConfig.Mode
 	return ModeConfig.resolve(if snapshot then snapshot.mode else nil, if snapshot then snapshot.custom else nil)
 end
 
+-- (the training has no clock: TutorialRunner)
 function MatchStore.matchTicks(): number
+	if MatchStore.isTutorial() then
+		return math.huge
+	end
 	return MatchStore.mode().matchTicks
 end
 
 function MatchStore.lastMinuteTick(): number
+	if MatchStore.isTutorial() then
+		return math.huge
+	end
 	return ModeConfig.lastMinuteTick(MatchStore.mode())
 end
 
