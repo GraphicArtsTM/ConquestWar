@@ -526,7 +526,7 @@ function PartyView.start()
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -14, 0, 14),
 		Size = UDim2.fromOffset(56, 52),
-		Text = "✕",
+		Text = "×",
 		FontFace = Page.fontHeavy,
 		TextSize = 28,
 		ZIndex = 6,

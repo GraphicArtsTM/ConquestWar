@@ -153,6 +153,7 @@ export type Worker = {
 
 export type QueueItem = {
 	kind: TrainType,
+	job: Resource?, -- a worker's job chosen in the Town Hall (stage 9k): "Gold" or "Wood"
 	ticksLeft: number,
 	total: number,
 	requestId: string?,

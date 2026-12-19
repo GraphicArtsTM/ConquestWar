@@ -388,13 +388,17 @@ if kind == "hud" and tab == "tutorial" then
 	local Tutorial = Sandbox.require("Shared.Tutorial")
 	local Runner = Sandbox.require("Arena.TutorialRunner")
 	Runner.init()
+	-- the match is the training's (the HUD hides its own hint then: stage 9k)
+	if MatchStore.snapshot then
+		MatchStore.snapshot.tutorial = true
+	end
 	local which = split[3] or "1"
 	if which == "final" then
 		Runner.preview(Tutorial.count + 1, nil, split[4])
 	else
 		local i = tonumber(which) or 1
 		local step = Tutorial.step(i)
-		if step and step.ui and step.ui[1] == "train:Worker" then
+		if step and step.ui and string.find(step.ui[1], "train:Worker", 1, true) then
 			for _, b in MatchStore.state.buildings do
 				if b.seat == 1 and b.btype == "TownHall" then
 					Sandbox.require("Arena.Controller").selectBuilding(b.id)

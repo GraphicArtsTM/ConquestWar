@@ -770,7 +770,7 @@ local function buildTroops()
 			Parent = refs.selClear,
 		})
 	then
-		refs.selClear.Text = "✕"
+		refs.selClear.Text = "×"
 	end
 	refs.selClear.Activated:Connect(function()
 		Controller.clearSelection()
@@ -1055,7 +1055,7 @@ local function buildPanel()
 			Parent = close,
 		})
 	then
-		close.Text = "✕"
+		close.Text = "×"
 	end
 	close.Activated:Connect(function()
 		Hud.closePanels()
@@ -1563,23 +1563,32 @@ local function buildBuildingButtons(b)
 		addUpgradeButton(order, b.id, "upgrade.hint." .. b.btype)
 	end
 	for _, kind in stats.trains do
-		order += 1
 		local gold, wood = RulesConfig.trainCost(kind)
 		local icon = if kind == "Worker" then "👷" else RulesConfig.units[kind].icon
-		addPanelButton(order, function()
-			Controller.train(b.id, kind)
-		end, function()
-			local reason = Controller.trainBlock(kind)
-			local sub = costText(gold, wood)
-			if reason == "pop" then
-				sub = Lang.t("err.pop")
-			end
-			return icon .. " " .. Lang.t("unit." .. kind), sub, reason ~= nil
-		end, function()
-			local current = MatchStore.building(b.id)
-			return unitTip(kind, (current and current.level) or 1)
-		end, unitArt(kind))
-		tagLast("train:" .. kind)
+		-- stage 9k: the Town Hall trains a gold worker or a wood worker
+		local jobs: { string | false } = if kind == "Worker" then { "Gold", "Wood" } else { false }
+		for _, job in jobs do
+			order += 1
+			local name = if job then Lang.t("unit.Worker" .. job) else Lang.t("unit." .. kind)
+			local glyph = if job == "Gold" then "💰" elseif job == "Wood" then "🌲" else icon
+			addPanelButton(order, function()
+				Controller.train(b.id, kind, if job then job else nil)
+			end, function()
+				local reason = Controller.trainBlock(kind)
+				local sub = costText(gold, wood)
+				if reason == "pop" then
+					sub = Lang.t("err.pop")
+				end
+				return glyph .. " " .. name, sub, reason ~= nil
+			end, function()
+				if job then
+					return Lang.t("tip.worker" .. job)
+				end
+				local current = MatchStore.building(b.id)
+				return unitTip(kind, (current and current.level) or 1)
+			end, unitArt(kind))
+			tagLast("train:" .. (if job then "Worker" .. job else kind))
+		end
 	end
 	for _, rid in stats.research do
 		order += 1
@@ -2523,10 +2532,53 @@ end
 local HINT_SECONDS = 12
 local hintShownAt: { [string]: number } = {}
 
+-- stage 9k: no mine with gold near my Town Hall or a Storehouse: the gold workers have nothing
+-- to dig (they cut wood meanwhile). Checked once a second.
+local noMineAt, noMine = -math.huge, false
+local function goldStarved(seat): boolean
+	local now = os.clock()
+	if now - noMineAt < 1 then
+		return noMine
+	end
+	noMineAt = now
+	noMine = false
+	local world = MatchStore.world
+	if not world or not world.mines or (seat.goldWorkers or 0) <= 0 then
+		return false
+	end
+	local drops = {}
+	for _, b in MatchStore.myBuildings() do
+		local def = RulesConfig.buildings[b.btype]
+		if def and def.dropoff and b.built ~= false then
+			local x, z = MatchStore.buildingCenter(b)
+			table.insert(drops, { x = x, z = z })
+		end
+	end
+	if #drops == 0 then
+		return false
+	end
+	for _, mine in world.mines do
+		local gold = MatchStore.mineGold(mine.id) or mine.gold
+		if gold and gold > 0 then
+			for _, d in drops do
+				if math.sqrt((d.x - mine.x) ^ 2 + (d.z - mine.z) ^ 2) <= RulesConfig.mineDropoffReach then
+					return false
+				end
+			end
+		end
+	end
+	noMine = true
+	return true
+end
+
 local function updateHint(seat, tick: number)
 	local key = nil
+	local lasting = false
 	if MatchStore.isStarted() and not MatchStore.isTutorial() then
-		if seat.pop >= seat.popCap and seat.popCap < RulesConfig.maxPop then
+		if goldStarved(seat) then
+			key = "hint.noMine"
+			lasting = true -- it stays while it holds: the economy stands still without it
+		elseif seat.pop >= seat.popCap and seat.popCap < RulesConfig.maxPop then
 			key = "hint.pop"
 		elseif #MatchStore.myBuildings("Barracks") == 0 and tick > 600 and tick < 2400 then
 			key = "hint.barracks"
@@ -2534,7 +2586,7 @@ local function updateHint(seat, tick: number)
 			key = if Controller.hasSelection() then "hint.order" else "hint.select"
 		end
 	end
-	if key then
+	if key and not lasting then
 		local now = os.clock()
 		local since = hintShownAt[key]
 		if not since then
@@ -2672,8 +2724,10 @@ function Hud.update(_dt: number)
 	updateCommand(tutorial, not placing)
 	updateTip()
 	updateHint(seat, tick)
-	if panelOpen then
-		refs.hint.Visible = false -- the hint would sit across the open panel
+	if panelOpen or tutorial then
+		-- the hint would sit across the open panel; in the training the advisor's card (top
+		-- left) already says what to do, and the hint would lie across it (stage 9k)
+		refs.hint.Visible = false
 	end
 end
 

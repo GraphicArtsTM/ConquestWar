@@ -522,8 +522,15 @@ local function countGoldJobs(sim: Sim, seatId: number): (number, number)
 	return gold, total
 end
 
-local function spawnWorker(sim: Sim, seat: Seat, x: number, z: number): Worker
+-- `job`: the one chosen when it was trained (stage 9k); the wanted number of gold workers
+-- follows it, so the next rebalance keeps it at that job. Else the seat's split decides.
+local function spawnWorker(sim: Sim, seat: Seat, x: number, z: number, job: string?): Worker
 	local gold = countGoldJobs(sim, seat.seatId)
+	if job == "Gold" then
+		seat.goldWorkers = math.max(seat.goldWorkers, gold + 1)
+	elseif job == "Wood" then
+		seat.goldWorkers = math.min(seat.goldWorkers, gold)
+	end
 	local w: Worker = {
 		id = newId(sim, seat.seatId),
 		seat = seat.seatId,
@@ -1155,7 +1162,14 @@ function MatchSim.build(
 	return reply.ok, reply.err, reply.id
 end
 
-function MatchSim.train(sim: Sim, seatId: number, buildingId: number, kind: any, requestId: string): (boolean, string?)
+function MatchSim.train(
+	sim: Sim,
+	seatId: number,
+	buildingId: number,
+	kind: any,
+	requestId: string,
+	job: any?
+): (boolean, string?)
 	local seat, err = commandSeat(sim, seatId)
 	if not seat then
 		return false, err
@@ -1166,7 +1180,8 @@ function MatchSim.train(sim: Sim, seatId: number, buildingId: number, kind: any,
 	end
 	local reply: CommandReply
 	local b = sim.buildingById[buildingId]
-	if not RulesConfig.isTrainType(kind) then
+	local badJob = job ~= nil and (kind ~= "Worker" or (job ~= "Gold" and job ~= "Wood"))
+	if not RulesConfig.isTrainType(kind) or badJob then
 		reply = { ok = false, err = "badRequest" }
 	elseif not b or b.seat ~= seatId then
 		reply = { ok = false, err = "notOwner" }
@@ -1186,7 +1201,7 @@ function MatchSim.train(sim: Sim, seatId: number, buildingId: number, kind: any,
 		else
 			seat.gold -= gold
 			seat.wood -= wood
-			table.insert(b.queue, { kind = kind, ticksLeft = ticks, total = ticks, requestId = requestId })
+			table.insert(b.queue, { kind = kind, job = job, ticksLeft = ticks, total = ticks, requestId = requestId })
 			seat.pop += pop
 			markUseful(sim, seat)
 			reply = { ok = true, err = nil }
@@ -1766,11 +1781,32 @@ local function findTree(sim: Sim, w: Worker): boolean
 	return true
 end
 
+-- Distance from a point to the seat's nearest finished dropoff (Town Hall, Storehouse).
+local function dropoffDistance(sim: Sim, seatId: number, x: number, z: number): number
+	local best = math.huge
+	for _, b in sim.buildings do
+		if b.seat == seatId and b.alive and b.built and RulesConfig.buildings[b.btype].dropoff then
+			best = math.min(best, dist(b.x, b.z, x, z))
+		end
+	end
+	return best
+end
+
+-- The mine to work: one with a dropoff of mine near it (a Storehouse next to a far mine makes
+-- it worth it), the cheapest by the carry trip (mine -> dropoff, there and back) plus the walk
+-- there. Stage 9k: it used to be the mine nearest the worker, and none farther than 200 studs
+-- from him, so once the camp's mines ran dry a Storehouse at a distant mine did nothing and the
+-- gold workers went on cutting wood.
 local function findMine(sim: Sim, w: Worker): boolean
 	local candidates = {}
+	local cost = {}
 	for _, mine in sim.world.mines do
 		if mine.gold > 0 and not campNear(sim, mine.x, mine.z, RulesConfig.camp.workerAvoid) then
-			table.insert(candidates, mine)
+			local trip = dropoffDistance(sim, w.seat, mine.x, mine.z)
+			if trip <= RulesConfig.mineDropoffReach then
+				table.insert(candidates, mine)
+				cost[mine.id] = 2 * trip + dist(w.x, w.z, mine.x, mine.z)
+			end
 		end
 	end
 	if #candidates == 0 then
@@ -1782,28 +1818,28 @@ local function findMine(sim: Sim, w: Worker): boolean
 		if fa ~= fb then
 			return not fa
 		end
-		local da, db = dist(w.x, w.z, a.x, a.z), dist(w.x, w.z, b.x, b.z)
-		if da ~= db then
-			return da < db
+		if cost[a.id] ~= cost[b.id] then
+			return cost[a.id] < cost[b.id]
 		end
 		return a.id > b.id
 	end)
 	for i = 1, math.min(3, #candidates) do
 		local mine = candidates[i]
-		-- Very distant mines are not worth the walk without a storehouse nearby.
-		if dist(w.x, w.z, mine.x, mine.z) < 200 then
-			local path = Grid.searchFrom(sim.world, w.x, w.z, function(cell: number): boolean
-				return Grid.touchesOcc(sim.world, cell, mine.id)
-			end, RulesConfig.workerSearchCells * 2)
-			if path then
-				w.mineId = mine.id
-				sim.mineWorkers[mine.id] = (sim.mineWorkers[mine.id] or 0) + 1
-				w.path = path
-				w.pathRev = sim.blockRev
-				w.state = "ToRes"
-				w.moving = #path > 0
-				return true
-			end
+		-- a far mine (a Storehouse there) may need a search over the whole map
+		local budget = if dist(w.x, w.z, mine.x, mine.z) < 150
+			then RulesConfig.workerSearchCells * 2
+			else MapConfig.gridSize * MapConfig.gridSize
+		local path = Grid.searchFrom(sim.world, w.x, w.z, function(cell: number): boolean
+			return Grid.touchesOcc(sim.world, cell, mine.id)
+		end, budget)
+		if path then
+			w.mineId = mine.id
+			sim.mineWorkers[mine.id] = (sim.mineWorkers[mine.id] or 0) + 1
+			w.path = path
+			w.pathRev = sim.blockRev
+			w.state = "ToRes"
+			w.moving = #path > 0
+			return true
 		end
 	end
 	return false
@@ -3525,7 +3561,7 @@ local function stepBuildings(sim: Sim)
 				table.remove(b.queue, 1)
 				local x, z = exitPoint(sim, b, b.rallyX, b.rallyZ)
 				if item.kind == "Worker" then
-					spawnWorker(sim, seat, x, z)
+					spawnWorker(sim, seat, x, z, item.job)
 				else
 					local u = spawnUnit(sim, seat, item.kind :: UnitType, x, z, b.level - 1)
 					setPath(sim, u, b.rallyX, b.rallyZ)

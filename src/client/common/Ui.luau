@@ -185,12 +185,12 @@ function Ui.dress(button: TextButton, corner: number?)
 	end
 end
 
--- A button whose text is "✕" shows the gold close icon instead (stage 8g); the cross stays
--- until the picture has loaded.
+-- A button whose text is "×" shows the gold close icon instead (stage 8g); the cross stays
+-- until the picture has loaded (stage 9k: "×", the fonts have no "✕" and drew an empty box).
 local function closeIcon(button: TextButton)
 	local icon: ImageLabel? = nil
 	local function check()
-		local isClose = button.Text == "✕"
+		local isClose = button.Text == "×"
 		if isClose and not icon then
 			icon = Art.image("kit_close", {
 				Name = "CloseIcon",

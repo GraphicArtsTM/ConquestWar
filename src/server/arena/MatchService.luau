@@ -2085,7 +2085,13 @@ local function onTrain(player: Player, payload)
 		reply(player, requestId, false, "badRequest", { kind = "train" })
 		return
 	end
-	local ok, err = MatchSim.train(match.sim, seatId, buildingId, kind, requestId)
+	-- stage 9k: a worker's job ("Gold" / "Wood"); MatchSim.train checks it
+	local job = if payload.job == nil then nil else Net.str(payload.job, 4)
+	if payload.job ~= nil and not job then
+		reply(player, requestId, false, "badRequest", { kind = "train" })
+		return
+	end
+	local ok, err = MatchSim.train(match.sim, seatId, buildingId, kind, requestId, job)
 	reply(player, requestId, ok, err, { kind = "train", unitType = kind })
 end
 

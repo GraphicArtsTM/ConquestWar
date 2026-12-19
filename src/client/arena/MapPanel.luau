@@ -319,7 +319,7 @@ function MapPanel.start()
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 0),
 		Size = UDim2.fromOffset(48, 44),
-		Text = "✕",
+		Text = "×",
 		Parent = panel,
 	})
 	refs.area = Ui.make("TextButton", {

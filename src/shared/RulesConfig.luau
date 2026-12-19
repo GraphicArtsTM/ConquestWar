@@ -112,6 +112,7 @@ RulesConfig.mineGold = 2000
 RulesConfig.expansionMineGold = 3000
 RulesConfig.veinGold = 1500 -- the rich vein in the open field of each sector
 RulesConfig.maxWorkersPerMine = 5
+RulesConfig.mineDropoffReach = 200 -- workers mine only where a dropoff of theirs is this close (studs)
 RulesConfig.workerSearchCells = 4000 -- BFS budget when looking for a tree / mine / dropoff
 RulesConfig.workerRetryTicks = 20
 RulesConfig.workerFleeRadius = 16 -- workers run home when enemy soldiers come this close

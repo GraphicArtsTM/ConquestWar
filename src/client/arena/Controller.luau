@@ -700,7 +700,8 @@ function Controller.build(btype: string, cx: number, cz: number, callback: ((boo
 	end)
 end
 
-function Controller.train(buildingId: number, kind: string)
+-- `job`: for a worker, "Gold" or "Wood" (stage 9k: the Town Hall trains either).
+function Controller.train(buildingId: number, kind: string, job: string?)
 	if not Controller.canCommand() then
 		return
 	end
@@ -708,12 +709,13 @@ function Controller.train(buildingId: number, kind: string)
 		matchId = MatchStore.matchId(),
 		buildingId = buildingId,
 		kind = kind,
+		job = job,
 	}, function(reply)
 		if not reply.ok then
 			fail(reply.err)
 			return
 		end
-		Controller.trainAccepted:fire(kind)
+		Controller.trainAccepted:fire(kind, job)
 	end)
 end
 

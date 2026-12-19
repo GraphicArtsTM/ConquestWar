@@ -5636,7 +5636,7 @@ test("8j: skinned text draws over its skin, and no glyph the Roblox fonts lack",
 		truthy(string.find(art, '"' .. prop .. '"', 1, true), prop)
 	end
 	-- these showed as empty boxes in the game (✦ in the wallet, ☾ on the purple side)
-	local missing = { "✦", "☾", "★", "✓", "⚑", "➶", "−" }
+	local missing = { "✦", "☾", "★", "✓", "⚑", "➶", "−", "✕" }
 	local function scan(dir: string)
 		for _, name in fs.readDir(dir) do
 			local path = dir .. "/" .. name
@@ -7423,8 +7423,10 @@ test("9h: the training from the ground up: six chapters, arrows, a reward once, 
 	eq(select(2, Tutorial.progress(at("look"), { moved = 5, looked = 2 })), false)
 	eq(select(2, Tutorial.progress(at("look"), { moved = Tutorial.lookDistance })), true)
 	eq(select(2, Tutorial.progress(at("look"), { looked = Tutorial.lookSeconds })), true, "or long enough")
-	eq(select(2, Tutorial.progress(at("worker"), { trained = { Guard = 1 } })), false)
-	eq(select(2, Tutorial.progress(at("worker"), { trained = { Worker = 1 } })), true)
+	eq(select(2, Tutorial.progress(at("workerGold"), { trained = { Guard = 1 } })), false)
+	eq(select(2, Tutorial.progress(at("workerGold"), { trained = { WorkerWood = 1 } })), false)
+	eq(select(2, Tutorial.progress(at("workerGold"), { trained = { WorkerGold = 1 } })), true)
+	eq(select(2, Tutorial.progress(at("workerWood"), { trained = { WorkerWood = 1 } })), true)
 	eq(Tutorial.progress(at("soldiers"), { army = 1 }), 1)
 	eq(select(2, Tutorial.progress(at("soldiers"), { army = 5 })), true)
 	eq(Tutorial.progress(at("soldiers"), { army = 5 }), 2, "the counter stops at the need")
@@ -7536,7 +7538,7 @@ test("9h: the training from the ground up: six chapters, arrows, a reward once, 
 			'place:SetAttribute("Tut", "place")',
 			'card:SetAttribute("Tut", "card:" .. kind)',
 			'tagLast("build:" .. btype)',
-			'tagLast("train:" .. kind)',
+			'tagLast("train:" .. (if job then "Worker" .. job else kind))',
 		}
 	do
 		truthy(string.find(hud, needle, 1, true), needle)
@@ -7549,7 +7551,7 @@ test("9h: the training from the ground up: six chapters, arrows, a reward once, 
 			if kind == "build" then
 				truthy(RulesConfig.buildings[what], key)
 			elseif kind == "train" then
-				truthy(what == "Worker" or RulesConfig.units[what], key)
+				truthy(what == "WorkerGold" or what == "WorkerWood" or RulesConfig.units[what], key)
 			elseif kind == "card" then
 				truthy(what == "All" or RulesConfig.units[what], key)
 			else
@@ -7641,6 +7643,67 @@ test("9h: the training from the ground up: six chapters, arrows, a reward once, 
 		truthy(run.ok, lang .. ": " .. run.stdout .. run.stderr)
 		truthy(string.find(run.stdout, "lessons done: true · next pressed:  · errors: 0", 1, true), run.stdout)
 	end
+end)
+
+test("9k: a Storehouse at a far mine is worked, gold and wood workers, the card off the world", function()
+	-- the camp's mines run dry: the gold workers go to a far mine with a Storehouse next to it
+	local sim = newSim(7)
+	local seat = sim.seats[1]
+	local hall = townHall(sim, 1)
+	local far
+	for _, mine in sim.world.mines do
+		local d = math.sqrt((mine.x - hall.x) ^ 2 + (mine.z - hall.z) ^ 2)
+		if d < 120 then
+			mine.gold = 0
+		elseif d > 200 and d < 320 and (not far or d < far.d) then
+			far = { mine = mine, d = d }
+		end
+	end
+	truthy(far, "a far mine")
+	local mine = far.mine
+	seat.wood += 500
+	local cx, cz = Placement.findSpot(sim.world, sim.buildings, 1, "Storehouse", mine.x, mine.z, 10)
+	truthy(cx and cz, "a spot by the far mine")
+	local ok, err, id = MatchSim.build(sim, 1, "Storehouse", cx :: number, cz :: number, rid())
+	truthy(ok, tostring(err))
+	local store = sim.buildingById[id :: number]
+	stepN(sim, store.buildTicks + 1)
+	if not store.built then
+		store.built = true
+		store.hp = store.maxHp
+	end
+	local before = seat.gold
+	local goldBefore = mine.gold
+	stepN(sim, 3000)
+	truthy(mine.gold < goldBefore, "the far mine is dug: " .. goldBefore .. " -> " .. mine.gold)
+	truthy(seat.gold > before + 200, "gold from the far mine: " .. before .. " -> " .. seat.gold)
+	-- the Town Hall trains a gold worker or a wood worker; a job on another unit is refused
+	local sim2 = newSim(8)
+	local s2 = sim2.seats[1]
+	s2.gold, s2.wood = 2000, 2000
+	local hall2 = townHall(sim2, 1)
+	local okBad, errBad = MatchSim.train(sim2, 1, hall2.id, "Worker", rid(), "Stone")
+	eq(okBad, false)
+	eq(errBad, "badRequest")
+	local okGuard = MatchSim.train(sim2, 1, hall2.id, "Guard", rid(), "Gold")
+	eq(okGuard, false, "a job only for workers")
+	local gold0 = s2.goldWorkers
+	truthy(MatchSim.train(sim2, 1, hall2.id, "Worker", rid(), "Gold"))
+	stepN(sim2, 400)
+	truthy(s2.goldWorkers >= gold0 + 1, "a gold worker raises the gold count")
+	local gold1 = s2.goldWorkers
+	truthy(MatchSim.train(sim2, 1, hall2.id, "Worker", rid(), "Wood"))
+	stepN(sim2, 400)
+	truthy(s2.goldWorkers <= gold1, "a wood worker does not")
+	-- locale, HUD and the docked tutorial card
+	for _, key in { "hint.noMine", "unit.WorkerGold", "unit.WorkerWood", "tip.workerGold", "tip.workerWood" } do
+		truthy(Locale.has("en", key) and Locale.has("ru", key), key)
+	end
+	local fs = require("@lune/fs")
+	local runner = fs.readFile("src/client/arena/TutorialRunner.luau")
+	truthy(string.find(runner, 'zone(0, 0, "TopLeft")', 1, true), "the card sits top-left, off the world")
+	local hud = fs.readFile("src/client/arena/Hud.luau")
+	truthy(string.find(hud, '"hint.noMine"', 1, true))
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

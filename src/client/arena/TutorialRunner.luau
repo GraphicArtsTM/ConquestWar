@@ -41,7 +41,6 @@ local CameraController = require(script.Parent.CameraController)
 local BeaconView = require(script.Parent.BeaconView)
 local HeroControl = require(script.Parent.HeroControl)
 local GroundHeight = require(script.Parent.GroundHeight)
-local Hud = require(script.Parent.Hud)
 
 local TutorialRunner = {}
 
@@ -62,11 +61,12 @@ local INK = Color3.fromRGB(58, 36, 20)
 local CHAPTER_ICONS = { "ub_TownHall", "ub_Worker", "ub_Guard", "general_1", "beacon_mine", "icon_shield" }
 local CHAPTER_GLYPHS = { "🏰", "👷", "🛡", "🎖", "🚩", "⚔" }
 local PRAISE = 4 -- tutorial.praise1..4
-local CARD_W = 600
--- with a panel open on the right (a building, the build menu) the card moves left of it and
--- under the resource row (the HUD's 1280 x 540 canvas: the panel starts at x 830)
-local CARD_LEFT_X = 820 - CARD_W / 2
-local CARD_LEFT_Y = 162
+-- the card at the top left of the HUD's 1280 x 540 canvas, under the resources and the workers'
+-- row, above the minimap; the building panels open on the right, the world stays free
+local CARD_W = 500
+local CARD_H = 164
+local CARD_X = 14
+local CARD_Y = 126
 
 local gui: ScreenGui
 local refs: { [string]: any } = {}
@@ -170,69 +170,69 @@ local function picture(parent: Instance, key: string, glyph: string, props: { [s
 	return holder
 end
 
--- The task card under the top bar.
+-- The task card, docked at the top left under the resources (stage 9k: it stood in the middle
+-- of the screen, over the Town Hall the lesson asked to click).
 local function buildCard(zone: Frame)
 	local card = Ui.panel("kit_wood", {
 		Name = "Card",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 122),
-		Size = UDim2.fromOffset(CARD_W, 172),
+		Position = UDim2.fromOffset(CARD_X, CARD_Y),
+		Size = UDim2.fromOffset(CARD_W, CARD_H),
 		Parent = zone,
-	}, 18)
+	}, 16)
 	refs.card = card
 	-- the advisor: a general's portrait in a ring
 	local face = Ui.panel("kit_frame", {
 		Name = "Advisor",
-		Position = UDim2.fromOffset(14, 16),
-		Size = UDim2.fromOffset(104, 104),
+		Position = UDim2.fromOffset(12, 14),
+		Size = UDim2.fromOffset(84, 84),
 		Parent = card,
-	}, 16)
+	}, 14)
 	picture(face, "general_1", "🎖", {
-		Position = UDim2.fromOffset(6, 6),
-		Size = UDim2.new(1, -12, 1, -12),
+		Position = UDim2.fromOffset(5, 5),
+		Size = UDim2.new(1, -10, 1, -10),
 		ZIndex = 2,
 	})
 	refs.chapterIcon = picture(card, CHAPTER_ICONS[1], CHAPTER_GLYPHS[1], {
 		Name = "ChapterIcon",
-		Position = UDim2.fromOffset(88, 92),
-		Size = UDim2.fromOffset(40, 40),
+		Position = UDim2.fromOffset(70, 74),
+		Size = UDim2.fromOffset(34, 34),
 		ZIndex = 3,
 	})
 	refs.chapter = text({
 		Name = "Chapter",
-		Position = UDim2.fromOffset(134, 10),
-		Size = UDim2.new(1, -280, 0, 22),
+		Position = UDim2.fromOffset(108, 8),
+		Size = UDim2.new(1, -232, 0, 20),
 		FontFace = Ui.fontTitle,
 		TextColor3 = Ui.colors.accent,
-	}, 15, 10)
+	}, 14, 9)
 	refs.chapter.Parent = card
 	refs.title = text({
 		Name = "Title",
-		Position = UDim2.fromOffset(134, 36),
-		Size = UDim2.new(1, -150, 0, 28),
+		Position = UDim2.fromOffset(108, 30),
+		Size = UDim2.new(1, -120, 0, 26),
 		FontFace = Ui.fontTitle,
-	}, 24, 12)
+	}, 22, 11)
 	refs.title.TextWrapped = false -- one line: it shrinks instead
 	refs.title.Parent = card
 	refs.body = text({
 		Name = "Text",
-		Position = UDim2.fromOffset(134, 66),
-		Size = UDim2.new(1, -150, 0, 44),
+		Position = UDim2.fromOffset(108, 58),
+		Size = UDim2.new(1, -120, 0, 50),
 		TextYAlignment = Enum.TextYAlignment.Top,
-	}, 17, 10)
+	}, 16, 9)
 	refs.body.Parent = card
 	-- the goal: a tick box, what to do and a counter on a parchment strip
 	local goal = Ui.panel("kit_parch", {
 		Name = "Goal",
-		Position = UDim2.fromOffset(134, 114),
-		Size = UDim2.new(1, -150, 0, 34),
+		Position = UDim2.fromOffset(12, 112),
+		Size = UDim2.new(1, -24, 0, 32),
 		Parent = card,
 	}, 10)
 	refs.goal = goal
 	refs.tick = Ui.make("Frame", {
 		Name = "Tick",
-		Position = UDim2.fromOffset(8, 5),
-		Size = UDim2.fromOffset(24, 24),
+		Position = UDim2.fromOffset(7, 5),
+		Size = UDim2.fromOffset(22, 22),
 		BackgroundColor3 = Color3.fromRGB(250, 240, 220),
 		Parent = goal,
 	}, { Ui.corner(6) :: Instance, Ui.stroke(INK, 2, 0) :: Instance })
@@ -247,8 +247,8 @@ local function buildCard(zone: Frame)
 	})
 	refs.goalText = Ui.label({
 		Name = "GoalText",
-		Position = UDim2.fromOffset(40, 3),
-		Size = UDim2.new(1, -120, 1, -6),
+		Position = UDim2.fromOffset(36, 3),
+		Size = UDim2.new(1, -170, 1, -6),
 		FontFace = Ui.fontBold,
 		TextColor3 = INK,
 		TextScaled = true,
@@ -256,24 +256,24 @@ local function buildCard(zone: Frame)
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = goal,
 	})
-	Ui.make("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 9, Parent = refs.goalText })
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 15, MinTextSize = 8, Parent = refs.goalText })
 	refs.goalCount = Ui.label({
 		Name = "Count",
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -10, 0, 3),
-		Size = UDim2.fromOffset(70, 28),
+		Size = UDim2.fromOffset(64, 26),
 		FontFace = Ui.fontTitle,
 		TextColor3 = INK,
 		TextScaled = true,
 		TextXAlignment = Enum.TextXAlignment.Right,
 		Parent = goal,
 	})
-	Ui.make("UITextSizeConstraint", { MaxTextSize = 17, MinTextSize = 9, Parent = refs.goalCount })
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 8, Parent = refs.goalCount })
 	-- the training's progress: one notch a step, the chapters' gaps wider
 	local bar = Ui.make("Frame", {
 		Name = "Progress",
-		Position = UDim2.new(0, 134, 1, -18),
-		Size = UDim2.new(1, -150, 0, 8),
+		Position = UDim2.new(0, 14, 1, -14),
+		Size = UDim2.new(1, -28, 0, 6),
 		BackgroundTransparency = 1,
 		Parent = card,
 	})
@@ -288,7 +288,7 @@ local function buildCard(zone: Frame)
 			BackgroundColor3 = Color3.fromRGB(70, 50, 34),
 			BorderSizePixel = 0,
 			Parent = bar,
-		}, { Ui.corner(4) :: Instance })
+		}, { Ui.corner(3) :: Instance })
 		refs.notches[i] = { frame = notch, gap = gaps }
 	end
 	local slots = Tutorial.count + gaps * 0.6
@@ -297,37 +297,37 @@ local function buildCard(zone: Frame)
 		notch.frame.Position = UDim2.new(from, 1, 0, 0)
 		notch.frame.Size = UDim2.new(1 / slots, -3, 1, 0)
 	end
-	-- skip the training / go on when a step takes long
+	-- leave the training / go on when a step takes long
 	refs.skip = Ui.kitButton("wood", {
 		Name = "Skip",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -12, 0, 8),
-		Size = UDim2.fromOffset(126, 28),
-		TextSize = 13,
+		Position = UDim2.new(1, -10, 0, 6),
+		Size = UDim2.fromOffset(112, 26),
+		TextSize = 12,
 		Parent = card,
 	}, 9)
 	refs.next = Ui.kitButton("gold", {
 		Name = "Next",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -14, 0, 112),
-		Size = UDim2.fromOffset(130, 38),
-		TextSize = 15,
+		Position = UDim2.new(1, -12, 0, 110),
+		Size = UDim2.fromOffset(124, 36),
+		TextSize = 14,
 		Visible = false,
 		ZIndex = 4,
 		Parent = card,
 	}, 10)
-	-- "Well done!" over the card when a goal is reached
+	-- "Well done!" under the card when a goal is reached
 	refs.praise = text({
 		Name = "Praise",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 1, 6),
-		Size = UDim2.fromOffset(300, 40),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 1, 2),
+		Size = UDim2.fromOffset(280, 36),
 		TextXAlignment = Enum.TextXAlignment.Center,
 		FontFace = Ui.fontTitle,
 		TextColor3 = GREEN,
 		Visible = false,
 		ZIndex = 6,
-	}, 30, 14)
+	}, 28, 14)
 	refs.praise.Parent = card
 end
 
@@ -624,7 +624,7 @@ local function build()
 		Parent = gui,
 	}) :: Frame
 	local zone = Ui.fitCanvas(gui, canvas, 1280, 540)
-	local top = zone(0.5, 0, "Top")
+	local topLeft = zone(0, 0, "TopLeft")
 	local middle = zone(0.5, 0.5, "Middle")
 	refs.canvas = canvas
 	refs.shade = Ui.fill(
@@ -639,7 +639,7 @@ local function build()
 		}) :: Frame,
 		gui
 	)
-	buildCard(top)
+	buildCard(topLeft)
 	buildBanner(middle)
 	buildFinal(middle)
 	buildConfirm(middle)
@@ -690,7 +690,7 @@ local function backend(name: string, payload)
 		local ok, err, id = MatchSim.build(sim, MY_SEAT, payload.btype, payload.cx, payload.cz, payload.requestId)
 		return { ok = ok, err = err, buildingId = id }
 	elseif name == C2S.Train then
-		local ok, err = MatchSim.train(sim, MY_SEAT, payload.buildingId, payload.kind, payload.requestId)
+		local ok, err = MatchSim.train(sim, MY_SEAT, payload.buildingId, payload.kind, payload.requestId, payload.job)
 		return { ok = ok, err = err }
 	elseif name == C2S.CancelTrain then
 		local ok, err = MatchSim.cancelTrain(sim, MY_SEAT, payload.buildingId)
@@ -1260,9 +1260,10 @@ function TutorialRunner.begin()
 	table.insert(connections, MatchStore.eventsReceived:connect(onEvents))
 	table.insert(
 		connections,
-		Controller.trainAccepted:connect(function(kind)
+		Controller.trainAccepted:connect(function(kind, job)
 			facts.trained = facts.trained or {}
-			facts.trained[kind] = (facts.trained[kind] or 0) + 1
+			local key = if kind == "Worker" and job then kind .. job else kind
+			facts.trained[key] = (facts.trained[key] or 0) + 1
 			if kind ~= "Worker" then
 				facts.army = (facts.army or 0) + 1
 			end
@@ -1466,15 +1467,7 @@ end
 
 -- Every frame ------------------------------------------------------------------------------------
 
-local cardLeft: boolean? = nil
-
 local function updateCard(step: Tutorial.Step)
-	local left = Hud.panelsOpen()
-	if left ~= cardLeft then
-		cardLeft = left
-		local to = if left then UDim2.new(0, CARD_LEFT_X, 0, CARD_LEFT_Y) else UDim2.new(0.5, 0, 0, 122)
-		Anim.tween(refs.card, 0.25, { Position = to }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	end
 	local chapterId = Tutorial.chapters[step.chapter]
 	refs.chapter.Text = Lang.t("tutorial.chapterOf", step.chapter, #Tutorial.chapters)
 		.. " · "

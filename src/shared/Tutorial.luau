@@ -28,7 +28,25 @@ Tutorial.chapters = { "camp", "economy", "army", "general", "map", "defence" }
 -- "stick" the general's stick.
 Tutorial.steps = {
 	{ id = "look", chapter = 1, goal = "camera", need = 1 },
-	{ id = "worker", chapter = 2, goal = "train", unit = "Worker", need = 1, ui = { "train:Worker" }, world = "hall" },
+	-- stage 9k: the Town Hall trains a gold worker or a wood worker: one of each
+	{
+		id = "workerGold",
+		chapter = 2,
+		goal = "train",
+		unit = "WorkerGold",
+		need = 1,
+		ui = { "train:WorkerGold" },
+		world = "hall",
+	},
+	{
+		id = "workerWood",
+		chapter = 2,
+		goal = "train",
+		unit = "WorkerWood",
+		need = 1,
+		ui = { "train:WorkerWood" },
+		world = "hall",
+	},
 	{
 		id = "house",
 		chapter = 2,
@@ -122,7 +140,8 @@ function Tutorial.share(index: number): number
 end
 
 -- The step's counter from what happened: (have, done). `facts` holds the runner's numbers:
---   moved (studs the camera aim moved), looked (seconds on the step), trained (kind -> count),
+--   moved (studs the camera aim moved), looked (seconds on the step), trained (kind -> count;
+--   a worker as "Worker" .. job: "WorkerGold" / "WorkerWood"),
 --   army (soldiers ordered), built (type -> count), selected (squads selected), manual (bool),
 --   flagDistance (studs from the general to the flag), captured, camps, defended.
 function Tutorial.progress(step: Step, facts: { [string]: any }): (number, boolean)

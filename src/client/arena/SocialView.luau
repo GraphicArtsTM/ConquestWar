@@ -423,7 +423,7 @@ local function buildBoard()
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 4, 0, -4),
 		Size = UDim2.fromOffset(40, 36),
-		Text = "✕",
+		Text = "×",
 		TextSize = 18,
 		ZIndex = 3,
 		Parent = body,

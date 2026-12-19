@@ -183,7 +183,12 @@ while clock < 1800 do
 		elseif goal == "train" then
 			local h = hall()
 			if h then
-				Controller.train(h.id, step.unit or "Worker")
+				local unit = step.unit or "Worker"
+				if string.sub(unit, 1, 6) == "Worker" and #unit > 6 then
+					Controller.train(h.id, "Worker", string.sub(unit, 7))
+				else
+					Controller.train(h.id, unit)
+				end
 			end
 		elseif goal == "build" then
 			if #MatchStore.myBuildings(step.btype) == 0 then
