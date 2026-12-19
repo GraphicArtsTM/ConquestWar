@@ -427,8 +427,14 @@ end
 if kind == "hud" and tab == "select" then
 	-- stage 8v: each card tap adds one squad; "Selected: ..." shows for a moment after it
 	local Controller = Sandbox.require("Arena.Controller")
-	Controller.addCard("Guard")
-	Controller.addCard("Ranger") -- none in the sandbox: a toast says so
+	if split[3] == "all" then
+		-- stage 9l: the whole army (a double tap, the "All" card) has the "Deselect" button too
+		Controller.clearSelection()
+		Controller.toggleCard("All")
+	else
+		Controller.addCard("Guard")
+		Controller.addCard("Ranger") -- none in the sandbox: a toast says so
+	end
 	Sandbox.advance(0.5)
 end
 

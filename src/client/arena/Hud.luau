@@ -754,24 +754,42 @@ local function buildTroops()
 		Parent = refs.selBox,
 	}, 1)
 	fitText(refs.selText, 16, 9)
+	-- stage 9l: a cross and a word, big enough for a finger (the bare 44 px cross was a 22 px
+	-- speck on a phone)
 	refs.selClear = Ui.kitButton("wood", {
 		Name = "Deselect",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -2, 0, 0),
-		Size = UDim2.fromOffset(44, 42),
+		Position = UDim2.new(1, -2, 0, -2),
+		Size = UDim2.fromOffset(132, 46),
 		Visible = false,
 		Parent = centre,
 	}, 10)
 	if
 		not Art.image("kit_close", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.5),
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 8, 0.5, 0),
 			Size = UDim2.fromOffset(28, 28),
 			Parent = refs.selClear,
 		})
 	then
-		refs.selClear.Text = "×"
+		text({
+			Position = UDim2.fromOffset(8, 0),
+			Size = UDim2.new(0, 28, 1, 0),
+			Text = "×",
+			FontFace = Ui.fontBold,
+			TextSize = 26,
+			TextColor3 = CREAM,
+			Parent = refs.selClear,
+		}, 1)
 	end
+	refs.selClearText = text({
+		Position = UDim2.fromOffset(40, 0),
+		Size = UDim2.new(1, -46, 1, 0),
+		FontFace = Ui.fontBold,
+		TextColor3 = CREAM,
+		Parent = refs.selClear,
+	}, 1)
+	fitText(refs.selClearText, 15, 9)
 	refs.selClear.Activated:Connect(function()
 		Controller.clearSelection()
 	end)
@@ -2202,15 +2220,17 @@ end
 
 local function updateTroops()
 	local squads = Controller.selectedSquads()
-	-- ✕ only for a hand-picked selection: "all troops" is the starting state, nothing to drop
-	local mode = Controller.selection.mode
-	local any = (mode == "types" or mode == "ids") and #squads > 0
+	-- the drop-selection cross shows while anything is selected, "all troops" too (stage 9l: on
+	-- a phone the army is picked with a double tap or the "All" card, and with no cross there
+	-- the only way out was tapping "All" again, which nobody guesses)
+	local any = Controller.selection.mode ~= "none" and #squads > 0
 	local stick = stickLayout()
 	refs.troops.Position = if stick then at(0, 1, 454, 579) else at(0, 1, 292, 579)
 	refs.troops.Size = UDim2.fromOffset(if stick then 356 else 518, 125)
 	refs.stick.Visible = stick
-	refs.selBox.Size = UDim2.fromOffset(if stick then 304 else 380, 40)
-	-- "Selected: ..." shows for a moment after a change; ✕ stays while troops are hand-picked
+	-- the selection line leaves room for the "Deselect" button on its right
+	refs.selBox.Size = UDim2.fromOffset(if stick then 216 else 378, 40)
+	-- "Selected: ..." shows for a moment after a change; the cross stays while troops are picked
 	local shown = os.clock() < selectionShownUntil
 	refs.selBox.Visible = shown
 	if shown then
@@ -2218,6 +2238,9 @@ local function updateTroops()
 		refs.selText.TextColor3 = if #squads > 0 then CREAM else Color3.fromRGB(235, 210, 170)
 	end
 	refs.selClear.Visible = any
+	if any then
+		refs.selClearText.Text = Lang.t("select.clear")
+	end
 
 	local picked = {}
 	for _, squad in squads do

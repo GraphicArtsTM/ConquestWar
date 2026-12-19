@@ -218,10 +218,12 @@ local function anchorFor(brain: Brain, sim: Sim, hall: Building, btype: Building
 		brain.towerSide = -brain.towerSide
 		return hall.x + fx * 34 + sx * 18 * brain.towerSide, hall.z + fz * 34 + sz * 18 * brain.towerSide
 	elseif btype == "Storehouse" then
-		-- Next to the nearest corner mine that still has gold.
+		-- Next to the nearest corner mine that still has gold; once the camp's mines are dry
+		-- (stage 9l), next to the nearest mine with gold of any kind.
+		local starved = MatchSim.goldStarved(sim, brain.seatId)
 		local best, bestD = nil, math.huge
 		for _, mine in sim.world.mines do
-			if mine.expansion and mine.gold > 0 then
+			if (mine.expansion or starved) and mine.gold > 0 then
 				local d = dist(hall.x, hall.z, mine.x, mine.z)
 				if d < bestD then
 					best, bestD = mine, d
@@ -260,6 +262,14 @@ local function manageBuildings(brain: Brain, sim: Sim, hall: Building)
 	local housesPending = houses - housesBuilt
 	if seat.popCap < RulesConfig.maxPop and seat.popCap - seat.pop <= 4 and housesPending == 0 then
 		if tryBuild(brain, sim, hall, "House") then
+			return
+		end
+	end
+	-- Stage 9l: the mines near the camp ran dry, so a Storehouse goes up at another mine (one
+	-- at a time), else the gold workers stand idle for the rest of the match.
+	local stores, storesBuilt = countBuildings(sim, brain.seatId, "Storehouse")
+	if stores == storesBuilt and MatchSim.goldStarved(sim, brain.seatId) then
+		if tryBuild(brain, sim, hall, "Storehouse") then
 			return
 		end
 	end

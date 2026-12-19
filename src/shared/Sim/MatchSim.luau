@@ -1782,7 +1782,7 @@ local function findTree(sim: Sim, w: Worker): boolean
 end
 
 -- Distance from a point to the seat's nearest finished dropoff (Town Hall, Storehouse).
-local function dropoffDistance(sim: Sim, seatId: number, x: number, z: number): number
+function MatchSim.dropoffDistance(sim: Sim, seatId: number, x: number, z: number): number
 	local best = math.huge
 	for _, b in sim.buildings do
 		if b.seat == seatId and b.alive and b.built and RulesConfig.buildings[b.btype].dropoff then
@@ -1790,6 +1790,17 @@ local function dropoffDistance(sim: Sim, seatId: number, x: number, z: number): 
 		end
 	end
 	return best
+end
+
+-- True when no mine with gold is in reach of the seat's dropoffs: the gold workers have nothing
+-- to dig until a Storehouse goes up next to another mine (stage 9l: the bots use it).
+function MatchSim.goldStarved(sim: Sim, seatId: number): boolean
+	for _, mine in sim.world.mines do
+		if mine.gold > 0 and MatchSim.dropoffDistance(sim, seatId, mine.x, mine.z) <= RulesConfig.mineDropoffReach then
+			return false
+		end
+	end
+	return true
 end
 
 -- The mine to work: one with a dropoff of mine near it (a Storehouse next to a far mine makes
@@ -1802,7 +1813,7 @@ local function findMine(sim: Sim, w: Worker): boolean
 	local cost = {}
 	for _, mine in sim.world.mines do
 		if mine.gold > 0 and not campNear(sim, mine.x, mine.z, RulesConfig.camp.workerAvoid) then
-			local trip = dropoffDistance(sim, w.seat, mine.x, mine.z)
+			local trip = MatchSim.dropoffDistance(sim, w.seat, mine.x, mine.z)
 			if trip <= RulesConfig.mineDropoffReach then
 				table.insert(candidates, mine)
 				cost[mine.id] = 2 * trip + dist(w.x, w.z, mine.x, mine.z)

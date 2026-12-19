@@ -3474,8 +3474,8 @@ test("8v: a card tap adds one squad; a short-lived Selected line and ✕; no gro
 	truthy(string.find(hud, "SELECTION_SECONDS", 1, true), "short-lived selection line")
 	truthy(string.find(hud, "if not quiet then", 1, true), "quiet changes stay hidden")
 	truthy(string.find(controller, 'setSelection({ mode = "none" }, true)', 1, true), "falls are quiet")
-	-- ✕ only for a hand-picked selection
-	truthy(string.find(hud, '(mode == "types" or mode == "ids") and #squads > 0', 1, true), "✕ rule")
+	-- the Deselect button while anything is selected (stage 9l: "all troops" too, for phones)
+	truthy(string.find(hud, 'Controller.selection.mode ~= "none" and #squads > 0', 1, true), "Deselect rule")
 	for _, lang in { "en", "ru" } do
 		truthy(Locale.has(lang, "select.noneOfType"), lang .. " select.noneOfType")
 		truthy(not Locale.has(lang, "hud.groupHint"), lang .. " no group hint")
@@ -7704,6 +7704,46 @@ test("9k: a Storehouse at a far mine is worked, gold and wood workers, the card 
 	truthy(string.find(runner, 'zone(0, 0, "TopLeft")', 1, true), "the card sits top-left, off the world")
 	local hud = fs.readFile("src/client/arena/Hud.luau")
 	truthy(string.find(hud, '"hint.noMine"', 1, true))
+end)
+
+test("9l: bots build a Storehouse at another mine once theirs run dry; Deselect for the whole army", function()
+	local sim = newSim(9)
+	local seat = sim.seats[2]
+	local hall = townHall(sim, 2)
+	-- dry every mine the bot's camp reaches
+	for _, mine in sim.world.mines do
+		if MatchSim.dropoffDistance(sim, 2, mine.x, mine.z) <= RulesConfig.mineDropoffReach then
+			mine.gold = 0
+		end
+	end
+	truthy(MatchSim.goldStarved(sim, 2), "the camp is out of gold")
+	eq(MatchSim.goldStarved(sim, 1), false, "a camp with mines is not")
+	seat.wood += 600
+	local brain = BotBrain.new(2, "Rush", 9, 0)
+	local built
+	for _ = 1, 1500 do
+		BotBrain.think(brain, sim)
+		MatchSim.step(sim)
+		for _, b in sim.buildings do
+			if b.seat == 2 and b.btype == "Storehouse" then
+				built = b
+			end
+		end
+		if built and built.built then
+			break
+		end
+	end
+	truthy(built, "the bot builds a Storehouse")
+	truthy(built and built.built, "and finishes it")
+	if built then
+		truthy(math.sqrt((built.x - hall.x) ^ 2 + (built.z - hall.z) ^ 2) > 60, "away from the dry camp")
+		eq(MatchSim.goldStarved(sim, 2), false, "a mine with gold is in reach again")
+	end
+	-- the HUD: the "Deselect" button for any selection, "all troops" too
+	local fs = require("@lune/fs")
+	local hud = fs.readFile("src/client/arena/Hud.luau")
+	truthy(string.find(hud, 'local any = Controller.selection.mode ~= "none" and #squads > 0', 1, true))
+	truthy(string.find(hud, 'refs.selClearText.Text = Lang.t("select.clear")', 1, true))
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))
