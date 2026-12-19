@@ -441,7 +441,7 @@ local function makeMine(parent: Instance, mine)
 		CanCollide = false,
 		Parent = model,
 	})
-	local billboard = Ui.make("BillboardGui", {
+	local billboard = Ui.worldLabel(Ui.make("BillboardGui", {
 		Name = "MineLabel",
 		Adornee = anchor,
 		Size = UDim2.fromOffset(70, 20),
@@ -450,7 +450,7 @@ local function makeMine(parent: Instance, mine)
 		MaxDistance = 260,
 		ResetOnSpawn = false,
 		Parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
-	})
+	}))
 	local label = Ui.label({
 		Size = UDim2.fromScale(1, 1),
 		BackgroundTransparency = 0.35,

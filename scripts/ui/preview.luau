@@ -550,8 +550,9 @@ local function walk(node, clip, depth, hidden)
 				color = color(node.TextColor3, node.TextTransparency),
 				size = node.TextSize * k,
 				scaled = node.TextScaled,
-				minSize = if limit then limit.MinTextSize * k else 1,
-				maxSize = if limit then limit.MaxTextSize * k else 100 * k,
+				-- stage 9g: Roblox applies the limits in screen pixels, not under the UIScales
+				minSize = if limit then limit.MinTextSize else 1,
+				maxSize = if limit then limit.MaxTextSize else 100,
 				font = fontOf(node),
 				xa = node.TextXAlignment.Name,
 				ya = node.TextYAlignment.Name,

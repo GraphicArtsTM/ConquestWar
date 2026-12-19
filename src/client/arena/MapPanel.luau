@@ -363,11 +363,14 @@ function MapPanel.start()
 	refs.hint = Ui.label({
 		AnchorPoint = Vector2.new(0, 1),
 		Position = UDim2.new(0, 0, 1, 0),
-		Size = UDim2.new(1, 0, 0, 24),
+		Size = UDim2.new(1, 0, 0, 28),
 		TextSize = 13,
+		TextWrapped = true, -- stage 9g: a long hint takes two lines, never runs out of the panel
 		TextColor3 = Ui.colors.textDim,
 		Parent = panel,
 	})
+	refs.hint.TextScaled = true
+	Ui.make("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 8, Parent = refs.hint })
 	for _, id in MapConfig.beaconIds do
 		local node = MapConfig.node(id)
 		local frame = dot(if node.kind == "Center" then 26 else 20, 6, true)
@@ -488,6 +491,7 @@ function MapPanel.update()
 		refs.panel.Size = UDim2.fromOffset(side, side)
 		refs.pad.PaddingTop, refs.pad.PaddingBottom = UDim.new(0, pad), UDim.new(0, pad)
 		refs.pad.PaddingLeft, refs.pad.PaddingRight = UDim.new(0, pad), UDim.new(0, pad)
+		refs.area.AnchorPoint = Vector2.zero
 		refs.area.Position = UDim2.new()
 		refs.area.Size = UDim2.fromScale(1, 1)
 	else
@@ -495,11 +499,24 @@ function MapPanel.update()
 		local side = math.clamp(viewport.Y - 150, 220, 520)
 		refs.panel.AnchorPoint = Vector2.new(0.5, 0.5)
 		refs.panel.Position = UDim2.fromScale(0.5, 0.52)
-		refs.panel.Size = UDim2.fromOffset(math.max(side, 360), side + 82)
+		local width = math.max(side, 360)
+		refs.panel.Size = UDim2.fromOffset(width, side + 82)
 		refs.pad.PaddingTop, refs.pad.PaddingBottom = UDim.new(0, 10), UDim.new(0, 10)
 		refs.pad.PaddingLeft, refs.pad.PaddingRight = UDim.new(0, 10), UDim.new(0, 10)
-		refs.area.Position = UDim2.fromOffset(0, 52)
+		-- stage 9g: the square map in the middle (on a phone it sat on the left of a wider
+		-- panel), the two tabs share the row between the title and the close button (the
+		-- second one went under ✕)
+		refs.area.AnchorPoint = Vector2.new(0.5, 0)
+		refs.area.Position = UDim2.new(0.5, 0, 0, 52)
 		refs.area.Size = UDim2.new(1, 0, 1, -82)
+		local inner = width - 20
+		local titleW = if inner >= 400 then 90 else 76
+		local tabW = math.floor((inner - titleW - 2 - 48 - 12) / 2)
+		refs.title.Size = UDim2.fromOffset(titleW, 44)
+		refs.orderMode.Position = UDim2.fromOffset(titleW + 2, 0)
+		refs.orderMode.Size = UDim2.fromOffset(tabW, 44)
+		refs.inspectMode.Position = UDim2.fromOffset(titleW + 2 + tabW + 6, 0)
+		refs.inspectMode.Size = UDim2.fromOffset(tabW, 44)
 	end
 
 	refs.title.Text = Lang.t("map.button")

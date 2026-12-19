@@ -189,6 +189,7 @@ local function mirrorText(frame: GuiObject)
 			syncStroke()
 		elseif child:IsA("UITextSizeConstraint") then
 			local limit = child:Clone()
+			limit:SetAttribute("ZoomSkip", true) -- a mirror of the text's own (already zoomed) limits
 			limit.Parent = copy
 			child.Changed:Connect(function()
 				limit.MaxTextSize = child.MaxTextSize

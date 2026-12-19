@@ -432,8 +432,104 @@ end
 -- the canvas (0 = left / top, 0.5 = middle, 1 = right / bottom): blocks laid out on the
 -- design canvas inside a zone keep to their edge. Phones get a smaller copy, big monitors a
 -- bigger one (no upper cap: 2560 wide is the 1280 layout at 2x).
+-- Stage 9g: Roblox applies a UITextSizeConstraint in screen pixels, after the UIScales above
+-- the text, while the limits here are written in canvas units. On a phone the canvas is drawn at
+-- about half size, so "at most 26" let scaled text grow to twice the size meant and run over
+-- its button's edge ("Рейтинг", "Позвать друга"), and "at least 8" broke "К генералу" into two
+-- lines of which one showed. The limits under a fitted canvas are multiplied by its scale.
+local function textZoomOf(node: Instance?): number
+	local k = 1
+	while node do
+		for _, child in node:GetChildren() do
+			if child:IsA("UIScale") and child:GetAttribute("TextZoom") then
+				k *= (child :: UIScale).Scale
+			end
+		end
+		node = node.Parent
+	end
+	return k
+end
+
+-- The limit in screen pixels for its canvas-unit value (pure, for tests).
+function Ui.zoomedLimit(base: number, k: number): number
+	return math.max(1, math.floor(base * k + 0.5))
+end
+
+local function zoomLimit(item: Instance)
+	if not item:IsA("UITextSizeConstraint") or item:GetAttribute("ZoomSkip") then
+		return
+	end
+	local limit = item :: UITextSizeConstraint
+	-- first seen, or set again by its owner: the value there is in canvas units
+	if limit:GetAttribute("ZoomMax") ~= limit.MaxTextSize then
+		limit:SetAttribute("BaseMax", limit.MaxTextSize)
+	end
+	if limit:GetAttribute("ZoomMin") ~= limit.MinTextSize then
+		limit:SetAttribute("BaseMin", limit.MinTextSize)
+	end
+	local k = textZoomOf(limit.Parent)
+	local min = Ui.zoomedLimit(limit:GetAttribute("BaseMin") :: number, k)
+	local max = math.max(min, Ui.zoomedLimit(limit:GetAttribute("BaseMax") :: number, k))
+	limit:SetAttribute("ZoomMin", min)
+	limit:SetAttribute("ZoomMax", max)
+	if min <= limit.MaxTextSize then
+		limit.MinTextSize = min
+		limit.MaxTextSize = max
+	else
+		limit.MaxTextSize = max
+		limit.MinTextSize = min
+	end
+end
+
+-- Keeps the text limits under root in step with this scale (and any marked scale above).
+function Ui.zoomText(root: Instance, scale: UIScale)
+	scale:SetAttribute("TextZoom", true)
+	local function all()
+		for _, item in root:GetDescendants() do
+			zoomLimit(item)
+		end
+	end
+	scale:GetPropertyChangedSignal("Scale"):Connect(all)
+	root.DescendantAdded:Connect(function(item)
+		zoomLimit(item)
+		for _, inner in item:GetDescendants() do
+			zoomLimit(inner)
+		end
+	end)
+	all()
+end
+
+-- Stage 9g: labels over the world (camps, beacons, mines, squads) are drawn in screen pixels;
+-- on a phone in landscape (about 400 px tall) they were a quarter of the screen's height and
+-- covered the HUD. They are drawn smaller on a short screen: 1 from 640 px up, 0.62 at least.
+function Ui.worldScaleFor(height: number): number
+	return math.clamp(height / 640, 0.62, 1)
+end
+
+function Ui.worldScale(): number
+	local camera = workspace.CurrentCamera
+	return Ui.worldScaleFor(if camera then camera.ViewportSize.Y else 720)
+end
+
+-- Shrinks a billboard and what it holds by worldScale (once, when it is made).
+function Ui.worldLabel(made: Instance): BillboardGui
+	local billboard = made :: BillboardGui
+	local k = Ui.worldScale()
+	if k < 1 then
+		local size = billboard.Size
+		billboard.Size = UDim2.new(size.X.Scale, size.X.Offset * k, size.Y.Scale, size.Y.Offset * k)
+		local scale = Instance.new("UIScale")
+		scale.Name = "WorldScale"
+		scale.Scale = k
+		scale.Parent = billboard
+		Ui.zoomText(billboard, scale)
+	end
+	return billboard
+end
+
 function Ui.fitCanvas(gui: GuiBase2d, canvas: Frame, w: number, h: number): (number, number, string?) -> Frame
 	local scale = Ui.make("UIScale", { Parent = canvas }) :: UIScale
+	Ui.zoomText(canvas, scale)
 	local function fit()
 		local size = gui.AbsoluteSize
 		if size.X <= 0 or size.Y <= 0 then

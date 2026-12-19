@@ -378,6 +378,7 @@ function Fx.float(position: Vector3, text: string, color: Color3?)
 	label.TextStrokeTransparency = 0.2
 	label.TextStrokeColor3 = Color3.fromRGB(40, 24, 10)
 	label.Parent = sign
+	Ui.worldLabel(sign)
 	local anchor = Instance.new("Attachment")
 	anchor.Name = "FxSignAnchor"
 	anchor.Parent = Workspace.Terrain

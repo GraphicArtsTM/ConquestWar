@@ -76,7 +76,7 @@ function CargoView.start(tapCallback: () -> ())
 	progress = GroundMarks.ring(CRYSTAL, 0.45, 2)
 	anchor = part({ Size = Vector3.new(0.2, 0.2, 0.2), Transparency = 1 })
 
-	local billboard = Ui.make("BillboardGui", {
+	local billboard = Ui.worldLabel(Ui.make("BillboardGui", {
 		Name = "Marker_Cargo",
 		Adornee = anchor,
 		Size = UDim2.fromOffset(120, 48),
@@ -87,7 +87,7 @@ function CargoView.start(tapCallback: () -> ())
 		Active = true,
 		Enabled = false,
 		Parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
-	})
+	}))
 	local button = Ui.button({
 		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = Color3.fromRGB(20, 70, 90),

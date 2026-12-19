@@ -227,7 +227,7 @@ local function buildFeedback(parent: Instance, open: TextButton)
 		ZIndex = 5,
 		Parent = parent,
 	}, { Ui.corner(14) :: Instance, Ui.padding(14) :: Instance }) :: Frame
-	Ui.make("UIScale", { Scale = 1.4, Parent = frame })
+	Ui.zoomText(frame, Ui.make("UIScale", { Scale = 1.4, Parent = frame }) :: UIScale)
 	Art.skin(frame, "kit_wood", 24)
 	local title = Ui.label({
 		Size = UDim2.new(1, 0, 0, 28),

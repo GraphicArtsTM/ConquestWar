@@ -472,7 +472,7 @@ function Page.zoom(parent: Instance, k: number): Frame
 		BackgroundTransparency = 1,
 		Parent = parent,
 	}) :: Frame
-	Ui.make("UIScale", { Scale = k, Parent = frame })
+	Ui.zoomText(frame, Ui.make("UIScale", { Scale = k, Parent = frame }) :: UIScale)
 	return frame
 end
 

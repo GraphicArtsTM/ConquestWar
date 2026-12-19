@@ -395,6 +395,7 @@ function ResultsScreen.start()
 		Parent = gui,
 	}) :: Frame
 	local scale = Ui.make("UIScale", { Parent = canvas }) :: UIScale
+	Ui.zoomText(canvas, scale)
 	local function fit()
 		local size = gui.AbsoluteSize
 		if size.X > 0 and size.Y > 0 then

@@ -225,7 +225,7 @@ local function build(camp)
 	-- marker
 	local anchor = piece(model, Vector3.new(0.2, 0.2, 0.2), origin * CFrame.new(4, 13, 0), Color3.new(), nil)
 	anchor.Transparency = 1
-	local billboard = Ui.make("BillboardGui", {
+	local billboard = Ui.worldLabel(Ui.make("BillboardGui", {
 		Name = "Camp" .. camp.id,
 		Adornee = anchor,
 		Size = UDim2.fromOffset(120, 44),
@@ -235,7 +235,7 @@ local function build(camp)
 		ResetOnSpawn = false,
 		Active = true,
 		Parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
-	})
+	}))
 	local button = Ui.make("TextButton", {
 		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = Ui.colors.panel,

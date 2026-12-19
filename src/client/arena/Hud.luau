@@ -484,22 +484,23 @@ local function buildGeneral()
 		Name = "Toast",
 		Position = at(1, 0, 944, 72),
 		Size = UDim2.fromOffset(320, 44),
-		AutomaticSize = Enum.AutomaticSize.Y,
 		Visible = false,
 		Parent = layer,
 	}, "hud_toast", 16)
 	Ui.padding(10).Parent = refs.toastBox
 	refs.toastBox:FindFirstChildOfClass("UIPadding").PaddingLeft = UDim.new(0, 18)
 	refs.toastBox:FindFirstChildOfClass("UIPadding").PaddingRight = UDim.new(0, 18)
+	-- stage 9g: no AutomaticSize (under the HUD's UIScale it grew a one-line toast into a tall
+	-- empty box on phones): one or two lines by the text's length, the text fitted to them
 	refs.toast = text({
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
+		Size = UDim2.fromScale(1, 1),
 		TextSize = 15,
 		FontFace = Ui.fontBold,
 		TextWrapped = true,
 		TextColor3 = CREAM,
 		Parent = refs.toastBox,
 	}, 1)
+	fitText(refs.toast, 15, 9)
 end
 
 local function buildMenu()
@@ -786,7 +787,7 @@ local function buildTroops()
 		Size = UDim2.fromOffset(150, 150),
 		BackgroundTransparency = 1,
 		ImageTransparency = 0.45,
-		Active = false,
+		Active = true, -- stage 9g: the stick takes the finger (the camera does not pan with it)
 		Visible = false,
 		Parent = layer,
 	}) :: ImageLabel
@@ -801,6 +802,7 @@ local function buildTroops()
 	if thumb then
 		thumb.Active = false
 	end
+	HeroControl.bindStick(refs.stick, thumb)
 
 	-- an order with nothing selected: the cards blink to show where to choose
 	Controller.needSelection:connect(function()
@@ -1773,8 +1775,18 @@ end
 
 local shownMapFor: string? = nil -- the match whose map was announced (stage 7u)
 
+-- The toast's height for its words: one line, or two for a long message (pure, for tests).
+function Hud.toastHeight(words: string): number
+	local ems = 0
+	for _ in utf8.codes(words) do
+		ems += 0.62
+	end
+	return if ems * 15 > 284 then 64 else 44
+end
+
 function Hud.toast(words: string, kind: string?)
 	refs.toast.Text = words
+	refs.toastBox.Size = UDim2.fromOffset(320, Hud.toastHeight(words))
 	refs.toast.TextColor3 = if kind == "error"
 		then Color3.fromRGB(255, 170, 155)
 		elseif kind == "good" then Color3.fromRGB(180, 245, 170)
@@ -2662,6 +2674,7 @@ function Hud.start()
 		Parent = gui,
 	}) :: Frame
 	local scale = Ui.make("UIScale", { Parent = layer }) :: UIScale
+	Ui.zoomText(layer, scale)
 	local function fit()
 		local size = gui.AbsoluteSize
 		if size.X > 0 and size.Y > 0 then

@@ -90,9 +90,21 @@ local function panBy(delta: Vector2)
 	focus = Vector3.new(focus.X, 0, focus.Z) + move
 end
 
+-- Stage 9g: while this says so (a finger on the general's stick), a drag does not pan.
+local panBlock: (() -> boolean)? = nil
+function CameraController.setPanBlock(check: () -> boolean)
+	panBlock = check
+end
+
 -- True while a pan drag moved far enough that its release must not count as a tap.
 function CameraController.wasDragging(): boolean
 	return dragMoved > 12
+end
+
+-- The ground point the view is centred on, or flying to (stage 9g: a building being placed on
+-- a phone stands there, so dragging the map or tapping the ground moves it).
+function CameraController.aimPoint(): Vector3
+	return inspectTarget or Vector3.new(focus.X, 0, focus.Z)
 end
 
 function CameraController.isInspecting(): boolean
@@ -206,7 +218,8 @@ function CameraController.start()
 	end)
 	-- One-finger drags on the world (the thumbstick and UI do not reach here).
 	UserInputService.TouchPan:Connect(function(touches, translation, _velocity, state, processed)
-		if processed or #touches ~= 1 then
+		if processed or #touches ~= 1 or (panBlock and panBlock()) then
+			dragLast = nil
 			return
 		end
 		if state == Enum.UserInputState.Begin then

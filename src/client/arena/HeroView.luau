@@ -100,7 +100,7 @@ function HeroView.isHero(id: number?): boolean
 end
 
 local function newBar(): Bar
-	local billboard = Ui.make("BillboardGui", {
+	local billboard = Ui.worldLabel(Ui.make("BillboardGui", {
 		Name = "FB_HeroBar",
 		Size = UDim2.fromOffset(84, 26),
 		StudsOffset = Vector3.new(0, 3.2, 0),
@@ -109,7 +109,7 @@ local function newBar(): Bar
 		MaxDistance = 220,
 		ResetOnSpawn = false,
 		Parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
-	}) :: BillboardGui
+	})) :: BillboardGui
 	local label = Ui.label({
 		Size = UDim2.new(1, 0, 0, 14),
 		FontFace = Ui.fontBold,
@@ -214,7 +214,7 @@ local function popup(at: Vector3, amount: number, heavy: boolean)
 		anchor.Transparency = 1
 		anchor.Size = Vector3.new(0.2, 0.2, 0.2)
 		anchor.Parent = folder
-		local billboard = Ui.make("BillboardGui", {
+		local billboard = Ui.worldLabel(Ui.make("BillboardGui", {
 			Adornee = anchor,
 			Size = UDim2.fromOffset(90, 30),
 			AlwaysOnTop = true,
@@ -222,7 +222,7 @@ local function popup(at: Vector3, amount: number, heavy: boolean)
 			MaxDistance = 260,
 			ResetOnSpawn = false,
 			Parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
-		})
+		}))
 		local label = Ui.label({
 			Size = UDim2.fromScale(1, 1),
 			FontFace = Ui.fontBold,

@@ -891,7 +891,7 @@ local TAG_H = 33 -- the box and the health bar under it
 local function makeTag(visual)
 	local mine = visual.seat == MatchStore.mySeat()
 	local color = Ui.sideColor(visual.side)
-	local billboard = Ui.make("BillboardGui", {
+	local billboard = Ui.worldLabel(Ui.make("BillboardGui", {
 		Name = "Squad" .. visual.id,
 		Adornee = visual.anchor,
 		Size = UDim2.fromOffset(if mine then 64 else 74, TAG_TOP + TAG_H),
@@ -901,7 +901,7 @@ local function makeTag(visual)
 		MaxDistance = 900,
 		ResetOnSpawn = false,
 		Parent = tagFolder,
-	})
+	}))
 	local box = Ui.make("Frame", {
 		Position = UDim2.fromOffset(0, TAG_TOP),
 		Size = UDim2.new(1, 0, 0, 22),
@@ -1909,8 +1909,12 @@ function SquadView.update(dt: number)
 					+ (if tier > 0 then 22 else 0)
 				-- a selected squad's tag is a size larger: the eye finds the chosen ones first
 				local grow = if selectedNow then 1.2 else 1
-				visual.billboard.Size =
-					UDim2.fromOffset(math.floor((width + rank * 15 + extra) * grow), TAG_TOP + TAG_H)
+				-- (in screen pixels like the tag's first size: smaller on a phone, stage 9g)
+				local k = Ui.worldScale()
+				visual.billboard.Size = UDim2.fromOffset(
+					math.floor((width + rank * 15 + extra) * grow * k),
+					math.floor((TAG_TOP + TAG_H) * k)
+				)
 			end
 			-- stage 8p: in a fight the ⚔ badge pulses; a selected squad shows the chevron
 			local fightingNow = visual.foeUntil ~= nil and now < visual.foeUntil

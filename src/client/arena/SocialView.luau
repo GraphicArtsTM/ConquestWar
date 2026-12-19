@@ -282,7 +282,7 @@ local function menuPanel(name: string, titleKey: string, cols: number, rows: num
 		Visible = false,
 		Parent = gui,
 	}, 20)
-	Ui.make("UIScale", { Name = "Zoom", Parent = panel })
+	Ui.zoomText(panel, Ui.make("UIScale", { Name = "Zoom", Parent = panel }) :: UIScale)
 	local title = Ui.label({
 		Name = "Title",
 		Position = UDim2.fromOffset(18, 12),
@@ -389,7 +389,7 @@ local function woodPanel(name: string, height: number): (Frame, Frame)
 		Visible = false,
 		Parent = gui,
 	}, 20)
-	Ui.make("UIScale", { Name = "Zoom", Parent = panel })
+	Ui.zoomText(panel, Ui.make("UIScale", { Name = "Zoom", Parent = panel }) :: UIScale)
 	local body = Ui.make("Frame", {
 		Name = "Body",
 		Position = UDim2.fromOffset(16, 12),

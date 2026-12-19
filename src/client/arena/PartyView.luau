@@ -494,6 +494,7 @@ function PartyView.start()
 		Parent = gui,
 	})
 	local scale = Ui.make("UIScale", { Parent = canvas }) :: UIScale
+	Ui.zoomText(canvas, scale)
 	local function fit()
 		local size = gui.AbsoluteSize
 		scale.Scale = math.max(math.min(size.X / CANVAS_W, size.Y / CANVAS_H), 0.3) -- 8w: no cap

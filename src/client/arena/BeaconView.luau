@@ -87,7 +87,7 @@ local function anchorOf(id: string): BasePart?
 end
 
 local function makeMarker(id: string, clickable: boolean)
-	local billboard = Ui.make("BillboardGui", {
+	local billboard = Ui.worldLabel(Ui.make("BillboardGui", {
 		Name = "Marker_" .. id,
 		Size = UDim2.fromOffset(132, 58),
 		AlwaysOnTop = true,
@@ -97,7 +97,7 @@ local function makeMarker(id: string, clickable: boolean)
 		Active = clickable,
 		ClipsDescendants = false,
 		Parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
-	})
+	}))
 	local button = Ui.make(if clickable then "TextButton" else "Frame", {
 		Name = "Box",
 		Size = UDim2.fromScale(1, 1),

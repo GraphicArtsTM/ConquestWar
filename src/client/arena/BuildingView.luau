@@ -1403,7 +1403,7 @@ local function sideColorOf(seatId: number): Color3
 end
 
 local function makeTag(visual, mine: boolean)
-	local billboard = Ui.make("BillboardGui", {
+	local billboard = Ui.worldLabel(Ui.make("BillboardGui", {
 		Name = "Building" .. visual.id,
 		Adornee = visual.anchor,
 		Size = UDim2.fromOffset(if visual.btype == "Palisade" then 30 else 60, 22),
@@ -1412,7 +1412,7 @@ local function makeTag(visual, mine: boolean)
 		MaxDistance = if visual.btype == "Palisade" then 90 else 320,
 		ResetOnSpawn = false,
 		Parent = Players.LocalPlayer:WaitForChild("PlayerGui"),
-	})
+	}))
 	local icon = Ui.label({
 		Size = UDim2.new(1, 0, 0, 14),
 		Text = RulesConfig.buildings[visual.btype].icon,

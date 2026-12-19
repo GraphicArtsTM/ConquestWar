@@ -7237,6 +7237,125 @@ test("9f: the three tracks: drift caught, the sting ducks smoothly, a new match 
 	truthy(jump < 0.05, "no jump in the menu's volume: " .. jump)
 end)
 
+test("9g: phone fixes: text limits follow the canvas scale, the general's stick, placing by the view", function()
+	local process = require("@lune/process")
+	local fs = require("@lune/fs")
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local UDim2, Vector2, Vector3 = Sandbox.env.UDim2, Sandbox.env.Vector2, Sandbox.env.Vector3
+	local Ui = Sandbox.require("Common.Ui")
+	-- text limits are screen pixels in Roblox: a canvas drawn at k carries limits times k
+	eq(Ui.zoomedLimit(26, 0.5), 13)
+	eq(Ui.zoomedLimit(12, 0.66), 8)
+	eq(Ui.zoomedLimit(8, 0.05), 1, "never below 1")
+	local gui = Ui.screen("T9g", 1, Sandbox.services.Players.LocalPlayer:WaitForChild("PlayerGui"))
+	local canvas = Ui.make("Frame", { Size = UDim2.fromOffset(1280, 720), Parent = gui })
+	Ui.fitCanvas(gui, canvas, 1280, 720)
+	local label = Ui.label({ Size = UDim2.fromOffset(200, 40), Text = "Рейтинг", Parent = canvas })
+	label.TextScaled = true
+	local limit = Ui.make("UITextSizeConstraint", { MaxTextSize = 26, MinTextSize = 12, Parent = label })
+	local k = canvas:FindFirstChildOfClass("UIScale").Scale
+	truthy(k > 0.3 and k ~= 1, "the canvas is scaled to the screen")
+	eq(limit.MaxTextSize, Ui.zoomedLimit(26, k), "max under the canvas scale")
+	eq(limit.MinTextSize, Ui.zoomedLimit(12, k), "min under the canvas scale")
+	-- the owner sets the limits again (a bigger word on the build button): the new ones count
+	limit.MaxTextSize = 40
+	canvas:FindFirstChildOfClass("UIScale").Scale = 0.5
+	eq(limit.MaxTextSize, 20, "re-set limits are zoomed from their new value")
+	eq(limit.MinTextSize, 6)
+	-- a label added later under the canvas is zoomed too
+	local late = Ui.label({ Size = UDim2.fromOffset(100, 20), Parent = canvas })
+	local lateLimit = Ui.make("UITextSizeConstraint", { MaxTextSize = 30, MinTextSize = 10, Parent = late })
+	eq(lateLimit.MaxTextSize, 15)
+	-- labels over the world are smaller on a short screen
+	eq(Ui.worldScaleFor(720), 1)
+	truthy(math.abs(Ui.worldScaleFor(400) - 0.625) < 1e-9)
+	eq(Ui.worldScaleFor(200), 0.62)
+	for _, name in { "CampView", "BeaconView", "WorldView", "BuildingView", "SquadView", "HeroView", "CargoView" } do
+		local text = fs.readFile("src/client/arena/" .. name .. ".luau")
+		truthy(string.find(text, 'Ui.worldLabel(Ui.make("BillboardGui"', 1, true), name .. " shrinks on phones")
+	end
+	-- every UIScale that fits a canvas zooms its text limits
+	for _, path in
+		{ "src/client/arena/Hud.luau", "src/client/arena/ResultsScreen.luau", "src/client/arena/PartyView.luau" }
+	do
+		truthy(string.find(fs.readFile(path), "Ui.zoomText(", 1, true), path)
+	end
+
+	-- the general's stick: a dead middle, full push at the rim, the way the camera looks
+	local HeroControl = Sandbox.require("Arena.HeroControl")
+	eq(HeroControl.stickVector(Vector2.new(5, 0), 100), Vector2.zero, "dead middle")
+	local rim = HeroControl.stickVector(Vector2.new(0, -100), 100)
+	truthy(math.abs(rim.Y + 1) < 1e-9 and rim.X == 0, "full push up at the rim")
+	local far = HeroControl.stickVector(Vector2.new(300, 0), 100)
+	truthy(math.abs(far.X - 1) < 1e-9, "no more than full past the rim")
+	local half = HeroControl.stickVector(Vector2.new(57.5, 0), 100)
+	truthy(math.abs(half.X - 0.5) < 1e-6, "the push grows from the dead zone's edge: " .. half.X)
+	-- up on the screen walks away from the camera; right walks to the camera's right
+	local look = Vector3.new(0, -0.7, -1)
+	local up = HeroControl.stickWalk(Vector2.new(0, -1), look)
+	truthy(up.Z < -0.99 and math.abs(up.X) < 1e-9, "up walks forward")
+	local right = HeroControl.stickWalk(Vector2.new(1, 0), look)
+	truthy(right.X > 0.99 and math.abs(right.Z) < 1e-9, "right walks right")
+	truthy(not HeroControl.stickHeld())
+	local hud = fs.readFile("src/client/arena/Hud.luau")
+	truthy(string.find(hud, "HeroControl.bindStick(refs.stick, thumb)", 1, true), "the HUD's stick drives")
+	local camera = fs.readFile("src/client/arena/CameraController.luau")
+	truthy(string.find(camera, "panBlock and panBlock()", 1, true), "no camera pan under the stick")
+	for _, lang in { "en", "ru" } do
+		local Locale = require("../src/shared/Locale")
+		truthy(#Locale.get(lang, "hud.toGeneral") <= 16, "the camera button's word fits: " .. lang)
+	end
+
+	-- placing on a phone: the plan starts on the nearest free spot
+	local BuildMode = Sandbox.require("Arena.BuildMode")
+	local sim = newSim(3)
+	local hall = townHall(sim, 1)
+	local hx, hz = MapConfig.cellOf(hall.x, hall.z)
+	local Placement = require("../src/shared/Sim/Placement")
+	eq(Placement.check(sim.world, sim.buildings, 1, "Tower", hx, hz), false, "the Town Hall's own cells are taken")
+	local sx, sz = BuildMode.nearestSpot(sim.world, sim.buildings, 1, "Tower", hx, hz, 12)
+	truthy(sx and sz, "a free spot near the hall")
+	truthy(Placement.check(sim.world, sim.buildings, 1, "Tower", sx :: number, sz :: number), "and it is free")
+	local d = math.max(math.abs((sx :: number) - hx), math.abs((sz :: number) - hz))
+	for r = 0, d - 1 do
+		for dx = -r, r do
+			for dz = -r, r do
+				if math.max(math.abs(dx), math.abs(dz)) == r then
+					truthy(
+						not Placement.check(sim.world, sim.buildings, 1, "Tower", hx + dx, hz + dz),
+						"nothing nearer"
+					)
+				end
+			end
+		end
+	end
+	local build = fs.readFile("src/client/arena/BuildMode.luau")
+	truthy(string.find(build, "CameraController.aimPoint()", 1, true), "the plan stands in the middle of the view")
+
+	-- the toast: one line or two, no AutomaticSize under the HUD's scale
+	local Hud = Sandbox.require("Arena.Hud")
+	eq(Hud.toastHeight("Приказ: Маяк СВ"), 44)
+	eq(
+		Hud.toastHeight(
+			"Вы: захвачен Маяк СВ  ⬆ Ваш маяк: нажмите, чтобы укрепить"
+		),
+		64
+	)
+	truthy(
+		not string.find(
+			hud,
+			'AutomaticSize = Enum.AutomaticSize.Y,\n\t\tVisible = false,\n\t\tParent = layer,\n\t}, "hud_toast"',
+			1,
+			true
+		)
+	)
+	-- the big map: the tabs are not under ✕, the hint wraps
+	local map = fs.readFile("src/client/arena/MapPanel.luau")
+	truthy(string.find(map, "refs.inspectMode.Size = UDim2.fromOffset(tabW, 44)", 1, true), "tabs share the row")
+	truthy(string.find(map, "TextWrapped = true, -- stage 9g", 1, true), "the hint wraps")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

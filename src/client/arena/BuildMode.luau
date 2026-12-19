@@ -5,7 +5,9 @@
 -- are drawn as faint circles while the mode is on. Footprint and zones are GroundMarks,
 -- drawn over the terrain's grass.
 --   PC: click places (walls stay in the mode for the next segment), Esc / RMB cancels.
---   Phone: tap moves the ghost, the HUD shows "Place" and "Cancel".
+--   Phone (stage 9g): the plan stands in the middle of the view. It starts on the nearest free
+--   spot (the view flies there), dragging the map moves it, a tap on the ground brings the view
+--   (and the plan) there; the HUD shows "Place" and "Cancel".
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -22,6 +24,7 @@ local Signal = require(Common:WaitForChild("Signal"))
 local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
 local GroundMarks = require(script.Parent.GroundMarks)
+local CameraController = require(script.Parent.CameraController)
 
 local BuildMode = {}
 
@@ -99,6 +102,39 @@ local function evaluate()
 	BuildMode.reason = err
 end
 
+-- The nearest spot to (cx, cz) where btype may stand, searched ring by ring up to radius cells
+-- (nil when there is none). Resources are not asked: only the ground and the build zones.
+function BuildMode.nearestSpot(
+	world,
+	buildings,
+	seat: number,
+	btype: any,
+	cx: number,
+	cz: number,
+	radius: number
+): (number?, number?)
+	if Placement.check(world, buildings, seat, btype, cx, cz) then
+		return cx, cz
+	end
+	for r = 1, radius do
+		local bx, bz, best = nil, nil, math.huge
+		for dx = -r, r do
+			for dz = -r, r do
+				if math.max(math.abs(dx), math.abs(dz)) == r then
+					local d = dx * dx + dz * dz
+					if d < best and Placement.check(world, buildings, seat, btype, cx + dx, cz + dz) then
+						bx, bz, best = cx + dx, cz + dz, d
+					end
+				end
+			end
+		end
+		if bx then
+			return bx, bz
+		end
+	end
+	return nil, nil
+end
+
 function BuildMode.moveTo(x: number, z: number)
 	if not BuildMode.btype then
 		return
@@ -115,13 +151,24 @@ function BuildMode.begin(btype: string)
 	BuildMode.btype = btype
 	BuildMode.hasSpot = false
 	Controller.selectBuilding(nil)
-	-- Phones: start in front of the camera focus so the ghost is visible at once.
+	-- Phones: the plan starts on the nearest free spot to the middle of the view, and the view
+	-- flies there (it was put where the view looked, often red on a road or a tree)
 	if touchMode() then
-		local camera = Workspace.CurrentCamera
-		local size = camera.ViewportSize
-		local point = BuildMode.groundPoint(Vector2.new(size.X / 2, size.Y / 2))
-		if point then
-			BuildMode.moveTo(point.X, point.Z)
+		local aim = CameraController.aimPoint()
+		local cx, cz = cellsFor(btype, aim.X, aim.Z)
+		local world, state, seat = MatchStore.world, MatchStore.state, MatchStore.mySeat()
+		local sx, sz = nil, nil
+		if world and state and seat then
+			sx, sz = BuildMode.nearestSpot(world, state.buildings, seat, btype, cx, cz, 12)
+		end
+		if sx and sz then
+			local x, z = MapConfig.rectCenter(sx, sz, RulesConfig.buildings[btype].size)
+			CameraController.inspect(Vector3.new(x, 0, z))
+		end
+		BuildMode.moveTo(aim.X, aim.Z)
+		if sx and sz then
+			BuildMode.cx, BuildMode.cz = sx, sz
+			evaluate()
 		end
 	end
 	BuildMode.changed:fire(btype)
@@ -157,10 +204,14 @@ end
 
 -- A world tap or click while placing (ground point under it).
 function BuildMode.tap(point: Vector3)
-	BuildMode.moveTo(point.X, point.Z)
-	if not touchMode() then
-		BuildMode.confirm()
+	if touchMode() then
+		-- the view goes there, and the plan in its middle with it
+		CameraController.inspect(point)
+		BuildMode.moveTo(point.X, point.Z)
+		return
 	end
+	BuildMode.moveTo(point.X, point.Z)
+	BuildMode.confirm()
 end
 
 local function zoneMarks(i: number)
@@ -191,14 +242,15 @@ function BuildMode.update()
 		end
 		return
 	end
-	if not touchMode() then
-		local point = BuildMode.groundPoint(UserInputService:GetMouseLocation())
-		if point then
-			local cx, cz = cellsFor(btype, point.X, point.Z)
-			if cx ~= BuildMode.cx or cz ~= BuildMode.cz or not BuildMode.hasSpot then
-				BuildMode.cx, BuildMode.cz = cx, cz
-				BuildMode.hasSpot = true
-			end
+	-- the plan follows the mouse (PC) or stands in the middle of the view (phone)
+	local point = if touchMode()
+		then CameraController.aimPoint()
+		else BuildMode.groundPoint(UserInputService:GetMouseLocation())
+	if point then
+		local cx, cz = cellsFor(btype, point.X, point.Z)
+		if cx ~= BuildMode.cx or cz ~= BuildMode.cz or not BuildMode.hasSpot then
+			BuildMode.cx, BuildMode.cz = cx, cz
+			BuildMode.hasSpot = true
 		end
 	end
 	evaluate() -- resources and occupancy change while the ghost stands still
