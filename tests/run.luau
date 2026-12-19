@@ -7356,6 +7356,46 @@ test("9g: phone fixes: text limits follow the canvas scale, the general's stick,
 	truthy(string.find(map, "TextWrapped = true, -- stage 9g", 1, true), "the hint wraps")
 end)
 
+test("9g: backdrops reach every edge of a phone, past the safe area", function()
+	local process = require("@lune/process")
+	local fs = require("@lune/fs")
+	local Sandbox = require("../scripts/ui/sandbox")
+	Sandbox.mountProject(process.cwd)
+	local Ui = Sandbox.require("Common.Ui")
+	local UDim2 = Sandbox.env.UDim2
+	local Vector2 = Sandbox.env.Vector2
+	-- pure: a frame in a screen 36 px down, 48 px in, stretched over the whole 844 x 390 screen
+	local pos, size = Ui.fillRect(Vector2.new(48, 36), Vector2.new(0, 0), Vector2.new(844, 390))
+	eq(pos, UDim2.fromOffset(-48, -36))
+	eq(size, UDim2.fromOffset(844, 390))
+	-- in the sandbox: a screen under the top bar, its backdrop covers the bar as well
+	local gui = Ui.screen("T9gFill", 1, Sandbox.services.Players.LocalPlayer:WaitForChild("PlayerGui"))
+	eq(gui.ClipToDeviceSafeArea, false)
+	gui.IgnoreGuiInset = false
+	local frame = Ui.make("Frame", { Parent = gui })
+	Ui.fill(frame, gui)
+	local view = Sandbox.viewport
+	eq(frame.AbsolutePosition, Vector2.new(0, 0))
+	eq(frame.AbsoluteSize, Vector2.new(view.X, view.Y))
+	gui:Destroy()
+	-- the screens that use it
+	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
+	truthy(string.find(menu, 'Ui.fill(\n\t\tUi.make("Frame", {\n\t\t\tName = "Backdrop"', 1, true), "menu picture")
+	truthy(string.find(menu, 'Name = "Embers"', 1, true))
+	for _, path in
+		{
+			"src/client/common/Page.luau",
+			"src/client/arena/ResultsScreen.luau",
+			"src/client/arena/PartyView.luau",
+			"src/client/arena/BoxReel.luau",
+		}
+	do
+		truthy(string.find(fs.readFile(path), "Ui.fill(", 1, true), path)
+	end
+	local loading = fs.readFile("src/first/Loading.client.luau")
+	truthy(string.find(loading, "gui.ScreenInsets = Enum.ScreenInsets.None", 1, true), "loading picture")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

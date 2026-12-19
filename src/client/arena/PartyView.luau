@@ -474,7 +474,6 @@ end
 function PartyView.start()
 	gui = Ui.screen("FB_Party", 30, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	shade = Ui.make("TextButton", {
-		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = Color3.new(0, 0, 0),
 		BackgroundTransparency = 0.45,
 		AutoButtonColor = false,
@@ -482,6 +481,7 @@ function PartyView.start()
 		Visible = false,
 		Parent = gui,
 	}) :: TextButton
+	Ui.fill(shade, gui) -- stage 9g: to the screen's edges, past the safe area
 	shade.Activated:Connect(close)
 	-- the 1280x720 canvas, scaled to fit the screen
 	local canvas = Ui.make("Frame", {

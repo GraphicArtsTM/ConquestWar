@@ -422,8 +422,58 @@ function Ui.screen(name: string, order: number, parent: Instance): ScreenGui
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		DisplayOrder = order,
 		ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets,
+		-- stage 9g: the layout keeps to the safe area, but a backdrop may reach past it
+		ClipToDeviceSafeArea = false,
 		Parent = parent,
 	}) :: ScreenGui
+end
+
+-- Stage 9g: a full-screen backdrop (a picture, a shade) covers the whole screen, not just the
+-- safe area the layout keeps to: on a phone with a camera cut-out the menu's picture stopped
+-- short of the left and right edges and of the top bar, and the 3D world showed there. A probe
+-- screen without insets tells where the screen's edges are; the frame is stretched to them.
+local probe: ScreenGui? = nil
+local function screenProbe(parent: Instance): ScreenGui
+	if probe and probe.Parent then
+		return probe
+	end
+	local made = Instance.new("ScreenGui")
+	made.Name = "FB_ScreenProbe"
+	made.ResetOnSpawn = false
+	made.IgnoreGuiInset = true
+	made.ScreenInsets = Enum.ScreenInsets.None
+	made.DisplayOrder = -100
+	made.Parent = parent
+	probe = made
+	return made
+end
+
+-- The offset and size that stretch a frame in `inner` over all of `outer` (pure, for tests).
+function Ui.fillRect(innerPos: Vector2, outerPos: Vector2, outerSize: Vector2): (UDim2, UDim2)
+	local d = outerPos - innerPos
+	return UDim2.fromOffset(d.X, d.Y), UDim2.fromOffset(outerSize.X, outerSize.Y)
+end
+
+-- `frame` must already sit in its parent (the screen or a frame of it).
+function Ui.fill(frame: GuiObject, gui: ScreenGui): GuiObject
+	local full = screenProbe(gui.Parent or gui)
+	local inner = (frame.Parent or gui) :: GuiBase2d
+	local function place()
+		local size = full.AbsoluteSize
+		if size.X <= 0 or size.Y <= 0 then
+			-- not measured yet: past any inset there may be
+			frame.Position = UDim2.fromOffset(-120, -120)
+			frame.Size = UDim2.new(1, 240, 1, 240)
+			return
+		end
+		frame.Position, frame.Size = Ui.fillRect(inner.AbsolutePosition, full.AbsolutePosition, size)
+	end
+	for _, item in { full, inner } :: { GuiBase2d } do
+		item:GetPropertyChangedSignal("AbsoluteSize"):Connect(place)
+		item:GetPropertyChangedSignal("AbsolutePosition"):Connect(place)
+	end
+	place()
+	return frame
 end
 
 -- Stage 8w: a w x h design canvas that fills any screen. It is scaled by the short side (the

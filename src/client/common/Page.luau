@@ -228,11 +228,9 @@ export type Page = {
 function Page.new(opts: { [string]: any }): Page
 	local gui = Ui.screen(opts.name, opts.order or 15, opts.parent)
 	gui.Enabled = false
-	-- the backdrop covers the top bar inset as well
+	-- the backdrop covers the top bar inset and the phone's cut-out edges as well
 	local backdrop = Ui.make("TextButton", {
 		Name = "Shade",
-		Position = UDim2.fromOffset(0, -80),
-		Size = UDim2.new(1, 0, 1, 80),
 		BackgroundColor3 = Color3.fromRGB(26, 17, 12),
 		BackgroundTransparency = if opts.background == "dim" then 0.35 else 0,
 		BorderSizePixel = 0,
@@ -240,6 +238,7 @@ function Page.new(opts: { [string]: any }): Page
 		AutoButtonColor = false,
 		Parent = gui,
 	}) :: TextButton
+	Ui.fill(backdrop, gui) -- stage 9g: to the screen's edges, past the safe area
 	if opts.background ~= "dim" and Art.enabled and ArtConfig.backgrounds[opts.picture or "loading"] then
 		-- a darkened picture behind the page, as the concepts' blurred halls and castles
 		Ui.make("ImageLabel", {

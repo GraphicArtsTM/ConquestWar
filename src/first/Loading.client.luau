@@ -24,6 +24,8 @@ ReplicatedFirst:RemoveDefaultLoadingScreen()
 local gui = Instance.new("ScreenGui")
 gui.Name = "FB_Loading"
 gui.IgnoreGuiInset = true
+gui.ScreenInsets = Enum.ScreenInsets.None -- stage 9g: the picture to every edge of a phone
+gui.ClipToDeviceSafeArea = false
 gui.ResetOnSpawn = false
 gui.DisplayOrder = 100
 gui.Parent = playerGui

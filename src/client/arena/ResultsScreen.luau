@@ -379,12 +379,12 @@ function ResultsScreen.start()
 	gui = Ui.screen("FB_Results", 12, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	gui.Enabled = false
 	refs.shade = Ui.make("Frame", {
-		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = Color3.new(0, 0, 0),
 		BackgroundTransparency = 0.4,
 		BorderSizePixel = 0,
 		Parent = gui,
 	})
+	Ui.fill(refs.shade, gui) -- stage 9g: to the screen's edges, past the safe area
 	-- a 1280 x 720 canvas scaled to the screen, like the pages (stage 8k, concept 12)
 	local canvas = Ui.make("Frame", {
 		Name = "Window",

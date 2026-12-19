@@ -1344,14 +1344,16 @@ end
 function MenuScreen.start(options)
 	callbacks = options or callbacks
 	gui = Ui.screen("FB_Menu", 10, Players.LocalPlayer:WaitForChild("PlayerGui"))
-	local backdrop = Ui.make("Frame", {
-		Name = "Backdrop",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Color3.new(0, 0, 0),
-		BackgroundTransparency = 0.45,
-		BorderSizePixel = 0,
-		Parent = gui,
-	})
+	local backdrop = Ui.fill(
+		Ui.make("Frame", {
+			Name = "Backdrop",
+			BackgroundColor3 = Color3.new(0, 0, 0),
+			BackgroundTransparency = 0.45,
+			BorderSizePixel = 0,
+			Parent = gui,
+		}) :: Frame,
+		gui
+	)
 	-- The menu picture (stage 8b): a general looks over the valley. It covers the screen
 	-- and keeps its proportions.
 	if Art.enabled and ArtConfig.backgrounds.menu then
@@ -1376,13 +1378,15 @@ function MenuScreen.start(options)
 			:Play()
 	end
 	-- embers rising over the picture, behind the menu
-	local sky = Ui.make("Frame", {
-		Name = "Embers",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = 1,
-		ClipsDescendants = true,
-		Parent = gui,
-	})
+	local sky = Ui.fill(
+		Ui.make("Frame", {
+			Name = "Embers",
+			BackgroundTransparency = 1,
+			ClipsDescendants = true,
+			Parent = gui,
+		}) :: Frame,
+		gui
+	)
 	Anim.embers(sky, function()
 		return gui.Enabled and not MatchStore.localMode
 	end, 34)

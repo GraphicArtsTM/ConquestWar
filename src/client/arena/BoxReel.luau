@@ -640,7 +640,6 @@ function BoxReel.play(opened, opts)
 	-- the dark hall: a deep shade with a lighter middle
 	local shade = Ui.make("TextButton", {
 		Name = "Shade",
-		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = Color3.fromRGB(8, 8, 12),
 		BackgroundTransparency = 0,
 		BorderSizePixel = 0,
@@ -648,6 +647,7 @@ function BoxReel.play(opened, opts)
 		AutoButtonColor = false,
 		Parent = root,
 	})
+	Ui.fill(shade :: TextButton, g) -- stage 9g: to the screen's edges, past the safe area
 	Ui.make("UIGradient", {
 		Rotation = 90,
 		Transparency = NumberSequence.new({

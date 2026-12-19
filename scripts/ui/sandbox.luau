@@ -363,6 +363,7 @@ local DEFAULTS: { [string]: { [string]: any } } = {
 		ResetOnSpawn = true,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets,
+		ClipToDeviceSafeArea = true,
 	},
 	BillboardGui = { Enabled = true, Size = UDim2.new(), AlwaysOnTop = false, MaxDistance = math.huge },
 	SurfaceGui = { Enabled = true },
