@@ -21,13 +21,21 @@ Products.ids = {
 	starter_pack = 3742321489,
 	present_pass = 3742606149, -- presents for a friend (stage 7x), created on 2026-12-10
 	present_embers = 3742606156,
-	-- faction sets for Robux (stage 9o), created on 2026-12-20; also sold for Embers
+	-- faction sets for Robux (stage 9o), created on 2026-12-20. The first six are sold for Robux
+	-- only; the rest for Embers too (Catalog `robuxOnly`)
 	army_ash = 3748662950,
 	army_frost = 3748662952,
 	army_modern = 3748662956,
 	army_samurai = 3748662958,
 	army_cyber = 3748662961,
 	army_viking = 3748662964,
+	army_iron = 3748665220,
+	army_north = 3748665223,
+	army_royal = 3748665226,
+	army_moon = 3748665229,
+	army_sun = 3748665230,
+	army_forest = 3748665232,
+	army_dune = 3748665236,
 } :: { [string]: number }
 
 local byProductId: { [number]: string } = {}

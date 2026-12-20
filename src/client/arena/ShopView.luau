@@ -2129,12 +2129,13 @@ local function fillArmy(profile)
 		card.edge.Enabled = picked
 		card.band.BackgroundColor3 = if picked then Color3.fromRGB(26, 52, 120) else Color3.fromRGB(16, 12, 10)
 		card.name.Text = Looks.name(id)
+		local robux = if item and not owns(profile, id) then Catalog.robuxPriceOf(item) else nil
 		card.state.Text = if id == wearingId
 			then "✔ " .. Lang.t("shop.wearing")
 			elseif owns(profile, id) then Lang.t("shop.owned")
+			elseif item and item.robuxOnly and robux then Lang.t("shop.robux", robuxPrice(id, robux))
 			else "🔶 " .. Page.number(priceOf(profile, id))
-		local robux = if item and not owns(profile, id) then Catalog.robuxPriceOf(item) else nil
-		if robux then
+		if robux and item and not item.robuxOnly then
 			card.state.Text ..= " · " .. Lang.t("shop.robux", robuxPrice(id, robux))
 		end
 		card.state.TextColor3 = if id == wearingId
@@ -2168,14 +2169,17 @@ local function fillArmy(profile)
 		tile.label.Text = Lang.t("shop.armyTile." .. kind)
 	end
 	clear(refs.armyAction)
-	-- a set sold for Robux too: the Robux price on the left, the Embers price on the right
+	-- a set sold for both: the Robux price on the left, the Embers price on the right; a set
+	-- sold for Robux only has the one Robux button (actionFor)
 	local half = Ui.make("Frame", {
 		Size = UDim2.fromScale(0.5, 1),
 		BackgroundTransparency = 1,
 		ZIndex = 5,
 		Parent = refs.armyAction,
 	})
-	if robuxButton(half, profile, id, UDim2.new(1, -8, 1, 0), 28) then
+	local item2 = Catalog.get(id)
+	local both = item2 ~= nil and Catalog.forEmbers(item2)
+	if both and robuxButton(half, profile, id, UDim2.new(1, -8, 1, 0), 28) then
 		local rest = Ui.make("Frame", {
 			Position = UDim2.fromScale(0.5, 0),
 			Size = UDim2.fromScale(0.5, 1),

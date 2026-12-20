@@ -39,7 +39,8 @@ export type Item = {
 	-- and sparks fly out). No `colors`: the side's own colour.
 	fx: { style: string, colors: { { number } }? }?,
 	price: number?, -- a price in Embers of its own (faction sets, stage 8i)
-	robux: number?, -- a guide price in Robux of its own (faction sets sold for Robux too, stage 9o)
+	robux: number?, -- a guide price in Robux of its own (faction sets sold for Robux, stage 9o)
+	robuxOnly: boolean?, -- sold for Robux only, never for Embers or in the Forge (stage 9o)
 }
 
 -- Prices in Embers. Legendary items are never sold for Embers (GDD section 9): only for Robux
@@ -337,22 +338,23 @@ Catalog.items = {
 	-- faction sets (stage 8i): the look of a whole army (Shared/Armies has each style)
 	-- stage 8o: sorted into three kinds — common: the medieval army in other colours and
 	-- materials; rare: a set of its own models; legendary: its own models and the brightest
-	-- look. All are sold for Embers; stage 9o: six of them are also a developer product each
-	-- (`robux`, the guide price; the real one is set in the Creator Hub)
+	-- look. Stage 9o: every paid set is a developer product (`robux`, the guide price; the real
+	-- one is set in the Creator Hub); six are sold for Robux only (`robuxOnly`), the others for
+	-- Embers too
 	{ id = "army_classic", slot = "army", rarity = "free", glyph = "🏰" },
-	{ id = "army_iron", slot = "army", rarity = "common", glyph = "⚙" },
-	{ id = "army_north", slot = "army", rarity = "common", glyph = "🪓" },
-	{ id = "army_royal", slot = "army", rarity = "common", glyph = "👑" },
-	{ id = "army_ash", slot = "army", rarity = "common", glyph = "🌋", robux = 49 },
-	{ id = "army_frost", slot = "army", rarity = "common", glyph = "❄", robux = 79 },
-	{ id = "army_moon", slot = "army", rarity = "common", glyph = "🌙" },
-	{ id = "army_sun", slot = "army", rarity = "common", glyph = "☀" },
-	{ id = "army_modern", slot = "army", rarity = "rare", glyph = "🎖", robux = 99 },
-	{ id = "army_forest", slot = "army", rarity = "rare", glyph = "🌲" },
-	{ id = "army_samurai", slot = "army", rarity = "rare", glyph = "⛩", robux = 169 },
-	{ id = "army_dune", slot = "army", rarity = "legendary", glyph = "🏜" },
-	{ id = "army_cyber", slot = "army", rarity = "legendary", glyph = "🤖", robux = 219 },
-	{ id = "army_viking", slot = "army", rarity = "legendary", glyph = "⛵", robux = 249 },
+	{ id = "army_iron", slot = "army", rarity = "common", glyph = "⚙", robux = 59 },
+	{ id = "army_north", slot = "army", rarity = "common", glyph = "🪓", robux = 59 },
+	{ id = "army_royal", slot = "army", rarity = "common", glyph = "👑", robux = 59 },
+	{ id = "army_ash", slot = "army", rarity = "common", glyph = "🌋", robux = 49, robuxOnly = true },
+	{ id = "army_frost", slot = "army", rarity = "common", glyph = "❄", robux = 79, robuxOnly = true },
+	{ id = "army_moon", slot = "army", rarity = "common", glyph = "🌙", robux = 59 },
+	{ id = "army_sun", slot = "army", rarity = "common", glyph = "☀", robux = 59 },
+	{ id = "army_modern", slot = "army", rarity = "rare", glyph = "🎖", robux = 99, robuxOnly = true },
+	{ id = "army_forest", slot = "army", rarity = "rare", glyph = "🌲", robux = 129 },
+	{ id = "army_samurai", slot = "army", rarity = "rare", glyph = "⛩", robux = 169, robuxOnly = true },
+	{ id = "army_dune", slot = "army", rarity = "legendary", glyph = "🏜", robux = 199 },
+	{ id = "army_cyber", slot = "army", rarity = "legendary", glyph = "🤖", robux = 219, robuxOnly = true },
+	{ id = "army_viking", slot = "army", rarity = "legendary", glyph = "⛵", robux = 249, robuxOnly = true },
 	{
 		id = "frame_set_signs",
 		slot = "frame",
@@ -586,13 +588,13 @@ function Catalog.forEmbers(item: Item): boolean
 		return false
 	end
 	if item.slot == "army" then
-		return item.price ~= nil
+		return item.price ~= nil and not item.robuxOnly
 	end
 	return Catalog.prices[item.rarity] ~= nil
 end
 
 -- Sold for Robux (a developer product of its own): the legendary small items, and the faction
--- sets with a Robux price (stage 9o; those are sold for Embers as well).
+-- sets with a Robux price (stage 9o; those not `robuxOnly` are sold for Embers as well).
 function Catalog.forRobux(item: Item): boolean
 	if item.exclusive then
 		return false

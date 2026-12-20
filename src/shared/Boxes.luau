@@ -167,6 +167,8 @@ function Boxes.forgePrice(id: string, now: number?): number?
 			return Boxes.forgePrices[item.rarity]
 		end
 		return nil
+	elseif item.robuxOnly then
+		return nil -- a set sold for Robux only (stage 9o)
 	end
 	local price = Boxes.forgePrices[item.rarity]
 	-- a faction set (stage 8i) is a whole army: it costs as much more as its Embers price

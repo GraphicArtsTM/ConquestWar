@@ -5773,10 +5773,11 @@ test("8o: sets sorted by rarity, a viking clan, painted key art in the faction w
 		truthy(rank[item.rarity] >= last, id .. " sorted by rarity")
 		last = rank[item.rarity]
 		kinds[item.rarity] = (kinds[item.rarity] or 0) + 1
-		-- stage 9o: some sets are sold for Robux too (a developer product each)
+		-- stage 9o: every paid set is a developer product; `robuxOnly` ones never for Embers
 		eq(Catalog.forRobux(item), item.robux ~= nil, id .. " for Robux only with a Robux price")
 		if item.rarity ~= "free" then
-			truthy(Catalog.forEmbers(item), id .. " for Embers")
+			truthy(Catalog.forRobux(item), id .. " for Robux")
+			eq(Catalog.forEmbers(item), not item.robuxOnly, id .. " for Embers unless Robux only")
 			eq(Catalog.priceOf(item), Catalog.armyPrices[item.rarity], id .. " price")
 		end
 	end
@@ -5906,11 +5907,11 @@ test("8n: the faction window of the concept, figures with hands and eyes, dresse
 		end
 	end
 	eq(Locale.get("ru", "shop.armyTitle"), "Наборы фракций", "the concept's title")
-	-- sets stay sold for embers (the concept's "899 R$" is no product)
+	-- every paid set is on sale: for Embers, or for Robux only (stage 9o, `robuxOnly`)
 	for _, id in Armies.order do
 		local item = Catalog.get(id)
 		if item and item.rarity ~= "free" then
-			truthy(Catalog.forEmbers(item), id .. " for embers")
+			truthy(Catalog.forEmbers(item) or (item.robuxOnly and Catalog.forRobux(item)), id .. " on sale")
 		end
 	end
 	-- the page title never breaks over two lines
@@ -8183,25 +8184,41 @@ test("9o: the build plan matches the building; faction sets for Robux", function
 		not string.find(fs.readFile("src/client/arena/Hud.luau"), '"✔ " .. Lang.t(if BuildMode', 1, true),
 		"no dim glyph"
 	)
-	-- the six sets with a Robux price: a developer product each, still sold for Embers
-	local want =
+	-- six sets for Robux only (the user's prices); every other paid set for Robux and Embers
+	local only =
 		{ army_ash = 49, army_frost = 79, army_modern = 99, army_samurai = 169, army_cyber = 219, army_viking = 249 }
-	local n = 0
+	local Boxes = require("../src/shared/Boxes")
+	local n, m = 0, 0
 	for _, item in Catalog.items do
-		if item.slot == "army" then
-			local price = want[item.id]
-			eq(Catalog.robuxPriceOf(item), price, item.id .. " Robux price")
-			eq(Catalog.forRobux(item), price ~= nil, item.id .. " for Robux")
+		if item.slot == "army" and item.rarity ~= "free" then
+			local price = only[item.id]
+			truthy(Catalog.forRobux(item), item.id .. " for Robux")
+			truthy(Products.idOf(item.id) ~= nil, item.id .. " has a product")
+			eq((Catalog.product(item.id)), "item", item.id .. " a product item")
+			truthy(table.find(Catalog.productKeys(), item.id) ~= nil, item.id .. " in product keys")
 			if price then
 				n += 1
+				eq(Catalog.robuxPriceOf(item), price, item.id .. " Robux price")
+				eq(Catalog.forEmbers(item), false, item.id .. " never for Embers")
+				eq(Boxes.forgePrice(item.id), nil, item.id .. " never forged")
+				local data0 = Profile.new(1_800_000_000)
+				data0.embers = 100000
+				eq(select(2, Profile.buy(data0, item.id, "op1", 1_800_000_000)), "robux", item.id .. " Embers refused")
+			else
+				m += 1
 				truthy(Catalog.forEmbers(item), item.id .. " still for Embers")
-				truthy(Products.idOf(item.id) ~= nil, item.id .. " has a product")
-				eq((Catalog.product(item.id)), "item", item.id .. " a product item")
-				truthy(table.find(Catalog.productKeys(), item.id) ~= nil, item.id .. " in product keys")
+				truthy((Catalog.robuxPriceOf(item) or 0) > 0, item.id .. " has a Robux price")
 			end
 		end
 	end
-	eq(n, 6, "six sets for Robux")
+	eq(n, 6, "six sets for Robux only")
+	eq(m, 7, "seven sets for both")
+	-- the showcase never offers a Robux-only set
+	for day = 20000, 20060 do
+		for _, offer in Catalog.showcase(day) do
+			eq(only[offer.id], nil, "showcase " .. offer.id)
+		end
+	end
 	-- a bought set is owned; a second receipt pays Embers, never twice
 	local data = Profile.new(1_800_000_000)
 	local g = Profile.grantProduct(data, "army_samurai", "r1") :: any
@@ -8213,6 +8230,10 @@ test("9o: the build plan matches the building; faction sets for Robux", function
 	-- the shop shows both buttons on a set's page and the Robux price on its card
 	local shop = fs.readFile("src/client/arena/ShopView.luau")
 	truthy(string.find(shop, "local function robuxButton", 1, true), "robux button")
+	truthy(
+		string.find(shop, "local both = item2 ~= nil and Catalog.forEmbers(item2)", 1, true),
+		"one button when Robux only"
+	)
 	truthy(string.find(shop, "Catalog.robuxPriceOf(item)", 1, true), "card price")
 end)
 
