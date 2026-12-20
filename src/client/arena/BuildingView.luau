@@ -29,6 +29,13 @@ local GroundHeight = require(script.Parent.GroundHeight)
 
 local BuildingView = {}
 
+-- Yaw of a building at (x, z): its front faces the map center, snapped to a quarter turn
+-- (an exact diagonal goes to the turn of the nearer axis, decided the same way everywhere).
+function BuildingView.facing(x: number, z: number): number
+	local quarter = math.pi / 2
+	return math.floor(math.atan2(x, z) / quarter + 0.5 + 1e-6) * quarter
+end
+
 -- Set by Fx: dust and debris when a building collapses (position, footprint span).
 BuildingView.onCollapse = nil :: ((Vector3, number) -> ())?
 -- stage 8z: a builder's hammer on the scaffold (position), and a finished building settling
@@ -1838,18 +1845,16 @@ local function createVisual(b)
 	model.Name = b.btype .. b.id
 	model.Parent = folder
 	local parts, bases = {}, {}
-	-- Rotate the front (-Z of the design) towards the map center for variety and readability.
-	local yaw = math.atan2(x, z)
+	-- Turn the front (-Z of the design) towards the map center, in quarter turns only, so the
+	-- model stays square on its grid cells and matches the build plan (stage 9o: on the canyon
+	-- the camps are diagonal and a 45-degree model stood across the plan's square).
+	local yaw = BuildingView.facing(x, z)
 	if b.btype == "Palisade" then
 		yaw = 0
 	end
 	-- Stand on the real terrain surface (sampled over the footprint), raised on a platform.
 	local span = stats.size * MapConfig.cellSize
-	local ground = 0
-	for _, o in { { 0, 0 }, { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } do
-		ground += GroundHeight.at(x + o[1] * span * 0.3, z + o[2] * span * 0.3) / 5
-	end
-	ground = math.clamp(ground, -0.5, 3)
+	local ground = GroundHeight.footprint(x, z, span)
 	local lift = if b.btype == "Palisade" then 0 else PLATFORM
 	local base = ground + lift
 	local origin = CFrame.new(x, base, z) * CFrame.Angles(0, yaw, 0)

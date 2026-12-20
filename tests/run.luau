@@ -5764,7 +5764,7 @@ test("8o: sets sorted by rarity, a viking clan, painted key art in the faction w
 	local Catalog = require("../src/shared/Catalog")
 	local Locale = require("../src/shared/Locale")
 	local ArtConfig = require("../src/shared/ArtConfig")
-	-- the sets go free, common, rare, legendary; every paid one is Embers only, never Robux
+	-- the sets go free, common, rare, legendary; every paid one is sold for Embers
 	local rank = { free = 0, common = 1, rare = 2, epic = 3, legendary = 4 }
 	local last, kinds = -1, {}
 	for _, id in Armies.order do
@@ -5773,7 +5773,8 @@ test("8o: sets sorted by rarity, a viking clan, painted key art in the faction w
 		truthy(rank[item.rarity] >= last, id .. " sorted by rarity")
 		last = rank[item.rarity]
 		kinds[item.rarity] = (kinds[item.rarity] or 0) + 1
-		eq(Catalog.forRobux(item), false, id .. " never a Robux product")
+		-- stage 9o: some sets are sold for Robux too (a developer product each)
+		eq(Catalog.forRobux(item), item.robux ~= nil, id .. " for Robux only with a Robux price")
 		if item.rarity ~= "free" then
 			truthy(Catalog.forEmbers(item), id .. " for Embers")
 			eq(Catalog.priceOf(item), Catalog.armyPrices[item.rarity], id .. " price")
@@ -8154,6 +8155,65 @@ test("9n: four friends together - a party of four, many custom rooms with teams,
 			truthy(Locale.has(lang, key), lang .. " " .. key)
 		end
 	end
+end)
+
+test("9o: the build plan matches the building; faction sets for Robux", function()
+	local fs = require("@lune/fs")
+	-- buildings turn in quarter turns only (they stay square on the plan's cells)
+	local building = fs.readFile("src/client/arena/BuildingView.luau")
+	truthy(string.find(building, "local yaw = BuildingView.facing(x, z)", 1, true), "snapped yaw")
+	truthy(string.find(building, "GroundHeight.footprint(x, z, span)", 1, true), "shared ground")
+	-- the same snap, run here: canyon corners (diagonal) and valley sides
+	local function facing(x: number, z: number): number
+		local quarter = math.pi / 2
+		return math.floor(math.atan2(x, z) / quarter + 0.5 + 1e-6) * quarter
+	end
+	for _, p in { { 150, 150 }, { -150, 150 }, { 150, -150 }, { -150, -150 }, { 2, -202 }, { 202, 2 }, { 37, 180 } } do
+		local yaw = facing(p[1], p[2])
+		local q = yaw / (math.pi / 2)
+		truthy(math.abs(q - math.floor(q + 0.5)) < 1e-9, "quarter turn at " .. p[1] .. "," .. p[2])
+		-- the front still looks at the center (within 45 degrees + a hair)
+		local d = math.abs((math.atan2(p[1], p[2]) - yaw + math.pi) % (2 * math.pi) - math.pi)
+		truthy(d <= math.pi / 4 + 1e-5, "front towards the center")
+	end
+	local build = fs.readFile("src/client/arena/BuildMode.luau")
+	truthy(string.find(build, "GroundHeight.footprint(x, z, span) + PLATFORM", 1, true), "plan on the ground")
+	truthy(string.find(build, "GroundMarks.placeSquare(frame, x, z, span, 0.5, ground)", 1, true), "frame height")
+	truthy(
+		not string.find(fs.readFile("src/client/arena/Hud.luau"), '"✔ " .. Lang.t(if BuildMode', 1, true),
+		"no dim glyph"
+	)
+	-- the six sets with a Robux price: a developer product each, still sold for Embers
+	local want =
+		{ army_ash = 49, army_frost = 79, army_modern = 99, army_samurai = 169, army_cyber = 219, army_viking = 249 }
+	local n = 0
+	for _, item in Catalog.items do
+		if item.slot == "army" then
+			local price = want[item.id]
+			eq(Catalog.robuxPriceOf(item), price, item.id .. " Robux price")
+			eq(Catalog.forRobux(item), price ~= nil, item.id .. " for Robux")
+			if price then
+				n += 1
+				truthy(Catalog.forEmbers(item), item.id .. " still for Embers")
+				truthy(Products.idOf(item.id) ~= nil, item.id .. " has a product")
+				eq((Catalog.product(item.id)), "item", item.id .. " a product item")
+				truthy(table.find(Catalog.productKeys(), item.id) ~= nil, item.id .. " in product keys")
+			end
+		end
+	end
+	eq(n, 6, "six sets for Robux")
+	-- a bought set is owned; a second receipt pays Embers, never twice
+	local data = Profile.new(1_800_000_000)
+	local g = Profile.grantProduct(data, "army_samurai", "r1") :: any
+	eq(g.itemId, "army_samurai")
+	truthy(Profile.owns(data, "army_samurai"))
+	eq(select(2, Profile.grantProduct(data, "army_samurai", "r1")), "done")
+	local again = Profile.grantProduct(data, "army_samurai", "r2") :: any
+	truthy(again.compensated, "owned twice: compensated")
+	-- the shop shows both buttons on a set's page and the Robux price on its card
+	local shop = fs.readFile("src/client/arena/ShopView.luau")
+	truthy(string.find(shop, "local function robuxButton", 1, true), "robux button")
+	truthy(string.find(shop, "Catalog.robuxPriceOf(item)", 1, true), "card price")
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

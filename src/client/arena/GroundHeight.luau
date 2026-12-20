@@ -71,6 +71,16 @@ function GroundHeight.peak(x: number, z: number, radius: number): number
 	return best
 end
 
+-- Ground a building's platform stands on: the mean of five samples over a footprint of
+-- `span` studs around (x, z), kept in a small band. BuildMode draws its plan at this height.
+function GroundHeight.footprint(x: number, z: number, span: number): number
+	local ground = 0
+	for _, o in { { 0, 0 }, { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } do
+		ground += GroundHeight.at(x + o[1] * span * 0.3, z + o[2] * span * 0.3) / 5
+	end
+	return math.clamp(ground, -0.5, 3)
+end
+
 -- Forget samples near a point (the terrain there was repainted).
 function GroundHeight.invalidate(x: number, z: number, radius: number)
 	local g0x, g1x = math.floor((x - radius) / STEP) - 1, math.ceil((x + radius) / STEP) + 1

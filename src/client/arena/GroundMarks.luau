@@ -67,8 +67,8 @@ function GroundMarks.box(color: Color3, transparency: number, zIndex: number?): 
 	return setup(box, color, transparency, zIndex)
 end
 
-function GroundMarks.at(x: number, z: number): CFrame
-	return CFrame.new(x, Y, z)
+function GroundMarks.at(x: number, z: number, ground: number?): CFrame
+	return CFrame.new(x, (ground or 0) + Y, z)
 end
 
 -- A square outline of `span` studs around (x, z): four thin boxes.
@@ -80,7 +80,7 @@ function GroundMarks.square(color: Color3, transparency: number, zIndex: number?
 	return edges
 end
 
-function GroundMarks.placeSquare(edges, x: number, z: number, span: number, thickness: number)
+function GroundMarks.placeSquare(edges, x: number, z: number, span: number, thickness: number, ground: number?)
 	local h = span / 2
 	local specs = {
 		{ 0, -h, span + thickness, thickness },
@@ -91,7 +91,7 @@ function GroundMarks.placeSquare(edges, x: number, z: number, span: number, thic
 	for i, s in specs do
 		local e = edges[i]
 		e.Size = Vector3.new(s[3], 0.1, s[4])
-		e.CFrame = CFrame.new(x + s[1], Y, z + s[2])
+		e.CFrame = CFrame.new(x + s[1], (ground or 0) + Y, z + s[2])
 		e.Visible = true
 	end
 end

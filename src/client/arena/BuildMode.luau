@@ -24,6 +24,7 @@ local Signal = require(Common:WaitForChild("Signal"))
 local MatchStore = require(script.Parent.MatchStore)
 local Controller = require(script.Parent.Controller)
 local GroundMarks = require(script.Parent.GroundMarks)
+local GroundHeight = require(script.Parent.GroundHeight)
 local CameraController = require(script.Parent.CameraController)
 
 local BuildMode = {}
@@ -39,6 +40,7 @@ BuildMode.changed = Signal.new() -- (btype?)
 local HIDDEN = CFrame.new(0, -500, 0)
 local GOOD = Color3.fromRGB(110, 230, 120)
 local BAD = Color3.fromRGB(240, 80, 70)
+local PLATFORM = 0.9 -- BuildingView's platform under every building
 
 local folder: Folder
 local ghost: Part
@@ -259,16 +261,18 @@ function BuildMode.update()
 		local span = size * MapConfig.cellSize
 		local x, z = MapConfig.rectCenter(BuildMode.cx, BuildMode.cz, size)
 		local color = if BuildMode.valid then GOOD else BAD
-		-- a translucent block standing above the grass, and the footprint painted on top
+		-- a translucent block standing on the ground where the building's platform will be,
+		-- and the footprint painted on top: square on the grid cells, like the building itself
+		local ground = GroundHeight.footprint(x, z, span) + PLATFORM
 		ghost.Size = Vector3.new(span, 2.4, span)
-		ghost.CFrame = CFrame.new(x, 1.2, z)
+		ghost.CFrame = CFrame.new(x, ground + 1.2, z)
 		ghost.Color = color
 		footprint.Size = Vector3.new(span, 0.1, span)
-		footprint.CFrame = GroundMarks.at(x, z)
+		footprint.CFrame = GroundMarks.at(x, z, ground)
 		footprint.Color3 = color
 		footprint.Visible = true
 		GroundMarks.setColor(frame, color)
-		GroundMarks.placeSquare(frame, x, z, span, 0.5)
+		GroundMarks.placeSquare(frame, x, z, span, 0.5, ground)
 	else
 		ghost.CFrame = HIDDEN
 		footprint.Visible = false

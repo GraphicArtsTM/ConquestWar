@@ -478,7 +478,7 @@ local function actionFor(profile, id: string): (string, string, boolean, (() -> 
 		return Lang.t(how), "wood", false, nil
 	end
 	if not Catalog.forEmbers(item) then
-		local guide = Catalog.robuxPrices[item.rarity] or 0
+		local guide = Catalog.robuxPriceOf(item) or 0
 		if Products.idOf(id) then
 			return Lang.t("shop.robux", robuxPrice(id, guide)), "gold", not busy, function()
 				buyRobux(id)
@@ -587,7 +587,7 @@ local function card(parent: Instance, profile, id: string, height: number, offer
 	end
 	if not Catalog.forEmbers(item) then
 		-- legendary: for Robux only, a developer product each
-		local guide = Catalog.robuxPrices[item.rarity] or 0
+		local guide = Catalog.robuxPriceOf(item) or 0
 		if Products.idOf(id) then
 			local button = smallButton(frame, y, Lang.t("shop.robux", robuxPrice(id, guide)), Ui.colors.good, not busy)
 			button.Activated:Connect(function()
@@ -1636,6 +1636,32 @@ local function actionButton(parent: Instance, profile, id: string, size: UDim2, 
 	return button
 end
 
+-- The Robux button of a faction set sold for Robux too (stage 9o); nil when it is not, or owned.
+local function robuxButton(parent: Instance, profile, id: string, size: UDim2, textSize: number): TextButton?
+	local item = Catalog.get(id)
+	local guide = if item then Catalog.robuxPriceOf(item) else nil
+	if not guide or owns(profile, id) or not Products.idOf(id) then
+		return nil
+	end
+	local button = Ui.kitButton("gold", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = size,
+		Text = Lang.t("shop.robux", robuxPrice(id, guide)),
+		FontFace = Page.fontHeavy,
+		AutoButtonColor = not busy,
+		ZIndex = 6,
+		Parent = parent,
+	}, 16)
+	Page.fit(button, textSize, 9)
+	button.Activated:Connect(function()
+		if not busy then
+			buyRobux(id)
+		end
+	end)
+	return button
+end
+
 -- One offer of the showcase: the preview, the name and the price button; the deal of the day
 -- wears a red ribbon.
 local function offerCard(parent: Instance, profile, offer, position: UDim2, size: UDim2, wide: boolean)
@@ -2107,6 +2133,10 @@ local function fillArmy(profile)
 			then "✔ " .. Lang.t("shop.wearing")
 			elseif owns(profile, id) then Lang.t("shop.owned")
 			else "🔶 " .. Page.number(priceOf(profile, id))
+		local robux = if item and not owns(profile, id) then Catalog.robuxPriceOf(item) else nil
+		if robux then
+			card.state.Text ..= " · " .. Lang.t("shop.robux", robuxPrice(id, robux))
+		end
 		card.state.TextColor3 = if id == wearingId
 			then Ui.colors.good
 			elseif owns(profile, id) then Ui.colors.text
@@ -2138,7 +2168,26 @@ local function fillArmy(profile)
 		tile.label.Text = Lang.t("shop.armyTile." .. kind)
 	end
 	clear(refs.armyAction)
-	actionButton(refs.armyAction, profile, id, UDim2.fromScale(1, 1), 30)
+	-- a set sold for Robux too: the Robux price on the left, the Embers price on the right
+	local half = Ui.make("Frame", {
+		Size = UDim2.fromScale(0.5, 1),
+		BackgroundTransparency = 1,
+		ZIndex = 5,
+		Parent = refs.armyAction,
+	})
+	if robuxButton(half, profile, id, UDim2.new(1, -8, 1, 0), 28) then
+		local rest = Ui.make("Frame", {
+			Position = UDim2.fromScale(0.5, 0),
+			Size = UDim2.fromScale(0.5, 1),
+			BackgroundTransparency = 1,
+			ZIndex = 5,
+			Parent = refs.armyAction,
+		})
+		actionButton(rest, profile, id, UDim2.new(1, -8, 1, 0), 28)
+	else
+		half:Destroy()
+		actionButton(refs.armyAction, profile, id, UDim2.fromScale(1, 1), 30)
+	end
 end
 
 -- The scenes sway slowly while they are open.

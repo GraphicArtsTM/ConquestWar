@@ -2531,18 +2531,20 @@ local function updatePlaceBar(): boolean
 	end
 	local name = Lang.t("building." .. btype)
 	local status
-	if not BuildMode.hasSpot then
+	if not BuildMode.hasSpot or BuildMode.valid then
 		status = Lang.t(if BuildMode.usesConfirm() then "build.hintTouch" else "build.hintPc")
-	elseif BuildMode.valid then
-		status = "✔ " .. Lang.t(if BuildMode.usesConfirm() then "build.hintTouch" else "build.hintPc")
 	else
-		status = "✖ " .. Controller.errorText(BuildMode.reason)
+		status = Controller.errorText(BuildMode.reason)
 	end
 	if not Art.apply(bar.picture, buildingArt(btype)) then
 		bar.picture.Image = ""
 	end
 	bar.text.Text = name .. " — " .. status
-	bar.text.TextColor3 = if BuildMode.hasSpot and not BuildMode.valid then Color3.fromRGB(255, 160, 145) else CREAM
+	-- the colour says it (a ✔ / ✖ glyph drew as a dim emoji on PC)
+	bar.text.TextColor3 = if not BuildMode.hasSpot
+		then CREAM
+		elseif BuildMode.valid then Color3.fromRGB(170, 240, 150)
+		else Color3.fromRGB(255, 160, 145)
 	local confirm = BuildMode.usesConfirm()
 	bar.place.Visible = confirm
 	bar.place.Text = Lang.t("build.place")
