@@ -2303,7 +2303,7 @@ test("7u: the Frost Vale: frozen water, the valley's camps, a full bot match", f
 	eq(ModeConfig.sanitizeCustom({ map = "frost", format = "duel" }).format, "ffa")
 	truthy(table.find(ModeConfig.mapsOf(ModeConfig.get("quick_ffa")), "frost"))
 	truthy(table.find(ModeConfig.mapsOf(ModeConfig.get("quick_2v2")), "frost"))
-	eq(#ModeConfig.mapsOf(ModeConfig.get("ranked_ffa")), 1, "ranked keeps one map")
+	eq(table.find(ModeConfig.mapsOf(ModeConfig.get("ranked_ffa")), "frost"), nil, "ranked keeps off the ice")
 	eq(MatchSim.new({ matchId = "f1", seed = 2, seats = seats(), mode = "quick_ffa", map = "frost" }).map, "frost")
 	eq(MatchSim.new({ matchId = "f2", seed = 2, seats = seats(), mode = "ranked_ffa", map = "frost" }).map, "valley")
 	eq(MatchSim.new({ matchId = "f3", seed = 2, seats = seats(), mode = "quick_ffa", map = "isthmus" }).map, "valley")
@@ -3312,7 +3312,7 @@ test("8y: clean capture plazas, mines on their own cells, watch-fire monuments, 
 	local serde = require("@lune/serde")
 	local MapConfig = require("../src/shared/MapConfig")
 	fs.writeDir("build/test-world")
-	for _, map in { "valley", "isthmus", "frost" } do
+	for _, map in { "valley", "isthmus", "frost", "canyon" } do
 		local out = "build/test-world/" .. map .. ".json"
 		local run = process.exec("lune", { "run", "scripts/ui/world.luau", out, map, "1", "900" })
 		truthy(run.ok, map .. " world built: " .. run.stderr)
@@ -3343,7 +3343,7 @@ test("8y: clean capture plazas, mines on their own cells, watch-fire monuments, 
 				monuments[beacon] = monuments[beacon] or {}
 				monuments[beacon][string.match(path, "[^.]+$")] = true
 			end
-			if string.sub(path, -7) == ".Flower" then
+			if string.sub(path, -7) == ".Flower" or string.sub(path, -6) == ".Bloom" then
 				flowers += 1
 			end
 		end
@@ -3379,7 +3379,7 @@ test("8y: clean capture plazas, mines on their own cells, watch-fire monuments, 
 		if MapConfig.current.winter then
 			eq(flowers, 0, "no summer flowers on the snow")
 		else
-			truthy(flowers > 0, map .. ": flowers on the meadows")
+			truthy(flowers > 0, map .. ": flowers on the meadows (desert blooms in the canyon)")
 		end
 	end
 	MapConfig.use("valley")
@@ -7744,6 +7744,228 @@ test("9l: bots build a Storehouse at another mine once theirs run dry; Deselect 
 	local hud = fs.readFile("src/client/arena/Hud.luau")
 	truthy(string.find(hud, 'local any = Controller.selection.mode ~= "none" and #squads > 0', 1, true))
 	truthy(string.find(hud, 'refs.selClearText.Text = Lang.t("select.clear")', 1, true))
+end)
+
+test("9m: Sunscar Canyon - corner camps, an oasis island with four bridges, gorges and wadis", function()
+	local fs = require("@lune/fs")
+	local map = MapConfig.get("canyon")
+	eq(map.seats, 4)
+	eq(map.desert, true)
+	eq(map.baseIdBySeat[1], "B_NW")
+	for k, id in { "O_N", "O_E", "O_S", "O_W" } do
+		local node = map.nodeById[id]
+		truthy(node and node.kind == "Beacon", id)
+		eq(math.floor(math.sqrt(node.x ^ 2 + node.z ^ 2) + 0.5), MapConfig.canyonBeacon, id .. " on its axis")
+		truthy(math.abs(node.x) < 1e-6 or math.abs(node.z) < 1e-6, id .. " on an axis")
+		eq(map.neighbours[id][1], k)
+		eq(map.neighbours[id][2], k % 4 + 1)
+	end
+	-- the camps sit in the corners, unlike every other map
+	for i = 1, 4 do
+		local base = map.nodeById[map.baseIdBySeat[i]]
+		truthy(math.abs(math.abs(base.x) - math.abs(base.z)) < 1e-6 and math.abs(base.x) > 140, "corner camp " .. i)
+	end
+	-- Both side beacons of a camp are exactly as far: bots break the tie clockwise, so every
+	-- camp heads for its own gorge first (by list order seats 1 and 2 both went north and
+	-- seat 4 won 43% of bot matches, seat 2 only 6%).
+	local firstGoal = {}
+	for i = 1, 4 do
+		local base = map.nodeById[map.baseIdBySeat[i]]
+		local best, bestD = nil, math.huge
+		for _, id in { "O_N", "O_E", "O_S", "O_W" } do
+			local node = map.nodeById[id]
+			local d = math.sqrt((node.x - base.x) ^ 2 + (node.z - base.z) ^ 2)
+				+ BotBrain.clockwiseLean(node.x, node.z, base :: any)
+			if d < bestD then
+				best, bestD = id, d
+			end
+		end
+		truthy(
+			best and table.find(map.neighbours[best :: string], i) ~= nil,
+			"seat " .. i .. " goes to a side of its own"
+		)
+		eq(firstGoal[best :: string], nil, "seat " .. i .. " shares no first gorge")
+		firstGoal[best :: string] = i
+	end
+
+	for _, seed in { 3, 17, 40 } do
+		MapConfig.use("valley")
+		local valleyTrees = WorldGen.generate(seed).treeCount
+		MapConfig.use("canyon")
+		local world = WorldGen.generate(seed)
+		local layout = WorldGen.layout(seed)
+		eq(layout.kind, "canyon")
+		local canyon = layout.canyon :: WorldGen.Canyon
+		truthy(canyon ~= nil, "the canyon's own features")
+		local W = world.w
+		-- exact four-fold symmetry, the dry riverbeds included
+		for cz = 0, W - 1 do
+			for cx = 0, W - 1 do
+				local rx, rz = MapConfig.rotateCell(cx, cz, 1)
+				local a, b = MapConfig.index(cx, cz), MapConfig.index(rx, rz)
+				if world.terrain[a] ~= world.terrain[b] or (world.slow[a] == true) ~= (world.slow[b] == true) then
+					error(string.format("seed %d: cell %d,%d breaks the symmetry", seed, cx, cz))
+				end
+			end
+		end
+		eq(next(world.ice), nil, "no ice in the desert")
+		local slow, water = 0, 0
+		for i = 1, W * W do
+			if world.slow[i] then
+				slow += 1
+				eq(world.terrain[i], 0, "a dry riverbed is open ground")
+			end
+			if world.terrain[i] == 3 then
+				water += 1
+			end
+		end
+		truthy(slow > 100, "wadis: " .. slow)
+		truthy(water > 300, "the oasis lake: " .. water)
+		truthy(
+			world.treeCount > valleyTrees * 0.7 and world.treeCount < valleyTrees * 1.3,
+			string.format("wood like the valley's: %d vs %d", world.treeCount, valleyTrees)
+		)
+		-- 12 mines: a home mine, a vein and one expansion behind every beacon
+		eq(#world.mines, 12)
+		local expansions = 0
+		for _, m in world.mines do
+			if m.expansion then
+				expansions += 1
+			end
+		end
+		eq(expansions, 4)
+		-- the lake rings the island: water between the island and the shore, open ground on it
+		local lake = canyon.lake
+		truthy(WorldGen.lakeDepth(lake, 0, 0) < 0, "the island is dry")
+		truthy(WorldGen.lakeDepth(lake, 0, -(lake.island + lake.shore) / 2) > 0, "water round it")
+		-- the only ways onto the island: four bridges on the diagonals
+		local crossings = WorldGen.crossings(layout)
+		eq(#crossings, 4, "four bridges")
+		for _, b in crossings do
+			truthy(math.abs(math.abs(b.x) - math.abs(b.z)) < 4, "a bridge on a diagonal")
+			truthy(b.width >= 10 and b.length > 12, "a real bridge")
+		end
+		-- every camp reaches the center, every beacon, every mine and every ruin
+		for seat = 1, 4 do
+			local th = MapConfig.townHalls[seat]
+			local start = MapConfig.index(th.cx + 2, th.cz + MapConfig.townHallSize)
+			local seen = { [start] = true }
+			local queue = { start }
+			local head = 1
+			while head <= #queue do
+				local i = queue[head]
+				head += 1
+				local cx, cz = MapConfig.cellOfIndex(i)
+				for _, d in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
+					local nx, nz = cx + d[1], cz + d[2]
+					if MapConfig.inGrid(nx, nz) then
+						local j = MapConfig.index(nx, nz)
+						if not seen[j] and (world.terrain[j] == 0 or world.occ[j] ~= 0) then
+							seen[j] = true
+							if world.terrain[j] == 0 then
+								table.insert(queue, j)
+							end
+						end
+					end
+				end
+			end
+			local function reach(x: number, z: number): boolean
+				local cx, cz = MapConfig.cellOf(x, z)
+				for dz = -2, 2 do
+					for dx = -2, 2 do
+						if MapConfig.inGrid(cx + dx, cz + dz) and seen[MapConfig.index(cx + dx, cz + dz)] then
+							return true
+						end
+					end
+				end
+				return false
+			end
+			for _, node in MapConfig.nodes do
+				truthy(reach(node.x, node.z), string.format("seed %d seat %d reaches %s", seed, seat, node.id))
+			end
+			for _, m in world.mines do
+				truthy(reach(m.x, m.z), string.format("seed %d seat %d reaches mine %d", seed, seat, m.id))
+			end
+			for _, lm in layout.landmarks do
+				truthy(reach(lm.x, lm.z), "reaches a ruin")
+			end
+		end
+		-- ruins stand in clearings; a gate in every gorge
+		for _, lm in layout.landmarks do
+			local cx, cz = MapConfig.cellOf(lm.x, lm.z)
+			eq(world.terrain[MapConfig.index(cx, cz)], 0, "a ruin in a clearing")
+		end
+		local gates = 0
+		for _, prop in layout.props do
+			if prop.kind == "Gate" then
+				gates += 1
+			end
+		end
+		eq(gates, 4)
+	end
+	MapConfig.use("valley")
+
+	-- 2v2: the beacon between two allied corners is their rear beacon
+	local teams = ModeConfig.get("quick_2v2")
+	MapConfig.use("canyon")
+	truthy(ModeConfig.isRearBeacon(teams, "O_N"), "O_N lies between seats 1 and 2")
+	truthy(ModeConfig.isRearBeacon(teams, "O_S"), "O_S lies between seats 3 and 4")
+	truthy(not ModeConfig.isRearBeacon(teams, "O_E"), "O_E is contested")
+	MapConfig.use("valley")
+	truthy(ModeConfig.isRearBeacon(teams, "O_NE"), "the valley keeps its own")
+	truthy(not ModeConfig.isRearBeacon(teams, "O_N"))
+
+	-- the pools: quick matches and ranked play it, custom games may pick it (never as a duel)
+	truthy(table.find(ModeConfig.mapsOf(ModeConfig.get("quick_ffa")), "canyon"))
+	truthy(table.find(ModeConfig.mapsOf(ModeConfig.get("quick_2v2")), "canyon"))
+	truthy(table.find(ModeConfig.mapsOf(ModeConfig.get("ranked_ffa")), "canyon"))
+	eq(ModeConfig.sanitizeCustom({ map = "canyon", format = "duel" }).format, "ffa")
+	eq(ModeConfig.sanitizeCustom({ map = "canyon", format = "teams" }).map, "canyon")
+	truthy(table.find(MapConfig.mapOrder, "canyon"))
+	-- weighted picks: every map of a pool comes up, roughly by its weight
+	local tally: { [string]: number } = {}
+	local quick = ModeConfig.get("quick_ffa")
+	for k = 0, 999 do
+		local key = ModeConfig.pickMap(quick, (k + 0.5) / 1000)
+		tally[key] = (tally[key] or 0) + 1
+	end
+	truthy(math.abs((tally.valley or 0) - 400) <= 2, "valley " .. tostring(tally.valley))
+	truthy(math.abs((tally.canyon or 0) - 350) <= 2, "canyon " .. tostring(tally.canyon))
+	truthy(math.abs((tally.frost or 0) - 250) <= 2, "frost " .. tostring(tally.frost))
+	eq(ModeConfig.pickMap(ModeConfig.get("ranked_duel"), 0.7), "isthmus")
+	eq(ModeConfig.pickMap(quick, 1), quick.maps and quick.maps[#quick.maps])
+	local custom = MatchSim.new({
+		matchId = "c9m",
+		seed = 5,
+		seats = seats(),
+		mode = "custom",
+		custom = { map = "canyon", format = "teams", minutes = 8 },
+	})
+	eq(custom.map, "canyon")
+	eq(custom.beacons.O_N.rear, true, "the custom 2v2's rear beacon")
+	for _, key in { "map.canyon", "map.canyonHint", "custom.mapNote.canyon", "node.O_N", "node.O_S" } do
+		truthy(Locale.has("en", key) and Locale.has("ru", key), key)
+	end
+
+	-- bots play whole matches on it, free-for-all and 2v2
+	for _, mode in { "quick_ffa", "quick_2v2" } do
+		local sim, counts = runBotMatch(31, false, mode, "canyon")
+		eq(sim.map, "canyon")
+		eq(sim.phase, "Finished")
+		truthy((counts.capture or 0) >= 3, mode .. ": beacons captured: " .. tostring(counts.capture))
+	end
+	MapConfig.use("valley")
+
+	-- the client draws it as a desert: tall banded rock, palms, warm light, its own minimap
+	local terrain = fs.readFile("src/client/arena/TerrainView.luau")
+	truthy(string.find(terrain, "buildCanyonArena", 1, true) and string.find(terrain, "buildCanyonOutskirts", 1, true))
+	truthy(string.find(fs.readFile("src/client/arena/WorldView.luau"), 'kind == "Palm"', 1, true))
+	truthy(string.find(fs.readFile("src/client/arena/DecorView.luau"), "DesertDecor.bridge", 1, true))
+	truthy(string.find(fs.readFile("src/client/arena/Weather.luau"), "warm =", 1, true))
+	truthy(string.find(fs.readFile("src/client/arena/MapPanel.luau"), "DESERT_COLORS", 1, true))
+	local AudioConfig = require("../src/shared/AudioConfig")
+	local dry = AudioConfig.ambienceLevels("canyon", 0, 0, 0)
+	truthy(dry.ambField > 0 and dry.ambWinter > 0, "a softer meadow under a dry wind")
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

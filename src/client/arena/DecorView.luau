@@ -13,6 +13,9 @@
 -- the camera (level of detail), so phones draw about as many parts as before.
 -- The isthmus gets its own pieces from CoastDecor: stone bridges, island forts, the ford's
 -- stones, reeds and lilies, a pier and a watch tower per half, driftwood and pebbles on beaches.
+-- The desert canyon gets its pieces from DesertDecor: sandstone bridges with braziers, ruined
+-- gates in the gorges, cacti, prickly pears, dry bushes and tufts, sandstone boulders, pebbles
+-- and deadwood in the dry riverbeds; its ruins are sandstone, with sand drifts instead of ivy.
 -- Only bridge decks collide (the commander walks over them); the rest is decoration.
 -- Decoration under a new building is removed.
 
@@ -28,6 +31,7 @@ local WorldGen = require(Shared:WaitForChild("Sim"):WaitForChild("WorldGen"))
 local MatchStore = require(script.Parent.MatchStore)
 local TerrainView = require(script.Parent.TerrainView)
 local CoastDecor = require(script.Parent.CoastDecor)
+local DesertDecor = require(script.Parent.DesertDecor)
 local GroundHeight = require(script.Parent.GroundHeight)
 
 local DecorView = {}
@@ -423,13 +427,13 @@ end
 -- An old temple: a stepped stone platform, two rows of thick columns (plinth, shaft, capital)
 -- broken at different heights, one lintel still in place, a crumbling back wall and blocks
 -- scattered around. Warm weathered stone, so it reads as a landmark from the camera.
-local function ruin(parent, lm)
+local function ruin(parent, lm, desert: boolean)
 	local model = Instance.new("Model")
 	model.Name = "Ruin"
 	model.Parent = parent
 	local base = CFrame.new(lm.x, 0, lm.z) * CFrame.Angles(0, lm.yaw, 0)
-	local stone = Color3.fromRGB(170, 162, 148)
-	local dark = Color3.fromRGB(138, 130, 116)
+	local stone = if desert then Color3.fromRGB(216, 178, 126) else Color3.fromRGB(170, 162, 148)
+	local dark = if desert then Color3.fromRGB(178, 130, 88) else Color3.fromRGB(138, 130, 116)
 	local function block(name, size, offset, color, material, shadow)
 		return newPart({
 			Name = name,
@@ -504,6 +508,24 @@ local function ruin(parent, lm)
 			Enum.Material.Slate,
 			false
 		)
+	end
+	if desert then
+		-- no ivy in the desert: sand has drifted against the wall and the fallen stones
+		local sand = Color3.fromRGB(228, 196, 140)
+		for _, d in { { -7.2, 0, 1.2, 4.5, 6 }, { 2, -1, -7.4, 4, 2.6 }, { 8.4, 0, -5.2, 3, 2.4 } } do
+			local drift = block(
+				"Drift",
+				Vector3.new(d[4], d[4] * 0.32, d[5]),
+				CFrame.new(d[1], 0.25, d[3]) * CFrame.Angles(0, d[2], 0),
+				sand,
+				Enum.Material.Sand,
+				false
+			)
+			local mesh = Instance.new("SpecialMesh")
+			mesh.MeshType = Enum.MeshType.Sphere
+			mesh.Parent = drift
+		end
+		return
 	end
 	local ivy = Color3.fromRGB(78, 116, 56)
 	block("Ivy", Vector3.new(0.2, 3, 4.6), CFrame.new(-7.85, 2.3, 1.2), ivy, Enum.Material.Grass, false)
@@ -585,6 +607,8 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 	local layout = WorldGen.layout(world.seed)
 
 	local shape = layout.shape -- the isthmus
+	local canyon = layout.canyon -- the desert canyon
+	local desert = canyon ~= nil
 	local bridges = Instance.new("Folder")
 	bridges.Name = "Bridges"
 	bridges.Parent = parent
@@ -592,6 +616,8 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 	for _, b in crossings do
 		if shape then
 			CoastDecor.stoneBridge(bridges, b)
+		elseif desert then
+			DesertDecor.bridge(bridges, b)
 		else
 			bridge(bridges, b)
 		end
@@ -600,7 +626,14 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 	landmarks.Name = "Landmarks"
 	landmarks.Parent = parent
 	for _, lm in layout.landmarks do
-		ruin(landmarks, lm)
+		ruin(landmarks, lm, desert)
+	end
+	if desert then
+		for _, prop in layout.props do
+			if prop.kind == "Gate" then
+				DesertDecor.gate(landmarks, prop)
+			end
+		end
 	end
 	if MapConfig.current.winter then
 		frost(landmarks) -- ivy and moss on the ruins under snow
@@ -690,7 +723,72 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 			local item, arg = nil, nil
 			local shore = if shape then WorldGen.shore(shape, x, z) else math.huge
 			if world.slow[i] then
-				item = nil -- the ford: CoastDecor dressed it
+				-- the ford: CoastDecor dressed it; a dry riverbed: pebbles and deadwood
+				if desert and not onPlaza(x, z) and WorldGen.pathDistance(layout.paths, x, z) > 1 then
+					if r < 0.1 then
+						item = DesertDecor.pebbles
+					elseif r < 0.13 then
+						item = DesertDecor.deadwood
+					end
+				end
+			elseif desert then
+				if
+					not nearHome(x, z)
+					and not nearLandmark(x, z)
+					and not onPlaza(x, z)
+					and WorldGen.pathDistance(layout.paths, x, z) > 1
+				then
+					if around(world, cx, cz, 3) then
+						-- the oasis shore: reeds and lilies, a jetty or two
+						local side = waterSide(world, cx, cz)
+						if r < 0.3 then
+							item = reeds
+						elseif r < 0.37 and side then
+							item, arg = lilies, side
+						elseif r < 0.38 and side and jetties < 4 then
+							jetties += 1
+							item, arg = jetty, side
+							x, z = MapConfig.cellCenter(cx, cz)
+						end
+					elseif around(world, cx, cz, 2) then
+						if r < 0.26 then
+							item = DesertDecor.stone
+						elseif r < 0.36 then
+							item = DesertDecor.boulder
+						elseif r < 0.42 then
+							item = DesertDecor.tuft
+						end
+					elseif around(world, cx, cz, 1) then
+						if r < 0.14 then
+							item = DesertDecor.dryBush
+						elseif r < 0.2 then
+							item = DesertDecor.tuft
+						elseif r < 0.22 then
+							item = stump
+						elseif r < 0.24 then
+							item = DesertDecor.deadwood
+						end
+					elseif noise(cx, cz, 6, 31) > 0.72 then
+						-- a patch of desert life: cacti, prickly pears, blooms, dry grass
+						if r < 0.07 then
+							item = DesertDecor.cactus
+						elseif r < 0.13 then
+							item = DesertDecor.pricklyPear
+						elseif r < 0.23 then
+							item = DesertDecor.flowers
+						elseif r < 0.33 then
+							item = DesertDecor.tuft
+						end
+					elseif r < 0.006 then
+						item = DesertDecor.boulder
+					elseif r < 0.014 then
+						item = DesertDecor.cactus
+					elseif r < 0.024 then
+						item = DesertDecor.tuft
+					elseif r < 0.028 then
+						item = DesertDecor.dryBush
+					end
+				end
 			elseif
 				not nearHome(x, z)
 				and not nearLandmark(x, z)
@@ -763,7 +861,13 @@ function DecorView.build(parent: Instance, world, alive: () -> boolean)
 						holder:PivotTo(holder:GetPivot() + Vector3.new(0, gy, 0))
 					end
 				end
-				local big = item == bush or item == boulder or item == fallenLog or item == jetty
+				local big = item == bush
+					or item == boulder
+					or item == fallenLog
+					or item == jetty
+					or item == DesertDecor.cactus
+					or item == DesertDecor.boulder
+					or item == DesertDecor.dryBush
 				track(holder, i, x, z, not big)
 				made += 1
 				if made % 150 == 0 then

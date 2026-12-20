@@ -14,7 +14,14 @@
 -- own late-autumn palette. Outside the arena: the sea on the west and east, hills, rocky
 -- islets and mountains to the north and south.
 --
--- One voxel is one cell (4 studs), so the arena is a 128 x 4 x 128 voxel block.
+-- Sunscar Canyon (stage 9m) is a desert: pale sand with patches of dry grass and red earth,
+-- green grass round the oasis lake (a turquoise lake over a sandy bed), dry riverbeds of
+-- cracked salt and sand, and tall rock: flat-topped mesas and the canyon wall in layers of
+-- terracotta sandstone with pale and dark bands. Outside: a rim of sandstone round the arena,
+-- the desert beyond it with dunes and tall buttes.
+--
+-- One voxel is one cell (4 studs), so the arena is a 128 x 4 x 128 voxel block (the canyon's
+-- is 12 voxels tall: its mesas and walls rise up to 40 studs).
 --   layer 1 (y -8..-4): bed      layer 2 (y -4..0): surface
 --   layer 3 (y 0..4):   mounds   layer 4 (y 4..8):  cliffs
 
@@ -35,6 +42,7 @@ local LAYERS = 4
 local M = Enum.Material
 
 local outskirtsKey: string? = nil -- the map the ground outside the arena was built for
+local tallArena = false -- the last arena rose above the usual 4 layers (the canyon's mesas)
 
 -- Smooth value noise in [0, 1) on a coarse lattice (`scale` cells), for organic patches.
 local function rand(i: number, salt: number): number
@@ -79,6 +87,18 @@ local LOOKS = {
 		water = Color3.fromRGB(36, 108, 126),
 		waves = 0.12,
 	},
+	-- Sunscar Canyon (stage 9m): green oasis grass, dry golden grass, red earth roads, pale sand,
+	-- terracotta rock, turquoise water
+	canyon = {
+		grass = Color3.fromRGB(118, 150, 64),
+		leafy = Color3.fromRGB(184, 164, 92),
+		ground = Color3.fromRGB(170, 104, 66),
+		sand = Color3.fromRGB(228, 196, 140),
+		mud = Color3.fromRGB(128, 96, 66),
+		rock = Color3.fromRGB(132, 70, 50),
+		water = Color3.fromRGB(32, 150, 160),
+		waves = 0.05,
+	},
 	-- the Frost Vale (stage 7u): white meadows, a frosted forest floor, trodden brown roads
 	-- (they stay readable), dark cold water
 	frost = {
@@ -101,7 +121,15 @@ local function setLook(terrain: Terrain)
 		terrain:SetMaterialColor(M.LeafyGrass, look.leafy)
 		terrain:SetMaterialColor(M.Ground, look.ground)
 		terrain:SetMaterialColor(M.Sand, look.sand)
-		terrain:SetMaterialColor(M.Cobblestone, Color3.fromRGB(150, 144, 132))
+		local desert = MapConfig.current.desert == true
+		terrain:SetMaterialColor(
+			M.Cobblestone,
+			if desert then Color3.fromRGB(204, 170, 124) else Color3.fromRGB(150, 144, 132)
+		)
+		-- the canyon's rock: terracotta sandstone with pale and dark bands, salt in dry beds
+		terrain:SetMaterialColor(M.Sandstone, Color3.fromRGB(196, 112, 72))
+		terrain:SetMaterialColor(M.Limestone, Color3.fromRGB(230, 200, 156))
+		terrain:SetMaterialColor(M.Salt, Color3.fromRGB(238, 228, 206))
 		terrain:SetMaterialColor(M.Mud, look.mud)
 		terrain:SetMaterialColor(M.Rock, look.rock)
 		terrain:SetMaterialColor(M.Slate, Color3.fromRGB(110, 108, 104))
@@ -226,6 +254,172 @@ local function groundCells(layout): { [number]: string }
 	return cells
 end
 
+-- Sunscar Canyon --------------------------------------------------------------------------------
+
+local CANYON_LAYERS = 12 -- y -8..40
+
+-- Distance (in cells, 8 neighbours) from every rock cell to the nearest cell that is not rock.
+local function rockDepth(world): { [number]: number }
+	local depth: { [number]: number } = {}
+	local queue = {}
+	for i = 1, W * W do
+		if world.terrain[i] ~= 2 then
+			depth[i] = 0
+			table.insert(queue, i)
+		end
+	end
+	local head = 1
+	while head <= #queue do
+		local i = queue[head]
+		head += 1
+		local d = depth[i]
+		if d < 8 then
+			local cx, cz = MapConfig.cellOfIndex(i)
+			for dz = -1, 1 do
+				for dx = -1, 1 do
+					local nx, nz = cx + dx, cz + dz
+					if MapConfig.inGrid(nx, nz) then
+						local j = MapConfig.index(nx, nz)
+						if depth[j] == nil then
+							depth[j] = d + 1
+							table.insert(queue, j)
+						end
+					end
+				end
+			end
+		end
+	end
+	return depth
+end
+
+-- Material of the rock at height y: terracotta sandstone with a pale band and a dark one.
+local function stratum(y: number): Enum.Material
+	if y >= 8 and y < 12 then
+		return M.Limestone
+	elseif y >= 20 and y < 24 then
+		return M.Rock
+	elseif y >= 32 and y < 36 then
+		return M.Limestone
+	end
+	return M.Sandstone
+end
+
+local function buildCanyonArena(terrain: Terrain, world, layout, roads, bridges, hard, mineCell)
+	local canyon = layout.canyon
+	local lake = canyon.lake
+	local depth = rockDepth(world)
+	local materials, occupancy = {}, {}
+	for x = 1, W do
+		local mx, ox = {}, {}
+		materials[x], occupancy[x] = mx, ox
+		for y = 1, CANYON_LAYERS do
+			mx[y], ox[y] = table.create(W, M.Air), table.create(W, 0)
+		end
+	end
+	-- the mesa a rock cell belongs to (its top height), if any
+	local function mesaTop(x: number, z: number, cx: number, cz: number): number?
+		for k, m in canyon.mesas do
+			local r = m.r * 1.2
+			if (x - m.x) ^ 2 + (z - m.z) ^ 2 <= r * r then
+				local base = if m.r >= 20 then 30 elseif m.r >= 12 then 23 else 17
+				return base + (rand(k, 91) - 0.5) * 4 + noise(cx, cz, 2, 93) * 1.2
+			end
+		end
+		return nil
+	end
+
+	for cz = 0, W - 1 do
+		for cx = 0, W - 1 do
+			local i = MapConfig.index(cx, cz)
+			local t = world.terrain[i]
+			local vx, vz = cx + 1, cz + 1
+			local x, z = MapConfig.cellCenter(cx, cz)
+			local bed, top, topOcc = M.Sandstone, M.Sand, 1
+			local height = 0 -- rock rises to this height above the ground
+			local border = cx == 0 or cz == 0 or cx == W - 1 or cz == W - 1
+			local lakeDepth = WorldGen.lakeDepth(lake, x, z)
+			if t == 3 or bridges[i] then
+				-- the oasis: turquoise water over a sandy bed, darker where it is deep
+				top = M.Water
+				bed = if lakeDepth < 6 + noise(cx, cz, 3, 17) * 6 then M.Sand else M.Mud
+			elseif world.slow[i] then
+				-- a dry riverbed: cracked salt down the middle, sand at its sides, a little sunk
+				local d = WorldGen.pathDistance(canyon.wadis, x, z)
+				if d < -2 - noise(cx, cz, 2, 43) * 2 then
+					top, topOcc = M.Salt, 0.7
+				else
+					top, topOcc = M.Sand, 0.8
+				end
+			elseif t == 2 then
+				top = M.Sandstone
+				local d = depth[i] or 8
+				local mesa = mesaTop(x, z, cx, cz)
+				local edge = HALF - math.max(math.abs(x), math.abs(z))
+				if border then
+					height = 19 + noise(cx, cz, 3, 7) * 5 -- the canyon wall meets the rim
+				elseif mesa then
+					-- steep walls, a flat top: a talus at the foot, the cliff, the table
+					height = if d <= 1 then mesa * 0.42 elseif d == 2 then mesa * 0.86 else mesa
+				elseif edge < layout.edgeBand + 14 then
+					-- the canyon wall climbs towards the rim in ledges
+					height = math.min(19, 4 + (d - 1) * 6) + noise(cx, cz, 2, 9) * 3
+				else
+					-- a boulder field: low rounded rock
+					height = math.min(9, 2.5 + d * 2.5) + noise(cx, cz, 2, 11) * 1.5
+				end
+			elseif mineCell[i] then
+				top = M.Sandstone
+				height = 2.2
+			elseif hard[i] == "paved" then
+				top = M.Cobblestone
+			elseif roads[i] or hard[i] then
+				top = M.Ground
+			elseif countAround(world, cx, cz, 3, 1) > 0 then
+				top, topOcc = M.Sand, 0.75 -- the beach sinks towards the water
+			elseif lakeDepth > -14 - noise(cx, cz, 4, 23) * 8 then
+				top = if t == 1 or noise(cx, cz, 3, 25) > 0.25 then M.Grass else M.Sand -- the oasis
+			elseif WorldGen.pathDistance(canyon.wadis, x, z) < 5 and noise(cx, cz, 3, 27) > 0.45 then
+				top = M.Grass -- green along the dry riverbed
+			elseif t == 1 then
+				top = if noise(cx, cz, 5, 29) > 0.3 then M.LeafyGrass else M.Ground
+			else
+				-- the canyon floor: sand with patches of dry grass, red earth and bare slabs
+				local n = noise(cx, cz, 9, 3)
+				if n > 0.64 then
+					top = M.LeafyGrass
+				elseif noise(cx, cz, 6, 31) > 0.72 then
+					top = M.Ground
+				elseif noise(cx, cz, 3, 37) > 0.84 then
+					top = M.Sandstone
+				else
+					top, topOcc = M.Sand, 0.86 + 0.14 * noise(cx, cz, 4, 39) -- ripples
+				end
+			end
+			materials[vx][1][vz], occupancy[vx][1][vz] = bed, 1
+			materials[vx][2][vz], occupancy[vx][2][vz] = top, topOcc
+			if height > 0 then
+				for layer = 3, CANYON_LAYERS do
+					local y0 = (layer - 3) * 4
+					local fill = math.clamp((height - y0) / 4, 0, 1)
+					if fill > 0.02 then
+						-- the top of a mesa: bare rock with a few patches of windblown sand
+						local material = stratum(y0)
+						if height - y0 <= 4 and height > 12 and noise(cx, cz, 2, 95) > 0.7 then
+							material = M.Sand
+						end
+						if mineCell[i] then
+							material = M.Sandstone
+						end
+						materials[vx][layer][vz], occupancy[vx][layer][vz] = material, math.max(fill, 0.08)
+					end
+				end
+			end
+		end
+	end
+	local region = Region3.new(Vector3.new(-HALF, -8, -HALF), Vector3.new(HALF, -8 + CANYON_LAYERS * 4, HALF))
+	terrain:WriteVoxels(region:ExpandToGrid(4), 4, materials, occupancy)
+end
+
 local function buildArena(terrain: Terrain, world)
 	local layout = WorldGen.layout(world.seed)
 	local shape = layout.shape -- the isthmus: coasts and the sea
@@ -239,6 +433,17 @@ local function buildArena(terrain: Terrain, world)
 				mineCell[MapConfig.index(mine.cx + dx, mine.cz + dz)] = true
 			end
 		end
+	end
+
+	if layout.canyon then
+		buildCanyonArena(terrain, world, layout, roads, bridges, hard, mineCell)
+		tallArena = true
+		return
+	end
+	if tallArena then
+		-- the canyon's mesas stood higher than this map's voxel block reaches
+		tallArena = false
+		terrain:FillBlock(CFrame.new(0, 26, 0), Vector3.new(HALF * 2, 36, HALF * 2), M.Air)
 	end
 
 	local ice = world.ice or {}
@@ -461,6 +666,88 @@ local function buildValleyOutskirts(terrain: Terrain)
 	terrain:FillBlock(CFrame.new(lobby.x, -10, lobby.z), Vector3.new(112, 4, 88), M.Ground)
 end
 
+-- Canyon: a rim of layered sandstone round the arena (the canyon's top), the desert beyond it
+-- with low dunes and tall buttes, a few flat mesas on the horizon. The lobby keeps a clear spot.
+local RIM = 40 -- width of the rim round the arena
+local RIM_TOP = 20
+
+local function buildCanyonOutskirts(terrain: Terrain)
+	local outer = OUTER
+	local function slabs(from: number, to: number): { { x: number, z: number, sx: number, sz: number } }
+		return {
+			{ x = 0, z = -(from + to) / 2, sx = to * 2, sz = to - from },
+			{ x = 0, z = (from + to) / 2, sx = to * 2, sz = to - from },
+			{ x = -(from + to) / 2, z = 0, sx = to - from, sz = from * 2 },
+			{ x = (from + to) / 2, z = 0, sx = to - from, sz = from * 2 },
+		}
+	end
+	-- the desert floor
+	for _, s in slabs(HALF, outer) do
+		terrain:FillBlock(CFrame.new(s.x, -6, s.z), Vector3.new(s.sx, 12, s.sz), M.Sand)
+	end
+	-- the rim: bands of rock, a sandy crust on top
+	local bands = {
+		{ y0 = -4, y1 = 8, m = M.Sandstone },
+		{ y0 = 8, y1 = 12, m = M.Limestone },
+		{ y0 = 12, y1 = 16, m = M.Sandstone },
+		{ y0 = 16, y1 = RIM_TOP, m = M.Sand },
+	}
+	for _, b in bands do
+		for _, s in slabs(HALF, HALF + RIM) do
+			terrain:FillBlock(CFrame.new(s.x, (b.y0 + b.y1) / 2, s.z), Vector3.new(s.sx, b.y1 - b.y0, s.sz), b.m)
+		end
+	end
+	local lobby = MapConfig.lobby
+	local function nearLobby(x: number, z: number, margin: number): boolean
+		return math.abs(x - lobby.x) < 50 + margin and math.abs(z - lobby.z) < 40 + margin
+	end
+	-- the rim's outer edge is frayed: rounded spurs of rock step down to the desert
+	local steps = 64
+	for k = 0, steps - 1 do
+		local a = k / steps * math.pi * 2
+		local dx, dz = math.cos(a), math.sin(a)
+		local square = 1 / math.max(math.abs(dx), math.abs(dz))
+		local d = HALF + RIM + rand(k, 81) * 6
+		local px, pz = dx * square * d, dz * square * d
+		if not nearLobby(px, pz, 20) then
+			local r = 10 + rand(k, 82) * 10
+			terrain:FillCylinder(CFrame.new(px, (RIM_TOP - 8) / 2 - 2, pz), RIM_TOP - 4, r, M.Sandstone)
+			terrain:FillCylinder(CFrame.new(px, RIM_TOP - 6, pz), 4, r * 0.9, M.Sand)
+		end
+	end
+	-- low dunes between the rim and the buttes
+	for k = 0, 39 do
+		local a = rand(k, 83) * math.pi * 2
+		local dx, dz = math.cos(a), math.sin(a)
+		local square = 1 / math.max(math.abs(dx), math.abs(dz))
+		local d = HALF + RIM + 30 + rand(k, 84) * 140
+		local px, pz = dx * square * d, dz * square * d
+		if not nearLobby(px, pz, 30) then
+			local r = 22 + rand(k, 85) * 26
+			terrain:FillBall(Vector3.new(px, -r * 0.8, pz), r, M.Sand)
+		end
+	end
+	-- buttes: tall towers of banded rock on aprons of sand
+	for k = 0, 21 do
+		local a = (k + rand(k, 86) * 0.6) / 22 * math.pi * 2
+		local dx, dz = math.cos(a), math.sin(a)
+		local square = 1 / math.max(math.abs(dx), math.abs(dz))
+		local d = HALF + RIM + 60 + rand(k, 87) * 110
+		local px, pz = dx * square * d, dz * square * d
+		if not nearLobby(px, pz, 70) then
+			local r = 12 + rand(k, 88) * 18
+			local h = 40 + rand(k, 89) * 60
+			terrain:FillCylinder(CFrame.new(px, 3, pz), 10, r * 1.7, M.Sand)
+			terrain:FillCylinder(CFrame.new(px, h / 2, pz), h, r, M.Sandstone)
+			terrain:FillCylinder(CFrame.new(px, h * 0.45, pz), 5, r + 0.6, M.Limestone)
+			terrain:FillCylinder(CFrame.new(px, h * 0.78, pz), 4, r + 0.4, M.Rock)
+			terrain:FillCylinder(CFrame.new(px, h + 1, pz), 3, r * 0.96, M.Sand)
+		end
+	end
+	terrain:FillBlock(CFrame.new(lobby.x, 2, lobby.z), Vector3.new(112, 28, 88), M.Air)
+	terrain:FillBlock(CFrame.new(lobby.x, -10, lobby.z), Vector3.new(112, 4, 88), M.Ground)
+end
+
 -- Bare earth under a new building (and a cell around it), so no grass grows through its floor.
 function TerrainView.paintFootprint(cx: number, cz: number, size: number)
 	local x, z = MapConfig.rectCenter(cx, cz, size)
@@ -482,6 +769,8 @@ local function buildOutskirts(terrain: Terrain)
 	outskirtsKey = MapConfig.key
 	if MapConfig.key == "isthmus" then
 		buildSeaOutskirts(terrain)
+	elseif MapConfig.current.desert then
+		buildCanyonOutskirts(terrain)
 	else
 		buildValleyOutskirts(terrain)
 	end

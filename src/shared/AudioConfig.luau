@@ -255,7 +255,8 @@ end
 -- stage 9b: how loud each ambience loop plays (0..1, under the effects volume), from what is
 -- around the camera (pure, for tests). map: the map key; water: the share of water near the
 -- view's focus 0..1; battle: how much fighting goes on near it 0..1; zoom: 0 close .. 1 far.
--- A winter map has its wind instead of the meadow; a battle near the view drowns the birds.
+-- A winter map has its wind instead of the meadow, the desert canyon a softer meadow under a dry
+-- wind; a battle near the view drowns the birds.
 function AudioConfig.ambienceLevels(map: string?, water: number, battle: number, zoom: number): { [string]: number }
 	water = math.clamp(water, 0, 1)
 	battle = math.clamp(battle, 0, 1)
@@ -263,9 +264,11 @@ function AudioConfig.ambienceLevels(map: string?, water: number, battle: number,
 	local near = 1 - 0.45 * zoom -- the land's own sounds are softer from high above
 	local calm = 1 - 0.65 * battle
 	local winter = map == "frost"
+	local desert = map == "canyon"
+	local wind = (1 - 0.25 * zoom) * (1 - 0.4 * battle)
 	return {
-		ambField = if winter then 0 else 0.3 * near * calm,
-		ambWinter = if winter then 0.34 * (1 - 0.25 * zoom) * (1 - 0.4 * battle) else 0,
+		ambField = if winter then 0 elseif desert then 0.16 * near * calm else 0.3 * near * calm,
+		ambWinter = if winter then 0.34 * wind elseif desert then 0.14 * wind else 0,
 		ambWater = 0.45 * math.sqrt(water) * near * calm,
 		ambBattle = 0.5 * battle,
 	}

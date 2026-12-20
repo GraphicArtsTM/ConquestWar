@@ -689,15 +689,10 @@ local function chooseBotLevel(match: Match): any
 	return best
 end
 
--- The map of a new match (stage 7u): the Frost Vale one quick match in three, the valley
--- otherwise; a mode with one map (ranked, custom: its settings) keeps it.
-local FROST_SHARE = 1 / 3
+-- The map of a new match (stage 7u, weighted since 9m): one of the mode's maps by
+-- ModeConfig.mapWeights; a mode with one map (custom: its settings) keeps it.
 local function chooseMap(mode: ModeConfig.Mode): string
-	local maps = ModeConfig.mapsOf(mode)
-	if #maps > 1 and table.find(maps, "frost") and Random.new():NextNumber() < FROST_SHARE then
-		return "frost"
-	end
-	return maps[1]
+	return ModeConfig.pickMap(mode, Random.new():NextNumber()) -- weighted (stage 9m)
 end
 
 local function startMatch(

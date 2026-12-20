@@ -123,6 +123,15 @@ local function dist(ax: number, az: number, bx: number, bz: number): number
 	return math.sqrt((ax - bx) ^ 2 + (az - bz) ^ 2)
 end
 
+-- A tiny lean round the table (stage 9m): of two goals equally far from the hall, a bot takes
+-- the one toward the next seat clockwise. Sunscar Canyon's camps are exact rotations of each
+-- other, so the list order used to break the tie: seats 1 and 2 both ran for the north gorge
+-- while seat 4 took its two beacons unopposed (6% wins for seat 2, 43% for seat 4).
+local function clockwiseLean(x: number, z: number, hall: Building): number
+	local a = math.atan2(z, x) - math.atan2(hall.z, hall.x)
+	return (a % (2 * math.pi)) * 0.001
+end
+
 local function requestId(brain: Brain): string
 	brain.counter += 1
 	return "bot" .. brain.seatId .. "-" .. brain.counter
@@ -764,7 +773,9 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 		local mine = beacon.owner ~= nil and not MatchSim.isFoe(sim, beacon.owner, brain.seatId)
 		if not mine and beacon.status ~= "Locked" then
 			local node = MapConfig.node(beacon.id)
-			local d = dist(node.x, node.z, hall.x, hall.z) + (if beacon.isCenter then 30 else 0)
+			local d = dist(node.x, node.z, hall.x, hall.z)
+				+ (if beacon.isCenter then 30 else 0)
+				+ clockwiseLean(node.x, node.z, hall)
 			if d < bestD then
 				best, bestD = beacon.id, d
 			end
@@ -808,7 +819,7 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 		local campD = 200
 		for _, c in sim.camps do
 			if c.alive then
-				local d = dist(c.x, c.z, hall.x, hall.z)
+				local d = dist(c.x, c.z, hall.x, hall.z) + clockwiseLean(c.x, c.z, hall)
 				if d < campD then
 					camp, campD = c, d
 				end
@@ -831,6 +842,7 @@ end
 
 -- For tests: the victim a wave would go for now, and marking a bot's wave target.
 BotBrain.chooseVictim = chooseVictim
+BotBrain.clockwiseLean = clockwiseLean
 BotBrain.setWaveTarget = setWaveTarget
 
 function BotBrain.think(brain: Brain, sim: Sim)

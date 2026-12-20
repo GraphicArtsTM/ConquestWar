@@ -39,9 +39,21 @@ local TERRAIN_COLORS = {
 	[4] = Color3.fromRGB(128, 184, 204), -- the shallow ford
 	[5] = Color3.fromRGB(206, 232, 246), -- ice (a winter map, stage 7u)
 }
+local GROUND = Color3.fromRGB(104, 150, 82)
+local ROAD = Color3.fromRGB(196, 170, 120)
+-- the desert canyon (stage 9m): sand, olive groves, terracotta rock, a turquoise lake, dry beds
+local DESERT_COLORS = {
+	[1] = Color3.fromRGB(98, 122, 60),
+	[2] = Color3.fromRGB(170, 98, 66),
+	[3] = Color3.fromRGB(46, 152, 170),
+	[4] = Color3.fromRGB(236, 222, 190), -- a dry riverbed
+	[5] = Color3.fromRGB(206, 232, 246),
+}
+local DESERT_GROUND = Color3.fromRGB(214, 184, 128)
+local DESERT_ROAD = Color3.fromRGB(176, 108, 70)
 
 local gui: ScreenGui
-local refs = {}
+local refs: { [string]: any } = {}
 local open = false
 local mode = "Order" -- "Order" | "Inspect"
 local terrainFrames: { Frame } = {}
@@ -125,6 +137,9 @@ local function rebuildTerrain()
 	if not world then
 		return
 	end
+	local desert = MapConfig.current.desert == true
+	local colors = if desert then DESERT_COLORS else TERRAIN_COLORS
+	refs.area.BackgroundColor3 = if desert then DESERT_GROUND else GROUND
 	local W = world.w
 	local blocks = W // BLOCK
 	local c = MapConfig.cellSize
@@ -155,7 +170,7 @@ local function rebuildTerrain()
 			if t ~= runType then
 				if runStart and runType > 0 then
 					local frame = Ui.make("Frame", {
-						BackgroundColor3 = TERRAIN_COLORS[runType],
+						BackgroundColor3 = colors[runType],
 						BorderSizePixel = 0,
 						ZIndex = 2,
 						Parent = refs.area,
@@ -186,7 +201,7 @@ local function rebuildTerrain()
 				Position = UDim2.fromOffset((ax + bx) / 2, (ay + by) / 2),
 				Size = UDim2.fromOffset(len + 2, math.max(2, p.width * 1.4 * scale)),
 				Rotation = math.deg(math.atan2(by - ay, bx - ax)),
-				BackgroundColor3 = Color3.fromRGB(196, 170, 120),
+				BackgroundColor3 = if desert then DESERT_ROAD else ROAD,
 				BackgroundTransparency = 0.35,
 				BorderSizePixel = 0,
 				ZIndex = 2,
@@ -326,7 +341,7 @@ function MapPanel.start()
 		Name = "Area",
 		Position = UDim2.fromOffset(0, 52),
 		Size = UDim2.new(1, 0, 1, -82),
-		BackgroundColor3 = Color3.fromRGB(104, 150, 82),
+		BackgroundColor3 = GROUND,
 		AutoButtonColor = false,
 		Text = "",
 		ClipsDescendants = true,

@@ -998,7 +998,10 @@ local function canyonLayout(seed: number): Layout
 			local a = range(0, math.pi * 2)
 			for j = 0, 1 do
 				local b = a + j * range(1.6, 2.4)
-				table.insert(cRocks, { x = x + math.cos(b) * r * 1.15, z = z + math.sin(b) * r * 1.15, r = r * range(0.45, 0.65) })
+				table.insert(
+					cRocks,
+					{ x = x + math.cos(b) * r * 1.15, z = z + math.sin(b) * r * 1.15, r = r * range(0.45, 0.65) }
+				)
 			end
 		end
 	end
@@ -1024,7 +1027,11 @@ local function canyonLayout(seed: number): Layout
 	local mines = {}
 	local ringCenters: { Circle } = {}
 	local landmarks: { Landmark } = {}
+	local props: { Landmark } = {}
 	for k = 0, 3 do
+		-- decoration: the ruined gate of an old road at the inner end of the gorge
+		local gx, gz = MapConfig.rotate(0, m2.z, k)
+		table.insert(props, { x = gx, z = gz, yaw = -k * math.pi / 2, kind = "Gate" })
 		for _, p in cPaths do
 			table.insert(paths, rotatePath(p, k))
 		end
@@ -1058,7 +1065,7 @@ local function canyonLayout(seed: number): Layout
 		kind = "canyon",
 		shape = nil,
 		canyon = { lake = lake, wadis = wadis, mesas = mesas, ringWave = ringWave },
-		props = {},
+		props = props,
 		clear = clear,
 		paths = paths,
 		groves = groves,

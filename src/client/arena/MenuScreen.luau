@@ -435,8 +435,11 @@ local function updateRoom(lobby, custom)
 	}, isHost)
 
 	room.mapName.Text = Lang.t("map." .. settings.map)
-	-- the winter map shows the picture in cold light
-	room.picture.ImageColor3 = if settings.map == "frost" then Color3.fromRGB(190, 215, 255) else Color3.new(1, 1, 1)
+	-- the winter map shows the picture in cold light, the desert canyon in a warm one
+	room.picture.ImageColor3 = if settings.map == "frost"
+		then Color3.fromRGB(190, 215, 255)
+		elseif settings.map == "canyon" then Color3.fromRGB(255, 214, 168)
+		else Color3.new(1, 1, 1)
 	local note = Lang.t("custom.mapNote." .. settings.map)
 	if #custom.members < mode.seats then
 		note ..= " " .. Lang.t("custom.botsFill", mode.seats - #custom.members)

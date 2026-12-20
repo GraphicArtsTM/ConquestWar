@@ -2104,12 +2104,14 @@ local function updateTop(state, mySeatId: number?, tutorial: boolean, now: numbe
 	if countdown > 0 then
 		refs.countdown.Visible = true
 		refs.countdown.Text = tostring(math.ceil(countdown))
-		-- the map of the match while it counts down (stage 7u: the valley or the Frost Vale)
+		-- the map of the match while it counts down (stage 7u: the Frost Vale; 9m: the canyon)
 		local mapKey = MapConfig.key
 		local matchId = MatchStore.matchId()
-		if matchId and shownMapFor ~= matchId and MapConfig.current.winter then
+		local winter, desert = MapConfig.current.winter, MapConfig.current.desert
+		if matchId and shownMapFor ~= matchId and (winter or desert) then
 			shownMapFor = matchId
-			Hud.toast("❄ " .. Lang.t("map." .. mapKey) .. ": " .. Lang.t("map.frostHint"))
+			local mark, hint = if winter then "❄ " else "🌵 ", if winter then "map.frostHint" else "map.canyonHint"
+			Hud.toast(mark .. Lang.t("map." .. mapKey) .. ": " .. Lang.t(hint))
 		end
 	elseif countdown > -0.8 then
 		refs.countdown.Visible = true

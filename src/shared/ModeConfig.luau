@@ -66,7 +66,8 @@ ModeConfig.modes = {
 		joinInProgress = true,
 		maxBots = nil,
 		map = "valley",
-		maps = { "valley", "frost" }, -- the Frost Vale comes now and then (stage 7u)
+		-- the Frost Vale (stage 7u) and Sunscar Canyon (stage 9m) come now and then
+		maps = { "valley", "frost", "canyon" },
 		botAfter = nil,
 		botEase = true, -- stage 8s: the plain free-for-all is the relaxed mode
 	},
@@ -81,7 +82,7 @@ ModeConfig.modes = {
 		joinInProgress = true,
 		maxBots = nil,
 		map = "valley",
-		maps = { "valley", "frost" }, -- the Frost Vale comes now and then (stage 7u)
+		maps = { "valley", "frost", "canyon" },
 		botAfter = nil,
 	},
 	ranked_ffa = {
@@ -97,6 +98,8 @@ ModeConfig.modes = {
 		joinInProgress = false,
 		maxBots = 3,
 		map = "valley",
+		-- ranked keeps to the summer maps: the valley and the canyon (stage 9m), no ice
+		maps = { "valley", "canyon" },
 		botAfter = nil,
 	},
 	ranked_duel = {
@@ -207,6 +210,7 @@ ModeConfig.customFormats = {
 	valley = { "ffa", "teams" },
 	isthmus = { "duel" },
 	frost = { "ffa", "teams" },
+	canyon = { "ffa", "teams" },
 } :: { [string]: { string } }
 
 function ModeConfig.defaultCustom(): CustomSettings
@@ -246,6 +250,27 @@ end
 -- The maps of a mode (stage 7u).
 function ModeConfig.mapsOf(mode: Mode): { string }
 	return mode.maps or { mode.map }
+end
+
+-- How often the server picks each map of a mode's pool (stage 9m): the valley most, the canyon
+-- nearly as often, the Frost Vale now and then. Shares are normalised over the mode's maps.
+ModeConfig.mapWeights = { valley = 0.4, canyon = 0.35, frost = 0.25 } :: { [string]: number }
+
+-- The map of a new match for `roll` in [0, 1).
+function ModeConfig.pickMap(mode: Mode, roll: number): string
+	local maps = ModeConfig.mapsOf(mode)
+	local total = 0
+	for _, key in maps do
+		total += ModeConfig.mapWeights[key] or 0.3
+	end
+	local at = math.clamp(roll, 0, 0.999999) * total
+	for _, key in maps do
+		at -= ModeConfig.mapWeights[key] or 0.3
+		if at < 0 then
+			return key
+		end
+	end
+	return maps[#maps]
 end
 
 -- The rules of a match: the mode itself, or for a custom game the mode built from its settings.

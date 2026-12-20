@@ -2,7 +2,8 @@
 -- Draws the generated world of the current match. The ground, water, roads and rocks are
 -- Roblox Terrain (TerrainView); this module adds what stands on it:
 --   * forests, one tree per cell, in three species that grow in stands (oak, fir, birch),
---     with a few warm autumn clusters as colour accents;
+--     with a few warm autumn clusters as colour accents; the desert canyon (stage 9m) grows
+--     date palms by the water, flat-crowned acacias in the field and cypresses by its walls;
 --   * gold mines: rocky mound, timber entrance, ore and a cart, with the gold left;
 --   * a skirt of trees outside the arena wall;
 --   * invisible walls where water and rock block the commander (merged into rows).
@@ -72,6 +73,24 @@ local BIRCH_AUTUMN = {
 	Color3.fromRGB(214, 168, 58),
 }
 local BARK = Color3.fromRGB(96, 70, 48)
+-- the desert canyon (stage 9m)
+local ACACIA = {
+	Color3.fromRGB(122, 140, 62),
+	Color3.fromRGB(106, 128, 56),
+	Color3.fromRGB(140, 148, 72),
+}
+local ACACIA_DRY = Color3.fromRGB(170, 156, 84)
+local CYPRESS = {
+	Color3.fromRGB(64, 92, 52),
+	Color3.fromRGB(76, 102, 56),
+}
+local FROND = {
+	Color3.fromRGB(84, 134, 54),
+	Color3.fromRGB(98, 146, 60),
+	Color3.fromRGB(110, 140, 58),
+}
+local PALM_BARK = Color3.fromRGB(150, 116, 80)
+local ACACIA_BARK = Color3.fromRGB(88, 66, 50)
 
 local function rand(i: number, salt: number): number
 	-- Small deterministic hash -> [0, 1) for visual variety per cell.
@@ -130,8 +149,20 @@ local autumnMap = false
 local winterMap = false -- the Frost Vale (stage 7u): crowns under snow
 local SNOW = Color3.fromRGB(240, 244, 250)
 local coastShape = nil -- WorldGen shape of the isthmus (coasts), nil on the valley
+local canyonShape = nil -- WorldGen canyon (the oasis lake, the wadis), nil elsewhere
 
 local function species(cx: number, cz: number, edge: boolean): string
+	if canyonShape then
+		local x, z = MapConfig.cellCenter(cx, cz)
+		if WorldGen.lakeDepth(canyonShape.lake, x, z) > -22 or WorldGen.pathDistance(canyonShape.wadis, x, z) < 8 then
+			return "Palm"
+		end
+		local fromWall = math.min(cx, cz, W - 1 - cx, W - 1 - cz)
+		if (fromWall < 5 and noise(cx, cz, 6, 7) > 0.3) or noise(cx, cz, 12, 5) < 0.14 then
+			return "Cypress"
+		end
+		return "Acacia"
+	end
 	if coastShape then
 		local x, z = MapConfig.cellCenter(cx, cz)
 		if WorldGen.shore(coastShape, x, z) < 34 or noise(cx, cz, 12, 5) < 0.22 then
@@ -194,10 +225,93 @@ local function makeTree(parent: Instance, i: number, x: number, z: number, kind:
 	local parts = {}
 	local cx, cz = MapConfig.cellOf(x, z)
 	local turn = CFrame.Angles(0, r3 * math.pi * 2, 0)
-	if kind == "Fir" then
+	if kind == "Palm" then
+		-- a date palm: a curved trunk of three leaning segments, a crown of drooping fronds
+		local yaw = rand(i, 4) * math.pi * 2
+		local lean = 0.12 + rand(i, 5) * 0.22
+		local foot = Vector3.new(x, 0, z)
+		local seg = 2.5 + r3 * 0.6
+		for k = 1, 3 do
+			local a = lean * (0.35 + 0.45 * k)
+			local dir = Vector3.new(math.sin(a) * math.cos(yaw), math.cos(a), math.sin(a) * math.sin(yaw))
+			local width = 1.05 - k * 0.12
+			table.insert(
+				parts,
+				newPart({
+					Name = "Trunk",
+					Shape = Enum.PartType.Cylinder,
+					Size = Vector3.new(seg + 0.3, width, width),
+					CFrame = CFrame.lookAt(foot + dir * seg / 2, foot + dir * seg) * CFrame.Angles(0, math.rad(90), 0),
+					Color = PALM_BARK,
+					Material = Enum.Material.Wood,
+					CastShadow = true,
+					Parent = parent,
+				})
+			)
+			foot += dir * seg
+		end
+		local heart = newPart({
+			Name = "Dates",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(1.3, 1.3, 1.3),
+			CFrame = CFrame.new(foot),
+			Color = Color3.fromRGB(150, 96, 44),
+			Material = Enum.Material.Grass,
+			CanCollide = false,
+			Parent = parent,
+		})
+		table.insert(parts, heart)
+		local fronds = 6
+		local length = 5.2 + r1 * 1.4
+		for k = 1, fronds do
+			local fy = (k + r2) / fronds * math.pi * 2
+			local droop = -0.25 - rand(i * 7 + k, 6) * 0.35
+			local frond = newPart({
+				Name = "Frond",
+				Size = Vector3.new(1.5, 0.3, length),
+				CFrame = CFrame.new(foot)
+					* CFrame.Angles(0, fy, 0)
+					* CFrame.Angles(droop, 0, 0)
+					* CFrame.new(0, 0.2, -length * 0.45),
+				Color = pick(FROND, rand(i * 7 + k, 7)),
+				Material = Enum.Material.Grass,
+				CanCollide = false,
+				CastShadow = true,
+				Parent = parent,
+			})
+			local mesh = Instance.new("SpecialMesh")
+			mesh.MeshType = Enum.MeshType.Sphere
+			mesh.Parent = frond
+			table.insert(parts, frond)
+		end
+	elseif kind == "Acacia" then
+		-- an acacia: a flat umbrella crown on a thin, leaning, forked trunk
+		local h = 3.6 + r3 * 1.0
+		local s = 5.8 + r1 * 1.6
+		local color = if noise(cx, cz, 9, 8) > 0.74 and r3 > 0.3 then ACACIA_DRY else pick(ACACIA, r2)
+		table.insert(
+			parts,
+			blob(parent, Vector3.new(s, s * 0.3, s * 0.9), CFrame.new(x, h + s * 0.12, z) * turn, color, edge)
+		)
+		if edge then
+			table.insert(parts, 1, trunk(parent, x, z, h + 0.3, 0.6, ACACIA_BARK))
+			local lobe = s * 0.6
+			table.insert(
+				parts,
+				blob(
+					parent,
+					Vector3.new(lobe, lobe * 0.3, lobe * 0.85),
+					CFrame.new(x, h + s * 0.26, z) * turn * CFrame.new(s * 0.3, 0, s * 0.12),
+					color,
+					true
+				)
+			)
+		end
+	elseif kind == "Fir" or kind == "Cypress" then
+		local cypress = kind == "Cypress"
 		local h = 1.2 + r3 * 0.8
-		local color = pick(FIR, r2)
-		local w = 4.8 + r1 * 1.0
+		local color = pick(if cypress then CYPRESS else FIR, r2)
+		local w = if cypress then 3.4 + r1 * 0.8 else 4.8 + r1 * 1.0
 		local tall = 1 + r3 * 0.25
 		-- the lowest blob comes first: addTrunk measures the tree from parts[1]
 		table.insert(
@@ -500,7 +614,8 @@ local function buildSkirt(parent: Instance)
 	params.FilterDescendantsInstances = { Workspace.Terrain }
 	local lobby = MapConfig.lobby
 	local made = 0
-	for k = 0, 259 do
+	local desert = canyonShape ~= nil
+	for k = 0, if desert then 99 else 259 do
 		local a = rand(k, 51) * math.pi * 2
 		local dx, dz = math.cos(a), math.sin(a)
 		local square = 1 / math.max(math.abs(dx), math.abs(dz))
@@ -509,7 +624,13 @@ local function buildSkirt(parent: Instance)
 		if not (math.abs(x - lobby.x) < 80 and math.abs(z - lobby.z) < 70) then
 			local hit = Workspace:Raycast(Vector3.new(x, 200, z), Vector3.new(0, -260, 0), params)
 			local y = if hit then hit.Position.Y else 0
-			if not hit or hit.Material == Enum.Material.Grass or hit.Material == Enum.Material.LeafyGrass then
+			if desert then
+				-- acacias and a cypress here and there on the rim and the sand beyond it
+				if not hit or hit.Material == Enum.Material.Sand then
+					makeTree(parent, 100000 + k, x, z, if rand(k, 53) < 0.75 then "Acacia" else "Cypress", true, y)
+					made += 1
+				end
+			elseif not hit or hit.Material == Enum.Material.Grass or hit.Material == Enum.Material.LeafyGrass then
 				makeTree(parent, 100000 + k, x, z, if rand(k, 53) < 0.6 then "Fir" else "Oak", true, y)
 				made += 1
 			end
@@ -539,6 +660,7 @@ function WorldView.rebuild(world)
 	currentWorld = world
 	local layout = WorldGen.layout(world.seed)
 	coastShape = layout.shape
+	canyonShape = layout.canyon
 	autumnMap = layout.kind == "isthmus"
 	winterMap = MapConfig.current.winter == true
 	TerrainView.build(world)
@@ -566,8 +688,9 @@ function WorldView.rebuild(world)
 				local cx, cz = MapConfig.cellOfIndex(i)
 				local x, z = MapConfig.cellCenter(cx, cz)
 				local edge = isEdge(world, cx, cz)
-				treeParts[i] = makeTree(trees, i, x, z, species(cx, cz, edge), edge, 0)
-				treeTrunk[i] = edge
+				local kind = species(cx, cz, edge)
+				treeParts[i] = makeTree(trees, i, x, z, kind, edge, 0)
+				treeTrunk[i] = edge or kind == "Palm"
 				made += 1
 				if made % 400 == 0 then
 					RunService.Heartbeat:Wait()

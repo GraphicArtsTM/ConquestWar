@@ -102,7 +102,7 @@ MatchStore.lobby = {
 			isHost = true,
 			host = "GraphicArtsTM",
 			members = { "GraphicArtsTM", "Niksh" },
-			settings = { map = "valley", format = "ffa", fastBuild = true },
+			settings = { map = process.env.UI_MAP or "valley", format = "ffa", fastBuild = true },
 		}
 		else nil,
 }
