@@ -1,7 +1,8 @@
 --!strict
 -- Per-match terrain generator. The same seed gives the same world on the server, on
--- every client and in the tests. It draws the active map (MapConfig.use): the valley or
--- the isthmus (see `isthmusLayout` below for the duel map).
+-- every client and in the tests. It draws the active map (MapConfig.use): the valley (and
+-- Frost Vale), the isthmus (see `isthmusLayout` below for the duel map) or the canyon (see
+-- `canyonLayout`: a desert round an oasis lake, camps in the corners).
 --
 -- Valley: features are described once for the northern quarter
 -- and rotated by 90/180/270 degrees, so all four camps get identical surroundings:
@@ -104,9 +105,31 @@ export type Shape = {
 	ringWave: { number },
 }
 
+-- The canyon's oasis lake round the center island: a four-lobed shore (the lobes point at the
+-- side beacons, the bridges cross between them, on the diagonals).
+export type Lake = {
+	shore: number, -- radius of the shore between the lobes
+	bulge: number, -- extra radius of a lobe
+	w1: number, -- shore wiggles (all periodic in 90 degrees, so the four quarters agree)
+	p1: number,
+	w2: number,
+	p2: number,
+	island: number, -- radius of the center island
+	p3: number,
+}
+
+-- What the canyon adds to a layout (the terrain and the client's picture both need it).
+export type Canyon = {
+	lake: Lake,
+	wadis: { Path }, -- dry riverbeds: walkable sand, slow like the ford
+	mesas: { Circle }, -- tall flat-topped rocks (the client raises them high; also in `rocks`)
+	ringWave: { number }, -- the acacia ring round a camp bulges and thins with the angle
+}
+
 export type Layout = {
-	kind: string, -- "valley" or "isthmus"
+	kind: string, -- "valley", "isthmus" or "canyon"
 	shape: Shape?,
+	canyon: Canyon?,
 	-- decoration only (client): piers, boats, watch towers
 	props: { Landmark },
 	clear: { Circle },
@@ -749,6 +772,307 @@ local function isthmusLayout(seed: number): Layout
 	}
 end
 
+-- Sunscar Canyon (stage 9m) ---------------------------------------------------------------------
+--
+-- Four camps in the corners of a desert canyon round an oasis lake, 90-degree symmetry. The
+-- canonical quarter is the north-western one (x < 0, z < 0) with the first camp; the side beacon
+-- it describes is the northern one, on the axis between the first two camps. Level design:
+--   * the camp in a corner clearing, a sandstone massif with the gold mine at its foot behind it,
+--     an uneven ring of acacias round it; three exits: the main road down the diagonal to the
+--     lake and a road to each neighbouring side beacon;
+--   * the oasis: a four-lobed lake round the center island, ringed by date palms and a ring road;
+--     the four main roads cross it on bridges - the only ways onto the island;
+--   * a side beacon at the head of a gorge between two pairs of mesas; a dry riverbed (wadi:
+--     walkable sand, slow like the ford) runs down the gorge into a lobe of the lake;
+--   * behind every beacon, under the canyon wall, a contested expansion mine;
+--   * a rich gold vein on one flank of the main road, an old ruin (bandit camp) on the other;
+--   * acacia groves, tongues and boulder fields off the roads; cliffs and scrub along the edges.
+
+-- Radius of the lake's shore at the angle a (atan2(z, x)).
+function WorldGen.lakeRadius(lake: Lake, a: number): number
+	return lake.shore
+		+ lake.bulge * (1 + math.cos(4 * a)) / 2
+		+ lake.w1 * math.sin(8 * a + lake.p1)
+		+ lake.w2 * math.sin(12 * a + lake.p2)
+end
+
+-- Depth of a point in the oasis lake: the distance to the nearer shore, positive in the water and
+-- negative on land (the island or the bank).
+function WorldGen.lakeDepth(lake: Lake, x: number, z: number): number
+	local r = math.sqrt(x * x + z * z)
+	local a = math.atan2(z, x)
+	local islandR = lake.island + 1.5 * math.sin(8 * a + lake.p3)
+	return math.min(r - islandR, WorldGen.lakeRadius(lake, a) - r)
+end
+
+local function canyonLayout(seed: number): Layout
+	local rng = Rng.new(seed * 7919 + 47)
+	local function range(lo: number, hi: number): number
+		return lo + rng:nextFloat() * (hi - lo)
+	end
+	local th = MapConfig.townHallCell
+	local tx, tz = MapConfig.rectCenter(th.cx, th.cz, MapConfig.townHallSize)
+	local bd = MapConfig.canyonBeacon -- the northern side beacon stands at (0, -bd)
+	-- A point of the quarter by radius and angle: phi = 0 on the diagonal, +45 on the northern
+	-- axis, -45 on the western one (degrees).
+	local function polar(r: number, phi: number): (number, number)
+		local psi = math.rad(45 + phi)
+		return -r * math.cos(psi), -r * math.sin(psi)
+	end
+
+	local lake: Lake = {
+		shore = range(54, 58),
+		bulge = range(16, 20),
+		w1 = range(2, 3.5),
+		p1 = range(0, math.pi * 2),
+		w2 = range(1, 2),
+		p2 = range(0, math.pi * 2),
+		island = range(30, 32),
+		p3 = range(0, math.pi * 2),
+	}
+	local lakeMax = lake.shore + lake.bulge + lake.w1 + lake.w2
+
+	-- Mines: at the foot of the massif behind the camp, under the wall behind the beacon, and the
+	-- rich vein out on a flank.
+	local baseMine = { cx = th.cx - 6, cz = th.cz - 6, expansion = false, gold = RulesConfig.mineGold }
+	local bmx, bmz = MapConfig.rectCenter(baseMine.cx, baseMine.cz, 3)
+	local expCx, expCz = MapConfig.cellOf(0, -range(214, 220))
+	local expMine = { cx = expCx - 1, cz = expCz - 1, expansion = true, gold = RulesConfig.expansionMineGold }
+	local emx, emz = MapConfig.rectCenter(expMine.cx, expMine.cz, 3)
+	local side = if rng:nextFloat() < 0.5 then -1 else 1
+	local phiVein, phiRuin = side * range(15, 19), -side * range(14, 18)
+	local vx, vz = polar(range(122, 128), phiVein)
+	local veinCx, veinCz = MapConfig.cellOf(vx, vz)
+	local veinMine = { cx = veinCx - 1, cz = veinCz - 1, expansion = false, gold = RulesConfig.veinGold }
+	local vmx, vmz = MapConfig.rectCenter(veinMine.cx, veinMine.cz, 3)
+	local rx, rz = polar(range(124, 130), phiRuin)
+	local ruin = { x = rx, z = rz, yaw = range(0, math.pi), kind = "Ruin" }
+
+	local cClear: { Circle } = {
+		{ x = tx, z = tz, r = 44 },
+		{ x = bmx, z = bmz, r = 12 },
+		{ x = emx, z = emz, r = 15 },
+		{ x = 0, z = -bd, r = MapConfig.sideBeaconRadius + 10 },
+		{ x = vmx, z = vmz, r = 11 },
+		{ x = ruin.x, z = ruin.z, r = 16 },
+	}
+
+	-- The gorge: two pairs of mesas flank it (mirror images, so both camps see the same gorge);
+	-- the massif behind the camp with a spur to each side.
+	local m1 = { x = range(38, 44), z = -range(146, 154), r = range(13, 15) }
+	local m2 = { x = range(28, 32), z = -range(128, 134), r = range(9, 11) }
+	local cMesas: { Circle } = {
+		{ x = -m1.x, z = m1.z, r = m1.r },
+		{ x = m1.x, z = m1.z, r = m1.r },
+		{ x = -m2.x, z = m2.z, r = m2.r },
+		{ x = m2.x, z = m2.z, r = m2.r },
+	}
+	local off = range(70, 76)
+	local mr = range(24, 28)
+	local spur = range(12, 14)
+	table.insert(cMesas, { x = tx - off, z = tz - off, r = mr })
+	table.insert(cMesas, { x = tx - off + 24, z = tz - off - 16, r = spur })
+	table.insert(cMesas, { x = tx - off - 16, z = tz - off + 24, r = spur })
+
+	-- Roads. The two roads to the beacons are mirror images of each other (x <-> z).
+	local wiggle = range(-10, 10)
+	local northPts = smooth({
+		{ x = tx + 16, z = tz - 4 },
+		{ x = -range(86, 98), z = -range(178, 188) },
+		{ x = -22, z = -bd + range(-2, 2) },
+	}, 3)
+	local westPts = {}
+	for _, pt in northPts do
+		table.insert(westPts, { x = pt.z, z = pt.x })
+	end
+	local ringR, ringW, ringP = range(97, 100), range(2, 3.5), range(0, math.pi * 2)
+	local ringPts = {}
+	for i = 0, 18 do
+		local a = -math.pi + i / 18 * math.pi / 2
+		local r = ringR + ringW * math.sin(8 * a + ringP)
+		table.insert(ringPts, { x = r * math.cos(a), z = r * math.sin(a) })
+	end
+	local function ringAt(phi: number): { x: number, z: number }
+		local psi = math.rad(45 + phi)
+		local a = -math.pi + psi
+		local r = ringR + ringW * math.sin(8 * a + ringP)
+		return { x = r * math.cos(a), z = r * math.sin(a) }
+	end
+	local rmx, rmz = polar(ringR + 14, phiRuin + side * 4)
+	local cPaths: { Path } = {
+		-- main road: camp, down the diagonal, over the bridge onto the island
+		{
+			pts = smooth({
+				{ x = tx + 12, z = tz + 12 },
+				{ x = -108 + wiggle, z = -108 - wiggle },
+				{ x = -64, z = -64 },
+				{ x = -20, z = -20 },
+			}, 3),
+			width = range(6, 6.8),
+			kind = "main",
+		},
+		{ pts = northPts, width = range(5, 5.6), kind = "main" },
+		{ pts = westPts, width = range(5, 5.6), kind = "main" },
+		-- the ring road round the oasis (its four quarters meet on the axes)
+		{ pts = ringPts, width = 5, kind = "main" },
+		-- trails: the beacon to the expansion mine, the ring road to the vein and to the ruin
+		{ pts = { { x = 0, z = -bd }, { x = emx, z = emz } }, width = 3.6, kind = "trail" },
+		{ pts = smooth({ ringAt(phiVein - side * 3), { x = vmx, z = vmz } }, 1), width = 3.4, kind = "trail" },
+		{
+			pts = smooth({ ringAt(phiRuin - side * 2), { x = rmx, z = rmz }, { x = ruin.x, z = ruin.z } }, 2),
+			width = 3.4,
+			kind = "trail",
+		},
+	}
+
+	-- The wadi: from the beacon down the gorge into the lake, meandering between the mesas.
+	local wa, wp, wf = range(5, 8), range(0, math.pi * 2), range(2, 2.6)
+	local wadiPts = {}
+	for i = 0, 12 do
+		local t = i / 12
+		local z = -(bd - 14) + t * (bd - 14 - 60)
+		table.insert(wadiPts, { x = wa * math.sin(t * math.pi * wf + wp) * math.sin(t * math.pi), z = z })
+	end
+	local cWadis: { Path } = { { pts = smooth(wadiPts, 2), width = range(5, 6), kind = "wadi" } }
+
+	-- Rotations of what is fixed so far: groves and boulders keep away from it.
+	local allPaths: { Path } = {}
+	local allClear: { Circle } = {}
+	local allRocks: { Circle } = {}
+	for k = 0, 3 do
+		for _, p in cPaths do
+			table.insert(allPaths, rotatePath(p, k))
+		end
+		for _, p in cWadis do
+			table.insert(allPaths, rotatePath(p, k))
+		end
+		for _, c in cClear do
+			table.insert(allClear, rotateCircle(c, k))
+		end
+		for _, c in cMesas do
+			table.insert(allRocks, rotateCircle(c, k))
+		end
+	end
+	local function freeSpot(r: number): (number?, number?)
+		for _ = 1, 40 do
+			local x, z = -range(10, 232), -range(10, 232)
+			if
+				distanceToPaths(allPaths, x, z) > r * 0.8 + 5
+				and not insideCircles(allClear, x, z, r * 0.6 + 4)
+				and not insideCircles(allRocks, x, z, r + 4)
+				and math.sqrt(x * x + z * z) > lakeMax + r + 10
+			then
+				return x, z
+			end
+		end
+		return nil, nil
+	end
+
+	local cGroves: { Circle } = {}
+	for _ = 1, 10 do
+		local r = range(8, 18)
+		local x, z = freeSpot(r)
+		if x and z then
+			table.insert(cGroves, { x = x, z = z, r = r })
+		end
+	end
+	for _ = 1, 2 do
+		local x, z = freeSpot(13)
+		if x and z then
+			local a = range(0, math.pi * 2)
+			for j = 0, 3 do
+				local px, pz = x + math.cos(a) * j * 11, z + math.sin(a) * j * 11
+				if distanceToPaths(allPaths, px, pz) > 12 and not insideCircles(allClear, px, pz, 6) then
+					table.insert(cGroves, { x = px, z = pz, r = range(7, 10) })
+				end
+			end
+		end
+	end
+	-- boulder fields: a big rock with two smaller ones beside it
+	local cRocks: { Circle } = {}
+	for _ = 1, 5 do
+		local r = range(4, 7)
+		local x, z = freeSpot(r + 4)
+		if x and z then
+			table.insert(cRocks, { x = x, z = z, r = r })
+			local a = range(0, math.pi * 2)
+			for j = 0, 1 do
+				local b = a + j * range(1.6, 2.4)
+				table.insert(cRocks, { x = x + math.cos(b) * r * 1.15, z = z + math.sin(b) * r * 1.15, r = r * range(0.45, 0.65) })
+			end
+		end
+	end
+
+	local ringInner = range(50, 56)
+	local ringThickness = range(16, 20)
+	local edgeBand = range(12, 18)
+	local ringWave = {
+		range(4, 7),
+		range(0, math.pi * 2),
+		range(3, 5),
+		range(0, math.pi * 2),
+		range(3, 6),
+		range(0, math.pi * 2),
+	}
+
+	-- Rotate to all camps -------------------------------------------------------------------
+	local paths: { Path } = {}
+	local wadis: { Path } = {}
+	local groves: { Circle } = {}
+	local rocks: { Circle } = {}
+	local mesas: { Circle } = {}
+	local mines = {}
+	local ringCenters: { Circle } = {}
+	local landmarks: { Landmark } = {}
+	for k = 0, 3 do
+		for _, p in cPaths do
+			table.insert(paths, rotatePath(p, k))
+		end
+		for _, p in cWadis do
+			table.insert(wadis, rotatePath(p, k))
+		end
+		for _, c in cGroves do
+			table.insert(groves, rotateCircle(c, k))
+		end
+		for _, c in cMesas do
+			local m = rotateCircle(c, k)
+			table.insert(mesas, m)
+			table.insert(rocks, m)
+		end
+		for _, c in cRocks do
+			table.insert(rocks, rotateCircle(c, k))
+		end
+		table.insert(ringCenters, rotateCircle({ x = tx, z = tz, r = ringInner }, k))
+		for _, m in { baseMine, expMine, veinMine } do
+			local cx, cz = MapConfig.rotateRect(m.cx, m.cz, 3, k)
+			table.insert(mines, { cx = cx, cz = cz, expansion = m.expansion, gold = m.gold })
+		end
+		local lx, lz = MapConfig.rotate(ruin.x, ruin.z, k)
+		table.insert(landmarks, { x = lx, z = lz, yaw = ruin.yaw + k * math.pi / 2, kind = ruin.kind })
+	end
+	local clear = allClear
+	-- the center island: open ground round the plaza
+	table.insert(clear, { x = 0, z = 0, r = MapConfig.centerRadius + 4 })
+
+	return {
+		kind = "canyon",
+		shape = nil,
+		canyon = { lake = lake, wadis = wadis, mesas = mesas, ringWave = ringWave },
+		props = {},
+		clear = clear,
+		paths = paths,
+		groves = groves,
+		rocks = rocks,
+		ponds = {},
+		streams = {},
+		ringCenters = ringCenters,
+		ringThickness = ringThickness,
+		edgeBand = edgeBand,
+		mines = mines,
+		landmarks = landmarks,
+	}
+end
+
 -- Layout of the active map for a seed (the last one is remembered: the client asks often).
 local cachedKey: string? = nil
 local cachedSeed: number? = nil
@@ -758,7 +1082,10 @@ function WorldGen.layout(seed: number): Layout
 	if cachedLayout and cachedSeed == seed and cachedKey == MapConfig.key then
 		return cachedLayout
 	end
-	local layout = if MapConfig.key == "isthmus" then isthmusLayout(seed) else valleyLayout(seed)
+	local layout = if MapConfig.key == "isthmus"
+		then isthmusLayout(seed)
+		elseif MapConfig.key == "canyon" then canyonLayout(seed)
+		else valleyLayout(seed)
 	cachedKey, cachedSeed, cachedLayout = MapConfig.key, seed, layout
 	return layout
 end
@@ -807,10 +1134,9 @@ export type Crossing = { x: number, z: number, dirX: number, dirZ: number, lengt
 -- long bridge, so no two bridges ever overlap.
 local MERGE_DISTANCE = 14
 
--- Isthmus: walk every road in 1-stud steps; each run over deep river water is one bridge
+-- Isthmus and canyon: walk every road in 1-stud steps; each run over deep water is one bridge
 -- (the ford needs none).
-local function isthmusCrossings(layout: Layout): { Crossing }
-	local shape = layout.shape :: Shape
+local function walkCrossings(layout: Layout, wet: (number, number) -> boolean): { Crossing }
 	local out: { Crossing } = {}
 	for _, p in layout.paths do
 		local runStart: { x: number, z: number }? = nil
@@ -841,7 +1167,7 @@ local function isthmusCrossings(layout: Layout): { Crossing }
 			for k = 0, steps - 1 do
 				local t = k / steps
 				local x, z = a.x + dx * t, a.z + dz * t
-				if WorldGen.riverAt(shape, x, z) and not WorldGen.inFord(x, z) then
+				if wet(x, z) then
 					if not runStart then
 						runStart = { x = x, z = z }
 					end
@@ -857,8 +1183,16 @@ local function isthmusCrossings(layout: Layout): { Crossing }
 end
 
 function WorldGen.crossings(layout: Layout): { Crossing }
-	if layout.kind == "isthmus" then
-		return isthmusCrossings(layout)
+	local shape, canyon = layout.shape, layout.canyon
+	if shape then
+		return walkCrossings(layout, function(x: number, z: number): boolean
+			return WorldGen.riverAt(shape, x, z) and not WorldGen.inFord(x, z)
+		end)
+	elseif canyon then
+		local lake = canyon.lake
+		return walkCrossings(layout, function(x: number, z: number): boolean
+			return WorldGen.lakeDepth(lake, x, z) > 0
+		end)
 	end
 	local raw: { Crossing } = {}
 	for _, s in layout.streams do
@@ -1054,6 +1388,64 @@ local function isthmusTerrainAt(layout: Layout, seed: number, cx: number, cz: nu
 	return 0
 end
 
+-- Terrain of one cell of the canyon's north-western quarter (WADI: dry riverbed, walkable but
+-- slow like the ford).
+local WADI = 6
+
+local function canyonTerrainAt(layout: Layout, seed: number, cx: number, cz: number): number
+	local canyon = layout.canyon :: Canyon
+	local x, z = MapConfig.cellCenter(cx, cz)
+	if math.abs(x) > HALF - MapConfig.cellSize or math.abs(z) > HALF - MapConfig.cellSize then
+		return 2 -- the arena wall
+	end
+	local n = valueNoise(cx, cz, seed)
+	if insideAny(layout.clear, x, z, 1) or onPath(layout.paths, x, z, (n - 0.5) * 3) then
+		return 0
+	end
+	if insideAny(layout.rocks, x, z, 0.85 + 0.3 * n) then
+		return 2
+	end
+	local depth = WorldGen.lakeDepth(canyon.lake, x, z)
+	if depth > (n - 0.5) * 4 then
+		return 3
+	end
+	if onPath(canyon.wadis, x, z, (n - 0.5) * 1.5) then
+		return WADI
+	end
+	local edge = HALF - math.max(math.abs(x), math.abs(z))
+	if edge < layout.edgeBand + n * 8 then
+		-- the canyon wall: sandstone cliffs with scrub between them
+		return if valueNoise(cx, cz, seed + 5) > 0.55 then 2 else 1
+	end
+	-- The acacias round a camp are no circle: they bulge and thin with the angle (measured in
+	-- the canonical quarter's frame, so all four rings agree).
+	local w = canyon.ringWave
+	for i, ring in layout.ringCenters do
+		local dx, dz = MapConfig.rotate(x - ring.x, z - ring.z, 5 - i)
+		local d = math.sqrt(dx * dx + dz * dz)
+		local a = math.atan2(dz, dx)
+		local inner = ring.r + (n - 0.5) * 6 + w[1] * math.sin(2 * a + w[2]) + w[3] * math.sin(3 * a + w[4])
+		local thick = layout.ringThickness + w[5] * math.sin(2 * a + w[6])
+		if d >= inner and d <= inner + thick then
+			return 1
+		end
+	end
+	if insideAny(layout.groves, x, z, 0.8 + 0.4 * n) then
+		return 1
+	end
+	-- date palms round the oasis (not on the island) and along the wadis
+	if depth > -(12 + n * 6) and x * x + z * z > (canyon.lake.island + 6) ^ 2 and hash(cx, cz, seed + 91) > 0.5 then
+		return 1
+	end
+	if WorldGen.pathDistance(canyon.wadis, x, z) < 3 + n * 3 and hash(cx, cz, seed + 93) > 0.72 then
+		return 1
+	end
+	if hash(cx, cz, seed + 77) > 0.993 then
+		return 1
+	end
+	return 0
+end
+
 -- On a winter map (MapConfig `winter`, stage 7u) rivers, streams, ponds and the ford are ice:
 -- open ground that slows everyone like the ford; the sea stays open water, bridges still stand.
 function WorldGen.generate(seed: number): World
@@ -1079,6 +1471,22 @@ function WorldGen.generate(seed: number): World
 					value = 0
 				end
 				terrain[i], terrain[j] = value, value
+			end
+		end
+	elseif layout.kind == "canyon" then
+		-- the north-western quarter, turned by 90, 180 and 270 degrees for the others
+		for cz = 0, W // 2 - 1 do
+			for cx = 0, W // 2 - 1 do
+				local value = canyonTerrainAt(layout, seed, cx, cz)
+				for k = 0, 3 do
+					local rx, rz = MapConfig.rotateCell(cx, cz, k)
+					local i = MapConfig.index(rx, rz)
+					if value == WADI then
+						terrain[i], slow[i] = 0, true
+					else
+						terrain[i] = value
+					end
+				end
 			end
 		end
 	else

@@ -10,6 +10,10 @@
 --   isthmus "Isthmus" (duel)    - 2 camps (seat 1, 2 -> N, S), 180-degree symmetry, a strip of
 --           land between two seas cut by a river: beacons on two river islands and on the
 --           islet in the middle of the ford.
+--   frost   "Frost Vale"         - the valley in deep winter (its water is ice).
+--   canyon  "Sunscar Canyon"     - 4 camps in the CORNERS (seat 1..4 -> NW, NE, SE, SW), 90-degree
+--           symmetry: a desert canyon round an oasis lake; the center on its island, four
+--           bridges; side beacons on the axes, each at the head of a gorge between two mesas.
 --
 -- One map is active at a time (`MapConfig.use`): the fields below (nodes, townHalls,
 -- beaconIds...) always describe the active map. The server runs one match at a time, a
@@ -110,9 +114,20 @@ export type MapDef = {
 	centerOpenTick: number,
 	-- a winter map (stage 7u): its water is ice (WorldGen), the views draw snow
 	winter: boolean?,
+	-- a desert map (stage 9m): the views draw sand, sandstone and palms, a warm light
+	desert: boolean?,
+	-- side beacon -> the two camps (seats) it lies between (2v2: the "rear" beacon of a team)
+	neighbours: { [string]: { number } },
 }
 
-local function newMap(key: string, seats: number, hallCx: number, hallCz: number, openTick: number): MapDef
+local function newMap(
+	key: string,
+	seats: number,
+	hallCx: number,
+	hallCz: number,
+	openTick: number,
+	dirs: { string }?
+): MapDef
 	local map: MapDef = {
 		key = key,
 		nameKey = "map." .. key,
@@ -125,19 +140,20 @@ local function newMap(key: string, seats: number, hallCx: number, hallCz: number
 		baseIdBySeat = {},
 		beaconIds = {},
 		centerOpenTick = openTick,
+		neighbours = {},
 	}
 	local center: MapNode =
 		{ id = "C", x = 0, z = 0, kind = "Center", radius = MapConfig.centerRadius, nameKey = "node.C" }
 	table.insert(map.nodes, center)
 	map.nodeById.C = center
-	local dirs = if seats == 4 then { "N", "E", "S", "W" } else { "N", "S" }
+	dirs = dirs or if seats == 4 then { "N", "E", "S", "W" } else { "N", "S" }
 	for i = 1, seats do
 		local k = (i - 1) * map.turn
 		local hx, hz = MapConfig.rotateRect(hallCx, hallCz, MapConfig.townHallSize, k)
 		map.townHalls[i] = { cx = hx, cz = hz }
 		local bx, bz = MapConfig.rectCenter(hx, hz, MapConfig.townHallSize)
 		local base: MapNode = {
-			id = "B_" .. dirs[i],
+			id = "B_" .. (dirs :: { string })[i],
 			x = bx,
 			z = bz,
 			kind = "Base",
@@ -171,6 +187,7 @@ local valley = newMap("valley", 4, 62, 11, 1200)
 for k, diag in { "NE", "SE", "SW", "NW" } do
 	local x, z = MapConfig.rotate(120, -120, k - 1)
 	addBeacon(valley, "O_" .. diag, x, z)
+	valley.neighbours["O_" .. diag] = { k, k % 4 + 1 }
 end
 table.insert(valley.beaconIds, "C")
 
@@ -191,11 +208,26 @@ frost.winter = true
 for k, diag in { "NE", "SE", "SW", "NW" } do
 	local x, z = MapConfig.rotate(120, -120, k - 1)
 	addBeacon(frost, "O_" .. diag, x, z)
+	frost.neighbours["O_" .. diag] = { k, k % 4 + 1 }
 end
 table.insert(frost.beaconIds, "C")
 
-MapConfig.maps = { valley = valley, isthmus = isthmus, frost = frost } :: { [string]: MapDef }
-MapConfig.mapOrder = { "valley", "isthmus", "frost" }
+-- Sunscar Canyon (stage 9m): a desert map unlike the valley. The camps sit in the corners
+-- (the Town Hall of the first one at -150, -150), so the side beacons lie on the axes, each
+-- between two camps at the head of a gorge; the center stands on the island of an oasis lake
+-- and opens at 2:00. Everything else (the lake, mesas, dry riverbeds) is WorldGen's.
+MapConfig.canyonBeacon = 176 -- distance of a side beacon from the center
+local canyon = newMap("canyon", 4, 24, 24, 1200, { "NW", "NE", "SE", "SW" })
+canyon.desert = true
+for k, dir in { "N", "E", "S", "W" } do
+	local x, z = MapConfig.rotate(0, -MapConfig.canyonBeacon, k - 1)
+	addBeacon(canyon, "O_" .. dir, x, z)
+	canyon.neighbours["O_" .. dir] = { k, k % 4 + 1 }
+end
+table.insert(canyon.beaconIds, "C")
+
+MapConfig.maps = { valley = valley, isthmus = isthmus, frost = frost, canyon = canyon } :: { [string]: MapDef }
+MapConfig.mapOrder = { "valley", "isthmus", "frost", "canyon" }
 MapConfig.defaultMap = "valley"
 
 -- The active map (see the header). Fields mirrored from it for the many callers.

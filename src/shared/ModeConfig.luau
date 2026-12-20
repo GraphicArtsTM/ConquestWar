@@ -4,6 +4,7 @@
 -- reads the queue rules; the client reads the names and the team layout.
 
 local RulesConfig = require("./RulesConfig")
+local MapConfig = require("./MapConfig")
 
 export type ModeId = "quick_ffa" | "quick_2v2" | "ranked_ffa" | "ranked_duel" | "custom" | "training"
 
@@ -153,7 +154,8 @@ ModeConfig.joinCloseTicks = 60 * RulesConfig.ticksPerSecond
 -- The side beacon between two allied camps gives this share of its influence.
 ModeConfig.rearBeaconShare = 0.5
 
--- Side beacon -> the two camps (seats) it lies between.
+-- Side beacon -> the two camps (seats) it lies between, on the valley and Frost Vale (every map
+-- keeps its own list: MapConfig `neighbours`; this one stays for old callers).
 ModeConfig.beaconNeighbours = {
 	O_NE = { 1, 2 },
 	O_SE = { 2, 3 },
@@ -183,9 +185,10 @@ function ModeConfig.hasTeams(mode: Mode): boolean
 	return mode.teams ~= nil
 end
 
--- A side beacon both of whose neighbours are allies (the "rear" beacon of a team).
+-- A side beacon both of whose neighbours are allies (the "rear" beacon of a team), on the
+-- active map.
 function ModeConfig.isRearBeacon(mode: Mode, beaconId: string): boolean
-	local pair = ModeConfig.beaconNeighbours[beaconId]
+	local pair = MapConfig.current.neighbours[beaconId]
 	if not pair or not mode.teams then
 		return false
 	end
