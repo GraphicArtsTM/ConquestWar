@@ -3299,7 +3299,7 @@ test("8s: the quick free-for-all bots play softer; ranked and 2 v 2 keep their l
 	truthy(eased.waveShift > plain.waveShift, "first wave later")
 	truthy(eased.counter < plain.counter, "counters less")
 	eq(eased.rating, plain.rating - RulesConfig.botEase.rating)
-	eq(plain.think, 10, "the level table itself is untouched")
+	eq(plain.think, 18, "the level table itself is untouched (9p: 18)")
 	local brain = BotBrain.new(1, "Boom", 1, 0, "Soldier", true) :: any
 	eq(brain.cfg.think, eased.think)
 	eq(brain.level, "Soldier", "the level name stays")
@@ -8156,6 +8156,51 @@ test("9n: four friends together - a party of four, many custom rooms with teams,
 			truthy(Locale.has(lang, key), lang .. " " .. key)
 		end
 	end
+end)
+
+test("9p: softer bot levels - the lower levels wait before beacons, smaller and later waves", function()
+	local fs = require("@lune/fs")
+	local order = RulesConfig.botLevelOrder
+	for i = 2, #order do
+		local a, b = RulesConfig.botLevels[order[i - 1]], RulesConfig.botLevels[order[i]]
+		truthy(b.beaconDelay <= a.beaconDelay, order[i] .. " takes beacons as early")
+		truthy(b.heroDelay <= a.heroDelay, order[i] .. " hero as early")
+		truthy(b.force <= a.force, order[i] .. " forced wave")
+		truthy(b.waveShift <= a.waveShift, order[i] .. " first wave")
+	end
+	local recruit = RulesConfig.botLevels.Recruit
+	truthy(recruit.beaconDelay >= 1200 and recruit.heroDelay >= 1800, "a Recruit leaves the beacons for minutes")
+	truthy(recruit.workers <= 0.55 and recruit.think >= 40, "a Recruit is slow and poor")
+	eq(RulesConfig.botLevels.Warlord.beaconDelay, 0, "a Warlord does not wait")
+	-- a Recruit's hero holds back from the beacons, its squads too
+	local list = {}
+	for i = 1, 4 do
+		table.insert(list, { mode = "Bot", userId = nil, name = "Seat " .. i, side = i })
+	end
+	local sim = MatchSim.new({ matchId = "9p", seed = 5, seats = list, mode = "custom" })
+	local brains = {}
+	for i = 1, 4 do
+		brains[i] = BotBrain.new(i, "Boom", 5, 0, if i == 1 then "Recruit" else "Warlord")
+	end
+	local taken: { [number]: number } = {}
+	while sim.phase == "Running" and sim.tick < 1500 do
+		for i = 1, 4 do
+			BotBrain.think(brains[i], sim)
+		end
+		MatchSim.step(sim)
+		for _, beacon in sim.beaconList do
+			if beacon.owner and not taken[beacon.owner] then
+				taken[beacon.owner] = sim.tick
+			end
+		end
+		MatchSim.drainEvents(sim)
+	end
+	eq(sim.seats[1].heroHoldUntil, recruit.heroDelay, "the hero's hold comes from the level")
+	eq(taken[1], nil, "a Recruit took no beacon in the first 2:30")
+	truthy(taken[2] or taken[3] or taken[4], "the Warlords did")
+	-- the balance lab measures the levels against a beginner stand-in
+	local lab = fs.readFile("tests/balance.luau")
+	truthy(string.find(lab, 'novice = "custom"', 1, true), "novice test")
 end)
 
 test("9o: the build plan matches the building; faction sets for Robux", function()

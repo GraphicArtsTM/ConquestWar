@@ -14,7 +14,11 @@
 --            a Soldier should come out near place 2.5, lower levels behind, higher ahead;
 --   seats  - the same rotation as styles, read by seat: no camp should be better placed;
 --   duel   - two Soldier bots on the isthmus (ranked duel), styles rotate;
---   teams  - 2 v 2 with Soldier bots, styles rotate.
+--   teams  - 2 v 2 with Soldier bots, styles rotate;
+--   novice - stage 9p: a stand-in for a new player (the softest bot: a Recruit softened as in
+--            the quick free-for-all) against three bots of one level, the level walks round
+--            Recruit..Warlord (custom game: every bot the same level). Its place says how
+--            hard each level is for a beginner.
 
 local Types = require("../src/shared/Types")
 local RulesConfig = require("../src/shared/RulesConfig")
@@ -35,17 +39,44 @@ local part = tonumber(args[3]) or 1
 local parts = tonumber(args[4]) or 1
 local mapArg = args[5]
 
-local MODE_OF =
-	{ styles = "quick_ffa", levels = "quick_ffa", seats = "quick_ffa", duel = "ranked_duel", teams = "quick_2v2" }
+local MODE_OF = {
+	styles = "quick_ffa",
+	levels = "quick_ffa",
+	seats = "quick_ffa",
+	duel = "ranked_duel",
+	teams = "quick_2v2",
+	novice = "custom",
+}
 local mode = MODE_OF[test]
 if not mode then
-	error("unknown test " .. test .. " (styles, levels, seats, duel, teams)")
+	error("unknown test " .. test .. " (styles, levels, seats, duel, teams, novice)")
 end
 local seatCount = if test == "duel" then 2 else 4
 local styles = RulesConfig.botStyles
 -- "Soldier*" is a Soldier softened as in the quick free-for-all (RulesConfig.botEase, 8s)
 local levels = table.clone(RulesConfig.botLevelOrder)
 table.insert(levels, 2, "Soldier*")
+
+-- The beginner stand-in of the novice test: the Recruit as it was in stage 8c (fixed here so the
+-- test keeps measuring the levels against the same player).
+local NOVICE = {
+	think = 30,
+	workers = 0.65,
+	wave = 0.75,
+	waveShift = 1200,
+	counter = 0.2,
+	repairs = false,
+	camps = false,
+	upgrades = false,
+	research = false,
+	retreat = false,
+	group = 1,
+	edge = 0,
+	beaconDelay = 0,
+	heroDelay = 0,
+	force = 12,
+	rating = 800,
+}
 
 local function json(record: { [string]: any }): string
 	local keys = {}
@@ -78,10 +109,22 @@ for m = part, matches, parts do
 	for i = 1, seatCount do
 		local style = styles[(i + m) % #styles + 1]
 		local level = if test == "levels" and i == testSeat then testLevel else RulesConfig.defaultBotLevel
+		if test == "novice" then
+			-- the stand-in sits on testSeat; the others all play the level of this round
+			level = if i == testSeat
+				then "Novice"
+				else RulesConfig.botLevelOrder[((m - 1) // seatCount) % #RulesConfig.botLevelOrder + 1]
+		end
 		styleOf[i] = style
 		levelOf[i] = level
-		local eased = level == "Soldier*"
-		brains[i] = BotBrain.new(i, style :: any, seed, 0, (if eased then "Soldier" else level) :: any, eased)
+		local eased = level == "Soldier*" or level == "Novice"
+		local real = if level == "Soldier*" then "Soldier" elseif level == "Novice" then "Recruit" else level
+		brains[i] = BotBrain.new(i, style :: any, seed, 0, real :: any, eased)
+		if level == "Novice" then
+			-- the stand-in stays the same whatever the levels become: the 8c Recruit, softened
+			brains[i].cfg = RulesConfig.easedLevel(NOVICE, true)
+			brains[i].workerTarget = math.floor(18 * brains[i].cfg.workers + 0.5)
+		end
 	end
 	local firstAttack: { [number]: number } = {}
 	local lost: { [number]: number } = {}
@@ -120,7 +163,10 @@ for m = part, matches, parts do
 			seat = place.seatId,
 			style = styleOf[place.seatId],
 			level = levelOf[place.seatId],
-			tested = if test == "levels" and place.seatId == testSeat then 1 else 0,
+			tested = if (test == "levels" or test == "novice") and place.seatId == testSeat then 1 else 0,
+			against = if test == "novice"
+				then RulesConfig.botLevelOrder[((m - 1) // seatCount) % #RulesConfig.botLevelOrder + 1]
+				else nil,
 			place = place.place,
 			alive = if place.alive then 1 else 0,
 			score = place.score,

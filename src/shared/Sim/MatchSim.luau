@@ -3433,7 +3433,7 @@ local function heroThink(sim: Sim, seat: Seat): (Types.HeroTask, number, number,
 			end
 		end
 	end
-	if beaconX and beaconZ then
+	if beaconX and beaconZ and sim.tick >= (seat.heroHoldUntil or 0) then
 		return "Beacon", beaconX, beaconZ, 2
 	end
 	if armyX and armyZ then

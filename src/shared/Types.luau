@@ -275,6 +275,7 @@ export type Seat = {
 	hero: Hero,
 	hasHero: boolean, -- false: no hero at all (tutorial dummies, some tests)
 	heroAuto: boolean, -- the player lets the hero act on its own (bots: always)
+	heroHoldUntil: number?, -- stage 9p: a bot's hero takes no beacon before this tick
 	stats: SeatStats,
 	-- What bots did on this seat, kept apart from what its human did (quests and career
 	-- count only the human's part): the totals at the moment a bot took the seat over, and

@@ -720,7 +720,10 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 	-- every wave after the first gathers half a first wave more, up to twice the first
 	local grow = 1 + math.min(1, 0.5 * brain.waves)
 	local waveSize = math.max(2, math.floor(WAVE_SIZE[brain.style] * brain.cfg.wave * grow + 0.5))
-	if (#fighters >= waveSize and sim.tick >= WAVE_TICK[brain.style] + brain.cfg.waveShift) or #fighters >= 12 then
+	if
+		(#fighters >= waveSize and sim.tick >= WAVE_TICK[brain.style] + brain.cfg.waveShift)
+		or #fighters >= brain.cfg.force
+	then
 		local victim = chooseVictim(brain, sim)
 		-- Control waits to be clearly stronger, Rush to be a little stronger; Boom just goes
 		local need = math.max(WAVE_EDGE[brain.style], brain.cfg.edge)
@@ -835,7 +838,7 @@ local function manageMilitary(brain: Brain, sim: Sim, hall: Building)
 		table.remove(idle, 1)
 	end
 	-- Squads go out in groups: alone they die one by one at the beacons.
-	if best and #idle >= brain.cfg.group then
+	if best and #idle >= brain.cfg.group and sim.tick >= brain.cfg.beaconDelay then
 		order(brain, sim, idle, "MoveTo", { id = best })
 	end
 end
@@ -855,6 +858,8 @@ function BotBrain.think(brain: Brain, sim: Sim)
 	if not seat.alive then
 		return
 	end
+	-- the hero of a softer level leaves the beacons alone for a while (stage 9p)
+	seat.heroHoldUntil = brain.cfg.heroDelay
 	local hall = MatchSim.townHallOf(sim, brain.seatId)
 	if not hall then
 		return

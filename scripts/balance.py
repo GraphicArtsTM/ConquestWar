@@ -6,6 +6,7 @@
     python3 scripts/balance.py seats -n 24 --map frost
     python3 scripts/balance.py duel -n 12            # isthmus, two bots
     python3 scripts/balance.py teams -n 12           # 2 v 2
+    python3 scripts/balance.py novice -n 40          # a beginner stand-in vs three bots of a level
     python3 scripts/balance.py all -n 24             # every test above, short summary
 
 --check makes the run fail (exit 1) when a target in TARGETS is missed, so it can gate a
@@ -131,6 +132,7 @@ def check(test, stats):
 
 LEVELS = ["Recruit", "Soldier*", "Soldier", "Veteran", "Master", "Warlord"]  # Soldier*: eased (8s)
 STYLES = ["Rush", "Boom", "Control"]
+NOVICE = ["Recruit", "Soldier", "Veteran", "Master", "Warlord"]
 
 
 def report(test, rows):
@@ -141,6 +143,10 @@ def report(test, rows):
         return summary(tested, "level", LEVELS)
     if test == "seats":
         return summary(rows, "seat")
+    if test == "novice":
+        tested = [r for r in rows if r["tested"] == 1]
+        print("a beginner stand-in against three bots of the level (place 2.5 = even, 1 = wins):")
+        return summary(tested, "against", NOVICE)
     stats = summary(rows, "style", STYLES)
     if test in ("duel", "teams"):
         summary(rows, "seat")
@@ -149,7 +155,7 @@ def report(test, rows):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("test", choices=["styles", "levels", "seats", "duel", "teams", "all"])
+    p.add_argument("test", choices=["styles", "levels", "seats", "duel", "teams", "novice", "all"])
     p.add_argument("-n", "--matches", type=int, default=24)
     p.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
     p.add_argument("--map", default=None, help="valley, frost or isthmus (default: the mode's own)")
