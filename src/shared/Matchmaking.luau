@@ -7,6 +7,7 @@
 --     seconds, bots "arrive" one by one every `gap` seconds (a person who comes meanwhile takes
 --     a seat no bot has taken yet). A party (stage 7o) stays whole: one match in FFA, one team
 --     in 2 v 2; a party whose other ticket has not arrived waits for it up to `partyWait`.
+--     Stage 9n: a party of up to four (a whole FFA match of friends); 2 v 2 takes two.
 --   * Ranked FFA: four people in each other's rating window start at once; three wait up to 40 s
 --     for a fourth, then one bot joins; two start after both waited 2 minutes (two bots). When
 --     the group is the whole queue (nobody else searches) three wait 25 s, two 60 s and one
@@ -53,6 +54,7 @@ Matchmaking.rules = {
 	ratingWindowAnyAfter = 360, -- after 6 minutes any rating fits
 	rankedThreeWait = 40, -- three people wait this long for a fourth, then one bot
 	partyWait = 15, -- a party's part waits this long for the other's ticket (stage 7o)
+	partyMax = 4, -- the biggest lobby party (stage 9n; Party.size on the server)
 	rankedTwoWait = 120, -- two people both waited this long: two bots (240 before stage 8e)
 	-- the same waits when the group is the whole queue (nobody else searches: there is nobody
 	-- to wait for but newcomers); stage 8e
@@ -185,16 +187,23 @@ local function seatGroup(mode: ModeConfig.Mode, units: { { Ticket } }): { number
 	return seats
 end
 
--- Splits a queue into units: a party is one unit (up to two), everyone else alone. A party
+-- The biggest party a mode seats together (stage 9n: up to four in FFA, one team in 2 v 2).
+function Matchmaking.partyCap(mode: ModeConfig.Mode): number
+	local cap = if mode.teams then math.floor(mode.seats / 2) else mode.seats
+	return math.min(cap, Matchmaking.rules.partyMax)
+end
+
+-- Splits a queue into units: a party is one unit (up to partyCap), everyone else alone. A party
 -- missing a ticket waits (no unit) until Matchmaking.rules.partyWait after its search began.
 local function unitsOf(mode: ModeConfig.Mode, list: { Ticket }, now: number?): { { Ticket } }
 	local units: { { Ticket } } = {}
 	local byParty: { [string]: { Ticket } } = {}
+	local cap = Matchmaking.partyCap(mode)
 	for _, t in list do
 		local party = t.party
 		if party then
 			local unit = byParty[party]
-			if unit and #unit < 2 then
+			if unit and #unit < cap then
 				table.insert(unit, t)
 			else
 				local fresh: { Ticket } = { t }
@@ -211,7 +220,7 @@ local function unitsOf(mode: ModeConfig.Mode, list: { Ticket }, now: number?): {
 			local first = unit[1]
 			if
 				first.party
-				and #unit < math.min(first.partySize or 1, mode.seats, 2)
+				and #unit < math.min(first.partySize or 1, cap)
 				and now - first.joinedAt < Matchmaking.rules.partyWait
 			then
 				table.remove(units, i)

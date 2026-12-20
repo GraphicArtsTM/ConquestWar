@@ -86,7 +86,16 @@ MatchStore.lobby = {
 	party = if screen == "party" or screen == "invite"
 		then {
 			leader = true,
-			members = { { userId = 1309714966, name = "GraphicArtsTM", leader = true } },
+			size = 4,
+			-- UI_PARTY=4: a full party of four (stage 9n)
+			members = if process.env.UI_PARTY == "4"
+				then {
+					{ userId = 1309714966, name = "GraphicArtsTM", leader = true },
+					{ userId = 2, name = "Niksh" },
+					{ userId = 3, name = "Chloe" },
+					{ userId = 4, name = "Falcon_The_Brave" },
+				}
+				else { { userId = 1309714966, name = "GraphicArtsTM", leader = true } },
 			others = {
 				{ userId = 2, name = "Niksh" },
 				{ userId = 3, name = "Chloe", inParty = true },
@@ -101,8 +110,26 @@ MatchStore.lobby = {
 			member = true,
 			isHost = true,
 			host = "GraphicArtsTM",
-			members = { "GraphicArtsTM", "Niksh" },
-			settings = { map = process.env.UI_MAP or "valley", format = "ffa", fastBuild = true },
+			members = { "GraphicArtsTM", "Niksh", "Chloe" },
+			-- stage 9n: the seats in match order; UI_FORMAT=teams shows the teams
+			seats = if process.env.UI_FORMAT == "teams"
+				then {
+					{ seat = 1, userId = 1309714966, name = "GraphicArtsTM", host = true, team = 1 },
+					{ seat = 2, userId = 3, name = "Chloe", team = 1 },
+					{ seat = 3, userId = 2, name = "Niksh", team = 2 },
+					{ seat = 4, bot = true, team = 2 },
+				}
+				else {
+					{ seat = 1, userId = 1309714966, name = "GraphicArtsTM", host = true },
+					{ seat = 2, userId = 2, name = "Niksh" },
+					{ seat = 3, userId = 3, name = "Chloe" },
+					{ seat = 4, bot = true },
+				},
+			settings = {
+				map = process.env.UI_MAP or "valley",
+				format = process.env.UI_FORMAT or "ffa",
+				fastBuild = true,
+			},
 		}
 		else nil,
 }

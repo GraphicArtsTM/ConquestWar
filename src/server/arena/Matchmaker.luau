@@ -348,21 +348,39 @@ local function launch(modeId: ModeConfig.ModeId, seats: { any }, custom: any?): 
 end
 
 -- The host of a custom room starts it: everyone in the room goes to one reserved arena.
-function Matchmaker.launchCustom(members: { Player }, settings: any): boolean
+-- `plan[i]` is the member on seat i or false for a bot (Shared/Rooms.seatPlan: a 2 v 2 room keeps
+-- its teams). `partyOf` marks the members of the host's lobby party, who come back to the lobby
+-- together after the match (stage 9n).
+function Matchmaker.launchCustom(
+	plan: { any },
+	settings: any,
+	partyOf: { [Player]: { id: string, lead: boolean } }?
+): boolean
 	local mode = ModeConfig.resolve("custom", settings)
 	local seats = {}
-	for _, member in members do
-		if #seats < mode.seats then
-			table.insert(seats, { userId = member.UserId, name = member.DisplayName })
+	local members: { Player } = {}
+	local taken = {}
+	for i = 1, mode.seats do
+		local member = plan[i]
+		if member then
+			local party = partyOf and partyOf[member]
+			seats[i] = {
+				userId = member.UserId,
+				name = member.DisplayName,
+				party = if party then party.id else nil,
+				partyLead = if party then party.lead else nil,
+			}
+			table.insert(members, member)
+			taken[string.lower(member.DisplayName)] = true
 		end
 	end
-	local taken = {}
-	for _, s in seats do
-		taken[string.lower(s.name)] = true
-	end
-	local names = BotNames.generate(Rng.new(math.random(1, 2 ^ 30)), mode.seats - #seats, taken)
-	for _, name in names do
-		table.insert(seats, { bot = true, name = name })
+	local names = BotNames.generate(Rng.new(math.random(1, 2 ^ 30)), mode.seats - #members, taken)
+	local nextName = 1
+	for i = 1, mode.seats do
+		if not seats[i] then
+			seats[i] = { bot = true, name = names[nextName] or ("player" .. i) }
+			nextName += 1
+		end
 	end
 	local matchId = launch("custom", seats, settings)
 	if not matchId then

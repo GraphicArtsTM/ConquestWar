@@ -6,6 +6,7 @@
 -- Stage 8l: drawn like the other windows of the concepts — a wood window on a 1280x720 canvas
 -- scaled to the screen, the party's two seats with portraits on the left, the players with
 -- their portraits and kit buttons on the right, the banner on wood with kit buttons.
+-- Stage 9n: four seats (two by two); the leader sends one out with the small × on their seat.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -213,14 +214,17 @@ local function rowsKey(rows: { Row }): string
 	return table.concat(parts, "/")
 end
 
--- The two seats of the party on the left.
-local function fillSeats(members: { any })
+-- The four seats of the party on the left (stage 9n). `canKick`: this player leads.
+local function fillSeats(members: { any }, canKick: boolean)
+	local me = Players.LocalPlayer.UserId
 	for i, seat in refs.seats do
 		local m = members[i]
 		local key = if m then tostring(m.userId) .. tostring(m.leader) else "free"
 		seat.role.Text = Lang.t(if m == nil then "party.free" elseif m.leader then "party.leader" else "party.member")
 		seat.name.Text = if m then tostring(m.name) else ""
 		seat.crown.Visible = m ~= nil and m.leader == true
+		seat.kick.Visible = canKick and m ~= nil and m.userId ~= me
+		seat.kick:SetAttribute("UserId", if m then m.userId else nil)
 		if seat.key ~= key then
 			seat.key = key
 			if seat.face then
@@ -229,8 +233,9 @@ local function fillSeats(members: { any })
 			end
 			if m then
 				seat.face = Page.portrait(seat.card, {
-					Position = UDim2.fromOffset(14, 14),
-					Size = UDim2.fromOffset(104, 104),
+					AnchorPoint = Vector2.new(0.5, 0),
+					Position = UDim2.new(0.5, 0, 0, 10),
+					Size = UDim2.fromOffset(78, 78),
 					ZIndex = 5,
 				}, m.userId, tostring(m.name))
 			end
@@ -289,7 +294,7 @@ function PartyView.update()
 	refs.yours.Text = Lang.t("party.yours")
 	refs.nearby.Text = Lang.t("party.nearby")
 	local members = state.members or {}
-	fillSeats(members)
+	fillSeats(members, state.leader == true)
 	if #members > 0 then
 		refs.status.Text = Lang.t(if state.leader then "party.leaderHint" else "party.memberHint")
 	else
@@ -340,7 +345,7 @@ function PartyView.update()
 		end
 		return tostring(a.name) < tostring(b.name)
 	end)
-	local full = #members >= 2
+	local full = #members >= (tonumber(state.size) or 4)
 	local canInvite = not full and (#members == 0 or state.leader)
 	for _, other in others do
 		local mine = false
@@ -545,56 +550,75 @@ function PartyView.start()
 		ZIndex = 4,
 	}, 28)
 	refs.seats = {}
-	for i = 1, 2 do
+	for i = 1, 4 do
+		local col, rowN = (i - 1) % 2, (i - 1) // 2
 		local card = Ui.panel("kit_card", {
-			Position = UDim2.fromOffset(16, 58 + (i - 1) * 146),
-			Size = UDim2.fromOffset(268, 134),
+			Position = UDim2.fromOffset(16 + col * 138, 56 + rowN * 146),
+			Size = UDim2.fromOffset(130, 138),
 			ZIndex = 4,
 			Parent = left,
 		}, 16)
 		local plus = Page.heading(card, {
-			Position = UDim2.fromOffset(14, 14),
-			Size = UDim2.fromOffset(104, 104),
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 10),
+			Size = UDim2.fromOffset(78, 78),
 			Text = "+",
 			TextColor3 = Color3.fromRGB(150, 120, 90),
 			ZIndex = 5,
-		}, 72, 2)
+		}, 60, 2)
 		local name = Page.heading(card, {
-			Position = UDim2.fromOffset(128, 28),
-			Size = UDim2.fromOffset(128, 34),
-			TextXAlignment = Enum.TextXAlignment.Left,
+			Position = UDim2.fromOffset(6, 90),
+			Size = UDim2.new(1, -12, 0, 24),
 			ZIndex = 5,
-		}, 24, 1.5)
-		Page.oneLine(name, 128, 24, 11)
+		}, 19, 1.5)
+		Page.oneLine(name, 118, 19, 10)
 		local role = Page.heading(card, {
-			Position = UDim2.fromOffset(128, 66),
-			Size = UDim2.fromOffset(128, 26),
-			TextXAlignment = Enum.TextXAlignment.Left,
+			Position = UDim2.fromOffset(6, 114),
+			Size = UDim2.new(1, -12, 0, 18),
 			TextColor3 = Color3.fromRGB(255, 214, 120),
 			FontFace = Ui.fontBold,
 			ZIndex = 5,
-		}, 18, 1.2)
-		Page.oneLine(role, 128, 18, 10)
+		}, 15, 1.2)
+		Page.oneLine(role, 118, 15, 9)
 		local crown = Art.image("icon_crown", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromOffset(104, 22),
-			Size = UDim2.fromOffset(40, 40),
+			Position = UDim2.fromOffset(22, 20),
+			Size = UDim2.fromOffset(32, 32),
 			ZIndex = 9,
 			Parent = card,
 		}) or Ui.label({
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromOffset(104, 22),
-			Size = UDim2.fromOffset(40, 40),
+			Position = UDim2.fromOffset(22, 20),
+			Size = UDim2.fromOffset(32, 32),
 			Text = "👑",
-			TextSize = 28,
+			TextSize = 24,
 			ZIndex = 9,
 			Parent = card,
 		})
-		refs.seats[i] = { card = card, plus = plus, name = name, role = role, crown = crown, key = nil, face = nil }
+		-- the leader sends this one out of the party (stage 9n)
+		local kick = Ui.kitButton("brown", {
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -4, 0, 4),
+			Size = UDim2.fromOffset(34, 34),
+			Text = "×",
+			FontFace = Page.fontHeavy,
+			TextSize = 22,
+			Visible = false,
+			ZIndex = 9,
+			Parent = card,
+		}, 10)
+		kick.Activated:Connect(function()
+			local userId = kick:GetAttribute("UserId")
+			if type(userId) == "number" then
+				request(ClientNet.C2S.PartyKick, { userId = userId })
+			end
+		end)
+		refs.seats[i] =
+			{ card = card, plus = plus, name = name, role = role, crown = crown, kick = kick, key = nil, face = nil }
 	end
 	refs.status = Page.ink(left, {
 		Position = UDim2.fromOffset(18, 350),
-		Size = UDim2.fromOffset(264, 64),
+		Size = UDim2.fromOffset(264, 76),
 		TextWrapped = true,
 		FontFace = Ui.fontBold,
 		TextYAlignment = Enum.TextYAlignment.Top,

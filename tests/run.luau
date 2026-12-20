@@ -7968,6 +7968,194 @@ test("9m: Sunscar Canyon - corner camps, an oasis island with four bridges, gorg
 	truthy(dry.ambField > 0 and dry.ambWinter > 0, "a softer meadow under a dry wind")
 end)
 
+test("9n: four friends together - a party of four, many custom rooms with teams, a party room", function()
+	local fs = require("@lune/fs")
+	local luau = require("@lune/luau")
+	local Rooms = require("../src/shared/Rooms")
+
+	-- Shared/Rooms: every group of friends has a room of its own on one server
+	local state = Rooms.new()
+	local a, b, c, d, e = { n = "A" }, { n = "B" }, { n = "C" }, { n = "D" }, { n = "E" }
+	local r1 = Rooms.create(state, a, nil)
+	local r2 = Rooms.create(state, e, nil)
+	truthy(r1 ~= r2 and r1.id ~= r2.id, "two rooms on one server")
+	truthy(Rooms.join(state, r1, b) and Rooms.join(state, r1, c) and Rooms.join(state, r1, d), "four in a room")
+	local ok, err = Rooms.join(state, r1, { n = "F" })
+	eq(ok, nil)
+	eq(err, "roomFull", "a fifth does not fit")
+	eq(Rooms.roomOf(state, e), r2, "the other room keeps its own host")
+	-- FFA: seats in the order people came
+	local plan = Rooms.seatPlan(r1)
+	eq(plan[1], a)
+	eq(plan[4], d)
+	-- 2 v 2: newcomers went to the emptier team (A1 B2 C1 D2): A and C on seats 1-2
+	truthy(Rooms.setSettings(r1, { map = "canyon", format = "teams" }), "teams on the canyon")
+	plan = Rooms.seatPlan(r1)
+	eq(r1.teams[plan[1]], 1)
+	eq(r1.teams[plan[2]], 1)
+	eq(r1.teams[plan[3]], 2)
+	eq(r1.teams[plan[4]], 2)
+	-- the host moves people: a full team refuses, a free one takes
+	ok, err = Rooms.moveTeam(r1, b)
+	eq(err, "teamFull", "team 1 already has two")
+	Rooms.leave(state, c)
+	truthy(Rooms.moveTeam(r1, b), "B moves to team 1 once C left")
+	plan = Rooms.seatPlan(r1)
+	eq(plan[1], a)
+	eq(plan[2], b)
+	eq(plan[3], d)
+	eq(plan[4], false, "a bot for D's team")
+	-- friends against bots: both on one team
+	local v = Rooms.view(r1, a, function(m)
+		return { userId = string.byte(m.n), name = m.n }
+	end)
+	eq(v.isHost, true)
+	eq(#v.seats, 4)
+	eq(v.seats[4].bot, true)
+	eq(v.seats[1].team, 1)
+	eq(v.seats[3].team, 2)
+	-- a duel holds two: three refuse the switch
+	ok, err = Rooms.setSettings(r1, { map = "isthmus", format = "duel" })
+	eq(err, "roomFull")
+	ok, err = Rooms.moveTeam(Rooms.create(state, { n = "G" }, nil), a)
+	eq(err, "noTeams", "no teams in FFA")
+	-- the host's seat passes on; an empty room ends
+	Rooms.leave(state, a)
+	eq(r1.host, b, "the next one hosts")
+	Rooms.leave(state, b)
+	Rooms.leave(state, d)
+	eq(state.rooms[r1.id], nil, "an empty room is gone")
+
+	-- Matchmaking: a party of four is one FFA match, 2 v 2 seats two of a party on one team
+	eq(Matchmaking.partyCap(ModeConfig.get("quick_ffa")), 4)
+	eq(Matchmaking.partyCap(ModeConfig.get("quick_2v2")), 2)
+	local four: { Matchmaking.Ticket } = {}
+	for i = 1, 4 do
+		table.insert(four, { userId = 20 + i, joinedAt = 0, party = "f", partySize = 4 })
+	end
+	table.insert(four, 3, { userId = 99, joinedAt = 0 })
+	local lineups, rest = Matchmaking.assemble("quick_ffa", four, 1, TIMING)
+	eq(#lineups, 1)
+	eq(lineups[1].bots, 0, "four friends fill the match")
+	for _, userId in lineups[1].seats do
+		truthy(userId >= 21 and userId <= 24, "only the party: " .. userId)
+	end
+	eq(#rest, 1, "the stranger waits for the next match")
+	-- three of the four came: they wait for the fourth up to partyWait
+	local three = { table.unpack(four, 1, 2) }
+	table.insert(three, four[4])
+	local l0 = Matchmaking.assemble("quick_ffa", three, 5, TIMING)
+	eq(#l0, 0, "the party waits for its last ticket")
+
+	-- Party.luau (server) with stand-in services: up to four, one leaves alone, the leader
+	-- sends one out, the party forms again after the match one by one
+	local players = {}
+	local PlayersStub = {}
+	function PlayersStub:GetPlayers()
+		return players
+	end
+	local guid = 0
+	local stubGame = {}
+	function stubGame:GetService(name: string): any
+		if name == "Players" then
+			return PlayersStub
+		end
+		return {
+			GenerateGUID = function()
+				guid += 1
+				return "g" .. guid
+			end,
+		}
+	end
+	local source = fs.readFile("src/server/arena/Party.luau")
+	local Party = luau.load(source, { debugName = "Party", environment = { game = stubGame } })()
+	local function person(id: number)
+		local p = { UserId = id, DisplayName = "P" .. id, Parent = PlayersStub }
+		table.insert(players, p)
+		return p
+	end
+	local p1, p2, p3, p4, p5 = person(1), person(2), person(3), person(4), person(5)
+	eq(Party.size, 4)
+	for _, p in { p2, p3, p4 } do
+		truthy(Party.invite(p1, p), "invite " .. p.UserId)
+		truthy(Party.answer(p, true), "join " .. p.UserId)
+	end
+	local group = Party.of(p1)
+	eq(#group.members, 4, "a party of four")
+	ok, err = Party.invite(p1, p5)
+	eq(err, "partyFull", "no fifth")
+	-- one leaves: the rest stay together
+	local before = Party.leave(p3)
+	eq(#before, 4, "everyone's search stops")
+	eq(#Party.of(p1).members, 3)
+	eq(Party.of(p3), nil)
+	-- the leader leaves: the crown passes
+	Party.leave(p1)
+	eq(Party.of(p2).leader, p2, "the next one leads")
+	-- the leader sends one out; a party of one ends
+	local _, kickErr = Party.kick(p4, p2.UserId)
+	eq(kickErr, "partyLeader", "only the leader")
+	truthy(Party.kick(p2, p4.UserId), "the leader sends P4 out")
+	eq(Party.of(p2), nil, "alone is no party")
+	-- after a match: the first waits, the second forms the party, the third and fourth join
+	eq(Party.restore(p1, "m1", false), nil, "the first one waits")
+	local back = Party.restore(p3, "m1", true)
+	truthy(back and #back.members == 2, "two form the party")
+	eq(back.leader, p3, "the old leader leads again")
+	eq(Party.restore(p4, "m1", false), back, "the third joins")
+	eq(Party.restore(p2, "m1", false), back, "the fourth joins")
+	eq(#back.members, 4)
+	eq(Party.stateFor(p1).size, 4, "the window shows four seats")
+
+	-- the server: rooms per party, teams, kick, a party searches 2 v 2 only as two
+	local service = fs.readFile("src/server/arena/MatchService.luau")
+	for _, needle in
+		{
+			"Rooms.new()",
+			"syncPartyRoom(group)",
+			"syncPartyRoom(joined)",
+			"syncPartyRoom(restored)",
+			'"partyTooBig"',
+			"Net.on(C2S.CustomTeam, onCustomTeam)",
+			"Net.on(C2S.PartyKick",
+			"Rooms.seatPlan(room)",
+			"partyRoom = partyRoomSize",
+			"startPartyAgain",
+			'payload.mode == "custom"',
+		}
+	do
+		truthy(string.find(service, needle, 1, true), "MatchService: " .. needle)
+	end
+	truthy(not string.find(service, "customRoom", 1, true), "no single room per server")
+	local mm = fs.readFile("src/server/arena/Matchmaker.luau")
+	truthy(string.find(mm, "partyLead = if party then party.lead else nil", 1, true), "custom seats keep the party")
+	-- the client: four party seats with ×, room seats with teams and "Call friends"
+	local partyView = fs.readFile("src/client/arena/PartyView.luau")
+	truthy(string.find(partyView, "for i = 1, 4 do", 1, true), "four party seats")
+	truthy(string.find(partyView, "C2S.PartyKick", 1, true), "the leader's ×")
+	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
+	truthy(string.find(menu, "C2S.CustomTeam", 1, true), "the host moves people between teams")
+	truthy(string.find(menu, "PartyView.open()", 1, true), "Call friends from the room")
+	local results = fs.readFile("src/client/arena/ResultsScreen.luau")
+	truthy(string.find(results, '"results.againRoom"', 1, true), "back to the room after a custom game")
+	for _, lang in { "en", "ru" } do
+		for _, key in
+			{
+				"err.partyTooBig",
+				"err.teamFull",
+				"err.noTeams",
+				"err.notMember",
+				"custom.invite",
+				"custom.bot",
+				"custom.teamHint",
+				"results.againRoom",
+			}
+		do
+			truthy(Locale.has(lang, key), lang .. " " .. key)
+		end
+	end
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

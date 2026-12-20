@@ -292,18 +292,50 @@ local function buildRoom()
 		Parent = sheet,
 	}, 18)
 	room.people = Page.heading(people, {
-		Position = UDim2.fromOffset(20, 10),
-		Size = UDim2.new(1, -40, 0, 34),
+		Position = UDim2.fromOffset(20, 8),
+		Size = UDim2.new(1, -300, 0, 36),
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, 24)
-	room.members = Page.heading(people, {
-		Position = UDim2.fromOffset(20, 48),
-		Size = UDim2.new(1, -40, 0, 56),
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Top,
-		TextWrapped = true,
-		TextColor3 = Color3.fromRGB(255, 226, 170),
-	}, 20, 1.2)
+	Page.oneLine(room.people, 400, 24, 12)
+	-- stage 9n: friends come in through the party (this server or "Call here" from another)
+	room.invite = Ui.kitButton("gold", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -14, 0, 8),
+		Size = UDim2.fromOffset(260, 40),
+		FontFace = Page.fontHeavy,
+		TextSize = 20,
+		Parent = people,
+	}, 12)
+	Page.fit(room.invite, 20, 10)
+	room.invite.Activated:Connect(function()
+		PartyView.open()
+	end)
+	-- the seats in match order: people (the host crowned), bots on the empty ones; in 2 v 2
+	-- each seat wears its team colour and the host taps a person to move them across
+	room.seats = {}
+	local SEAT_GAP = 8
+	local seatW = math.floor((712 - 28 - SEAT_GAP * 3) / 4)
+	for i = 1, 4 do
+		local chip = Ui.kitButton("light", {
+			Position = UDim2.fromOffset(14 + (i - 1) * (seatW + SEAT_GAP), 58),
+			Size = UDim2.fromOffset(seatW, 56),
+			FontFace = Page.fontHeavy,
+			TextSize = 19,
+			TextColor3 = Ui.colors.ink,
+			AutoButtonColor = false,
+			Parent = people,
+		}, 14)
+		chip.Activated:Connect(function()
+			local lobby = MatchStore.lobby
+			local custom = lobby and lobby.custom
+			local userId = chip:GetAttribute("UserId")
+			if custom and custom.isHost and chip:GetAttribute("Teams") and type(userId) == "number" then
+				request(ClientNet.C2S.CustomTeam, { userId = userId })
+			end
+		end)
+		room.seats[i] = chip
+	end
+	Page.oneLineRow(room.seats :: any, seatW - 16, 19, 10)
 
 	-- the map: its name, a picture, the note; then start and leave
 	local side = Page.panel(page.content, "wood", {
@@ -386,17 +418,36 @@ local function updateRoom(lobby, custom)
 	room.page.title.Text = Lang.t("mode.custom")
 	room.heading.Text = Lang.t("custom.settings")
 	room.people.Text = Lang.t("custom.playersShort", #custom.members, mode.seats)
-	room.members.Text = "👑 "
-		.. tostring(custom.host)
-		.. (function()
-			local others = {}
-			for _, name in custom.members do
-				if name ~= custom.host then
-					table.insert(others, name)
-				end
+	room.invite.Text = "👥 " .. Lang.t("custom.invite")
+	room.invite.Visible = #custom.members < mode.seats
+	local teams = mode.teams ~= nil
+	local seatRows: { any } = if type(custom.seats) == "table" then custom.seats else {}
+	for i, chip in room.seats do
+		local seat = seatRows[i]
+		chip.Visible = seat ~= nil
+		if seat then
+			local team = if teams then seat.team else nil
+			local text = if seat.bot
+				then "🤖 " .. Lang.t("custom.bot")
+				else (if seat.host then "👑 " else "") .. tostring(seat.name)
+			chip.Text = text
+			chip:SetAttribute("UserId", if seat.bot then nil else seat.userId)
+			chip:SetAttribute("Teams", teams and not seat.bot)
+			local color = if team == 1
+				then Color3.fromRGB(70, 110, 200)
+				elseif team == 2 then Color3.fromRGB(196, 70, 60)
+				else Color3.fromRGB(236, 214, 170)
+			chip.BackgroundColor3 = color
+			chip.TextColor3 = if team then Ui.colors.text else Ui.colors.ink
+			chip.TextTransparency = if seat.bot then 0.35 else 0
+			local skin = chip:FindFirstChild("ArtSkin")
+			local key = if team == 1 then "kit_tab_on" elseif team == 2 then "kit_btn_orange" else "kit_btn_light"
+			if skin and skin:GetAttribute("Skin") ~= key then
+				skin:SetAttribute("Skin", key)
+				Art.reskin(skin :: ImageLabel, key)
 			end
-			return if #others > 0 then ",  " .. table.concat(others, ",  ") else ""
-		end)()
+		end
+	end
 
 	local maps = {}
 	for _, key in MapConfig.mapOrder do
@@ -443,6 +494,9 @@ local function updateRoom(lobby, custom)
 	local note = Lang.t("custom.mapNote." .. settings.map)
 	if #custom.members < mode.seats then
 		note ..= " " .. Lang.t("custom.botsFill", mode.seats - #custom.members)
+	end
+	if teams and isHost and #custom.members > 1 then
+		note ..= " " .. Lang.t("custom.teamHint")
 	end
 	room.note.Text = note
 	room.start.Visible = isHost
@@ -1742,7 +1796,10 @@ function MenuScreen.update()
 	for _, spec in LEFT_BUTTONS do
 		local button = refs.left[spec.id]
 		local text = if spec.id == "custom"
-			then (if custom then Lang.t("custom.join", #custom.members) else Lang.t("mode.custom"))
+			then (if custom
+				then Lang.t("custom.join", #custom.members)
+				elseif type(lobby.partyRoom) == "number" then Lang.t("custom.join", lobby.partyRoom)
+				else Lang.t("mode.custom"))
 			elseif spec.id == "training" then Lang.t("menu.training")
 			else Lang.t("menu." .. spec.id)
 		button.Text = Art.tag(button, spec.glyph) .. text

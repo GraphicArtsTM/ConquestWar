@@ -1,16 +1,19 @@
 --!strict
--- Parties of the lobby (stage 7o): two players of one lobby server search together — on one
+-- Parties of the lobby (stage 7o): players of one lobby server search together — on one
 -- team in a quick 2 v 2, in one match in a quick FFA (Shared/Matchmaking keeps a party whole).
--- The leader starts and stops the search for both; leaving, or leaving the server, ends the
--- party. An invite waits INVITE_SECONDS for an answer. A party lives on one lobby server: after
--- a match the players come back to the lobby as two again.
+-- The leader starts and stops the search for everyone. An invite waits INVITE_SECONDS for an
+-- answer. A party lives on one lobby server: after a match the players come back to the lobby
+-- and the party forms again.
+-- Stage 9n: up to four (a whole FFA match or a custom 2 v 2 of friends). One who leaves goes
+-- alone, the rest stay together (the leader's crown passes on); the leader can also send one
+-- out; a party of one is no party.
 
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 
 local Party = {}
 
-Party.size = 2
+Party.size = 4
 local INVITE_SECONDS = 60
 
 export type Group = { id: string, leader: Player, members: { Player } }
@@ -159,26 +162,39 @@ function Party.answer(player: Player, accept: boolean): (Group?, string?)
 	return join(invite.from, player)
 end
 
--- Stage 7p: a party back from its match. The first of the two waits here (RESTORE_SECONDS); when
--- the other arrives with the same party id the party re-forms, the old leader leading again.
--- Returns the new party (a fresh id) or nil while the first one waits.
+-- Stage 7p: a party back from its match. The first one back waits here (RESTORE_SECONDS); the
+-- next one with the same party id forms the party with them, everyone after joins it (9n: up to
+-- four), the old leader leading again. Returns the party (a fresh id) or nil while the first
+-- one waits alone.
 local RESTORE_SECONDS = 10 * 60
-local waiting: { [string]: { player: Player, lead: boolean, at: number } } = {}
+type WaitSlot = { player: Player, lead: boolean, at: number, group: Group? }
+local waiting: { [string]: WaitSlot } = {}
 
 function Party.restore(player: Player, id: string, lead: boolean): Group?
-	local first = waiting[id]
-	if
-		not first
-		or first.player == player
-		or first.player.Parent ~= Players
-		or gone[first.player]
-		or os.clock() - first.at > RESTORE_SECONDS
-	then
-		waiting[id] = { player = player, lead = lead, at = os.clock() }
+	local slot: WaitSlot? = waiting[id]
+	if slot and os.clock() - slot.at > RESTORE_SECONDS then
+		slot = nil
+	end
+	local formed = slot and slot.group
+	if formed and partyOf[formed.leader] == formed and #formed.members < Party.size then
+		if partyOf[player] then
+			return nil -- already plays with someone else
+		end
+		invites[player] = nil
+		table.insert(formed.members, player)
+		partyOf[player] = formed
+		if lead then
+			formed.leader = player
+		end
+		return formed
+	end
+	if not slot or formed or slot.player == player or slot.player.Parent ~= Players or gone[slot.player] then
+		waiting[id] = { player = player, lead = lead, at = os.clock(), group = nil }
 		return nil
 	end
-	waiting[id] = nil
+	local first = slot :: WaitSlot
 	if partyOf[player] or partyOf[first.player] then
+		waiting[id] = nil
 		return nil -- one of them already plays with someone else
 	end
 	local leader = if lead and not first.lead then player else first.player
@@ -186,20 +202,48 @@ function Party.restore(player: Player, id: string, lead: boolean): Group?
 	invites[player], invites[first.player] = nil, nil
 	local group: Group = { id = HttpService:GenerateGUID(false), leader = leader, members = { leader, other } }
 	partyOf[leader], partyOf[other] = group, group
+	first.group = group -- the others of the match join this party when they come
 	return group
 end
 
--- Ends the player's party (a party of two has no one left to lead). Returns the players who
--- were in it (to stop their search), or an empty list.
+-- The player leaves their party (stage 9n: the others stay together, the next one leads; a
+-- party of one ends). Returns everyone who was in it (their search stops: the lineup changed),
+-- or an empty list.
 function Party.leave(player: Player): { Player }
 	local group = partyOf[player]
 	if not group then
 		return {}
 	end
-	for _, member in group.members do
-		partyOf[member] = nil
+	local before = table.clone(group.members)
+	partyOf[player] = nil
+	local index = table.find(group.members, player)
+	if index then
+		table.remove(group.members, index)
 	end
-	return group.members
+	if #group.members <= 1 then
+		for _, member in group.members do
+			partyOf[member] = nil
+		end
+		table.clear(group.members)
+	elseif group.leader == player then
+		group.leader = group.members[1]
+	end
+	return before
+end
+
+-- The leader sends `userId` out of the party (stage 9n). Returns (everyone who was in it) or
+-- (nil, reason): "partyLeader" (only the leader), "notMember".
+function Party.kick(leader: Player, userId: number): ({ Player }?, string?)
+	local group = partyOf[leader]
+	if not group or group.leader ~= leader then
+		return nil, "partyLeader"
+	end
+	for _, member in group.members do
+		if member.UserId == userId and member ~= leader then
+			return Party.leave(member), nil
+		end
+	end
+	return nil, "notMember"
 end
 
 -- The player left the server: their party ends and their invites are dropped.
@@ -214,8 +258,8 @@ function Party.removed(player: Player): { Player }
 		end
 	end
 	for id, entry in waiting do
-		if entry.player == player then
-			waiting[id] = nil
+		if entry.player == player and not entry.group then
+			waiting[id] = nil -- a formed party stays open for the rest of the match's party
 		end
 	end
 	for invited, invite in invites do
@@ -269,6 +313,7 @@ function Party.stateFor(player: Player): { [string]: any }
 	end
 	return {
 		members = members,
+		size = Party.size, -- stage 9n: the window shows this many seats
 		leader = group ~= nil and group.leader == player,
 		invite = if invite
 			then { userId = invite.from.UserId, name = invite.from.DisplayName }

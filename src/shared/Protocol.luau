@@ -29,10 +29,11 @@ Protocol.C2S = {
 	Say = "Say", -- { matchId, requestId, phrase } (RulesConfig.talk.phrases)
 	Signal = "Signal", -- { matchId, requestId, kind = "attack" | "defend" | "help", x, z } (team modes)
 	LeaveMatch = "LeaveMatch", -- { matchId, confirmed = true }
-	CustomOpen = "CustomOpen", -- { requestId }: open the server's custom game room or join it
+	CustomOpen = "CustomOpen", -- { requestId }: open a custom game room (9n: the party's, if it has one)
 	CustomSet = "CustomSet", -- { requestId, settings = ModeConfig.CustomSettings } (host)
 	CustomLeave = "CustomLeave", -- { requestId }
 	CustomStart = "CustomStart", -- { requestId } (host): empty seats get bots
+	CustomTeam = "CustomTeam", -- { requestId, userId } (host, 2 v 2): that player to the other team (9n)
 	RequestProfile = "RequestProfile", -- { }: the server answers with S2C.Profile
 	TutorialDone = "TutorialDone", -- { }: the training was finished or skipped (kept in the profile)
 	TutorialReward = "TutorialReward", -- { requestId }: the training was finished: its reward once (9h)
@@ -51,7 +52,8 @@ Protocol.C2S = {
 	RequestCard = "RequestCard", -- { requestId, userId }: a player's public card (reply: card)
 	PartyInvite = "PartyInvite", -- { requestId, userId }: invite a player of this lobby server to a party
 	PartyAnswer = "PartyAnswer", -- { requestId, accept }: answer the invite waiting for this player
-	PartyLeave = "PartyLeave", -- { requestId }: leave the party (it ends; the search stops)
+	PartyLeave = "PartyLeave", -- { requestId }: leave the party (9n: the others stay; the search stops)
+	PartyKick = "PartyKick", -- { requestId, userId } (leader, 9n): send that player out of the party
 	-- { requestId, userId }: invite a Roblox friend playing on another lobby server (stage 7q)
 	PartyInviteRemote = "PartyInviteRemote",
 	WatchAd = "WatchAd", -- { requestId }: show a rewarded video ad (stage 7x)

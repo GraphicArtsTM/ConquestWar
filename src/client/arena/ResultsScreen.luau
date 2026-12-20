@@ -535,7 +535,9 @@ function ResultsScreen.start()
 		if ModeConfig.isMode(again) and ModeConfig.get(again).queueable then
 			MatchStore.selectedMode = again
 		end
-		ClientNet.request(ClientNet.C2S.RequestQueue, { mode = MatchStore.selectedMode }, function(reply)
+		-- stage 9n: after a custom game the same room again (the party gathers in it)
+		local mode = if again == "custom" then "custom" else MatchStore.selectedMode
+		ClientNet.request(ClientNet.C2S.RequestQueue, { mode = mode }, function(reply)
 			busy = false
 			if reply.ok then
 				ResultsScreen.dismiss()
@@ -719,7 +721,7 @@ function ResultsScreen.update()
 		fillSummary(results, places)
 	end
 	fillRewards(results)
-	refs.again.Text = Lang.t("results.playAgain")
+	refs.again.Text = Lang.t(if results.mode == "custom" then "results.againRoom" else "results.playAgain")
 	refs.menu.Text = Lang.t("results.menu")
 end
 

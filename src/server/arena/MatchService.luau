@@ -37,6 +37,7 @@ local PlaceConfig = require(Shared.PlaceConfig)
 local OnlineStore = require(script.Parent.OnlineStore)
 local Matchmaker = require(script.Parent.Matchmaker)
 local Party = require(script.Parent.Party)
+local Rooms = require(Shared.Rooms)
 local ProfileService = require(script.Parent.ProfileService)
 local Analytics = require(script.Parent.Analytics)
 local Elo = require(Shared.Elo)
@@ -99,25 +100,13 @@ local inResults: { [Player]: boolean } = {}
 local leaving: { [Player]: boolean } = {} -- arena: on the way back to the lobby
 local builtMap = MapConfig.key -- the map the server's arena parts (beacons, anchors) show
 
--- The custom game being gathered on this server: the host sets it up, others join, the host
--- starts it (empty seats get bots). One room per server, like the one match.
-type CustomRoom = { host: Player, settings: ModeConfig.CustomSettings, members: { Player } }
-local customRoom: CustomRoom? = nil
+-- Custom games being gathered on this server (Shared/Rooms): the host sets one up, the host's
+-- lobby party is in it, the host starts it (empty seats get bots). Stage 9n: many rooms per
+-- server, one for each group of friends (before, one room per server).
+local rooms = Rooms.new()
 
 local function leaveCustom(player: Player)
-	local room = customRoom
-	if not room then
-		return
-	end
-	local index = table.find(room.members, player)
-	if index then
-		table.remove(room.members, index)
-	end
-	if #room.members == 0 then
-		customRoom = nil
-	elseif room.host == player then
-		room.host = room.members[1]
-	end
+	Rooms.leave(rooms, player)
 end
 
 local function now(): number
@@ -291,24 +280,25 @@ local function lobbyStateFor(player: Player)
 	for _, row in arrivals do
 		table.insert(names, row.name)
 	end
-	local room = customRoom
-	local custom = nil
-	if room then
-		local memberNames = {}
-		for _, member in room.members do
-			table.insert(memberNames, member.DisplayName)
+	local room = Rooms.roomOf(rooms, player)
+	local custom = if room
+		then Rooms.view(room, player, function(member: Player)
+			return { userId = member.UserId, name = member.DisplayName }
+		end)
+		else nil
+	-- stage 9n: out of the room while the party still sits in one ("Custom game (2)" rejoins it)
+	local partyRoomSize: number? = nil
+	local group = if room then nil else Party.of(player)
+	for _, mate in (if group then group.members else {}) do
+		local theirs = Rooms.roomOf(rooms, mate)
+		if theirs and theirs.host == mate then
+			partyRoomSize = #theirs.members
 		end
-		custom = {
-			host = room.host.DisplayName,
-			isHost = room.host == player,
-			member = table.find(room.members, player) ~= nil,
-			members = memberNames,
-			settings = room.settings,
-		}
 	end
 	local state = {
 		phase = phase,
 		custom = custom,
+		partyRoom = partyRoomSize,
 		queuedNames = names,
 		inQueue = queueIndex(player) ~= nil,
 		queueDeadline = nil,
@@ -1371,7 +1361,7 @@ local function partyHome(match: Match?, player: Player): ({ id: string, lead: bo
 		local mate = match.partyOf[other]
 		if other ~= seatId and mate and mate.id == party.id then
 			local p = Players:GetPlayerByUserId(userId)
-			mateGone = p == nil or leaving[p] == true
+			mateGone = mateGone or p == nil or leaving[p] == true
 		end
 	end
 	for attempt = 1, (if mateGone then 6 else 1) do
@@ -1414,7 +1404,20 @@ local function toLobby(player: Player, data: { [string]: any }?)
 		local party, home = partyHome(active, player)
 		if party then
 			-- the record the lobby trusts (teleport data passes the client); the data only hints
-			OnlineStore.set("party_back", tostring(player.UserId), { id = party.id, lead = party.lead }, 300)
+			local size = 0
+			if active then
+				for _, other in active.partyOf do
+					if other.id == party.id then
+						size += 1
+					end
+				end
+			end
+			OnlineStore.set(
+				"party_back",
+				tostring(player.UserId),
+				{ id = party.id, lead = party.lead, size = math.max(size, 2) },
+				300
+			)
 			sendData.party = true
 		end
 		instance = home
@@ -1739,9 +1742,204 @@ local function onClientReady(player: Player, payload)
 	Net.send(S2C.Profile, player, ProfileService.view(player))
 end
 
+-- Can `player` sit in a custom room now (not in a match, not on the way to one)?
+local function freeForRoom(player: Player): boolean
+	return player.Parent == Players
+		and not controlledSeat(player)
+		and not (ROLE == "lobby" and Matchmaker.isTeleporting(player))
+end
+
+local function enterRoom(player: Player)
+	removeFromQueue(player)
+	if ROLE == "lobby" then
+		Matchmaker.cancel(player) -- a room member is not searching at the same time
+	end
+	inResults[player] = nil
+end
+
+-- The room of the lobby party of `player` (the one a party mate hosts), if any.
+local function partyRoom(player: Player): Rooms.Room?
+	local group = Party.of(player)
+	if not group then
+		return nil
+	end
+	for _, member in group.members do
+		local room = Rooms.roomOf(rooms, member)
+		if room and room.host == member then
+			return room
+		end
+	end
+	return nil
+end
+
+-- Stage 9n: the party's free members who are in no room join the party's room (a new mate, a
+-- mate back from the menu). Called whenever a party gains someone.
+local function syncPartyRoom(group: Party.Group?)
+	if not group then
+		return
+	end
+	local room = partyRoom(group.members[1])
+	if not room then
+		return
+	end
+	for _, member in group.members do
+		if not Rooms.roomOf(rooms, member) and freeForRoom(member) and Rooms.join(rooms, room, member) then
+			enterRoom(member)
+		end
+	end
+end
+
+-- Opens a room for `player` with `settings`, or joins the room of their party. Returns (true) or
+-- (nil, reason).
+local function openRoom(player: Player, settings: ModeConfig.CustomSettings?): (boolean?, string?)
+	if ROLE == "arena" then
+		return nil, "phase" -- custom rooms gather in the lobby
+	end
+	if not freeForRoom(player) then
+		return nil, "phase"
+	end
+	local room = Rooms.roomOf(rooms, player)
+	if not room then
+		local theirs = partyRoom(player)
+		if theirs then
+			local ok, err = Rooms.join(rooms, theirs, player)
+			if not ok then
+				return nil, err
+			end
+		else
+			-- a room of one's own; the party (stage 9n) comes along
+			Rooms.create(rooms, player, settings or ModeConfig.defaultCustom())
+			syncPartyRoom(Party.of(player))
+		end
+	end
+	enterRoom(player)
+	return true, nil
+end
+
+local function onCustomOpen(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	if not requestId then
+		return
+	end
+	local ok, err = openRoom(player, nil)
+	reply(player, requestId, ok == true, err)
+	broadcastLobbyState()
+end
+
+local function onCustomSet(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	if not requestId then
+		return
+	end
+	local room = Rooms.roomOf(rooms, player)
+	if not room or room.host ~= player then
+		reply(player, requestId, false, "notHost")
+		return
+	end
+	local ok, err = Rooms.setSettings(room, payload.settings)
+	reply(player, requestId, ok == true, err)
+	broadcastLobbyState()
+end
+
+-- Stage 9n: the host moves a player to the other team (2 v 2).
+local function onCustomTeam(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	if not requestId then
+		return
+	end
+	local room = Rooms.roomOf(rooms, player)
+	if not room or room.host ~= player then
+		reply(player, requestId, false, "notHost")
+		return
+	end
+	local userId = Net.int(payload.userId, 1, 2 ^ 53)
+	local target = if userId then Players:GetPlayerByUserId(userId) else nil
+	local ok, err = Rooms.moveTeam(room, target)
+	reply(player, requestId, ok == true, err)
+	broadcastLobbyState()
+end
+
+local function onCustomLeave(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	leaveCustom(player)
+	if requestId then
+		reply(player, requestId, true, nil)
+	end
+	broadcastLobbyState()
+end
+
+local function onCustomStart(player: Player, payload)
+	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
+	if not requestId then
+		return
+	end
+	local room = Rooms.roomOf(rooms, player)
+	if not room or room.host ~= player then
+		reply(player, requestId, false, "notHost")
+		return
+	end
+	if active and not active.finished then
+		reply(player, requestId, false, "phase") -- one match per server: wait for this one to end
+		return
+	end
+	for i = #room.members, 1, -1 do
+		local member = room.members[i]
+		if member.Parent ~= Players then
+			Rooms.leave(rooms, member)
+		end
+	end
+	if #room.members == 0 then
+		return
+	end
+	local plan = Rooms.seatPlan(room)
+	local members = table.clone(room.members)
+	if ROLE == "lobby" then
+		for _, member in members do
+			Matchmaker.cancel(member)
+		end
+		-- the host's party comes back to the lobby together (stage 9n)
+		local group = Party.of(player)
+		local partyInfo = {}
+		if group then
+			for _, member in group.members do
+				partyInfo[member] = { id = group.id, lead = member == group.leader }
+			end
+		end
+		if not Matchmaker.launchCustom(plan, room.settings, partyInfo) then
+			reply(player, requestId, false, "phase")
+			return
+		end
+		for _, member in members do
+			Rooms.leave(rooms, member)
+		end
+		reply(player, requestId, true, nil)
+		broadcastLobbyState()
+		return
+	end
+	local settings = room.settings
+	for _, member in members do
+		Rooms.leave(rooms, member)
+	end
+	local ordered = {}
+	for _, member in plan do
+		if member then
+			table.insert(ordered, member)
+		end
+	end
+	reply(player, requestId, true, nil)
+	startMatch(ordered, "custom", {}, settings)
+end
+
 -- The lobby party searches together (stages 7o, 7p): both tickets share the start time and the
 -- party id; both or neither are queued. Returns (ok, error code).
 local function queueParty(group: Party.Group, modeId: ModeConfig.ModeId): (boolean, string?)
+	-- stage 9n: a party fits one match in FFA and one team in 2 v 2 (four friends against each
+	-- other in 2 v 2: the custom game)
+	local mode = ModeConfig.get(modeId)
+	local room = if mode.teams then math.floor(mode.seats / 2) else mode.seats
+	if #group.members > room then
+		return false, "partyTooBig"
+	end
 	for _, member in group.members do
 		-- the leader too: a shared joinedAt passes Matchmaker's own on-the-way check
 		if Matchmaker.isTeleporting(member) or controlledSeat(member) then
@@ -1771,6 +1969,20 @@ local function onRequestQueue(player: Player, payload)
 	end
 	if controlledSeat(player) then
 		reply(player, requestId, false, "phase")
+		return
+	end
+	if payload.mode == "custom" then
+		-- "Play again" after a custom game (stage 9n): back to a room with the same settings,
+		-- the party gathering in it again
+		if ROLE == "arena" then
+			reply(player, requestId, true, nil)
+			local match = active
+			toLobby(player, { room = if match and match.custom then match.custom else true })
+		else
+			local ok, err = openRoom(player, nil)
+			reply(player, requestId, ok == true, err)
+			broadcastLobbyState()
+		end
 		return
 	end
 	local modeId: ModeConfig.ModeId = ModeConfig.defaultMode
@@ -1827,108 +2039,6 @@ local function onRequestQueue(player: Player, payload)
 end
 
 -- Custom game -----------------------------------------------------------------------------------
-
-local function onCustomOpen(player: Player, payload)
-	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
-	if not requestId then
-		return
-	end
-	if ROLE == "arena" then
-		reply(player, requestId, false, "phase") -- custom rooms gather in the lobby
-		return
-	end
-	if controlledSeat(player) or (ROLE == "lobby" and Matchmaker.isTeleporting(player)) then
-		reply(player, requestId, false, "phase")
-		return
-	end
-	local room = customRoom
-	if not room then
-		customRoom = { host = player, settings = ModeConfig.defaultCustom(), members = { player } }
-	elseif not table.find(room.members, player) then
-		if #room.members >= ModeConfig.resolve("custom", room.settings).seats then
-			reply(player, requestId, false, "roomFull")
-			return
-		end
-		table.insert(room.members, player)
-	end
-	removeFromQueue(player)
-	if ROLE == "lobby" then
-		Matchmaker.cancel(player) -- a room member is not searching at the same time
-	end
-	inResults[player] = nil
-	reply(player, requestId, true, nil)
-	broadcastLobbyState()
-end
-
-local function onCustomSet(player: Player, payload)
-	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
-	if not requestId then
-		return
-	end
-	local room = customRoom
-	if not room or room.host ~= player then
-		reply(player, requestId, false, "notHost")
-		return
-	end
-	local settings = ModeConfig.sanitizeCustom(payload.settings)
-	if #room.members > ModeConfig.resolve("custom", settings).seats then
-		reply(player, requestId, false, "roomFull")
-		return
-	end
-	room.settings = settings
-	reply(player, requestId, true, nil)
-	broadcastLobbyState()
-end
-
-local function onCustomLeave(player: Player, payload)
-	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
-	leaveCustom(player)
-	if requestId then
-		reply(player, requestId, true, nil)
-	end
-	broadcastLobbyState()
-end
-
-local function onCustomStart(player: Player, payload)
-	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
-	if not requestId then
-		return
-	end
-	local room = customRoom
-	if not room or room.host ~= player then
-		reply(player, requestId, false, "notHost")
-		return
-	end
-	if active and not active.finished then
-		reply(player, requestId, false, "phase") -- one match per server: wait for this one to end
-		return
-	end
-	for i = #room.members, 1, -1 do
-		if room.members[i].Parent ~= Players then
-			table.remove(room.members, i)
-		end
-	end
-	if #room.members == 0 then
-		customRoom = nil
-		return
-	end
-	if ROLE == "lobby" then
-		for _, member in room.members do
-			Matchmaker.cancel(member)
-		end
-		if not Matchmaker.launchCustom(room.members, room.settings) then
-			reply(player, requestId, false, "phase")
-			return
-		end
-		customRoom = nil
-		reply(player, requestId, true, nil)
-		broadcastLobbyState()
-		return
-	end
-	customRoom = nil
-	reply(player, requestId, true, nil)
-	startMatch(room.members, "custom", {}, room.settings)
-end
 
 local function onCancelQueue(player: Player, payload)
 	local requestId = Net.str(payload.requestId, Protocol.maxRequestIdLength)
@@ -2321,13 +2431,41 @@ end
 -- A player arrives on the lobby (stage 7p): "Play again" searches the same mode at once, and a
 -- party back from its match re-forms here when the mate arrives too. Teleport data passes the
 -- client, so the party comes from the arena's own record (`party_back`), never from the data.
-local function lobbyArrival(player: Player, modeId: any, partyHint: boolean)
+-- Stage 9n: "Play again" of a party back from its match, by the party id of that match.
+local PARTY_AGAIN_WAIT = 25
+local partyAgain: { [string]: { mode: ModeConfig.ModeId, at: number } } = {}
+
+-- Starts the remembered search of party `id` for `player`'s party (or `player` alone when nobody
+-- else came back): once, and only while nobody of them searches, sits in a room or travels.
+local function startPartyAgain(id: string, player: Player)
+	local again = partyAgain[id]
+	if not again or player.Parent ~= Players or os.clock() - again.at > 5 * 60 then
+		return
+	end
+	local group = Party.of(player)
+	local members = if group then group.members else { player }
+	for _, member in members do
+		if Matchmaker.isQueued(member) or Rooms.roomOf(rooms, member) or controlledSeat(member) then
+			return
+		end
+	end
+	partyAgain[id] = nil
+	if group then
+		queueParty(group, again.mode)
+	else
+		Matchmaker.enqueue(player, again.mode)
+	end
+	broadcastLobbyState()
+end
+
+local function lobbyArrival(player: Player, modeId: any, partyHint: boolean, roomHint: any?)
 	-- invited here by a friend from another lobby server (stage 7q): join that party
 	local joined = Party.claimRemote(player)
 	if joined then
 		for _, member in joined.members do
 			Matchmaker.cancel(member) -- a new party starts its search together
 		end
+		syncPartyRoom(joined) -- the party's custom room takes the newcomer in (stage 9n)
 		broadcastLobbyState()
 		return
 	end
@@ -2342,6 +2480,15 @@ local function lobbyArrival(player: Player, modeId: any, partyHint: boolean)
 	if type(back) == "table" and type(back.id) == "string" and #back.id <= 64 then
 		restored = Party.restore(player, back.id, back.lead == true)
 		if restored then
+			syncPartyRoom(restored) -- back after a custom game: into the party's room (9n)
+			-- a late one joins a party that already searches: the search goes on with everyone
+			for _, member in restored.members do
+				local mode = Matchmaker.modeOf(member)
+				if mode and mode ~= "custom" and not Matchmaker.isTeleporting(member) then
+					queueParty(restored, mode)
+					break
+				end
+			end
 			broadcastLobbyState()
 		else
 			OnlineStore.set( -- the mate comes to this lobby server
@@ -2352,24 +2499,31 @@ local function lobbyArrival(player: Player, modeId: any, partyHint: boolean)
 			)
 		end
 	end
-	if restored then
-		-- one search for both: the mode this one asked for, else the quick mode the other
-		-- already searches here (who came first with "Play again")
-		local partyMode: string? = if ModeConfig.isMode(modeId) then modeId else nil
-		for _, member in restored.members do
-			if not ModeConfig.isMode(partyMode) and Matchmaker.isQueued(member) then
-				partyMode = Matchmaker.modeOf(member)
-			end
+	-- "Play again" after a custom game (stage 9n): a room with the same settings (the party's
+	-- room if a mate opened it already). Settings are sanitized: the data only hints.
+	if roomHint ~= nil and not Rooms.roomOf(rooms, player) and player.Parent == Players then
+		openRoom(player, if type(roomHint) == "table" then ModeConfig.sanitizeCustom(roomHint) else nil)
+		broadcastLobbyState()
+		return
+	end
+	if restored and Rooms.roomOf(rooms, player) then
+		return -- in the party's room already
+	end
+	if type(back) == "table" and type(back.id) == "string" and #back.id <= 64 then
+		-- Stage 9n: a party of up to four comes back one by one. "Play again" is remembered
+		-- for the party; the search starts when the whole party of the match is here, or after
+		-- PARTY_AGAIN_WAIT with whoever came (one alone searches alone then).
+		local id = back.id
+		if ModeConfig.isMode(modeId) and ModeConfig.get(modeId).queueable and not ModeConfig.get(modeId).ranked then
+			partyAgain[id] = { mode = modeId, at = os.clock() }
 		end
-		if
-			ModeConfig.isMode(partyMode)
-			and ModeConfig.get(partyMode :: any).queueable
-			and not ModeConfig.get(partyMode :: any).ranked
-		then
-			queueParty(restored, partyMode :: any)
-			broadcastLobbyState()
+		local expected = if type(back.size) == "number" then math.clamp(math.floor(back.size), 2, Party.size) else 2
+		if restored and #restored.members >= expected then
+			startPartyAgain(id, player)
+		else
+			task.delay(PARTY_AGAIN_WAIT, startPartyAgain, id, player)
 		end
-		return -- never alone: the party searches together (or not at all)
+		return -- never alone at once: the party searches together
 	end
 	if not (ModeConfig.isMode(modeId) and ModeConfig.get(modeId).queueable) then
 		return
@@ -2425,6 +2579,7 @@ function MatchService.start()
 			local group, err = Party.answer(player, accept)
 			if group then
 				stopSearch(group.members) -- a new party starts its search together
+				syncPartyRoom(group) -- and a custom room the party has takes the newcomer in (9n)
 			end
 			if err == "noInvite" then
 				-- an invite from a friend on another lobby server (stage 7q): go there
@@ -2525,9 +2680,42 @@ function MatchService.start()
 			end
 		end)
 	end
+	-- Stage 9n: one who leaves the party leaves its custom room too (the room stays the others').
+	local function leftParty(player: Player, before: { Player })
+		local room = Rooms.roomOf(rooms, player)
+		if not room then
+			return
+		end
+		for _, member in before do
+			if member ~= player and Rooms.roomOf(rooms, member) == room then
+				Rooms.leave(rooms, player)
+				return
+			end
+		end
+	end
 	Net.on(C2S.PartyLeave, function(player, payload)
 		partyReply(player, payload, function()
-			stopSearch(Party.leave(player))
+			local before = Party.leave(player)
+			leftParty(player, before)
+			stopSearch(before)
+			return true, nil
+		end)
+	end)
+	Net.on(C2S.PartyKick, function(player, payload)
+		partyReply(player, payload, function()
+			local userId = Net.int(payload.userId, 1, 2 ^ 53)
+			if not userId then
+				return false, "badRequest"
+			end
+			local before, err = Party.kick(player, userId)
+			if not before then
+				return false, err
+			end
+			local gone = Players:GetPlayerByUserId(userId)
+			if gone then
+				leftParty(gone, before)
+			end
+			stopSearch(before)
 			return true, nil
 		end)
 	end)
@@ -2562,6 +2750,7 @@ function MatchService.start()
 	Net.on(C2S.CustomSet, onCustomSet)
 	Net.on(C2S.CustomLeave, onCustomLeave)
 	Net.on(C2S.CustomStart, onCustomStart)
+	Net.on(C2S.CustomTeam, onCustomTeam)
 	Net.on(C2S.RequestProfile, function(player)
 		if not Net.allow(player) then
 			return
@@ -2813,7 +3002,7 @@ function MatchService.start()
 		elseif ROLE == "lobby" then
 			-- "Play again" from an arena: search the same mode at once
 			local data = OnlineStore.joinData(player)
-			task.spawn(lobbyArrival, player, data and data.queue, data ~= nil and data.party ~= nil)
+			task.spawn(lobbyArrival, player, data and data.queue, data ~= nil and data.party ~= nil, data and data.room)
 		end
 	end
 	print("[GeneralsConquest] server role: " .. ROLE)
