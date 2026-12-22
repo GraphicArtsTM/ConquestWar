@@ -26,6 +26,7 @@ local RulesConfig = require(Shared:WaitForChild("RulesConfig"))
 local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local Tutorial = require(Shared:WaitForChild("Tutorial"))
 local MatchSim = require(Shared:WaitForChild("Sim"):WaitForChild("MatchSim"))
+local Placement = require(Shared:WaitForChild("Sim"):WaitForChild("Placement"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -54,12 +55,14 @@ local START_WOOD = 500
 local MIN_GOLD = 300 -- each step tops the purse up: never stuck for lack of gold or wood
 local MIN_WOOD = 300
 local DEFEND_LIMIT = 90 -- seconds: the raid ends the lesson anyway
+local OUTPOST: "Tower" = "Tower" -- stage 9s: the assault's enemy building
 local CREAM = Color3.fromRGB(250, 238, 214)
 local GOLD = Color3.fromRGB(255, 205, 90)
 local GREEN = Color3.fromRGB(120, 214, 120)
 local INK = Color3.fromRGB(58, 36, 20)
-local CHAPTER_ICONS = { "ub_TownHall", "ub_Worker", "ub_Guard", "general_1", "beacon_mine", "icon_shield" }
-local CHAPTER_GLYPHS = { "🏰", "👷", "🛡", "🎖", "🚩", "⚔" }
+local CHAPTER_ICONS =
+	{ "ub_TownHall", "ub_Worker", "ub_Guard", "general_1", "beacon_mine", "icon_shield", "icon_crown" }
+local CHAPTER_GLYPHS = { "🏰", "👷", "🛡", "🎖", "🚩", "⚔", "👑" }
 local PRAISE = 4 -- tutorial.praise1..4
 -- the card at the top left of the HUD's 1280 x 540 canvas, under the resources and the workers'
 -- row, above the minimap; the building panels open on the right, the world stays free
@@ -83,6 +86,11 @@ local lookFrom: Vector3? = nil
 local targetBeacon = "O_NE"
 local targetCamp: number? = nil
 local enemySquadId: number? = nil
+local scoutId: number? = nil -- stage 9s: the duel's scout
+local outpostId: number? = nil -- stage 9s: the assault's enemy watchtower
+local stars = 0 -- stage 9s: steps done within par
+local startedAt = 0 -- os.clock() at the training's start (the final window shows the time)
+local finishedIn: number? = nil
 local flagAt: Vector3? = nil
 local world: Folder? = nil
 local marker: { part: BasePart, gui: BillboardGui, label: TextLabel, arrow: TextLabel }? = nil
@@ -306,6 +314,18 @@ local function buildCard(zone: Frame)
 		TextSize = 12,
 		Parent = card,
 	}, 9)
+	-- stage 9s: the stars earned so far, beside "Leave"
+	refs.stars = text({
+		Name = "Stars",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -128, 0, 6),
+		Size = UDim2.fromOffset(64, 26),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		FontFace = Ui.fontTitle,
+		TextColor3 = GOLD,
+		ZIndex = 3,
+	}, 18, 10)
+	refs.stars.Parent = card
 	refs.next = Ui.kitButton("gold", {
 		Name = "Next",
 		AnchorPoint = Vector2.new(1, 0),
@@ -429,7 +449,7 @@ local function buildFinal(zone: Frame)
 		Name = "Final",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.52),
-		Size = UDim2.fromOffset(760, 450),
+		Size = UDim2.fromOffset(760, 486),
 		Visible = false,
 		ZIndex = 20,
 		Parent = zone,
@@ -460,7 +480,7 @@ local function buildFinal(zone: Frame)
 		ZIndex = 21,
 	}, 18, 10)
 	refs.finalText.Parent = final
-	-- the six chapters, each with its tick
+	-- the seven chapters, each with its tick
 	local chapters = Ui.make("Frame", {
 		Name = "Chapters",
 		Position = UDim2.fromOffset(30, 108),
@@ -472,7 +492,7 @@ local function buildFinal(zone: Frame)
 	Ui.make("UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal,
 		HorizontalAlignment = Enum.HorizontalAlignment.Center,
-		Padding = UDim.new(0, 8),
+		Padding = UDim.new(0, 6),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Parent = chapters,
 	})
@@ -480,7 +500,7 @@ local function buildFinal(zone: Frame)
 	for i, id in Tutorial.chapters do
 		local chip = Ui.panel("kit_plaque", {
 			LayoutOrder = i,
-			Size = UDim2.fromOffset(108, 40),
+			Size = UDim2.fromOffset(94, 40),
 			ZIndex = 21,
 			Parent = chapters,
 		}, 12)
@@ -491,20 +511,32 @@ local function buildFinal(zone: Frame)
 			TextColor3 = CREAM,
 			TextScaled = true,
 			Text = "✔ " .. Lang.t("tutorial.chapter." .. id),
+			TextWrapped = false, -- one line: the word shrinks instead (seven chips since 9s)
 			ZIndex = 22,
 			Parent = chip,
 		})
-		Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 8, Parent = label })
+		Ui.make("UITextSizeConstraint", { MaxTextSize = 14, MinTextSize = 7, Parent = label })
 		refs.finalChapters[i] = label
 	end
+	-- stage 9s: the grade (stars) and the time
+	refs.finalGrade = text({
+		Name = "Grade",
+		Position = UDim2.fromOffset(40, 152),
+		Size = UDim2.new(1, -80, 0, 32),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		FontFace = Ui.fontTitle,
+		TextColor3 = GOLD,
+		ZIndex = 21,
+	}, 24, 11)
+	refs.finalGrade.Parent = final
 	refs.finalRewards = rewardRow(final, {
-		Position = UDim2.fromOffset(20, 160),
+		Position = UDim2.fromOffset(20, 190),
 		Size = UDim2.new(1, -40, 0, 120),
 		ZIndex = 21,
 	})
 	refs.finalStatus = text({
 		Name = "Status",
-		Position = UDim2.fromOffset(40, 288),
+		Position = UDim2.fromOffset(40, 318),
 		Size = UDim2.new(1, -80, 0, 26),
 		TextXAlignment = Enum.TextXAlignment.Center,
 		TextColor3 = GOLD,
@@ -658,7 +690,8 @@ local function build()
 	end)
 	refs.next.Activated:Connect(function()
 		if index >= 1 and index <= Tutorial.count and not doneAt then
-			doneAt = os.clock() - Tutorial.doneHold -- on at once, without the praise
+			-- on at once, without the praise (and without a star: the goal was not reached)
+			doneAt = os.clock() - Tutorial.doneHold
 		end
 	end)
 	refs.battle.Activated:Connect(function()
@@ -997,8 +1030,65 @@ local function worldTarget(kind: string?): (Vector3?, string?)
 	elseif kind == "enemy" then
 		local unit = unitById(enemySquadId)
 		return unit and unit.alive and ground(unit.x, unit.z) or nil, Lang.t("tutorial.enemy")
+	elseif kind == "scout" then
+		local unit = unitById(scoutId)
+		return unit and unit.alive and ground(unit.x, unit.z) or nil, Lang.t("tutorial.scout")
+	elseif kind == "outpost" then
+		local b = outpostId and sim.buildingById[outpostId]
+		return b and b.alive and ground(b.x, b.z) or nil, Lang.t("tutorial.outpost")
 	end
 	return nil, nil
+end
+
+-- Stage 9s: a lone weak scout past the flag, for the general's sword.
+local function sendScout()
+	scoutId = nil
+	if not flagAt then
+		placeFlag()
+	end
+	local at = flagAt
+	if not at then
+		return
+	end
+	local fx, fz = MapConfig.forwardOfSeat(MY_SEAT)
+	local seat = sim.seats[nearestEnemySeat()]
+	local unit =
+		MatchSim.spawnUnit(sim, seat, "Guard", at.X + fx * Tutorial.scoutAhead, at.Z + fz * Tutorial.scoutAhead)
+	unit.hp = math.min(unit.hp, Tutorial.scoutHp)
+	unit.maxHp = unit.hp
+	scoutId = unit.id
+end
+
+-- Stage 9s: the enemy watchtower of the assault, a little past the beacon (away from my camp),
+-- standing and damaged; the nearest free spot of the ground.
+local function placeOutpost()
+	outpostId = nil
+	local node = MapConfig.node(targetBeacon)
+	local hall = myBuilding("TownHall")
+	if not node or not hall then
+		return
+	end
+	local dx, dz = node.x - hall.x, node.z - hall.z
+	local d = math.max(1, math.sqrt(dx * dx + dz * dz))
+	local x, z = node.x + dx / d * Tutorial.outpostAhead, node.z + dz / d * Tutorial.outpostAhead
+	local size = RulesConfig.buildings[OUTPOST].size
+	local ccx, ccz = MapConfig.cellOf(x, z)
+	for r = 0, 8 do
+		for oz = -r, r do
+			for ox = -r, r do
+				if math.max(math.abs(ox), math.abs(oz)) == r then
+					local cx, cz = ccx + ox - size // 2, ccz + oz - size // 2
+					if Placement.free(sim.world, OUTPOST, cx, cz) then
+						local seat = sim.seats[nearestEnemySeat()]
+						local b = MatchSim.addBuilding(sim, seat, OUTPOST, cx, cz, true)
+						b.hp = math.ceil(b.maxHp * Tutorial.outpostShare)
+						outpostId = b.id
+						return
+					end
+				end
+			end
+		end
+	end
 end
 
 -- Steps -------------------------------------------------------------------------------------------
@@ -1045,10 +1135,15 @@ local function startStep(newIndex: number)
 	facts.captured = 0
 	facts.camps = 0
 	facts.defended = 0
+	facts.fortified = 0
+	facts.gathered = 0
+	facts.scout = false
+	facts.razed = false
 	lookFrom = CameraController.aimPoint()
 	local step = currentStep()
 	if not step then
 		-- the end: the reward window (the raid's battle music gives way)
+		finishedIn = os.clock() - startedAt
 		MatchStore.tutorialFight = false
 		markSeen(false)
 		refs.banner.Visible = false
@@ -1064,7 +1159,7 @@ local function startStep(newIndex: number)
 		showBanner(step.chapter)
 	end
 	-- the raid brings the battle music in (Music: AudioConfig.mode)
-	MatchStore.tutorialFight = step.goal == "defend"
+	MatchStore.tutorialFight = step.goal == "defend" or step.goal == "assault"
 	-- buildings already standing count (a player who ran ahead)
 	if step.goal == "build" and step.btype then
 		facts.built[step.btype] = countBuilt(step.btype)
@@ -1087,8 +1182,35 @@ local function startStep(newIndex: number)
 		if not enemySquadId then
 			facts.defended = 1
 		end
-	elseif step.goal == "reach" and not flagAt then
+	elseif (step.goal == "reach" or step.goal == "gather") and not flagAt then
 		placeFlag()
+	elseif step.goal == "duel" then
+		sendScout()
+		if not scoutId then
+			facts.scout = true
+		end
+	elseif step.goal == "fortify" then
+		local beacon = sim.beacons[targetBeacon]
+		if beacon and beacon.owner == MY_SEAT then
+			BeaconView.highlight(targetBeacon)
+			if (beacon.level or 1) > 1 then
+				facts.fortified = 1
+			end
+		else
+			facts.fortified = 1 -- the capture was skipped: nothing of mine to fortify
+		end
+	elseif step.goal == "repair" then
+		local hall = myBuilding("TownHall")
+		if hall then
+			-- the raid's marks: the hall has work for the workers whatever the raid did
+			hall.hp = math.min(hall.hp, math.floor(hall.maxHp * Tutorial.raidDamage))
+			hall.lastHitTick = -math.huge
+		end
+	elseif step.goal == "assault" then
+		placeOutpost()
+		if not outpostId then
+			facts.razed = true
+		end
 	end
 	Anim.popIn(refs.card, 0, 0.92)
 end
@@ -1123,6 +1245,27 @@ local function readFacts()
 		facts.flagDistance = (Vector3.new(root.Position.X, 0, root.Position.Z) - Vector3.new(flagAt.X, 0, flagAt.Z)).Magnitude
 	else
 		facts.flagDistance = nil
+	end
+	-- stage 9s: the march, the duel, the repairs, the assault
+	local gathered = 0
+	if flagAt then
+		local r2 = Tutorial.gatherRadius * Tutorial.gatherRadius
+		for _, unit in sim.units do
+			if unit.seat == MY_SEAT and unit.alive and (unit.x - flagAt.X) ^ 2 + (unit.z - flagAt.Z) ^ 2 <= r2 then
+				gathered += 1
+			end
+		end
+	end
+	facts.gathered = gathered
+	if scoutId then
+		local scout = unitById(scoutId)
+		facts.scout = not scout or not scout.alive
+	end
+	local hall = myBuilding("TownHall")
+	facts.repairing = hall ~= nil and (hall.repair == true or hall.hp >= hall.maxHp)
+	if outpostId then
+		local b = sim.buildingById[outpostId]
+		facts.razed = not b or not b.alive
 	end
 	local step = currentStep()
 	if step and step.goal == "defend" and enemySquadId then
@@ -1218,6 +1361,11 @@ function TutorialRunner.begin()
 	targetBeacon = "O_NE"
 	targetCamp = nil
 	enemySquadId = nil
+	scoutId = nil
+	outpostId = nil
+	stars = 0
+	startedAt = os.clock()
+	finishedIn = nil
 	flagAt = nil
 	chapterShown = 0
 	rewardState = "none"
@@ -1266,6 +1414,14 @@ function TutorialRunner.begin()
 			facts.trained[key] = (facts.trained[key] or 0) + 1
 			if kind ~= "Worker" then
 				facts.army = (facts.army or 0) + 1
+			end
+		end)
+	)
+	table.insert(
+		connections,
+		Controller.upgradeAccepted:connect(function(target)
+			if type(target) == "string" then
+				facts.fortified = (facts.fortified or 0) + 1
 			end
 		end)
 	)
@@ -1475,11 +1631,15 @@ local function updateCard(step: Tutorial.Step)
 	refs.title.Text = Lang.t("tutorial." .. step.id .. ".title")
 	local help = Tutorial.helpLevel(os.clock() - stepStartedAt)
 	local body = say("tutorial." .. step.id .. ".text")
-	if help >= 1 and not doneAt then
+	if doneAt then
+		-- stage 9s: what the step gave, while the tick shows
+		body = say("tutorial." .. step.id .. ".done")
+	elseif help >= 1 then
 		body = say("tutorial." .. step.id .. ".help")
 	end
 	refs.body.Text = body
-	refs.body.TextColor3 = if help >= 1 and not doneAt then GOLD else CREAM
+	refs.body.TextColor3 = if doneAt then GREEN elseif help >= 1 then GOLD else CREAM
+	refs.stars.Text = "⭐ " .. stars
 	local have, done = Tutorial.progress(step, facts)
 	if doneAt then
 		have, done = step.need, true
@@ -1519,6 +1679,16 @@ local function updateFinal()
 		elseif rewardState == "failed" then Lang.t("tutorial.rewardFailed")
 		else Lang.t("tutorial.rewardAsking")
 	refs.finalRewards.Visible = rewardState ~= "claimed"
+	-- stage 9s: one to three stars, the rank they give and the time
+	local grade = Tutorial.grade(stars, Tutorial.count)
+	local seconds = math.floor(finishedIn or 0)
+	refs.finalGrade.Text = string.rep("⭐", grade) -- the star glyphs are missing from the Roblox fonts (8j)
+		.. "  "
+		.. Lang.t("tutorial.grade" .. grade)
+		.. "  ·  "
+		.. Lang.t("tutorial.stars", stars, Tutorial.count)
+		.. "  ·  "
+		.. string.format("%d:%02d", seconds // 60, seconds % 60)
 end
 
 function TutorialRunner.update()
@@ -1540,12 +1710,19 @@ function TutorialRunner.update()
 	readFacts()
 	local wasDone = doneAt ~= nil
 	local done = updateCard(step)
+	local starred = false
 	if done and not doneAt then
 		doneAt = os.clock()
+		-- stage 9s: a star for a step done within its par
+		if os.clock() - stepStartedAt <= Tutorial.parOf(step) then
+			stars += 1
+			starred = true
+			Anim.bump(refs.stars, 0.5)
+		end
 	end
 	if doneAt and not wasDone and os.clock() - doneAt < Tutorial.doneHold * 0.5 then
 		-- the goal was just reached: a tick, a word of praise, a sound
-		refs.praise.Text = Lang.t("tutorial.praise" .. math.random(1, PRAISE))
+		refs.praise.Text = Lang.t("tutorial.praise" .. math.random(1, PRAISE)) .. (if starred then "  +⭐" else "")
 		refs.praise.Visible = true
 		Anim.popIn(refs.praise, 0, 0.5)
 		Anim.bump(refs.tick, 0.4)
@@ -1638,7 +1815,7 @@ local function buildOffer()
 		TextYAlignment = Enum.TextYAlignment.Top,
 	}, 19, 10)
 	body.Parent = panel
-	-- what the six chapters teach
+	-- what the seven chapters teach
 	local list = Ui.make("Frame", {
 		Name = "Chapters",
 		Position = UDim2.fromOffset(306, 156),
@@ -1647,8 +1824,9 @@ local function buildOffer()
 		Parent = panel,
 	})
 	Ui.make("UIGridLayout", {
-		CellSize = UDim2.new(0.5, -8, 0, 32), -- two columns with room to spare at any scale
-		CellPadding = UDim2.fromOffset(10, 6),
+		-- two columns with room to spare at any scale; four rows of the seven chapters (9s)
+		CellSize = UDim2.new(0.5, -8, 0, 24),
+		CellPadding = UDim2.fromOffset(10, 4),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Parent = list,
 	})
@@ -1656,12 +1834,12 @@ local function buildOffer()
 	for i, id in Tutorial.chapters do
 		local row = Ui.make("Frame", { LayoutOrder = i, BackgroundTransparency = 1, Parent = list })
 		picture(row, CHAPTER_ICONS[i], CHAPTER_GLYPHS[i], {
-			Size = UDim2.fromOffset(30, 30),
+			Size = UDim2.fromOffset(24, 24),
 		})
 		local label = text({
-			Position = UDim2.fromOffset(38, 2),
-			Size = UDim2.new(1, -40, 1, -4),
-		}, 17, 9)
+			Position = UDim2.fromOffset(30, 1),
+			Size = UDim2.new(1, -32, 1, -2),
+		}, 16, 9)
 		label.Parent = row
 		chapterLabels[id] = label
 	end
@@ -1792,13 +1970,17 @@ function TutorialRunner.preview(i: number, have: number?, state: string?, second
 		facts = { trained = {}, built = {} }
 		if (have or 0) > 0 then
 			facts.army, facts.selected, facts.captured, facts.camps, facts.defended = have, have, have, have, have
+			facts.gathered, facts.fortified = have, have
 		end
+		doneAt = if state == "done" then os.clock() else nil
 		chapterShown = step.chapter
 		updateCard(step)
 		updatePointers(step)
 	else
 		rewardState = if state == "level" then "got" else state or "got"
 		rewardLevel = if state == "level" then 5 else nil
+		stars = math.max(stars, Tutorial.count - 3)
+		finishedIn = finishedIn or 287
 		updateFinal()
 	end
 end

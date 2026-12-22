@@ -1,7 +1,8 @@
 --!nocheck
 -- Plays the training through headless (stage 9h): lune run scripts/ui/tutorial_live.luau [lang]
 -- A scripted player does what each lesson asks (looks around, trains, builds, selects, leads
--- the general to the flag, captures, clears the camp, beats off the raid) while the
+-- the general to the flag, marches, beats the scout, captures and fortifies, clears the camp,
+-- builds a tower, beats off the raid, repairs, razes the enemy tower) while the
 -- TutorialRunner runs its own local match in the sandbox. Prints each lesson with the seconds
 -- it took and exits with an error if a lesson stalls, the "Next" button had to be used, or a
 -- view threw.
@@ -257,6 +258,43 @@ while clock < 1800 do
 			end
 		elseif goal == "defend" then
 			Controller.selectAll()
+		elseif goal == "gather" then
+			-- stage 9s: march the army to the flag
+			Controller.selectAll()
+			local at = flag()
+			if at then
+				Controller.orderToPoint(at.X, at.Z)
+			end
+		elseif goal == "duel" then
+			-- walk the general up to the scout (the lesson's marker stands over it)
+			local anchor = env.workspace:FindFirstChild("FB_Tutorial")
+			anchor = anchor and anchor:FindFirstChild("MarkerAnchor")
+			if anchor then
+				local p, at = root.Position, anchor.Position
+				local d = Vector3.new(at.X - p.X, 0, at.Z - p.Z)
+				if d.Magnitude > 3 then
+					root.CFrame = CFrame.new(p + d.Unit * math.min(d.Magnitude - 3, 16))
+				end
+			end
+		elseif goal == "fortify" then
+			local target = highlighted()
+			if target then
+				Controller.upgrade(target)
+			end
+		elseif goal == "repair" then
+			local h = hall()
+			if h then
+				Controller.setRepair(h.id, true)
+			end
+		elseif goal == "assault" then
+			-- the enemy watchtower: the one enemy Tower on the map
+			Controller.selectAll()
+			for _, b in MatchStore.state.buildings do
+				if b.btype == "Tower" and b.seat ~= MatchStore.mySeat() and b.alive ~= false then
+					Controller.orderAttack(b.id)
+					break
+				end
+			end
 		end
 	end
 end

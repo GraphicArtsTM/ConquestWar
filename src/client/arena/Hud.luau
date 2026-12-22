@@ -1663,6 +1663,7 @@ local function buildBuildingButtons(b)
 	end, function()
 		return Lang.t("repair.tip", RulesConfig.repair.workers)
 	end, "act_repair", "action")
+	tagLast("repair")
 	-- Rally point: the next tap on the ground sets where new squads gather.
 	if #stats.trains > 0 and b.btype ~= "TownHall" then
 		order += 1
@@ -2377,6 +2378,7 @@ local function updatePanel()
 			panelFor = nil
 			clearPanelButtons()
 			addUpgradeButton(1, beacon.id, nil)
+			tagLast("upgrade:beacon") -- stage 9s: the training's arrow finds it
 		end
 		level = beacon.level or 1
 		local nodeDef = MapConfig.node(beacon.id)

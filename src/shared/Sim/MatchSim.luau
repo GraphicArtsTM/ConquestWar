@@ -453,6 +453,7 @@ local function addBuilding(
 	end
 	return b
 end
+MatchSim.addBuilding = addBuilding -- tests and tools (the training's enemy watchtower)
 
 local function removeBuilding(sim: Sim, b: Building)
 	if not b.alive then

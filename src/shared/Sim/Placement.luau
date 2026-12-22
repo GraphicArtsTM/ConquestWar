@@ -28,16 +28,11 @@ local function center(b: BuildingLike): (number, number)
 end
 
 -- Returns ok, error key ("bounds" | "blocked" | "beacon" | "zone" | "enemyNear" | "limit" | "requires").
-function Placement.check(
-	world: World,
-	buildings: { BuildingLike },
-	seatId: number,
-	btype: Types.BuildingType,
-	cx: number,
-	cz: number
-): (boolean, string?)
+-- The ground alone: inside the map, every cell free, clear of the beacons' rings (no zone, no
+-- count, no owner rules). The training places its enemy watchtower with this (stage 9s).
+function Placement.free(world: World, btype: Types.BuildingType, cx: number, cz: number): (boolean, string?)
 	local stats = RulesConfig.buildings[btype]
-	if not stats or not stats.buildable then
+	if not stats then
 		return false, "badRequest"
 	end
 	local size = stats.size
@@ -61,6 +56,26 @@ function Placement.check(
 			return false, "beacon"
 		end
 	end
+	return true, nil
+end
+
+function Placement.check(
+	world: World,
+	buildings: { BuildingLike },
+	seatId: number,
+	btype: Types.BuildingType,
+	cx: number,
+	cz: number
+): (boolean, string?)
+	local stats = RulesConfig.buildings[btype]
+	if not stats or not stats.buildable then
+		return false, "badRequest"
+	end
+	local free, why = Placement.free(world, btype, cx, cz)
+	if not free then
+		return false, why
+	end
+	local x, z = MapConfig.rectCenter(cx, cz, stats.size)
 	local count = 0
 	local hasRequired = stats.requires == nil
 	local inZone = false

@@ -410,7 +410,7 @@ elseif kind == "invite" then
 end
 Sandbox.advance(3)
 if kind == "hud" and tab == "tutorial" then
-	-- stage 9h: the training's card at a step (hud:tutorial:<step>[:<have>|help|next]) with the
+	-- stage 9h: the training's card at a step (hud:tutorial:<step>[:<have>|help|next|done]) with the
 	-- arrow at its button, or its last window (hud:tutorial:final[:got|level|claimed|failed])
 	local Tutorial = Sandbox.require("Shared.Tutorial")
 	local Runner = Sandbox.require("Arena.TutorialRunner")
@@ -440,7 +440,8 @@ if kind == "hud" and tab == "tutorial" then
 			then Tutorial.helpAfter
 			elseif split[4] == "next" then Tutorial.skipAfter
 			else nil
-		Runner.preview(i, tonumber(split[4]), nil, seconds)
+		-- :done shows the "what it gave" line (stage 9s)
+		Runner.preview(i, tonumber(split[4]), if split[4] == "done" then "done" else nil, seconds)
 	end
 	Sandbox.advance(0.4)
 end

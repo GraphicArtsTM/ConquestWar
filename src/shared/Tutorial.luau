@@ -1,31 +1,36 @@
 --!strict
--- The training (stage 9h): six short chapters that teach the match by doing it, the reward
+-- The training (stage 9h, 9s): seven short chapters that teach the match by doing it, the reward
 -- for finishing it once, and the pure step logic the client runner and the tests share.
 --
 -- Chapters: 1 the camp (camera), 2 economy (worker, house), 3 the army (barracks, soldiers,
--- selection), 4 the general (drive him to a flag and give him back), 5 the map (a beacon, a
--- robbers' camp), 6 the defence (raiders at the Town Hall). Each step has one goal with a
--- counter; a step that takes long shows more help and then lets the player go on.
+-- selection, a march to the flag), 4 the general (drive him to the army, beat a scout with his
+-- sword, give him back), 5 the map (a beacon, its fortification, a robbers' camp), 6 the defence
+-- (a tower, raiders at the Town Hall, repairs), 7 the assault (raze an enemy watchtower: the way
+-- a match is won). Each step has one goal with a counter; a step that takes long shows more
+-- help and then lets the player go on. A step done within its par earns a star (stage 9s): the
+-- final window grades the run with one to three stars.
 
 local Tutorial = {}
 
 export type Step = {
 	id: string,
 	chapter: number,
-	goal: string, -- "camera" | "train" | "army" | "build" | "select" | "manual" | "reach" | "auto" | "capture" | "camp" | "defend"
+	goal: string, -- "camera" | "train" | "army" | "build" | "select" | "gather" | "manual" | "reach" | "duel" | "auto" | "capture" | "fortify" | "camp" | "defend" | "repair" | "assault"
 	need: number,
 	unit: string?, -- train: the unit kind
 	btype: string?, -- build: the building type
 	ui: { string }?, -- the HUD targets the arrow shows, first one shown wins (Tutorial targets)
-	world: string?, -- the world target: "hall" | "barracks" | "flag" | "beacon" | "camp" | "enemy"
+	world: string?, -- the world target: "hall" | "barracks" | "flag" | "scout" | "beacon" | "camp" | "enemy" | "outpost"
+	par: number?, -- seconds for the step's star (default Tutorial.par)
 }
 
-Tutorial.chapters = { "camp", "economy", "army", "general", "map", "defence" }
+Tutorial.chapters = { "camp", "economy", "army", "general", "map", "defence", "assault" }
 
 -- The HUD's tutorial targets (the attribute "Tut" of a GuiObject): "build" the build button,
 -- "build:<type>" a card of the build menu, "place" the touch "Place" button, "train:<kind>" a
 -- card of the building panel, "card:<kind>" a squad card, "lead" the general's button,
--- "stick" the general's stick.
+-- "stick" the general's stick, "upgrade:beacon" the beacon panel's upgrade button,
+-- "repair" the building panel's repair button.
 Tutorial.steps = {
 	{ id = "look", chapter = 1, goal = "camera", need = 1 },
 	-- stage 9k: the Town Hall trains a gold worker or a wood worker: one of each
@@ -70,14 +75,41 @@ Tutorial.steps = {
 		need = 2,
 		ui = { "train:Guard", "train:Ranger" },
 		world = "barracks",
+		par = 60,
 	},
 	{ id = "select", chapter = 3, goal = "select", need = 1, ui = { "card:All" } },
+	-- stage 9s: the first march: the selected army to the flag in front of the camp
+	{ id = "march", chapter = 3, goal = "gather", need = 2, ui = { "card:All" }, world = "flag", par = 45 },
 	{ id = "lead", chapter = 4, goal = "manual", need = 1, ui = { "lead" } },
 	{ id = "walk", chapter = 4, goal = "reach", need = 1, ui = { "stick" }, world = "flag" },
+	-- stage 9s: a lone scout past the flag: the general's sword swings at whatever is in reach
+	{ id = "duel", chapter = 4, goal = "duel", need = 1, ui = { "stick" }, world = "scout", par = 45 },
 	{ id = "auto", chapter = 4, goal = "auto", need = 1, ui = { "lead" } },
-	{ id = "beacon", chapter = 5, goal = "capture", need = 1, ui = { "card:All" }, world = "beacon" },
-	{ id = "camp", chapter = 5, goal = "camp", need = 1, ui = { "card:All" }, world = "camp" },
-	{ id = "defend", chapter = 6, goal = "defend", need = 1, ui = { "card:All" }, world = "enemy" },
+	{ id = "beacon", chapter = 5, goal = "capture", need = 1, ui = { "card:All" }, world = "beacon", par = 75 },
+	-- stage 9s: the beacon's panel raises a watchtower that shoots and pays more gold
+	{ id = "fortify", chapter = 5, goal = "fortify", need = 1, ui = { "upgrade:beacon" }, world = "beacon" },
+	{ id = "camp", chapter = 5, goal = "camp", need = 1, ui = { "card:All" }, world = "camp", par = 75 },
+	-- stage 9s: a tower before the raid, the raid, the repairs after it
+	{
+		id = "tower",
+		chapter = 6,
+		goal = "build",
+		btype = "Tower",
+		need = 1,
+		ui = { "place", "build:Tower", "build" },
+	},
+	{ id = "defend", chapter = 6, goal = "defend", need = 1, ui = { "card:All" }, world = "enemy", par = 60 },
+	{ id = "repair", chapter = 6, goal = "repair", need = 1, ui = { "repair" }, world = "hall" },
+	-- stage 9s: the finale: an enemy watchtower by the beacon; razing buildings wins matches
+	{
+		id = "assault",
+		chapter = 7,
+		goal = "assault",
+		need = 1,
+		ui = { "card:All" },
+		world = "outpost",
+		par = 90,
+	},
 } :: { Step }
 
 Tutorial.count = #Tutorial.steps
@@ -85,8 +117,8 @@ Tutorial.count = #Tutorial.steps
 -- More help after HELP_AFTER seconds on a step, "Next step" after SKIP_AFTER.
 Tutorial.helpAfter = 30
 Tutorial.skipAfter = 75
--- Seconds a finished goal stays ticked before the next step comes.
-Tutorial.doneHold = 1.2
+-- Seconds a finished goal stays ticked (its "what it gives" line shows) before the next step.
+Tutorial.doneHold = 1.8
 -- Studs the camera's aim has to move for the camera step (or seconds of looking around).
 Tutorial.lookDistance = 28
 Tutorial.lookSeconds = 14
@@ -95,9 +127,39 @@ Tutorial.flagAhead = 46
 Tutorial.flagRadius = 9
 -- The robbers' camp of the lesson is weaker: this share of its health.
 Tutorial.campShare = 0.3
+-- The march: squads within this many studs of the flag count as there.
+Tutorial.gatherRadius = 18
+-- The scout of the duel: studs past the flag, and its health.
+Tutorial.scoutAhead = 30
+Tutorial.scoutHp = 60
+-- The Town Hall after the raid: at most this share of its health (so the repair has work).
+Tutorial.raidDamage = 0.75
+-- The enemy watchtower of the assault: studs past the beacon (away from my camp) and the share
+-- of its health it stands with.
+Tutorial.outpostAhead = 34
+Tutorial.outpostShare = 0.35
+-- Stars: a step done within its par (seconds) earns one; the grade from the share of stars.
+Tutorial.par = 30
+Tutorial.gradeShares = { 0.5, 0.85 } -- at least this share for two stars, for three
 
 -- The reward for finishing the training, once per account.
 Tutorial.reward = { embers = 67, fieldKeys = 1, xp = 67, title = "cadet" }
+
+-- The seconds a step has for its star.
+function Tutorial.parOf(step: Step): number
+	return step.par or Tutorial.par
+end
+
+-- The grade of a run: one to three stars from the steps done within par.
+function Tutorial.grade(stars: number, total: number): number
+	local share = if total > 0 then stars / total else 0
+	if share >= Tutorial.gradeShares[2] then
+		return 3
+	elseif share >= Tutorial.gradeShares[1] then
+		return 2
+	end
+	return 1
+end
 
 function Tutorial.step(index: number): Step?
 	return Tutorial.steps[index]
@@ -143,7 +205,9 @@ end
 --   moved (studs the camera aim moved), looked (seconds on the step), trained (kind -> count;
 --   a worker as "Worker" .. job: "WorkerGold" / "WorkerWood"),
 --   army (soldiers ordered), built (type -> count), selected (squads selected), manual (bool),
---   flagDistance (studs from the general to the flag), captured, camps, defended.
+--   flagDistance (studs from the general to the flag), captured, camps, defended,
+--   gathered (squads at the flag), scout (the scout is beaten), fortified (beacon upgrades
+--   ordered), repairing (the Town Hall's repair is on), razed (the watchtower fell).
 function Tutorial.progress(step: Step, facts: { [string]: any }): (number, boolean)
 	local goal = step.goal
 	local have = 0
@@ -172,6 +236,16 @@ function Tutorial.progress(step: Step, facts: { [string]: any }): (number, boole
 		have = facts.camps or 0
 	elseif goal == "defend" then
 		have = facts.defended or 0
+	elseif goal == "gather" then
+		have = facts.gathered or 0
+	elseif goal == "duel" then
+		have = if facts.scout == true then 1 else 0
+	elseif goal == "fortify" then
+		have = facts.fortified or 0
+	elseif goal == "repair" then
+		have = if facts.repairing == true then 1 else 0
+	elseif goal == "assault" then
+		have = if facts.razed == true then 1 else 0
 	end
 	have = math.min(have, step.need)
 	return have, have >= step.need

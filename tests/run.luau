@@ -7401,8 +7401,8 @@ end)
 
 test("9h: the training from the ground up: six chapters, arrows, a reward once, the first-visit offer", function()
 	local Tutorial = require("../src/shared/Tutorial")
-	-- the lessons: six chapters in order, every chapter has steps, every step a goal
-	eq(#Tutorial.chapters, 6)
+	-- the lessons: chapters in order (seven since 9s), every chapter has steps, every step a goal
+	eq(#Tutorial.chapters, 7)
 	eq(Tutorial.count, #Tutorial.steps)
 	local last = 0
 	for i, step in Tutorial.steps do
@@ -7503,7 +7503,7 @@ test("9h: the training from the ground up: six chapters, arrows, a reward once, 
 	-- every step speaks both languages; the chapters and the reward too
 	for _, lang in { "en", "ru" } do
 		for _, step in Tutorial.steps do
-			for _, part in { "title", "text", "goal", "help" } do
+			for _, part in { "title", "text", "goal", "help", "done" } do
 				truthy(Locale.has(lang, "tutorial." .. step.id .. "." .. part), lang .. " " .. step.id .. "." .. part)
 			end
 		end
@@ -7546,7 +7546,7 @@ test("9h: the training from the ground up: six chapters, arrows, a reward once, 
 		truthy(string.find(hud, needle, 1, true), needle)
 	end
 	-- every HUD target a step asks for exists
-	local known = { build = true, place = true, lead = true, stick = true }
+	local known = { build = true, place = true, lead = true, stick = true, repair = true, ["upgrade:beacon"] = true }
 	for _, step in Tutorial.steps do
 		for _, key in step.ui or {} do
 			local kind, what = string.match(key, "^(%a+):(%a+)$")
@@ -8345,6 +8345,124 @@ test("9q: the community - reward once after the server's check, the window at mo
 		truthy(Locale.has(lang, "group.title") and Locale.has(lang, "item.emblem_group"), lang .. " texts")
 	end
 end)
+
+test(
+	"9s: the training 2.0 - a march, the general's duel, a fortified beacon, a tower, repairs, the assault, stars",
+	function()
+		local fs = require("@lune/fs")
+		local Tutorial = require("../src/shared/Tutorial")
+		local function at(id: string)
+			return Tutorial.step(Tutorial.indexOf(id) :: number) :: any
+		end
+		-- the new lessons, in their chapters and order
+		for _, id in { "march", "duel", "fortify", "tower", "repair", "assault" } do
+			truthy(Tutorial.indexOf(id), id)
+		end
+		eq(at("march").chapter, 3)
+		eq(at("duel").chapter, 4)
+		eq(at("fortify").chapter, 5)
+		eq(at("tower").chapter, 6)
+		eq(at("repair").chapter, 6)
+		eq(at("assault").chapter, 7)
+		truthy((Tutorial.indexOf("select") :: number) < (Tutorial.indexOf("march") :: number), "select, then march")
+		truthy(
+			(Tutorial.indexOf("march") :: number) < (Tutorial.indexOf("walk") :: number),
+			"the army waits at the flag"
+		)
+		truthy((Tutorial.indexOf("walk") :: number) < (Tutorial.indexOf("duel") :: number), "the general first walks")
+		truthy(
+			(Tutorial.indexOf("beacon") :: number) < (Tutorial.indexOf("fortify") :: number),
+			"a beacon of mine first"
+		)
+		truthy(
+			(Tutorial.indexOf("tower") :: number) < (Tutorial.indexOf("defend") :: number),
+			"the tower before the raid"
+		)
+		truthy((Tutorial.indexOf("defend") :: number) < (Tutorial.indexOf("repair") :: number), "repairs after it")
+		eq(Tutorial.steps[Tutorial.count].id, "assault", "the finale")
+		-- the goals count what happened
+		eq(Tutorial.progress(at("march"), { gathered = 1 }), 1)
+		eq(select(2, Tutorial.progress(at("march"), { gathered = 1 })), false)
+		eq(select(2, Tutorial.progress(at("march"), { gathered = 4 })), true)
+		eq(select(2, Tutorial.progress(at("duel"), { scout = false })), false)
+		eq(select(2, Tutorial.progress(at("duel"), { scout = true })), true)
+		eq(select(2, Tutorial.progress(at("fortify"), { fortified = 1 })), true)
+		eq(select(2, Tutorial.progress(at("tower"), { built = { Tower = 1 } })), true)
+		eq(select(2, Tutorial.progress(at("tower"), { built = { House = 1 } })), false)
+		eq(select(2, Tutorial.progress(at("repair"), { repairing = true })), true)
+		eq(select(2, Tutorial.progress(at("assault"), { razed = false })), false)
+		eq(select(2, Tutorial.progress(at("assault"), { razed = true })), true)
+		for _, id in { "march", "duel", "fortify", "repair", "assault" } do
+			eq(select(2, Tutorial.progress(at(id), {})), false, id .. " needs its deed")
+		end
+		-- stars: par per step, the grade from their share
+		eq(Tutorial.parOf(at("look")), Tutorial.par)
+		truthy(Tutorial.parOf(at("assault")) > Tutorial.par, "the long lessons have more time")
+		eq(Tutorial.grade(0, Tutorial.count), 1)
+		eq(Tutorial.grade(Tutorial.count, Tutorial.count), 3)
+		eq(Tutorial.grade(math.ceil(Tutorial.count * 0.6), Tutorial.count), 2)
+		eq(Tutorial.grade(0, 0), 1)
+		-- the enemy watchtower: free ground only (no zone rules), never on a beacon or a building
+		local seats: { any } = { { mode = "Human", userId = 1, name = "a", side = 1 } }
+		for seatId = 2, 4 do
+			table.insert(seats, { mode = "Bot", name = "b", side = seatId, hero = false })
+		end
+		local sim = MatchSim.new({ matchId = "t9s", seed = 1, seats = seats } :: any)
+		local node = MapConfig.node("O_NE")
+		local ncx, ncz = MapConfig.cellOf(node.x, node.z)
+		eq(select(2, Placement.free(sim.world, "Tower", ncx - 1, ncz - 1)), "beacon")
+		local hall = MatchSim.townHallOf(sim, 1) :: any
+		eq(select(2, Placement.free(sim.world, "Tower", hall.cx, hall.cz)), "blocked")
+		local spot = nil
+		for r = 6, 20 do
+			local cx, cz = ncx + r, ncz + r
+			if Placement.free(sim.world, "Tower", cx, cz) then
+				spot = { cx, cz }
+				break
+			end
+		end
+		truthy(spot, "free ground past the beacon")
+		local cx, cz = (spot :: any)[1], (spot :: any)[2]
+		eq(
+			select(2, Placement.check(sim.world, sim.buildings, 2, "Tower", cx, cz)),
+			"zone",
+			"a normal build is refused there"
+		)
+		local tower = MatchSim.addBuilding(sim, sim.seats[2], "Tower", cx, cz, true)
+		truthy(tower.built and tower.alive and tower.hp == tower.maxHp, "standing at once")
+		eq(select(2, Placement.free(sim.world, "Tower", cx, cz)), "blocked", "its cells are taken")
+		-- the HUD tags the arrows look for, the runner's new parts
+		local hud = fs.readFile("src/client/arena/Hud.luau")
+		truthy(string.find(hud, 'tagLast("upgrade:beacon")', 1, true), "the beacon's upgrade button")
+		truthy(string.find(hud, 'tagLast("repair")', 1, true), "the repair button")
+		local runner = fs.readFile("src/client/arena/TutorialRunner.luau")
+		for _, needle in
+			{ "sendScout()", "placeOutpost()", "Placement.free(", "Tutorial.grade(", "Tutorial.parOf(", '.done")' }
+		do
+			truthy(string.find(runner, needle, 1, true), needle)
+		end
+		truthy(string.find(runner, "CHAPTER_ICONS =", 1, true), "icons")
+		-- texts for the new parts
+		for _, lang in { "en", "ru" } do
+			for _, key in
+				{
+					"tutorial.scout",
+					"tutorial.outpost",
+					"tutorial.grade1",
+					"tutorial.grade2",
+					"tutorial.grade3",
+					"tutorial.stars",
+				}
+			do
+				truthy(Locale.has(lang, key), lang .. " " .. key)
+			end
+		end
+		truthy(
+			string.find(fs.readFile("src/shared/Locale.luau"), '"tutorial.stars"] = "⭐ {1} of {2}"', 1, true),
+			"the stars line"
+		)
+	end
+)
 
 test("9r: Roblox badges follow the profile - achievements, the community, the first visit", function()
 	local fs = require("@lune/fs")
