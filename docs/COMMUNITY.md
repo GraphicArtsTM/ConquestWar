@@ -116,3 +116,42 @@ A Roblox event needs a public game to link to. After the release, a simple start
   Description: `Join the first big battle of GENERALS CONQUEST! Bring your friends and fight for the beacons.`
 - **Weekend Ranked Rush** — on a weekend, climb the ranked levels.
   Description: `A weekend of ranked battles. How high can you climb?`
+
+## Rules (pin as a post)
+
+```
+Community rules:
+1. Be respectful. No insults, hate or harassment.
+2. No scams, fake giveaways or begging.
+3. No spam and no ads for other games or groups.
+4. Bugs and ideas are welcome: tell us the map, the mode and what happened.
+5. Never share your password or personal info.
+Breaking the rules means removal. Have fun, commanders!
+```
+
+## Announcement titles
+
+If the announcement asks for a title:
+
+- now: `Coming soon`
+- release: `The war begins!`
+- update: `Update: clearer attacks`
+- winter: `Winter Campaign`
+
+## More events (after the release)
+
+- **Winter Campaign** (until 1 March 2027).
+  Description: `Winter has come to the battlefield! Fight on Frost Vale, finish winter tasks and collect the winter rewards before 1 March.`
+- **Duel Tournament** (when there are enough players).
+  Description: `1v1 duels to find the best commander. The winner gets the Veteran rank in the community.`
+
+## More posts (1-2 a week)
+
+- A screenshot of a big battle: `Which unit do you like most: Guard, Ranger, Rider or Ram?`
+- A map poll: `Which map is your favorite: Beacon Valley, The Isthmus, Frost Vale or Sunscar Canyon?`
+- Devlog: `What we are working on:` and three short lines.
+- At the end of a season: the top 10 of the rating.
+
+## Store
+
+Empty for now: products appear only after they are approved and created in the game.
