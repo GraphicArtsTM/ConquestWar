@@ -15,12 +15,12 @@ export type Def = {
 }
 
 Badges.list = {
-	{ key = "welcome", id = 0, visit = true },
-	{ key = "first_beacon", id = 0, achievement = "first_beacon" },
-	{ key = "arena_winner", id = 0, achievement = "arena_winner" },
-	{ key = "brothers", id = 0, achievement = "brothers" },
-	{ key = "community", id = 0, group = true },
-	{ key = "legend", id = 0, achievement = "legend" },
+	{ key = "welcome", id = 27352268592990, visit = true },
+	{ key = "first_beacon", id = 2987521476366218, achievement = "first_beacon" },
+	{ key = "arena_winner", id = 449271093993091, achievement = "arena_winner" },
+	{ key = "brothers", id = 2791560154752397, achievement = "brothers" },
+	{ key = "community", id = 386241763864079, group = true },
+	{ key = "legend", id = 0, achievement = "legend" }, -- the next day's free badge
 } :: { Def }
 
 -- The badge ids a profile has earned (created badges only).
