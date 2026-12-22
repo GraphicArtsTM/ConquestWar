@@ -1,5 +1,5 @@
 --!nocheck
--- Plays the training through headless (stage 9h): lune run scripts/ui/tutorial_live.luau [lang]
+-- Plays the training through headless (stage 9h): lune run scripts/ui/tutorial_live.luau [lang] [slow]
 -- A scripted player does what each lesson asks (looks around, trains, builds, selects, leads
 -- the general to the flag, marches, beats the scout, captures and fortifies, clears the camp,
 -- builds a tower, beats off the raid, repairs, razes the enemy tower) while the
@@ -17,6 +17,9 @@ local Vector3 = env.Vector3
 local CFrame = env.CFrame
 
 local lang = process.args[1] or "en"
+-- "slow": the player dawdles on every lesson (the general, on his own meanwhile, must not take
+-- the lesson's beacon: stage 9s)
+local slow = process.args[2] == "slow"
 local Lang = Sandbox.require("Common.Lang")
 if Lang.set then
 	Lang.set(lang)
@@ -139,6 +142,7 @@ local function highlighted(): string?
 end
 
 local DT = 0.1
+local lessonCamp: number? = nil
 local lastAct = -math.huge
 local current, startedAt, usedNext = 0, 0, {}
 local clock = 0
@@ -157,7 +161,14 @@ while clock < 1800 do
 	local i = stepIndex()
 	if i ~= current then
 		if current >= 1 and current <= Tutorial.count then
-			print(string.format("  %-9s %5.1f s", Tutorial.steps[current].id, clock - startedAt))
+			print(
+				string.format(
+					"  %-9s %5.1f s  squads %d",
+					Tutorial.steps[current].id,
+					clock - startedAt,
+					#MatchStore.mySquads()
+				)
+			)
 		end
 		current, startedAt, lastAct = i, clock, -math.huge
 		if i > Tutorial.count then
@@ -166,6 +177,37 @@ while clock < 1800 do
 		end
 	end
 	local step = Tutorial.steps[i]
+	if
+		process.env.TUT_ARMY
+		and step
+		and (step.id == "camp" or step.id == "tower" or step.id == "repair")
+		and math.floor(clock * 10) % 40 == 0
+	then
+		local line = {}
+		for _, sq in MatchStore.mySquads() do
+			local x, z = MatchStore.squadPose(sq.id)
+			table.insert(
+				line,
+				string.format("%s(%.0f,%.0f) hp%.0f %s", sq.unitType or "?", x, z, sq.hp or -1, tostring(sq.mode))
+			)
+		end
+		local camps = {}
+		for _, camp in MatchStore.state.camps or {} do
+			table.insert(
+				camps,
+				string.format("camp(%.0f,%.0f) hp%s alive=%s", camp.x, camp.z, tostring(camp.hp), tostring(camp.alive))
+			)
+		end
+		print(
+			string.format(
+				"    [%s t=%.0f] %s || %s",
+				step.id,
+				clock - startedAt,
+				table.concat(line, "; "),
+				table.concat(camps, "; ")
+			)
+		)
+	end
 	-- a stalled lesson: the "Next" button shows (helpLevel 2); press it, but remember it
 	if step and nextButton.Visible then
 		table.insert(usedNext, step.id)
@@ -176,7 +218,7 @@ while clock < 1800 do
 		break
 	end
 	-- the player acts on the lesson (every couple of seconds, like a person would)
-	if step and clock - lastAct >= 2 then
+	if step and clock - lastAct >= 2 and (not slow or clock - startedAt >= 25) then
 		lastAct = clock
 		local goal = step.goal
 		if step.id == "look" then
@@ -223,6 +265,21 @@ while clock < 1800 do
 		elseif goal == "capture" then
 			Controller.selectAll()
 			local target = highlighted()
+			-- the lesson's beacon is the one nearest the camp, never one far across the map
+			if target then
+				local MapConfig = Sandbox.require("Shared.MapConfig")
+				local hx, hz = MatchStore.buildingCenter(hall())
+				local node = MapConfig.node(target)
+				local far = math.sqrt((node.x - hx) ^ 2 + (node.z - hz) ^ 2)
+				for _, id in MapConfig.beaconIds do
+					local other = MapConfig.node(id)
+					local d = math.sqrt((other.x - hx) ^ 2 + (other.z - hz) ^ 2)
+					if id ~= "C" and d < far - 1 then
+						table.insert(errors, "the lesson's beacon " .. target .. " is not the nearest: " .. id)
+						break
+					end
+				end
+			end
 			if target then
 				Controller.orderTo(target)
 			end
@@ -251,10 +308,11 @@ while clock < 1800 do
 				)
 			end
 		elseif goal == "camp" then
+			-- the camp the arrow showed first: not the next one once it falls
 			Controller.selectAll()
-			local camp = nearestCamp()
-			if camp then
-				Controller.orderAttackCamp(camp)
+			lessonCamp = lessonCamp or nearestCamp()
+			if lessonCamp then
+				Controller.orderAttackCamp(lessonCamp)
 			end
 		elseif goal == "defend" then
 			Controller.selectAll()
@@ -292,6 +350,33 @@ while clock < 1800 do
 			for _, b in MatchStore.state.buildings do
 				if b.btype == "Tower" and b.seat ~= MatchStore.mySeat() and b.alive ~= false then
 					Controller.orderAttack(b.id)
+					if process.env.TUT_DEBUG then
+						local bx, bz = MatchStore.buildingCenter(b)
+						local line = {}
+						for _, sq in MatchStore.mySquads() do
+							local x, z = MatchStore.squadPose(sq.id)
+							table.insert(
+								line,
+								string.format(
+									"%s %.0f hp%.0f %s",
+									sq.unitType or "?",
+									math.sqrt((x - bx) ^ 2 + (z - bz) ^ 2),
+									sq.hp or -1,
+									tostring(sq.mode)
+								)
+							)
+						end
+						print(
+							string.format(
+								"  t=%.0f tower hp %s at %.0f,%.0f | %s",
+								clock - startedAt,
+								tostring(b.hp),
+								bx,
+								bz,
+								table.concat(line, ", ")
+							)
+						)
+					end
 					break
 				end
 			end

@@ -8442,11 +8442,34 @@ test(
 			truthy(string.find(runner, needle, 1, true), needle)
 		end
 		truthy(string.find(runner, "CHAPTER_ICONS =", 1, true), "icons")
+		-- the fixes after the first playtests: the general leaves the lesson's beacon alone until
+		-- its lesson, the lesson's beacon is always the near one, the camera flies to far
+		-- targets, the camp stays weak, lost squads come back before the field lessons
+		for _, needle in
+			{
+				"sim.seats[MY_SEAT].heroHoldUntil = math.huge",
+				"sim.seats[MY_SEAT].heroHoldUntil = 0",
+				"if beacon and beacon.owner == MY_SEAT then",
+				"CameraController.inspect(at)",
+				"camp.hp = math.min(camp.hp, math.ceil(camp.maxHp * Tutorial.campShare))",
+				"ensureArmy()",
+				'step.goal == "capture" and facts.captured == 1',
+			}
+		do
+			truthy(string.find(runner, needle, 1, true), needle)
+		end
+		truthy(Tutorial.minArmy >= 2, "an army for the field lessons")
+		local reach = RulesConfig.acquireRadius
+		for _, stats in RulesConfig.units do
+			reach = math.max(reach, (stats.range or 0) + 8)
+		end
+		truthy(Tutorial.scoutAhead > Tutorial.gatherRadius + reach, "the scout is the general's, not the army's")
 		-- texts for the new parts
 		for _, lang in { "en", "ru" } do
 			for _, key in
 				{
 					"tutorial.scout",
+					"tutorial.reinforce",
 					"tutorial.outpost",
 					"tutorial.grade1",
 					"tutorial.grade2",

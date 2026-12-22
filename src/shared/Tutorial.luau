@@ -127,10 +127,13 @@ Tutorial.flagAhead = 46
 Tutorial.flagRadius = 9
 -- The robbers' camp of the lesson is weaker: this share of its health.
 Tutorial.campShare = 0.3
+-- The lessons of the field (beacon, camp, raid, assault) start with at least this many squads:
+-- the lost ones come back as reinforcements.
+Tutorial.minArmy = 2
 -- The march: squads within this many studs of the flag count as there.
 Tutorial.gatherRadius = 18
 -- The scout of the duel: studs past the flag, and its health.
-Tutorial.scoutAhead = 30
+Tutorial.scoutAhead = 56 -- beyond the reach of the army at the flag (radius 18 + rangers' 34): the general's fight
 Tutorial.scoutHp = 60
 -- The Town Hall after the raid: at most this share of its health (so the repair has work).
 Tutorial.raidDamage = 0.75

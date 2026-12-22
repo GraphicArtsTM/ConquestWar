@@ -27,6 +27,7 @@ local MapConfig = require(Shared:WaitForChild("MapConfig"))
 local Tutorial = require(Shared:WaitForChild("Tutorial"))
 local MatchSim = require(Shared:WaitForChild("Sim"):WaitForChild("MatchSim"))
 local Placement = require(Shared:WaitForChild("Sim"):WaitForChild("Placement"))
+local Grid = require(Shared:WaitForChild("Sim"):WaitForChild("Grid"))
 
 local Common = script.Parent.Parent:WaitForChild("Common")
 local Ui = require(Common:WaitForChild("Ui"))
@@ -56,6 +57,12 @@ local MIN_GOLD = 300 -- each step tops the purse up: never stuck for lack of gol
 local MIN_WOOD = 300
 local DEFEND_LIMIT = 90 -- seconds: the raid ends the lesson anyway
 local OUTPOST: "Tower" = "Tower" -- stage 9s: the assault's enemy building
+-- stage 9s: the lessons whose target the camera flies to when it is farther than this (studs)
+-- from the view's centre; never while the player walks the general (the camera follows him)
+local FLY_TO = { gather = true, capture = true, fortify = true, camp = true, defend = true, assault = true }
+local FLY_DISTANCE = 60
+-- stage 9s: the lessons that send the army: reinforcements first when it is too small
+local ARMY_FOR = { capture = true, camp = true, defend = true, assault = true }
 local CREAM = Color3.fromRGB(250, 238, 214)
 local GOLD = Color3.fromRGB(255, 205, 90)
 local GREEN = Color3.fromRGB(120, 214, 120)
@@ -858,20 +865,34 @@ local function sendEnemy()
 	MatchSim.issueOrder(sim, seatId, { enemy.id }, "Attack", { building = hall.id })
 end
 
--- The beacon of the lesson: the nearest one that is not mine yet (the general on his own may
--- have taken the first one already while he walked), never the locked centre.
+-- The beacon of the lesson: always the one nearest my camp, never the locked centre. Stage
+-- 9s: the general takes no beacon before this lesson (heroHoldUntil); should that one be mine
+-- all the same (an old save of the sim, a squad sent there early), it turns neutral again, so
+-- the lesson never points at a beacon far across the map.
 local function pickBeacon(): string?
 	local hall = myBuilding("TownHall")
 	local base = if hall then hall else MapConfig.node(MapConfig.baseIdBySeat[MY_SEAT])
 	local best, bestD = nil, math.huge
 	for id, beacon in sim.beacons do
-		if beacon.owner ~= MY_SEAT and not beacon.isCenter and beacon.status ~= "Locked" then
+		if not beacon.isCenter and beacon.status ~= "Locked" then
 			local node = MapConfig.node(id)
 			local d = (node.x - base.x) ^ 2 + (node.z - base.z) ^ 2
 			if d < bestD then
 				best, bestD = id, d
 			end
 		end
+	end
+	local beacon = best and sim.beacons[best]
+	if beacon and beacon.owner == MY_SEAT then
+		beacon.owner = nil
+		beacon.progressSeat = nil
+		beacon.progress = 0
+		beacon.status = "Neutral"
+		beacon.scoring = false
+		beacon.level = 1
+		beacon.upgradeLeft = 0
+		beacon.upgradeTotal = 0
+		beacon.cooldown = 0
 	end
 	return best
 end
@@ -1040,6 +1061,16 @@ local function worldTarget(kind: string?): (Vector3?, string?)
 	return nil, nil
 end
 
+-- Stage 9s: the nearest open cell to a point (never a wood or the water) for a new squad.
+local function openGround(x: number, z: number): (number, number)
+	local cx, cz = MapConfig.cellOf(x, z)
+	local nx, nz = Grid.nearestWalkable(sim.world, cx, cz, 8)
+	if nx and nz then
+		return MapConfig.cellCenter(nx, nz)
+	end
+	return x, z
+end
+
 -- Stage 9s: a lone weak scout past the flag, for the general's sword.
 local function sendScout()
 	scoutId = nil
@@ -1052,8 +1083,8 @@ local function sendScout()
 	end
 	local fx, fz = MapConfig.forwardOfSeat(MY_SEAT)
 	local seat = sim.seats[nearestEnemySeat()]
-	local unit =
-		MatchSim.spawnUnit(sim, seat, "Guard", at.X + fx * Tutorial.scoutAhead, at.Z + fz * Tutorial.scoutAhead)
+	local x, z = openGround(at.X + fx * Tutorial.scoutAhead, at.Z + fz * Tutorial.scoutAhead)
+	local unit = MatchSim.spawnUnit(sim, seat, "Guard", x, z)
 	unit.hp = math.min(unit.hp, Tutorial.scoutHp)
 	unit.maxHp = unit.hp
 	scoutId = unit.id
@@ -1089,6 +1120,31 @@ local function placeOutpost()
 			end
 		end
 	end
+end
+
+-- Stage 9s: the lessons of the field need an army. Squads lost earlier (a slow player sent
+-- them to a full camp, the raid) come back as reinforcements in front of the camp, so the
+-- lesson never stalls with nothing to order.
+local function ensureArmy()
+	local have = 0
+	for _, unit in sim.units do
+		if unit.seat == MY_SEAT and unit.alive then
+			have += 1
+		end
+	end
+	local missing = Tutorial.minArmy - have
+	if missing <= 0 then
+		return
+	end
+	local base = MapConfig.node(MapConfig.baseIdBySeat[MY_SEAT])
+	local fx, fz = MapConfig.forwardOfSeat(MY_SEAT)
+	local seat = sim.seats[MY_SEAT]
+	for i = 1, missing do
+		local side = (i - (missing + 1) / 2) * 8
+		local x, z = openGround(base.x + fx * 30 - fz * side, base.z + fz * 30 + fx * side)
+		MatchSim.spawnUnit(sim, seat, if i % 2 == 1 then "Guard" else "Ranger", x, z)
+	end
+	Controller.toast:fire(Lang.t("tutorial.reinforce", missing), "info")
 end
 
 -- Steps -------------------------------------------------------------------------------------------
@@ -1160,11 +1216,16 @@ local function startStep(newIndex: number)
 	end
 	-- the raid brings the battle music in (Music: AudioConfig.mode)
 	MatchStore.tutorialFight = step.goal == "defend" or step.goal == "assault"
+	if ARMY_FOR[step.goal] then
+		ensureArmy()
+	end
 	-- buildings already standing count (a player who ran ahead)
 	if step.goal == "build" and step.btype then
 		facts.built[step.btype] = countBuilt(step.btype)
 	end
 	if step.goal == "capture" then
+		-- stage 9s: from now on the general may take beacons too (he helps the army)
+		sim.seats[MY_SEAT].heroHoldUntil = 0
 		local id = pickBeacon()
 		if id then
 			targetBeacon = id
@@ -1212,6 +1273,16 @@ local function startStep(newIndex: number)
 			facts.razed = true
 		end
 	end
+	-- stage 9s: a target out of sight: the camera flies there, so the player sees where to go
+	if FLY_TO[step.goal] then
+		local at = worldTarget(step.world)
+		if at then
+			local aim = CameraController.aimPoint()
+			if (Vector3.new(at.X, 0, at.Z) - Vector3.new(aim.X, 0, aim.Z)).Magnitude > FLY_DISTANCE then
+				CameraController.inspect(at)
+			end
+		end
+	end
 	Anim.popIn(refs.card, 0, 0.92)
 end
 
@@ -1222,7 +1293,13 @@ local function onEvents(events)
 	for _, event in events do
 		if event.kind == "capture" and event.seat == MY_SEAT then
 			facts.captured = (facts.captured or 0) + 1
-			targetBeacon = event.node or targetBeacon
+			-- stage 9s: only the beacon lesson's capture moves the lesson's beacon: later the
+			-- general takes others on his own, and the fortification and the enemy tower must
+			-- stay by the near one
+			local step = currentStep()
+			if step and step.goal == "capture" and facts.captured == 1 then
+				targetBeacon = event.node or targetBeacon
+			end
 		elseif event.kind == "campCleared" and (event.seat == MY_SEAT or event.a == targetCamp) then
 			facts.camps = (facts.camps or 0) + 1
 		elseif event.kind == "death" and event.a == enemySquadId then
@@ -1256,7 +1333,14 @@ local function readFacts()
 			end
 		end
 	end
-	facts.gathered = gathered
+	-- fewer squads than asked (the army lesson was passed by): all of them at the flag will do
+	local total = 0
+	for _, unit in sim.units do
+		if unit.seat == MY_SEAT and unit.alive then
+			total += 1
+		end
+	end
+	facts.gathered = if gathered > 0 and gathered >= total then math.max(gathered, 2) else gathered
 	if scoutId then
 		local scout = unitById(scoutId)
 		facts.scout = not scout or not scout.alive
@@ -1268,6 +1352,13 @@ local function readFacts()
 		facts.razed = not b or not b.alive
 	end
 	local step = currentStep()
+	-- the lesson's camp stays weak however long the player takes (camps heal on their own)
+	if step and step.goal == "camp" and targetCamp then
+		local camp = campById(targetCamp)
+		if camp and camp.alive then
+			camp.hp = math.min(camp.hp, math.ceil(camp.maxHp * Tutorial.campShare))
+		end
+	end
 	if step and step.goal == "defend" and enemySquadId then
 		local unit = unitById(enemySquadId)
 		-- beaten off, or the raid lasted long enough: the lesson ends anyway
@@ -1357,6 +1448,9 @@ function TutorialRunner.begin()
 	sim.matchTicks = math.huge
 	sim.lastMinuteTick = math.huge
 	sim.seats[MY_SEAT].gold = START_GOLD
+	-- stage 9s: the general takes no beacon on his own before the beacon lesson: otherwise he
+	-- took the near ones while the player built, and the lesson pointed across the map
+	sim.seats[MY_SEAT].heroHoldUntil = math.huge
 	sim.seats[MY_SEAT].wood = START_WOOD
 	targetBeacon = "O_NE"
 	targetCamp = nil
