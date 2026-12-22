@@ -25,6 +25,7 @@ local Profile = require(Shared.Profile)
 local PromoCodes = require(script.Parent.PromoCodes)
 local CollectionStats = require(script.Parent.CollectionStats)
 local Analytics = require(script.Parent.Analytics)
+local BadgeAwards = require(script.Parent.BadgeAwards)
 
 local ProfileService = {}
 
@@ -63,6 +64,7 @@ local function remember(userId: number, data: any)
 			looks = Profile.looks(data),
 			mastery = Profile.masteryLevels(data),
 		}
+		task.spawn(BadgeAwards.sync, userId, data) -- stage 9r: the badges it has earned
 	end
 end
 

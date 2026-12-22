@@ -8346,6 +8346,42 @@ test("9q: the community - reward once after the server's check, the window at mo
 	end
 end)
 
+test("9r: Roblox badges follow the profile - achievements, the community, the first visit", function()
+	local fs = require("@lune/fs")
+	local Badges = require("../src/shared/Badges")
+	local Achievements = require("../src/shared/Achievements")
+	local keys = {}
+	for _, def in Badges.list do
+		truthy(not keys[def.key], "one badge per key: " .. def.key)
+		keys[def.key] = true
+		if def.achievement then
+			truthy(Achievements.get(def.achievement) ~= nil, "a real achievement: " .. def.achievement)
+		end
+		truthy(fs.isFile("art/badges/" .. def.key .. ".png"), "a picture: " .. def.key)
+	end
+	local saved = {}
+	for i, def in Badges.list do
+		saved[i] = def.id
+		def.id = 100 + i
+	end
+	local fresh = Badges.due({ achievements = {}, groupReward = false })
+	eq(#fresh, 1, "a new player: the welcome badge only")
+	local veteran = Badges.due({ achievements = { "first_beacon", "arena_winner", "brothers" }, groupReward = true })
+	eq(#veteran, 5, "earned before the badges existed: given too")
+	for i, def in Badges.list do
+		def.id = saved[i]
+	end
+	for _, def in Badges.list do
+		def.id = 0
+	end
+	eq(#Badges.due({ achievements = { "first_beacon" }, groupReward = true }), 0, "nothing while not created")
+	for i, def in Badges.list do
+		def.id = saved[i]
+	end
+	local server = fs.readFile("src/server/arena/ProfileService.luau")
+	truthy(string.find(server, "BadgeAwards.sync, userId, data", 1, true), "every profile copy")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

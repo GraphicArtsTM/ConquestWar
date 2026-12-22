@@ -929,6 +929,16 @@ GENERALS CONQUEST):
   слева, половина справа), строка «Влияние» убрана; объявление и подсказка выше;
 - превью `hud:select` (выбор + тост).
 
+**9r** (бейджи Roblox, код готов, ждут создания):
+- `Shared/Badges`: шесть бейджей — «Welcome, General!» (первый вход), «First Beacon», «Arena
+  Winner», «Brothers in Arms», «Legend» (по достижениям) и «Community Banner» (награда
+  сообщества). Номер 0 — бейдж ещё не создан, ничего не выдаётся.
+- `server/arena/BadgeAwards`: с каждой свежей копией профиля выдаёт заработанные бейджи (раз за
+  сессию сервера, `UserHasBadgeAsync` → `AwardBadge`); заработанное до появления бейджа тоже
+  выдаётся. Картинки 512×512 — `art/badges/` (медали из листа достижений, круг).
+- создание через Open Cloud (`legacy-badges/v1/universes/{id}/badges`, цена 0) отказано: у ключа нет
+  права `legacy-universe.badge:manage-and-spend-robux`; тест 9r.
+
 **9q готов** (сообщество Roblox с наградой):
 - **сообщество**: игра перенесена в сообщество GraphicArts (`Shared/Group`, id 735228116).
 - **награда один раз**: 50 Искр и герб «Знамя сообщества» (`emblem_group`, источник `group`:
