@@ -1649,6 +1649,56 @@ test("9t: the general joins the storm of an enemy building instead of watching",
 	truthy(not house.alive or house.hp < hpBefore, "the house is hit")
 end)
 
+test("9u: attack orders show a target lock; a click on a building's roof picks the building", function()
+	local fs = require("@lune/fs")
+	local marks = fs.readFile("src/client/arena/AttackMarks.luau")
+	for _, needle in
+		{
+			"function AttackMarks.flash",
+			"function AttackMarks.setHover",
+			"function AttackMarks.update",
+			"function AttackMarks.clear",
+			"icon_swords",
+			"mySquads",
+		}
+	do
+		assert(string.find(marks, needle, 1, true), "AttackMarks lacks " .. needle)
+	end
+	local controller = fs.readFile("src/client/arena/Controller.luau")
+	assert(string.find(controller, "AttackMarks.flash(key)", 1, true), "the attack order flashes its target")
+	assert(not string.find(controller, "markAttack", 1, true), "the old squad-only blink is gone")
+	local input = fs.readFile("src/client/arena/InputController.luau")
+	for _, needle in
+		{ "FB_Buildings", "Workspace:Raycast", "unitNear", "AttackMarks.setHover", "function InputController.update" }
+	do
+		assert(string.find(input, needle, 1, true), "InputController lacks " .. needle)
+	end
+	local boot = fs.readFile("src/client/arena/ArenaBootstrap.client.luau")
+	for _, needle in
+		{
+			'{ "AttackMarks", AttackMarks.update }',
+			'{ "InputController", InputController.update }',
+			"AttackMarks.clear()",
+		}
+	do
+		assert(string.find(boot, needle, 1, true), "ArenaBootstrap lacks " .. needle)
+	end
+	-- building models are named <type><id>: the roof click finds the id
+	local bv = fs.readFile("src/client/arena/BuildingView.luau")
+	assert(string.find(bv, "model.Name = b.btype .. b.id", 1, true), "building models keep the id in the name")
+	-- no beacon id can be read as an attack target ("B<number>" / "N<number>" / "U<number>")
+	for _, map in MapConfig.maps do
+		for _, node in map.nodes do
+			local kind = string.sub(node.id, 1, 1)
+			local num = tonumber(string.sub(node.id, 2))
+			assert(
+				not ((kind == "B" or kind == "N" or kind == "U") and num),
+				"node id looks like a target: " .. node.id
+			)
+		end
+	end
+end)
+
 test("9t: an attack order on an enemy squad hunts it down; rams only walk along", function()
 	local sim = newSim(56)
 	local guards = unitsOf(sim, 1)

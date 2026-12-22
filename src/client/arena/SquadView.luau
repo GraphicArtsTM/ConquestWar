@@ -1116,14 +1116,6 @@ local function lerpAngle(a: number, b: number, t: number): number
 	return a + diff * t
 end
 
--- Stage 9t: an enemy squad just ordered attacked wears a red ring a moment (the RTS "this one").
-local MARK_TIME = 1.4
-local MARK_COLOR = Color3.fromRGB(255, 70, 60)
-local marked: { [number]: number } = {}
-function SquadView.markAttack(id: number)
-	marked[id] = os.clock() + MARK_TIME
-end
-
 function SquadView.setSelection(ids: { [number]: boolean })
 	selected = ids
 end
@@ -1895,21 +1887,10 @@ function SquadView.update(dt: number)
 		table.insert(cframes, CFrame.new(x, GroundHeight.at(x, z) + 8.5, z))
 		-- stage 9t: a chosen squad wears one thin ring (the side disc steps aside), it only glows
 		local chosen = selected[squad.id] == true
-		local markEnd = marked[squad.id]
-		local markedNow = markEnd ~= nil and os.clock() < markEnd
-		if markEnd and not markedNow then
-			marked[squad.id] = nil
-		end
-		visual.ring.Visible = chosen or markedNow
-		visual.disc.Visible = not (chosen or markedNow)
-		if markedNow then
-			-- three quick blinks in red
-			local blink = (math.sin(os.clock() * 14) + 1) / 2
-			visual.ring.Color3 = MARK_COLOR
-			visual.ring.Transparency = blink * 0.6
-		elseif chosen then
+		visual.ring.Visible = chosen
+		visual.disc.Visible = not chosen
+		if chosen then
 			local pulse = (math.sin(now * 3) + 1) / 2
-			visual.ring.Color3 = SELECT_COLOR
 			visual.ring.Transparency = 0.05 + pulse * 0.3
 		end
 		if visual.tagLabel then

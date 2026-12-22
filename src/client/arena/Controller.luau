@@ -25,6 +25,7 @@ local SquadView = require(script.Parent.SquadView)
 local BuildingView = require(script.Parent.BuildingView)
 local BeaconView = require(script.Parent.BeaconView)
 local RouteView = require(script.Parent.RouteView)
+local AttackMarks = require(script.Parent.AttackMarks)
 
 local Controller = {}
 
@@ -414,6 +415,18 @@ function Controller.order(kind: string, target: { [string]: any }?)
 	end
 	local huntId: number? = target.unitId -- stage 9t
 	local huntX: number?, huntZ: number? = target.x, target.z
+	-- stage 9u: the target lock shows at once, on the click (not after the server's reply)
+	if kind == "Attack" then
+		local aim: { [string]: any } = target or {}
+		local key = if huntId
+			then "U" .. huntId
+			elseif aim.buildingId then "B" .. aim.buildingId
+			elseif aim.campId then "N" .. aim.campId
+			else nil
+		if key then
+			AttackMarks.flash(key)
+		end
+	end
 	send(ClientNet.C2S.IssueOrder, {
 		matchId = MatchStore.matchId(),
 		kind = kind,
@@ -433,9 +446,6 @@ function Controller.order(kind: string, target: { [string]: any }?)
 		Controller.firstOrderDone = true
 		-- stage 8z: a war drum and horn for an attack, a drum tap for a march
 		Sfx.play(if kind == "Attack" or target.campId then "attack" else "move")
-		if kind == "Attack" and huntId then
-			SquadView.markAttack(huntId) -- stage 9t: a red ring blinks on the foe
-		end
 		Controller.orderAccepted:fire(kind, target)
 		local tx, tz = target.x, target.z
 		if kind == "Follow" then

@@ -37,6 +37,7 @@ local CameraController = require(script.Parent.CameraController)
 local CargoView = require(script.Parent.CargoView)
 local CampView = require(script.Parent.CampView)
 local HeroView = require(script.Parent.HeroView)
+local AttackMarks = require(script.Parent.AttackMarks)
 local MapPanel = require(script.Parent.MapPanel)
 local BuildMode = require(script.Parent.BuildMode)
 local Hud = require(script.Parent.Hud)
@@ -52,18 +53,93 @@ local TAP_SLACK = 2 -- studs around a ring or footprint that still count as a hi
 local CARGO_TAP_RADIUS = 9
 local SQUAD_TAP_RADIUS = 5
 
+-- Stage 9u: what the ray from the camera meets first. A click on a building's wall or roof is
+-- that building (its center is returned, so every check below sees the building), a click on
+-- the land is the terrain's own point. Before 9u the point was where the ray crossed the height
+-- 0: a roof click landed metres behind the building (a march order instead of an attack) and
+-- on hills every click slid off.
+local RAY_LENGTH = 2000
+local buildingParams: RaycastParams? = nil
+local buildingFolder: Instance? = nil
+local terrainParams: RaycastParams? = nil
+
+local function params(list: { Instance }): RaycastParams
+	local p = RaycastParams.new()
+	p.FilterType = Enum.RaycastFilterType.Include
+	p.FilterDescendantsInstances = list
+	return p
+end
+
+local function buildingIdOf(part: Instance): number?
+	local node: Instance? = part
+	while node and node.Parent and node.Parent.Name ~= "FB_Buildings" do
+		node = node.Parent
+	end
+	if node and node.Parent and node:IsA("Model") then
+		return tonumber(string.match(node.Name, "(%d+)$"))
+	end
+	return nil
+end
+
+-- A squad, general or worker stands right at this land point: a click there is on it, even
+-- when a building rises behind it on the screen.
+local UNIT_NEAR = 3.5
+local function unitNear(x: number, z: number): boolean
+	local state = MatchStore.state
+	if not state then
+		return false
+	end
+	local function close(px: number?, pz: number?): boolean
+		return px ~= nil and pz ~= nil and (px - x) ^ 2 + (pz - z) ^ 2 < UNIT_NEAR * UNIT_NEAR
+	end
+	for _, squad in state.squads or {} do
+		local sx, sz = MatchStore.squadPose(squad.id)
+		if close(sx or squad.x, sz or squad.z) then
+			return true
+		end
+	end
+	for _, seat in state.seats or {} do
+		local hero = seat.hero
+		if hero and hero.alive and close(hero.x, hero.z) then
+			return true
+		end
+	end
+	return false
+end
+
 -- Ground point under a screen position (InputObject / TouchTap coordinates).
 local function groundPoint(screenPos: Vector2): Vector3?
 	local camera = Workspace.CurrentCamera
 	local ray = camera:ScreenPointToRay(screenPos.X, screenPos.Y)
-	if math.abs(ray.Direction.Y) < 1e-4 then
-		return nil
+	if not terrainParams then
+		terrainParams = params({ Workspace.Terrain })
 	end
-	local t = -ray.Origin.Y / ray.Direction.Y
-	if t <= 0 then
-		return nil
+	local point: Vector3? = nil
+	local land = Workspace:Raycast(ray.Origin, ray.Direction * RAY_LENGTH, terrainParams)
+	if land then
+		point = land.Position
+	elseif math.abs(ray.Direction.Y) >= 1e-4 then
+		local t = -ray.Origin.Y / ray.Direction.Y
+		if t > 0 then
+			point = ray.Origin + ray.Direction * t
+		end
 	end
-	return ray.Origin + ray.Direction * t
+	-- a building's wall or roof (not while placing one: there the land under the plan counts)
+	local buildings = Workspace:FindFirstChild("FB_Buildings")
+	if buildings and not BuildMode.isActive() then
+		if not buildingParams or buildingFolder ~= buildings then
+			buildingParams = params({ buildings })
+			buildingFolder = buildings
+		end
+		local hit = Workspace:Raycast(ray.Origin, ray.Direction * RAY_LENGTH, buildingParams)
+		local id = hit and buildingIdOf(hit.Instance)
+		local b = id and MatchStore.building(id)
+		if b and not (point and unitNear(point.X, point.Z)) then
+			local x, z = MatchStore.buildingCenter(b)
+			return Vector3.new(x, 0, z)
+		end
+	end
+	return point
 end
 
 local function buildingAt(x: number, z: number)
@@ -140,6 +216,28 @@ local function enemyAt(x: number, z: number): (number?, number, number?, number?
 	return best, bestD, bx, bz
 end
 
+-- Stage 9u: the enemy target (building, squad, general, worker, camp) at a ground point as an
+-- AttackMarks key, for the hover mark: what a click there would attack.
+local function enemyKeyAt(x: number, z: number): string?
+	local mine = MatchStore.mySeat()
+	local building = buildingAt(x, z)
+	if building then
+		if building.seat ~= mine and not MatchStore.isAlly(building.seat, mine) then
+			return "B" .. building.id
+		end
+		return nil
+	end
+	local enemy = enemyAt(x, z)
+	if enemy then
+		return "U" .. enemy
+	end
+	local campId = CampView.at(x, z)
+	if campId then
+		return "N" .. campId
+	end
+	return nil
+end
+
 local DOUBLE_TAP = 0.35 -- seconds between two taps on squads that select the whole army
 local lastSquadTap: number? = nil
 local lastSquadTapId: number? = nil -- the double tap counts on the same squad only
@@ -152,6 +250,33 @@ local function beaconAt(x: number, z: number): string?
 		end
 	end
 	return nil
+end
+
+-- The mouse over the world (stage 9u): the last position, looked at a few times a second.
+local mousePos: Vector2? = nil
+local hoverAt = 0
+function InputController.update(_dt: number)
+	local now = os.clock()
+	if now - hoverAt < 0.08 then
+		return
+	end
+	hoverAt = now
+	local key: string? = nil
+	local pos = mousePos
+	if
+		pos
+		and Controller.hasSelection()
+		and not BuildMode.isActive()
+		and not UserInputService.TouchEnabled
+		and MatchStore.state
+		and MatchStore.state.phase == "Running"
+	then
+		local point = groundPoint(pos)
+		if point then
+			key = enemyKeyAt(point.X, point.Z)
+		end
+	end
+	AttackMarks.setHover(key)
 end
 
 function InputController.tapPoint(point: Vector3)
@@ -471,6 +596,9 @@ function InputController.start()
 	end)
 
 	UserInputService.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			mousePos = Vector2.new(input.Position.X, input.Position.Y)
+		end
 		local start = boxStart
 		if not start or input.UserInputType ~= Enum.UserInputType.MouseMovement then
 			return

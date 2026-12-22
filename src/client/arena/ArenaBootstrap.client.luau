@@ -66,6 +66,7 @@ local CargoView = require(Arena:WaitForChild("CargoView"))
 local CampView = require(Arena:WaitForChild("CampView"))
 local QueueView = require(Arena:WaitForChild("QueueView"))
 local Fx = require(Arena:WaitForChild("Fx"))
+local AttackMarks = require(Arena:WaitForChild("AttackMarks"))
 local Weather = require(Arena:WaitForChild("Weather"))
 local SettingsView = require(Arena:WaitForChild("SettingsView"))
 local PartyView = require(Arena:WaitForChild("PartyView"))
@@ -109,6 +110,7 @@ local function resetViews()
 	BuildingView.clear()
 	WorkerView.clear()
 	Fx.clear()
+	AttackMarks.clear()
 	HeroView.clear()
 	HeroControl.clear()
 	RouteView.clear()
@@ -361,6 +363,8 @@ local VIEWS = {
 	{ "WorkerView", WorkerView.update },
 	{ "SquadView", SquadView.update },
 	{ "Fx", Fx.update },
+	{ "AttackMarks", AttackMarks.update },
+	{ "InputController", InputController.update },
 	{ "HeroView", HeroView.update },
 	{ "HeroControl", HeroControl.update },
 	{ "BuildMode", BuildMode.update },

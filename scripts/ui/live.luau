@@ -187,6 +187,7 @@ for _, name in
 		"CargoView",
 		"HeroView",
 		"Fx",
+		"AttackMarks", -- stage 9u: target locks (flashed on enemy buildings and squads below)
 		"Hud",
 		"MapPanel",
 		"SocialView",
@@ -236,6 +237,23 @@ for tick = 1, ticks do
 		local view = views[name]
 		if view and view.onEvents then
 			try(name .. ".onEvents", view.onEvents, events)
+		end
+	end
+	-- stage 9u: every few seconds an attack order's target lock on an enemy building and squad
+	if tick % 97 == 0 and views.AttackMarks and MatchStore.state then
+		local mine = MatchStore.mySeat()
+		for _, b in MatchStore.state.buildings or {} do
+			if b.seat ~= mine then
+				try("AttackMarks.flash", views.AttackMarks.flash, "B" .. b.id)
+				break
+			end
+		end
+		for _, sq in MatchStore.state.squads or {} do
+			if sq.seat ~= mine then
+				try("AttackMarks.flash", views.AttackMarks.flash, "U" .. sq.id)
+				try("AttackMarks.setHover", views.AttackMarks.setHover, "U" .. sq.id)
+				break
+			end
 		end
 	end
 	if tick % 2 == 0 then
