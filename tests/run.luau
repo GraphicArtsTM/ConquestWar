@@ -8282,6 +8282,70 @@ test("9o: the build plan matches the building; faction sets for Robux", function
 	truthy(string.find(shop, "Catalog.robuxPriceOf(item)", 1, true), "card price")
 end)
 
+test("9q: the community - reward once after the server's check, the window at most once a day", function()
+	local fs = require("@lune/fs")
+	local Group = require("../src/shared/Group")
+	eq(Group.id, 735228116, "the community of the experience")
+	-- the emblem: given, never sold, rolled, forged or worn by bots
+	local item = Catalog.get(Group.item) :: any
+	truthy(item and item.exclusive and item.source == "group" and item.slot == "emblem", "the community emblem")
+	eq(Boxes.forgePrice(Group.item, 0), nil, "never forged")
+	for _, rarity in Catalog.rarityOrder do
+		truthy(not table.find(Boxes.itemsOf(rarity), Group.item), "never in a box: " .. rarity)
+	end
+	local t = 1800000000
+	local data = Profile.new(t)
+	data.embers = 10
+	eq(select(2, Profile.buy(data, Group.item, "op1", t)), "exclusive", "never sold")
+	-- the window: after the training, then once per Group.askEvery
+	truthy(not (Profile.groupAskDue(data, t)), "not before the training")
+	data.tutorialDone = true
+	truthy(Profile.groupAskDue(data, t), "due after the training")
+	eq(Profile.view(data, 1, t).group.ask, true)
+	truthy(Profile.markGroupAsked(data, t), "marked")
+	truthy(not (Profile.groupAskDue(data, t + Group.askEvery - 1)), "not again so soon")
+	truthy(not (Profile.markGroupAsked(data, t + 60)), "a second mark changes nothing")
+	truthy(Profile.groupAskDue(data, t + Group.askEvery), "due again a day later")
+	-- the reward: once per account
+	local gain = Profile.claimGroup(data) :: any
+	eq(gain.embers, Group.embers)
+	eq(gain.item, Group.item)
+	eq(data.embers, 10 + Group.embers)
+	truthy(Profile.owns(data, Group.item), "the emblem is owned")
+	eq(select(2, Profile.claimGroup(data)), "claimed")
+	eq(data.embers, 10 + Group.embers, "no second reward")
+	truthy(not (Profile.groupAskDue(data, t + 10 * Group.askEvery)), "never asked again once rewarded")
+	local view = Profile.view(data, 1, t)
+	eq(view.group.rewarded, true)
+	eq(view.group.ask, false)
+	-- old profiles get the fields
+	local old = Profile.new(t) :: any
+	old.groupReward, old.groupAskedAt = nil, nil
+	local migrated = Profile.migrate(old, t)
+	eq(migrated.groupReward, false)
+	eq(migrated.groupAskedAt, 0)
+	-- the window's moment is random inside the range
+	for _, x in { 0, 0.3, 1 } do
+		local fake = {
+			NextNumber = function(_self, a: number, b: number): number
+				return a + (b - a) * x
+			end,
+		}
+		local d = Group.askDelay(fake :: any)
+		truthy(d >= Group.askAfter.min and d <= Group.askAfter.max, "delay in range")
+	end
+	-- the server checks the membership itself; the menu never asks over a match or a search
+	local server = fs.readFile("src/server/arena/ProfileService.luau")
+	truthy(string.find(server, "if not inGroup(player) then", 1, true), "server-side check")
+	local menu = fs.readFile("src/client/arena/MenuScreen.luau")
+	truthy(string.find(menu, "CommunityView.update(dt or 0, free)", 1, true), "menu drives the window")
+	truthy(string.find(menu, 'lobby.phase == "Running"', 1, true), "not over a running match")
+	truthy(string.find(menu, "not onArena", 1, true), "lobby servers only")
+	for _, lang in { "en", "ru" } do
+		truthy(Locale.has(lang, "group.title") and Locale.has(lang, "item.emblem_group"), lang .. " texts")
+	end
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	for _, f in failures do

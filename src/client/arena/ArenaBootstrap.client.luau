@@ -181,6 +181,9 @@ MenuScreen.start({
 		local profile = MatchStore.profile
 		return profile ~= nil and profile.loaded == true and profile.tutorialReward ~= true
 	end,
+	trainingShown = function(): boolean
+		return TutorialRunner.offerShown() or TutorialRunner.isRunning()
+	end,
 })
 ResultsScreen.start()
 InputController.start()

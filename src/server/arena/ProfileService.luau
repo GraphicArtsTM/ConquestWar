@@ -10,6 +10,7 @@
 
 local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
+local GroupService = game:GetService("GroupService")
 local PolicyService = game:GetService("PolicyService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -19,6 +20,7 @@ local UserService = game:GetService("UserService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Elo = require(Shared.Elo)
 local Events = require(Shared.Events)
+local Group = require(Shared.Group)
 local Profile = require(Shared.Profile)
 local PromoCodes = require(script.Parent.PromoCodes)
 local CollectionStats = require(script.Parent.CollectionStats)
@@ -984,6 +986,83 @@ function ProfileService.markTutorialDone(player: Player)
 			end
 			d.tutorialDone = true
 			return true
+		end)
+		if ok and stored and player.Parent == Players then
+			remember(player.UserId, stored)
+			changed(player)
+		end
+	end)
+end
+
+-- The community (stage 9q) ------------------------------------------------------------------------
+
+-- Whether the player is in the game's community, asked of Roblox (never the client's word).
+-- IsInGroupAsync first; GroupService's list as the second opinion (Player:IsInGroup keeps the
+-- first answer of a server session, so a player who just joined would still read as outside).
+local function inGroup(player: Player): boolean
+	local ok, yes = pcall(function()
+		return (player :: any):IsInGroupAsync(Group.id)
+	end)
+	if ok and yes == true then
+		return true
+	end
+	local okList, groups = pcall(function()
+		return GroupService:GetGroupsAsync(player.UserId)
+	end)
+	if okList and type(groups) == "table" then
+		for _, g in groups do
+			if type(g) == "table" and g.Id == Group.id then
+				return true
+			end
+		end
+	end
+	if not ok then
+		local okOld, old = pcall(function()
+			return player:IsInGroup(Group.id)
+		end)
+		return okOld and old == true
+	end
+	return false
+end
+
+local groupChecked: { [Player]: number } = {}
+Players.PlayerRemoving:Connect(function(player)
+	groupChecked[player] = nil
+end)
+
+-- The community reward (Profile.claimGroup) after the membership check: (gain) or
+-- (nil, "claimed" | "notMember" | "cooldown" | "profile").
+function ProfileService.claimGroup(player: Player): (any, string?)
+	local data = cache[player.UserId]
+	if not data then
+		return nil, "profile"
+	elseif data.groupReward then
+		return nil, "claimed"
+	end
+	local last = groupChecked[player]
+	if last and os.clock() - last < Group.checkCooldown then
+		return nil, "cooldown" -- a web call each time: not more often than this
+	end
+	groupChecked[player] = os.clock()
+	if not inGroup(player) then
+		return nil, "notMember"
+	end
+	groupChecked[player] = nil
+	return act(player, function(d)
+		return Profile.claimGroup(d)
+	end, "Gameplay", "group")
+end
+
+-- The "join the community" window was shown: the next one waits Group.askEvery (one write).
+function ProfileService.markGroupAsked(player: Player)
+	local data = cache[player.UserId]
+	if not data or not Profile.groupAskDue(data, now()) then
+		return
+	end
+	data.groupAskedAt = now() -- at once, so repeated messages do not write again
+	task.spawn(function()
+		local ok, stored = update(player.UserId, function(d)
+			return Profile.markGroupAsked(d, now())
 		end)
 		if ok and stored and player.Parent == Players then
 			remember(player.UserId, stored)

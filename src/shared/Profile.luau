@@ -10,6 +10,7 @@ local Collection = require("./Collection")
 local Boxes = require("./Boxes")
 local Pass = require("./Pass")
 local Elo = require("./Elo")
+local Group = require("./Group")
 local Events = require("./Events")
 local Mastery = require("./Mastery")
 local Progress = require("./Progress")
@@ -104,6 +105,8 @@ export type Data = {
 	lastWinDay: number,
 	tutorialDone: boolean,
 	tutorialReward: boolean, -- the training's reward was given (stage 9h), once per account
+	groupReward: boolean, -- the community reward was given (stage 9q), once per account
+	groupAskedAt: number, -- unix seconds of the last "join the community" window (9q; 0: never)
 	stats: { [string]: ModeStats },
 	history: { HistoryRow },
 	processed: { string },
@@ -272,6 +275,8 @@ function Profile.new(now: number): Data
 		lastWinDay = -1,
 		tutorialDone = false,
 		tutorialReward = false,
+		groupReward = false,
+		groupAskedAt = 0,
 		stats = {},
 		history = {},
 		processed = {},
@@ -1143,6 +1148,38 @@ function Profile.claimTutorial(data: Data): (TutorialGain?, string?)
 		levelTo = to,
 	},
 		nil
+end
+
+-- The community reward (stage 9q): Embers and the community emblem once per account. The server
+-- calls it only after its own membership check. Returns (gain) or (nil, "claimed").
+export type GroupGain = { embers: number, item: string? }
+function Profile.claimGroup(data: Data): (GroupGain?, string?)
+	if data.groupReward then
+		return nil, "claimed"
+	end
+	data.groupReward = true
+	data.embers += Group.embers
+	local item: string? = nil
+	if not Profile.owns(data, Group.item) and Catalog.get(Group.item) then
+		table.insert(data.owned, Group.item)
+		item = Group.item
+	end
+	return { embers = Group.embers, item = item }, nil
+end
+
+-- Whether the "join the community" window may show now (stage 9q): the reward not taken yet,
+-- the training behind the player and the last window at least Group.askEvery ago.
+function Profile.groupAskDue(data: Data, now: number): boolean
+	return not data.groupReward and data.tutorialDone and now - data.groupAskedAt >= Group.askEvery
+end
+
+-- The window was shown (stage 9q): the next one waits Group.askEvery. False when not due.
+function Profile.markGroupAsked(data: Data, now: number): boolean
+	if not Profile.groupAskDue(data, now) then
+		return false
+	end
+	data.groupAskedAt = now
+	return true
 end
 
 -- Applies a match result once. Returns nil when this match was already applied. `userId`
@@ -2125,6 +2162,12 @@ function Profile.view(data: Data, userId: number?, now: number?): { [string]: an
 		pals = data.pals,
 		tutorialDone = data.tutorialDone,
 		tutorialReward = data.tutorialReward,
+		group = {
+			rewarded = data.groupReward,
+			ask = if now then Profile.groupAskDue(data, now) else false,
+			embers = Group.embers,
+			item = Group.item,
+		},
 		quests = {
 			daily = questRows(quests.daily),
 			weekly = questRows(quests.weekly),

@@ -476,6 +476,12 @@ function PartyView.open()
 	PartyView.update()
 end
 
+-- Whether the party window is open (stage 9q: the community window waits for it).
+function PartyView.isOpen(): boolean
+	local w: Frame? = window
+	return w ~= nil and w.Visible
+end
+
 function PartyView.start()
 	gui = Ui.screen("FB_Party", 30, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	shade = Ui.make("TextButton", {

@@ -31,7 +31,7 @@ export type Item = {
 	exclusive: boolean?, -- only from an offer (the starter pack): never sold, in boxes or forged
 	trail: boolean?, -- an event trail reward (stages 7r, 7s): never in the event box
 	after: number?, -- an event item's second wave (stage 7s): in the event box from this time
-	source: string?, -- "gift" | "community" (stage 7t): given, never in the event box; "pass" (8r)
+	source: string?, -- "gift" | "community" (stage 7t): given, never in the event box; "pass" (8r); "group" (9q)
 	month: number?, -- an item of the month (1..12, stage 7k): the month calendar's reward
 	event: string?, -- an event item (Events.events id, stage 7l): only from that event's box
 	-- a capture effect (stage 7v): the burst over a beacon its wearer captures. `style`:
@@ -76,6 +76,8 @@ Catalog.items = {
 	{ id = "emblem_dragon", slot = "emblem", rarity = "legendary", glyph = "🐉" },
 	{ id = "emblem_trident", slot = "emblem", rarity = "legendary", glyph = "🔱" },
 	{ id = "emblem_vanguard", slot = "emblem", rarity = "epic", glyph = "🏹", exclusive = true },
+	-- stage 9q: for joining the game's Roblox community (Shared/Group), never sold or rolled
+	{ id = "emblem_group", slot = "emblem", rarity = "epic", glyph = "🎖", exclusive = true, source = "group" },
 	-- items of the month (stage 7k): the month calendar's reward, later only in the Forge
 	{ id = "emblem_month01", slot = "emblem", rarity = "epic", glyph = "❄", exclusive = true, month = 1 },
 	{ id = "emblem_month02", slot = "emblem", rarity = "epic", glyph = "🕯", exclusive = true, month = 2 },

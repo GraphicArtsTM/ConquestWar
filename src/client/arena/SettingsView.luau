@@ -542,6 +542,11 @@ function SettingsView.open(which: string?)
 	end
 end
 
+-- Whether the settings page is open (stage 9q: the community window waits for it).
+function SettingsView.isOpen(): boolean
+	return page ~= nil and page.gui ~= nil and page.gui.Enabled
+end
+
 function SettingsView.start()
 	page = Page.new({
 		name = "FB_Settings",

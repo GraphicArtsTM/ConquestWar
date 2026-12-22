@@ -10,6 +10,7 @@
 local ContentProvider = game:GetService("ContentProvider")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local SocialService = game:GetService("SocialService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -27,6 +28,7 @@ local Anim = require(Common:WaitForChild("Anim"))
 local Page = require(Common:WaitForChild("Page"))
 local ArtConfig = require(Shared:WaitForChild("ArtConfig"))
 local Progress = require(Shared:WaitForChild("Progress"))
+local PlaceConfig = require(Shared:WaitForChild("PlaceConfig"))
 local Looks = require(script.Parent:WaitForChild("Looks"))
 
 local ClientNet = require(script.Parent.ClientNet)
@@ -38,6 +40,8 @@ CareerView.openShop = function(which: string)
 end
 local SettingsView = require(script.Parent.SettingsView)
 local PartyView = require(script.Parent.PartyView)
+local CommunityView = require(script.Parent.CommunityView)
+local BoxReel = require(script.Parent.BoxReel)
 
 local MenuScreen = {}
 
@@ -104,7 +108,11 @@ local callbacks = {
 	closeOffer = nil :: (() -> ())?,
 	-- stage 9h: the training's reward still waits (a dot on the Training button)
 	trainingReward = nil :: (() -> boolean)?,
+	-- stage 9q: the training (or its offer) is on the screen: no community window then
+	trainingShown = nil :: (() -> boolean)?,
 }
+-- stage 9q: the community window opens by itself only on a lobby server (never an arena's)
+local onArena = PlaceConfig.role(game.PlaceId, RunService:IsStudio()) == "arena"
 local offered = false -- the training was offered on this visit already
 
 -- A short good news line on top of the status for a few seconds (a present, stage 7x).
@@ -898,9 +906,43 @@ local function buildTop(canvas: Instance, rightZone: Instance)
 		TextSize = 22,
 		Parent = canvas,
 	}, 16)
+	-- stage 9q: the game's Roblox community (its window, the reward's dot until taken)
+	refs.community = Ui.kitButton("wood", {
+		Name = "Community",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.fromOffset(right - 338, 88),
+		Size = UDim2.fromOffset(62, 50),
+		Text = "🎖",
+		TextSize = 24,
+		Parent = canvas,
+	}, 16)
+	if
+		Art.image("icon_banner", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(34, 38),
+			Parent = refs.community,
+		})
+	then
+		refs.community.Text = "" -- the community's banner (its emblem) over the button
+	end
+	refs.communityDot = Art.image("icon_dot", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(1, -4, 0, 4),
+		Size = UDim2.fromOffset(22, 22),
+		ZIndex = 3,
+		Visible = false,
+		Parent = refs.community,
+	})
+	if refs.communityDot then
+		Anim.pulse(refs.communityDot, 0.18, 1.1)
+	end
+	refs.community.Activated:Connect(function()
+		CommunityView.open()
+	end)
 	slide(refs.embers, 0, -70, 0.08)
 	slide(refs.keys, 0, -70, 0.11)
-	for i, button in { refs.invite, refs.party } do
+	for i, button in { refs.invite, refs.party, refs.community } do
 		slide(button, 0, -80, 0.12 + i * 0.03)
 	end
 end
@@ -1426,9 +1468,10 @@ local function startOrOffer()
 end
 
 -- options: { training: () -> (), needsTraining: () -> boolean, offerTraining: (() -> ())?,
--- trainingReward: (() -> boolean)? }
+-- trainingReward: (() -> boolean)?, trainingShown: (() -> boolean)? }
 function MenuScreen.start(options)
 	callbacks = options or callbacks
+	CommunityView.notice = MenuScreen.notice
 	gui = Ui.screen("FB_Menu", 10, Players.LocalPlayer:WaitForChild("PlayerGui"))
 	local backdrop = Ui.fill(
 		Ui.make("Frame", {
@@ -1720,7 +1763,19 @@ local function updateSearch(lobby, selected: string, matchRunning: boolean, extr
 	refs.sCancel.Text = Lang.t("menu.cancelSearch")
 end
 
-function MenuScreen.update()
+-- Whether another window or the training covers the menu (stage 9q: the community window
+-- waits for a free menu).
+local function covered(): boolean
+	return ShopView.isOpen()
+		or CareerView.isOpen()
+		or SettingsView.isOpen()
+		or PartyView.isOpen()
+		or BoxReel.isOpen()
+		or (callbacks.trainingShown ~= nil and callbacks.trainingShown())
+		or callbacks.needsTraining()
+end
+
+function MenuScreen.update(dt: number?)
 	local lobby = MatchStore.lobby
 	local playing = MatchStore.mySeat() ~= nil and MatchStore.state ~= nil and MatchStore.state.phase == "Running"
 	local showingResults = MatchStore.results ~= nil and MatchStore.results.yourSeat ~= nil
@@ -1733,6 +1788,10 @@ function MenuScreen.update()
 	-- queued or sent into a match meanwhile (a party leader's search): the offer gives way
 	if callbacks.closeOffer and (lobby == nil or lobby.inQueue or lobby.inMatch or playing) then
 		callbacks.closeOffer()
+	end
+	-- stage 9q: so does the community window (never over a match or a search)
+	if not visible or lobby.inQueue or lobby.teleporting then
+		CommunityView.close()
 	end
 	if not visible then
 		shownBefore = false
@@ -1754,6 +1813,7 @@ function MenuScreen.update()
 	refs.panel.Visible = not inRoom
 	if inRoom then
 		shownBefore = false
+		CommunityView.close()
 		updateRoom(lobby, custom)
 		return
 	end
@@ -1777,6 +1837,14 @@ function MenuScreen.update()
 	if refs.trainingDot then
 		refs.trainingDot.Visible = callbacks.trainingReward ~= nil and callbacks.trainingReward()
 	end
+	-- stage 9q: the community: its dot, and its window at a random moment of a free menu
+	if refs.communityDot then
+		refs.communityDot.Visible = CommunityView.waiting()
+	end
+	local free = not onArena
+		and not (lobby.inQueue or lobby.teleporting or lobby.phase == "Running" or lobby.phase == "Countdown")
+		and not covered()
+	CommunityView.update(dt or 0, free)
 	refs.title.Text = Lang.t("game.title")
 	refs.passCard.Caption.Text = Lang.t("menu.passCard")
 	refs.shopTitle.Text = Lang.t("menu.shopCard")

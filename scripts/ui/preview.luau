@@ -451,6 +451,11 @@ if kind == "offer" then
 	Runner.offer(function() end, function() end)
 	Sandbox.advance(0.6)
 end
+if kind == "group" then
+	-- stage 9q: the community window over the menu (group:<join|claim|done>)
+	Sandbox.require("Arena.CommunityView").preview(tab)
+	Sandbox.advance(0.6)
+end
 if kind == "hud" and tab == "select" then
 	-- stage 8v: each card tap adds one squad; "Selected: ..." shows for a moment after it
 	local Controller = Sandbox.require("Arena.Controller")

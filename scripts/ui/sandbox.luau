@@ -1464,6 +1464,7 @@ for _, name in
 	{
 		"MarketplaceService",
 		"SocialService",
+		"GroupService",
 		"StarterGui",
 		"Debris",
 		"HttpService",

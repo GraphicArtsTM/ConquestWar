@@ -4,7 +4,7 @@
 
 local Protocol = {}
 
-Protocol.version = 32
+Protocol.version = 33
 Protocol.folderName = "Remotes"
 
 -- Client -> server
@@ -37,6 +37,8 @@ Protocol.C2S = {
 	RequestProfile = "RequestProfile", -- { }: the server answers with S2C.Profile
 	TutorialDone = "TutorialDone", -- { }: the training was finished or skipped (kept in the profile)
 	TutorialReward = "TutorialReward", -- { requestId }: the training was finished: its reward once (9h)
+	GroupReward = "GroupReward", -- { requestId }: the community reward, after the server's own check (9q)
+	GroupAsked = "GroupAsked", -- { }: the "join the community" window was shown (9q)
 	ClaimDaily = "ClaimDaily", -- { requestId }: today's login reward (reply: day, reward)
 	ReplaceQuest = "ReplaceQuest", -- { requestId, index }: the free daily replacement of a quest
 	RequestLeaderboard = "RequestLeaderboard", -- { requestId }: the season's top 100 (reply: season, rows)

@@ -211,6 +211,7 @@ ArtConfig.pieces = {
 	emblem_horse = { atlas = "icons2", x = 512, y = 768, w = 128, h = 128 },
 	emblem_kraken = { atlas = "icons2", x = 768, y = 768, w = 128, h = 128 },
 	emblem_lion = { atlas = "icons1", x = 512, y = 512, w = 128, h = 128 },
+	emblem_group = { atlas = "assets1", x = 509, y = 306, w = 100, h = 112 }, -- 9q
 	emblem_month01 = { atlas = "icons1", x = 640, y = 512, w = 128, h = 128 },
 	emblem_month02 = { atlas = "icons1", x = 768, y = 512, w = 128, h = 128 },
 	emblem_month03 = { atlas = "icons1", x = 896, y = 512, w = 128, h = 128 },
