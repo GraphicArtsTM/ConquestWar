@@ -372,6 +372,8 @@ local function targetName(kind: string, target): string
 		return Lang.t("order.ReturnBase")
 	elseif kind == "Attack" and target.campId then
 		return Lang.t("order.attack", Lang.t("camp.title"))
+	elseif kind == "Attack" and target.unitId then
+		return Lang.t("order.attack", Lang.t("order.enemy"))
 	elseif kind == "Attack" then
 		local b = MatchStore.building(target.buildingId)
 		return Lang.t("order.attack", if b then Lang.t("building." .. b.btype) else "?")
@@ -410,6 +412,8 @@ function Controller.order(kind: string, target: { [string]: any }?)
 		fail("noSquads")
 		return
 	end
+	local huntId: number? = target.unitId -- stage 9t
+	local huntX: number?, huntZ: number? = target.x, target.z
 	send(ClientNet.C2S.IssueOrder, {
 		matchId = MatchStore.matchId(),
 		kind = kind,
@@ -419,6 +423,7 @@ function Controller.order(kind: string, target: { [string]: any }?)
 		z = target.z,
 		buildingId = target.buildingId,
 		campId = target.campId,
+		unitId = target.unitId,
 		queued = if target.queued then true else nil,
 	}, function(reply)
 		if not reply.ok then
@@ -428,6 +433,9 @@ function Controller.order(kind: string, target: { [string]: any }?)
 		Controller.firstOrderDone = true
 		-- stage 8z: a war drum and horn for an attack, a drum tap for a march
 		Sfx.play(if kind == "Attack" or target.campId then "attack" else "move")
+		if kind == "Attack" and huntId then
+			SquadView.markAttack(huntId) -- stage 9t: a red ring blinks on the foe
+		end
 		Controller.orderAccepted:fire(kind, target)
 		local tx, tz = target.x, target.z
 		if kind == "Follow" then
@@ -441,6 +449,8 @@ function Controller.order(kind: string, target: { [string]: any }?)
 			if th then
 				tx, tz = MatchStore.buildingCenter(th)
 			end
+		elseif kind == "Attack" and huntId then
+			tx, tz = huntX, huntZ
 		elseif kind == "Attack" and target.campId then
 			for _, camp in (MatchStore.state and MatchStore.state.camps) or {} do
 				if camp.id == target.campId then
@@ -505,6 +515,12 @@ function Controller.orderAttack(buildingId: number)
 end
 
 -- A neutral camp: the selected army clears it.
+-- Stage 9t: the chosen squads hunt this enemy squad, worker or general (x, z: where it stood
+-- when clicked, for the route preview).
+function Controller.orderAttackUnit(unitId: number, x: number?, z: number?)
+	Controller.order("Attack", { unitId = unitId, x = x, z = z })
+end
+
 function Controller.orderAttackCamp(campId: number)
 	Controller.order("Attack", { campId = campId })
 end

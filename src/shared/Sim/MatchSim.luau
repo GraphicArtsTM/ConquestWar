@@ -99,6 +99,7 @@ export type OrderTarget = {
 	z: number?,
 	building: number?,
 	camp: number?, -- neutral camp id (Attack)
+	unit: number?, -- stage 9t: an enemy squad, worker or general to hunt down (Attack)
 	queued: boolean?, -- Shift: walk there after the current order (MoveTo only)
 }
 
@@ -109,6 +110,7 @@ local BUCKET = RulesConfig.bucketSize
 local BUCKETS = math.ceil(MapConfig.arenaSize / BUCKET) + 1
 -- Squads move up to ~2 studs a tick after the buckets are filled: searches look a bit wider.
 local SPACE_MARGIN = 4
+local livingFoe: (sim: any, seatId: number, id: number) -> (number?, number?)
 local BUILDING_REACH = 14 -- a building is filed by its center; its corners reach this far
 local TICK = RulesConfig.tickSeconds
 local TIMELINE_EVERY = 10 * RulesConfig.ticksPerSecond -- the summary graphs: a point every 10 s
@@ -991,7 +993,7 @@ function MatchSim.issueOrder(
 	if #list == 0 then
 		return false, "noSquads"
 	end
-	local t = target or {}
+	local t: OrderTarget = target or ({} :: any)
 	local gx, gz = 0, 0
 	local tag = "POINT"
 	local attackId: number? = nil
@@ -1021,7 +1023,17 @@ function MatchSim.issueOrder(
 			return false, "badTarget"
 		end
 	elseif kind == "Attack" then
-		if t.camp then
+		if t.unit then
+			-- stage 9t: the RTS focus fire: this enemy (squad, worker or general) until it falls
+			local id = t.unit
+			local x, z = livingFoe(sim, seatId, id)
+			if not x or not z then
+				return false, "badTarget"
+			end
+			gx, gz = x, z
+			tag = "U"
+			attackId = id
+		elseif t.camp then
 			local camp = sim.campById[t.camp]
 			if not camp or not camp.alive then
 				return false, "badTarget"
@@ -1075,6 +1087,13 @@ function MatchSim.issueOrder(
 			u.mode = "Follow"
 			u.targetTag = "FOLLOW"
 			u.repathTick = 0 -- plan on the next step
+		elseif kind == "Attack" and tag == "U" and RulesConfig.units[u.unitType].buildingsOnly then
+			-- a ram cannot fight squads: it only goes there with the others
+			u.mode = "MoveTo"
+			u.targetTag = "POINT"
+			local ox, oz = groupOffset(index, count)
+			local qx, qz = clampToArena(gx + ox, gz + oz)
+			setPath(sim, u, qx, qz)
 		elseif kind == "Attack" then
 			u.mode = "Attack"
 			u.targetTag = tag
@@ -2183,6 +2202,30 @@ local function targetPosition(sim: Sim, id: number): (number?, number?)
 	return nil, nil
 end
 
+-- Stage 9t: where a living enemy squad, worker or general of `seatId` stands (nil: none, or
+-- not an enemy, or fallen). The target of an Attack order on a moving foe.
+livingFoe = function(sim: Sim, seatId: number, id: number): (number?, number?)
+	local o = sim.unitById[id]
+	if o then
+		if o.alive and o.hp > 0 and foe(sim, o.seat, seatId) then
+			return o.x, o.z
+		end
+		return nil, nil
+	end
+	local w = sim.workerById[id]
+	if w then
+		if w.hp > 0 and foe(sim, w.seat, seatId) then
+			return w.x, w.z
+		end
+		return nil, nil
+	end
+	local h = sim.heroById[id]
+	if h and heroActive(sim, h) and foe(sim, h.seat, seatId) then
+		return heroPos(sim, h)
+	end
+	return nil, nil
+end
+
 local function chooseTarget(sim: Sim, u: Unit): number?
 	local stats = RulesConfig.units[u.unitType]
 	if u.mode == "ReturnBase" then
@@ -2196,6 +2239,10 @@ local function chooseTarget(sim: Sim, u: Unit): number?
 		local camp = sim.campById[u.attackBuilding]
 		if camp and camp.alive then
 			return camp.id
+		end
+		-- stage 9t: an enemy squad, worker or general chased on order
+		if livingFoe(sim, u.seat, u.attackBuilding) then
+			return u.attackBuilding
 		end
 		u.attackBuilding = nil
 		u.mode = "MoveTo"
@@ -3267,6 +3314,7 @@ local heroUnits2: { Unit } = {}
 local HERO_RESEARCH_TICKS = 30 -- a goal the last search could not reach is searched again after 3 s
 local HERO_REPATH_TICKS = 15 -- a moving goal off the straight line is searched at most every 1.5 s
 local heroWorkers: { Worker } = {}
+local heroBuildings: { Building } = {}
 
 -- Would a hero standing here draw the arrows of enemy towers, halls or fortified beacons,
 -- with no own squad close by to take them?
@@ -3380,6 +3428,25 @@ local function heroThink(sim: Sim, seat: Seat): (Types.HeroTask, number, number,
 	end
 	if foeX and foeZ then
 		return "Fight", foeX, foeZ, 4
+	end
+	-- Stage 9t: an enemy building in reach (the army storms a tower, a house stands alone): the
+	-- general joins in, at the building's nearest side, instead of watching from behind. A
+	-- defended one (a tower, a fortified beacon) only with the army beside it.
+	do
+		local bx: number?, bz: number? = nil, nil
+		local bestD = cfg.fightRadius
+		for _, b in near(sim.space.buildings, hx, hz, cfg.fightRadius + BUILDING_REACH, heroBuildings) do
+			if foe(sim, b.seat, seat.seatId) and b.alive then
+				local d = Grid.distanceToRect(hx, hz, b.cx, b.cz, b.size)
+				if d < bestD and not heroExposed(sim, seat, b.x, b.z) then
+					bx, bz = Grid.nearestOnRect(hx, hz, b.cx, b.cz, b.size)
+					bestD = d
+				end
+			end
+		end
+		if bx and bz then
+			return "Fight", bx, bz, RulesConfig.hero.range * 0.5
+		end
 	end
 
 	-- The biggest group of own squads (not those escorting the hero).
@@ -4219,7 +4286,7 @@ function MatchSim.toNetState(sim: Sim): Types.NetState
 			fx = round1(u.faceX),
 			fz = round1(u.faceZ),
 			mode = u.mode,
-			target = if (u.targetTag == "B" or u.targetTag == "N") and u.attackBuilding
+			target = if (u.targetTag == "B" or u.targetTag == "N" or u.targetTag == "U") and u.attackBuilding
 				then u.targetTag .. u.attackBuilding
 				else u.targetTag,
 			moving = u.moving,

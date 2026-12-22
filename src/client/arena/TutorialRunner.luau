@@ -723,6 +723,7 @@ local function backend(name: string, payload)
 			z = payload.z,
 			building = payload.buildingId,
 			camp = payload.campId,
+			unit = payload.unitId,
 			queued = payload.queued == true,
 		})
 		return { ok = ok, err = err }

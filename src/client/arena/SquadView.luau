@@ -886,6 +886,10 @@ local ROLE_COLORS: { [string]: Color3 } = {
 }
 SquadView.roleColors = ROLE_COLORS
 local TAG_TOP = 14 -- room above the box for the selection chevron
+-- Stage 9t: the selection ring: this far inside the side disc, this thick, this colour.
+local SELECT_INSET = 1.3
+local SELECT_WIDTH = 0.3
+local SELECT_COLOR = Color3.fromRGB(140, 255, 150)
 local TAG_H = 33 -- the box and the health bar under it
 
 local function makeTag(visual)
@@ -1047,18 +1051,20 @@ local function createVisual(squad)
 	-- Selection ring: drawn over the terrain's grass, hangs under the anchor (8.5 above ground).
 	local ring = Instance.new("CylinderHandleAdornment")
 	ring.Adornee = anchor
-	ring.Radius = radius
-	ring.InnerRadius = radius - 0.55
+	-- stage 9t: a thin, fitted RTS ring round the figures (it was wide, thick and breathing)
+	local ringRadius = radius - SELECT_INSET
+	ring.Radius = ringRadius
+	ring.InnerRadius = ringRadius - SELECT_WIDTH
 	ring.Height = 0.1
 	ring.CFrame = CFrame.new(0, -8.3, 0) * CFrame.Angles(math.rad(90), 0, 0)
 	ring.AlwaysOnTop = true
 	ring.ZIndex = 2
-	ring.Color3 = Color3.new(1, 1, 1)
-	ring.Transparency = 0.2
+	ring.Color3 = SELECT_COLOR
+	ring.Transparency = 0.15
 	ring.Visible = false
 	ring.Parent = anchor
 	visual.ring = ring
-	visual.ringRadius = radius
+	visual.ringRadius = ringRadius
 	makeTag(visual)
 	visuals[squad.id] = visual
 	return visual
@@ -1108,6 +1114,14 @@ end
 local function lerpAngle(a: number, b: number, t: number): number
 	local diff = (b - a + math.pi) % (2 * math.pi) - math.pi
 	return a + diff * t
+end
+
+-- Stage 9t: an enemy squad just ordered attacked wears a red ring a moment (the RTS "this one").
+local MARK_TIME = 1.4
+local MARK_COLOR = Color3.fromRGB(255, 70, 60)
+local marked: { [number]: number } = {}
+function SquadView.markAttack(id: number)
+	marked[id] = os.clock() + MARK_TIME
 end
 
 function SquadView.setSelection(ids: { [number]: boolean })
@@ -1879,14 +1893,24 @@ function SquadView.update(dt: number)
 		end
 		table.insert(parts, visual.anchor)
 		table.insert(cframes, CFrame.new(x, GroundHeight.at(x, z) + 8.5, z))
-		-- stage 8p: the selection ring breathes (wider, thicker) so the chosen army is found at once
+		-- stage 9t: a chosen squad wears one thin ring (the side disc steps aside), it only glows
 		local chosen = selected[squad.id] == true
-		visual.ring.Visible = chosen
-		if chosen then
-			local pulse = (math.sin(now * 4) + 1) / 2
-			visual.ring.Radius = visual.ringRadius + 0.2 + pulse * 0.7
-			visual.ring.InnerRadius = visual.ringRadius - 0.9
-			visual.ring.Transparency = 0.05 + pulse * 0.25
+		local markEnd = marked[squad.id]
+		local markedNow = markEnd ~= nil and os.clock() < markEnd
+		if markEnd and not markedNow then
+			marked[squad.id] = nil
+		end
+		visual.ring.Visible = chosen or markedNow
+		visual.disc.Visible = not (chosen or markedNow)
+		if markedNow then
+			-- three quick blinks in red
+			local blink = (math.sin(os.clock() * 14) + 1) / 2
+			visual.ring.Color3 = MARK_COLOR
+			visual.ring.Transparency = blink * 0.6
+		elseif chosen then
+			local pulse = (math.sin(now * 3) + 1) / 2
+			visual.ring.Color3 = SELECT_COLOR
+			visual.ring.Transparency = 0.05 + pulse * 0.3
 		end
 		if visual.tagLabel then
 			local carrying = state.cargo ~= nil and state.cargo.carrier == squad.id

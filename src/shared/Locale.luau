@@ -143,6 +143,7 @@ local strings: { [string]: { [string]: string } } = {
 		["order.build"] = "Build",
 		["order.sent"] = "Order: {1}",
 		["order.attack"] = "attack {1}",
+		["order.enemy"] = "the enemy",
 		["order.point"] = "move there",
 
 		["build.title"] = "Construction",
@@ -1398,6 +1399,7 @@ local strings: { [string]: { [string]: string } } = {
 		["order.build"] = "Стройка",
 		["order.sent"] = "Приказ: {1}",
 		["order.attack"] = "атаковать: {1}",
+		["order.enemy"] = "врага",
 		["order.point"] = "идти туда",
 
 		["build.title"] = "Строительство",

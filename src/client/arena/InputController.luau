@@ -36,6 +36,7 @@ local Controller = require(script.Parent.Controller)
 local CameraController = require(script.Parent.CameraController)
 local CargoView = require(script.Parent.CargoView)
 local CampView = require(script.Parent.CampView)
+local HeroView = require(script.Parent.HeroView)
 local MapPanel = require(script.Parent.MapPanel)
 local BuildMode = require(script.Parent.BuildMode)
 local Hud = require(script.Parent.Hud)
@@ -96,6 +97,49 @@ local function mySquadAt(x: number, z: number)
 	return best
 end
 
+-- Stage 9t: the enemy (squad, general or worker) nearest to a tapped point, and how far.
+-- Squads first: in a melee the click is on the army, not on a worker passing by.
+local ENEMY_TAP_RADIUS = 5.5
+local function enemyAt(x: number, z: number): (number?, number, number?, number?)
+	local state = MatchStore.state
+	local mine = MatchStore.mySeat()
+	if not state or not mine then
+		return nil, math.huge
+	end
+	local function hostile(seat: number?): boolean
+		return seat ~= nil and seat ~= mine and not MatchStore.isAlly(seat, mine)
+	end
+	local best: number?, bestD, bx: number?, bz: number? = nil, ENEMY_TAP_RADIUS, nil, nil
+	local function consider(id: number, px: number, pz: number)
+		local d = math.sqrt((px - x) ^ 2 + (pz - z) ^ 2)
+		if d < bestD then
+			best, bestD, bx, bz = id, d, px, pz
+		end
+	end
+	for _, squad in state.squads or {} do
+		if hostile(squad.seat) then
+			local sx, sz = MatchStore.squadPose(squad.id)
+			consider(squad.id, sx or squad.x, sz or squad.z)
+		end
+	end
+	for _, seat in state.seats or {} do
+		local hero = seat.hero
+		if hero and hero.alive and hostile(seat.seatId) then
+			local pos = HeroView.position(hero.id)
+			consider(hero.id, if pos then pos.X else hero.x, if pos then pos.Z else hero.z)
+		end
+	end
+	if not best then
+		for _, w in state.workers or {} do
+			if hostile(w.seat) then
+				local wx, wz = MatchStore.workerPose(w.id)
+				consider(w.id, wx or w.x, wz or w.z)
+			end
+		end
+	end
+	return best, bestD, bx, bz
+end
+
 local DOUBLE_TAP = 0.35 -- seconds between two taps on squads that select the whole army
 local lastSquadTap: number? = nil
 local lastSquadTapId: number? = nil -- the double tap counts on the same squad only
@@ -148,6 +192,20 @@ function InputController.tapPoint(point: Vector3)
 		return
 	end
 	local squad = mySquadAt(x, z)
+	-- stage 9t: the chosen squads attack the enemy clicked (RTS), unless an own squad is closer
+	if Controller.hasSelection() then
+		local enemy, enemyD, ex, ez = enemyAt(x, z)
+		local ownD = math.huge
+		if squad then
+			local sx, sz = MatchStore.squadPose(squad.id)
+			sx, sz = sx or squad.x, sz or squad.z
+			ownD = math.sqrt((sx - x) ^ 2 + (sz - z) ^ 2)
+		end
+		if enemy and enemyD < ownD then
+			Controller.orderAttackUnit(enemy, ex, ez)
+			return
+		end
+	end
 	if squad then
 		-- A double tap on a squad selects the whole army.
 		local now = os.clock()

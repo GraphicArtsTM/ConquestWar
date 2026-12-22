@@ -1615,6 +1615,102 @@ test("smart hero: never fights alone under enemy towers, does with an escort", f
 	eq(hero.task, "Fight", "with an escort it fights")
 end)
 
+test("9t: the general joins the storm of an enemy building instead of watching", function()
+	local sim = newSim(55)
+	local seat = sim.seats[1]
+	local hero = smartHero(sim, 1)
+	hero.maxHp *= 100
+	hero.hp = hero.maxHp
+	for _, u in unitsOf(sim, 2) do
+		u.hp = 0
+	end
+	local house = buildNear(sim, 2, "House")
+	house.hp = house.maxHp
+	-- own squads hit the house; the general stands a little behind them
+	local fx, fz = MapConfig.forwardOfSeat(2)
+	local guard = unitsOf(sim, 1)[1]
+	guard.hp = guard.maxHp * 50
+	guard.x, guard.z = house.x + fx * 8, house.z + fz * 8
+	guard.path, guard.moving = {}, false
+	truthy(MatchSim.issueOrder(sim, 1, { guard.id }, "Attack", { building = house.id }), "attack order")
+	seat.commanderX, seat.commanderZ = house.x + fx * 20, house.z + fz * 20
+	hero.goalX = nil
+	local hpBefore = house.hp
+	local fought = false
+	for _ = 1, 200 do
+		MatchSim.step(sim)
+		if hero.task == "Fight" then
+			fought = true
+		end
+	end
+	truthy(fought, "the general goes to fight: " .. tostring(hero.task))
+	local reach = Grid.distanceToRect(seat.commanderX, seat.commanderZ, house.cx, house.cz, house.size)
+	truthy(not house.alive or reach <= RulesConfig.hero.range + 1, "at the wall: " .. reach)
+	truthy(not house.alive or house.hp < hpBefore, "the house is hit")
+end)
+
+test("9t: an attack order on an enemy squad hunts it down; rams only walk along", function()
+	local sim = newSim(56)
+	local guards = unitsOf(sim, 1)
+	local prey = unitsOf(sim, 2)[1]
+	for i, u in unitsOf(sim, 2) do
+		if i > 1 then
+			u.hp = 0
+		end
+	end
+	-- the prey stands in the open, far beyond the squad's own sight
+	local hall1 = townHall(sim, 1)
+	local fx, fz = MapConfig.forwardOfSeat(1)
+	prey.x, prey.z = hall1.x + fx * 70, hall1.z + fz * 70
+	prey.path, prey.moving, prey.goalX, prey.goalZ, prey.arrived = {}, false, prey.x, prey.z, true
+	prey.mode = "Hold"
+	local hunter = guards[1]
+	hunter.hp = hunter.maxHp * 20
+	hunter.x, hunter.z = hall1.x + fx * 20, hall1.z + fz * 20
+	hunter.path = {}
+	truthy(
+		(hunter.x - prey.x) ^ 2 + (hunter.z - prey.z) ^ 2 > RulesConfig.acquireRadius ^ 2,
+		"the prey is out of sight"
+	)
+	-- not an own squad, not a fallen one
+	local ok, err = MatchSim.issueOrder(sim, 1, { hunter.id }, "Attack", { unit = hunter.id })
+	eq(ok, false, "an own squad is no target")
+	eq(err, "badTarget")
+	truthy(MatchSim.issueOrder(sim, 1, { hunter.id }, "Attack", { unit = prey.id }), "attack the squad")
+	eq(hunter.mode, "Attack")
+	eq(hunter.attackBuilding, prey.id, "the prey is the target")
+	local killed = false
+	for _ = 1, 1500 do
+		MatchSim.step(sim)
+		if prey.hp <= 0 or not prey.alive then
+			killed = true
+			break
+		end
+	end
+	truthy(killed, "the prey falls")
+	stepN(sim, 2)
+	eq(hunter.attackBuilding, nil, "the order ends with it")
+	truthy(hunter.mode ~= "Attack", "and the squad stands: " .. tostring(hunter.mode))
+	ok, err = MatchSim.issueOrder(sim, 1, { hunter.id }, "Attack", { unit = prey.id })
+	eq(ok, false, "a fallen squad is no target")
+	-- a ram sent at a squad walks there instead (it cannot fight squads)
+	local seat1 = sim.seats[1]
+	local ram = MatchSim.spawnUnit(sim, seat1, "Ram", hunter.x, hunter.z)
+	local other = MatchSim.spawnUnit(sim, sim.seats[2], "Guard", hunter.x + fx * 40, hunter.z + fz * 40)
+	truthy(MatchSim.issueOrder(sim, 1, { ram.id, hunter.id }, "Attack", { unit = other.id }), "mixed order")
+	eq(ram.mode, "MoveTo", "the ram walks")
+	eq(hunter.mode, "Attack", "the guard attacks")
+	-- the net state names the target, the client draws its route from it
+	local state = MatchSim.toNetState(sim)
+	local found = false
+	for _, sq in state.squads do
+		if sq.id == hunter.id then
+			found = sq.target == "U" .. other.id
+		end
+	end
+	truthy(found, "target U<id> in the net state")
+end)
+
 test("smart hero: the player takes the hero over and lets it go again", function()
 	local sim = newSim(55)
 	driveHero(sim, 1)

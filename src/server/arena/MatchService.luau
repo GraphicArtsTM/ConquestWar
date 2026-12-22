@@ -2141,6 +2141,7 @@ local function onIssueOrder(player: Player, payload)
 	local z = Net.num(payload.z, -MapConfig.halfSize, MapConfig.halfSize)
 	local buildingId = Net.num(payload.buildingId, 0, 1e9)
 	local campId = Net.num(payload.campId, 0, 1e9)
+	local unitId = Net.num(payload.unitId, 0, 1e9)
 	if
 		not kind
 		or not squadIds
@@ -2148,6 +2149,7 @@ local function onIssueOrder(player: Player, payload)
 		or ((payload.x ~= nil or payload.z ~= nil) and (not x or not z))
 		or (payload.buildingId ~= nil and not buildingId)
 		or (payload.campId ~= nil and not campId)
+		or (payload.unitId ~= nil and not unitId)
 	then
 		reply(player, requestId, false, "badRequest", { kind = "order" })
 		return
@@ -2158,6 +2160,7 @@ local function onIssueOrder(player: Player, payload)
 		z = z,
 		building = buildingId,
 		camp = campId,
+		unit = unitId,
 		queued = payload.queued == true,
 	})
 	reply(player, requestId, ok, err, { kind = "order", orderKind = kind, squadIds = squadIds, targetId = targetId })

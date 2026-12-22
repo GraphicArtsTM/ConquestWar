@@ -405,6 +405,15 @@ function Grid.rectCells(cx: number, cz: number, size: number): { number }
 end
 
 -- Distance from a point to the border of a footprint (0 inside).
+-- The point of a building's footprint nearest to (x, z) (the point itself when inside).
+function Grid.nearestOnRect(x: number, z: number, cx: number, cz: number, size: number): (number, number)
+	local minX, minZ = MapConfig.cellCenter(cx, cz)
+	minX -= CELL / 2
+	minZ -= CELL / 2
+	local maxX, maxZ = minX + size * CELL, minZ + size * CELL
+	return math.clamp(x, minX, maxX), math.clamp(z, minZ, maxZ)
+end
+
 function Grid.distanceToRect(x: number, z: number, cx: number, cz: number, size: number): number
 	local minX, minZ = MapConfig.cellCenter(cx, cz)
 	minX -= CELL / 2
