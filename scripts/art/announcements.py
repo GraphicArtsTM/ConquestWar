@@ -1,11 +1,13 @@
 # Community announcement images (930x480 as Roblox shows them, rendered at 2x: 1860x960).
-# python3 scripts/art/announcements.py <out dir>
+# python3 scripts/art/announcements.py <out dir> [ads]
+# "ads": 1920x1080 ad images for Roblox Ads Manager instead.
 import sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageEnhance
 
 ROOT = "/home/user/ConquestWar/art"
 OUT = sys.argv[1]
-W, H = 1860, 960
+ADS = len(sys.argv) > 2 and sys.argv[2] == "ads"
+W, H = (1920, 1080) if ADS else (1860, 960)
 BLACK = "/usr/share/fonts/opentype/inter/InterDisplay-Black.otf"
 BOLD = "/usr/share/fonts/opentype/inter/InterDisplay-ExtraBold.otf"
 GOLD = (255, 212, 80)
@@ -129,6 +131,23 @@ def side_card(bg, side, title_lines, sub, extra=None, title_size=112, color=GOLD
 
 
 shots = []
+if ADS:
+    im = bottom_card(cover(f"{ROOT}/store/thumb_2.jpg", fy=0.35), "LEAD YOUR ARMY!", "PLAY FREE NOW")
+    shots.append(save(im, "ad_1_army"))
+    im = side_card(cover(f"{ROOT}/store/thumb_3.jpg", fx=0.0), "right", ["BUILD.", "CONQUER."], "REAL-TIME STRATEGY",
+                   extra="DUELS  ·  2 VS 2  ·  4-PLAYER BATTLES")
+    shots.append(save(im, "ad_2_build"))
+    im = bottom_card(cover(f"{ROOT}/store/thumb_1.jpg", fy=0.3), "CAPTURE THE BEACONS!", "WIN THE WAR", title_size=110)
+    shots.append(save(im, "ad_3_beacons"))
+    im = side_card(cover(f"{ROOT}/factions/army_samurai.jpg", fx=0.0), "right", ["CHOOSE YOUR", "FACTION"], "14 ARMIES TO COLLECT",
+                   title_size=100)
+    shots.append(save(im, "ad_4_factions"))
+    sw, sh = W // 3, H // 3
+    sheet = Image.new("RGB", (sw * 2 + 30, (sh + 10) * 2 + 10), (30, 30, 36))
+    for i, s in enumerate(shots):
+        sheet.paste(s.resize((sw, sh), Image.LANCZOS), (10 + (i % 2) * (sw + 10), 10 + (i // 2) * (sh + 10)))
+    sheet.save(f"{OUT}/ads_all.jpg", quality=88)
+    sys.exit(0)
 # 1. Coming soon
 im = side_card(cover(f"{ROOT}/atlas/bg_menu.png", fx=0.0), "right", ["COMING", "SOON"], "OPENS IN 2 DAYS",
                extra="JOIN: 50 EMBERS + A SPECIAL EMBLEM")
